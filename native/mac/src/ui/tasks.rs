@@ -124,7 +124,12 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
                 let _ = tx.open_url_redacted(&url);
             })
         }
-        None => chip,
+        None => {
+            let first = crate::review::repositories(thread).first().map(|&name| name.to_owned());
+            chip.hover_fill(p.sunken.c())
+                .help("Review changes")
+                .on_press(move |s: &mut State| crate::review::open(s, first.clone()))
+        }
     })
 }
 

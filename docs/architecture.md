@@ -329,17 +329,32 @@ dashboard, calculator or prototype. It belongs to a project, keeps up to 50
 versions, opens in a panel beside the chat, and has its own link
 (`/p/<projectId>/a/<artifactId>`).
 
-- **Making one.** Any role ends a message with up to three `farstep-artifact`
-  blocks: ` ```farstep-artifact id="sales" title="Sales" ` then the whole page,
-  then ` ``` ` on its own line. The same id saves a new version. The thread
-  strips the block from the reply and hands it to its `Project` DO, which checks the
-  id, size (100,000 characters) and count (200 per project), stores it, and notes an
-  `Artifact` entry in the transcript. The client shows that entry as a card that
-  opens the panel. A page equal to the latest version is not saved again, so a
-  resumed turn makes no duplicate.
+- **Making one.** The built-in `artifacts` MCP server (`lib/ArtifactsMcp.ts`), which every
+  thread has in every run mode: `page_write` saves a whole page, `page_read` and `page_edit`
+  change a part of one (each edit replaces text that is there exactly once). The `Project` DO
+  checks the id, size (100,000 characters) and count (200 per project), stores the page, and
+  notes an `Artifact` entry in the transcript, which clients show as a card that opens the
+  panel. A page equal to the latest version is not saved again. A `farstep-artifact` block in
+  a message still saves a page. When such a message ends inside the page, nothing is saved, the
+  chat shows none of the HTML, and the thread is asked to write it again.
+- **Checking one.** Each saved page is opened in Chromium on Browser Run (`lib/PageCheck.ts`),
+  framed as the app frames it, at 400 and 1,000 pixels wide, with a copy of its saved data.
+  Script errors, files that did not load, an empty page and content wider than the screen go
+  back in the tool's result. For a block they come as a message to the thread, at most two in a
+  row. With no browser the page is saved and not checked.
+- **Using one.** `page_open` gives an agent what the page shows and the names of its buttons
+  and fields. `page_use` clicks, types and chooses by those names, runs a script when asked,
+  and then keeps what the page saved, or with `try` keeps nothing. The page runs in the same
+  browser, not in the owner's window; an open window is told that the data changed. It cannot
+  call MCP tools or send messages there.
+- **While it is written.** `AgentEvent.Making` and the `making` field of `ThreadEvent.Delta`
+  name the page in progress, so the chat says "Making Reading list".
+- **When it fails for the owner.** The page tells the app of an error in its own code. The
+  panel shows it, with a button that sends it to the thread that made the page.
 - **Reading one.** Agents see the list of artifacts in the system prompt. A
-  workspace reads a page with `curl http://artifacts.farstep.internal/<id>`; the
-  `Egress` entrypoint answers from the thread's own project and nothing else.
+  workspace can also read a page with `curl http://artifacts.farstep.internal/<id>`; the
+  `Egress` entrypoint answers from the thread's own project and nothing else. The Context
+  panel lists the pages of a project.
 - **Storage.** `Project` DO storage: `art:<id>` holds the summary, `artv:<id>:<n>`
   each version.
 - **Sandbox.** The client renders a page in an `iframe` with
@@ -363,11 +378,12 @@ versions, opens in a panel beside the chat, and has its own link
 - **Saved data.** `farstep.data` keeps JSON values by key, per artifact and not per
   version: 32,000 characters a value, 1,000 values. The `Project` DO stores them
   (`artd:<id>:<key>`). Agents use the same data through the built-in `artifacts` MCP
-  server (`data_list`, `data_get`, `data_set`, `data_delete`). An open page sees an
-  agent's change when it reads again; there is no live update.
+  server (`data_list`, `data_get`, `data_set`, `data_delete`). `farstep.data.onChange`
+  tells an open page that an agent of the chat beside it changed the data, or that its window
+  came back in view.
 - **MCP tools.** `farstep.tools.call(server, tool, args)` calls a tool of the project's
   own MCP connections. `lib/ArtifactTools.ts` is the gate: the page must declare the
-  tool in the block's `tools` attribute, the project's controls must not deny it, and
+  tool in the `tools` argument, the project's controls must not deny it, and
   the owner allows each tool for each page, once or always. A new version keeps "always" for read-only tools only. The panel lists the
   tools and takes "always" back. Linear's built-in server, and calls that need more
   input or run as a task, do not work from a page.
@@ -378,7 +394,7 @@ versions, opens in a panel beside the chat, and has its own link
   person. The app shows them the text first, each time, and there is no "always": the message
   counts as their own words.
 - **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
-  gives a new page a tab with `tab="Name"` and `icon="..."` on the block, or an existing one
+  gives a new page a tab with the `tab` and `icon` arguments of `page_write`, or an existing one
   with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is
   noted in the transcript (`tab` on the `Artifact` entry), and its card has Undo. A new version
   does not bring back a tab that a person removed.

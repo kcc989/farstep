@@ -66,7 +66,9 @@ export const readScript = (path: string, offset = 1, limit: number = READ.lines)
     `import os
 path, start, count = sys.argv[1], max(1, int(sys.argv[2])), max(1, int(sys.argv[3]))
 if os.path.isdir(path):
-    fail(path + " is a folder. It holds: " + ", ".join(sorted(os.listdir(path))[:100]))
+    names = sorted(name + "/" if os.path.isdir(os.path.join(path, name)) else name for name in os.listdir(path))
+    print("\\n".join([path + " is a folder:"] + names[:300]))
+    sys.exit(0)
 if not os.path.exists(path):
     fail("There is no file " + path + ".")
 data = open(path, "rb").read()
@@ -90,6 +92,10 @@ if last < len(lines) or start > 1:
     print("\\n[Lines " + str(start) + " to " + str(last) + " of " + str(len(lines)) + "." + more + "]")`,
     [path, String(Math.round(offset)), String(Math.round(limit))],
   );
+
+/** The files under a folder whose path fits a pattern. The last globs win, so the two folders stay out. */
+export const globScript = (pattern: string, path: string) =>
+  `cd ${quote(path)} && rg --files --hidden --sort path -g ${quote(pattern)} -g '!.git' -g '!node_modules' | sed "s|^|$PWD/|" | head -500`;
 
 /** Write a file from base64, so any character goes through the shell. */
 export const writeScript = (path: string, base64: string) =>

@@ -22,6 +22,7 @@
  * agent, so it checks the canary, the egress proxy, cold start and restart
  * before any sign-in.
  */
+import type { ArtifactId } from "@farstep/contract/Artifact";
 import { Api } from "@farstep/contract/Api";
 import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
 import {
@@ -37,8 +38,9 @@ import {
   ThreadEvent,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
+import { Task } from "./fix/rules.ts";
 import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
@@ -113,6 +115,58 @@ const protocol = RpcClient.layerProtocolHttp({
     withAccess(HttpClientRequest.setHeader(request, "authorization", `Bearer ${token}`)),
   ),
 }).pipe(Layer.provide([RpcSerialization.layerNdjson, FetchHttpClient.layer]));
+
+/** Asks until the answer is good, or gives the last one. */
+const askUntil = <A, E, R>(
+  ask: Effect.Effect<A, E, R>,
+  good: (value: A) => boolean,
+  limit: number,
+) =>
+  Effect.gen(function* () {
+    const from = Date.now();
+    let value = yield* ask;
+
+    // Not more often: an object that is asked all the time keeps its old code after a deploy.
+    while (!good(value) && Date.now() - from < limit) {
+      yield* Effect.sleep("20 seconds");
+      value = yield* ask;
+    }
+
+    return value;
+  });
+
+/** An app with static files, a database and a deploy, for the preview check. */
+const previewFiles = (title: string) => ({
+  "wrangler.jsonc": JSON.stringify({
+    name: "shop",
+    main: "index.js",
+    compatibility_date: "2026-08-01",
+    assets: { directory: "public", run_worker_first: ["/api/*"] },
+    d1_databases: [{ binding: "DB", database_name: "shop", database_id: crypto.randomUUID() }],
+  }),
+  "public/index.html": `<!doctype html><h1>${title}</h1>`,
+  "migrations/0001_items.sql":
+    "CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('from the migration');",
+  "index.js": `export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/api/fault") throw new Error("a fault for app_errors");
+    return Response.json((await env.DB.prepare("SELECT name FROM items").all()).results);
+  },
+};
+`,
+  ".farstep/ci.ts": `export default {
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "npx --yes wrangler deploy && npx --yes wrangler d1 migrations apply DB --remote", deploy: true }); } },
+};
+`,
+});
+
+const readPage = (url: string) =>
+  Effect.promise(() =>
+    fetch(url).then(
+      (response) => response.text(),
+      () => "",
+    ),
+  );
 
 /** Five small tasks every credential must finish. */
 const TASKS = [
@@ -196,6 +250,17 @@ const settled = (state: ThreadSummary["state"]) =>
   state === "WaitingOnYou" ||
   state === "Idle" ||
   state === "Resolved";
+
+/** What the agent that fixes Farstep has to know (`fix`). */
+const FIX_RULES = `This repository is Farstep, the app that you run in. You fix one fault, which a test run found in the web app.
+
+- Find the cause first. Read docs/architecture.md, then search packages/web/src and packages/server/src.
+- Fix the cause with the smallest change that is right for every person who uses Farstep. Do not write a special case for the words of the report.
+- Change files only in packages/contract/src, packages/server/src, packages/web/src and packages/docs/src. The scenarios in .farstep, scripts, workflows, dependencies and the deploy may not change. Leave the tests that are there as they are: you may add a new test file. A change that breaks this is thrown away.
+- Write code as the files around it do: Effect, no type casts, few comments.
+- At the end, run "bun run fmt", "bun run lint", "bun run typecheck", and "bunx vitest run <the folder you changed>". Fix what they say.
+- Commit your work. End with three sentences at most: the cause, the fix, and what you checked.
+- Nobody is here to answer questions. Decide by yourself.`;
 
 const program = Effect.gen(function* () {
   const client = yield* RpcClient.make(Api);
@@ -516,6 +581,100 @@ const program = Effect.gen(function* () {
         return yield* Effect.fail(new Error("chat: the thread never left Idle; no turn ran"));
 
       break;
+    }
+
+    case "artifacts": {
+      // An agent makes a page, uses it, changes its data and then a part of it, as the owner asks.
+      const project = yield* client.CreateProject({
+        name: `acceptance-artifacts-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+        kind: "conversation",
+      });
+
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("artifacts needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const threadId = project.orchestratorId;
+      let seen = 0;
+
+      const say = (text: string) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+
+          yield* Effect.all([untilSettled(threadId, 12 * MINUTE), send(threadId, text)], {
+            concurrency: "unbounded",
+          });
+
+          const entries = (yield* transcript(threadId)).slice(seen);
+
+          seen += entries.length;
+          console.log(`artifacts: "${text}" took ${Math.round((Date.now() - from) / 1000)} s`);
+
+          for (const entry of entries) console.log(`  ${JSON.stringify(entry).slice(0, 900)}`);
+
+          return entries;
+        });
+
+      const pages = client.ListArtifacts({ projectId: project.id });
+
+      const dataOf = (artifactId: ArtifactId) =>
+        client
+          .ArtifactData({
+            projectId: project.id,
+            artifactId,
+            request: { op: "list", prefix: "", after: "", limit: 50 },
+          })
+          .pipe(Effect.map((reply) => (reply.ok ? reply.json : reply.message)));
+
+      yield* say(
+        "Make a reading list page. I add a book with its title, mark it as done, and see how many are done. Keep what I enter.",
+      );
+
+      const [page] = yield* pages;
+
+      if (page === undefined)
+        return yield* Effect.fail(new Error("artifacts: the agent saved no page"));
+
+      yield* say(
+        "Use the page yourself: add the books Dune and Piranesi with its form, and mark Dune as done. Tell me what the page shows then.",
+      );
+
+      const data = yield* dataOf(page.id);
+
+      yield* say("Rename the heading of the page to My shelf. Change nothing else.");
+
+      const last = yield* client.GetArtifact({
+        projectId: project.id,
+        artifactId: page.id,
+        version: null,
+      });
+
+      const checks = {
+        booksSaved: data.includes("Dune") && data.includes("Piranesi"),
+        headingChanged:
+          last.current.html.includes("My shelf") && last.current.version > page.version,
+      };
+
+      console.log(`artifacts: data ${data.slice(0, 1500)}`);
+      console.log(`artifacts: page\n${last.current.html}`);
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
     }
 
     case "live": {
@@ -1315,6 +1474,20 @@ const program = Effect.gen(function* () {
       const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
       const name = `acceptance-${Date.now().toString(36)}`;
 
+      // The network of its steps: package managers, and the Api's own address.
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Acceptance pipeline",
+        setupScript: "",
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [new URL(apiUrl).hostname],
+        secrets: [],
+        secretValues: {},
+      });
+
+      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
       yield* client.CreateCodeRepo({ projectId: project.id, name });
 
       const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
@@ -1331,6 +1504,8 @@ export default async function build(ci: any): Promise<void> {
   });
   await Promise.all([
     installed.runner(check("node", 'node -e "console.log(require(process.argv[1])(3))" is-odd && test -z "$CLOUDFLARE_API_TOKEN"')),
+    // The Api is a Worker in the account that the request leaves from, as each preview is.
+    installed.runner(check("reach", 'echo "reached $(curl -s ${apiUrl}/health -o /dev/null -w "%{http_code}")"')),
     installed.runner({ ...check("env", 'echo "mark $MARK on $FARSTEP_BRANCH"'), env: { MARK: "from-env" } }),
   ]);
   await installed.runner({
@@ -1448,14 +1623,15 @@ git push -q origin HEAD:endless`,
 
       const checks = {
         ended: first.pipeline.state === "success",
-        fourSteps:
-          first.pipeline.steps.length === 4 &&
+        fiveSteps:
+          first.pipeline.steps.length === 5 &&
           first.pipeline.steps.every((step) => step.state === "success"),
         installLog: first.log("install").includes("install-ran"),
         workspaceHandedOn: first.log("node").includes("true"),
+        reachesOwnWorkers: first.log("reach").includes("reached 200"),
         envLog: first.log("env").includes("mark from-env on main"),
         deployLog: first.log("ship").includes("deploy-ran"),
-        summary: summary.state === "success" && summary.checks.length === 4,
+        summary: summary.state === "success" && summary.checks.length === 5,
         cached:
           second.pipeline.state === "success" && !second.log("install").includes("install-ran"),
         endlessFails: endless.pipeline.state === "failure" && endless.pipeline.note !== null,
@@ -1687,6 +1863,154 @@ process.exit(1);
       console.log(JSON.stringify({ ...checks, status, state, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "preview": {
+      // The preview of a change from the push to its removal, on Cloudflare: static files, a
+      // database with its migration, an error, a second push, and the end of the change. It needs
+      // a real token, which it makes for this deployment and deletes at the end.
+      const stage = repo;
+      const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+      const prefix = (process.env["FARSTEP_NAME"] ?? "farstep").toLowerCase();
+
+      const call = async <T>(path: string, init: RequestInit = {}): Promise<Answer<T>> =>
+        JSON.parse(
+          (await askCloudflare(path, init, process.env["CLOUDFLARE_API_TOKEN"] ?? "")).text,
+        );
+
+      const scripts = Effect.promise(() =>
+        call<ReadonlyArray<{ readonly id: string }>>(`/accounts/${accountId}/workers/scripts`),
+      ).pipe(Effect.map((answer) => answer.result.map(({ id }) => id)));
+
+      const vault = (yield* scripts).find((id) => id.startsWith(`${prefix}-vault-${stage}-`)) ?? "";
+
+      const secrets = `/accounts/${accountId}/workers/scripts/${vault}/secrets`;
+
+      yield* Effect.promise(() =>
+        placeTokens({
+          call,
+          accountId,
+          worker: vault,
+          prefix: `${prefix} ${stage}`,
+          wanted: { usage: false, deploys: true },
+          old: { usage: "", deploys: "" },
+          say: (text) => console.log(text),
+        }),
+      );
+
+      const tokenIds = (yield* Effect.promise(() =>
+        call<ReadonlyArray<{ readonly name: string }>>(secrets),
+      )).result.flatMap(({ name }) =>
+        name.startsWith(`${SECRETS.deploys}_MADE_`) ? [name.slice(name.lastIndexOf("_") + 1)] : [],
+      );
+
+      // The name of a second secret has the id. Without one, the token there is not from here.
+      if (tokenIds.length === 0) {
+        console.log(
+          "::warning::The preview check did not run: the Cloudflare token of this run may not make tokens. Give it Account API Tokens: Edit.",
+        );
+
+        return;
+      }
+
+      const run = Effect.gen(function* () {
+        const status = yield* askUntil(
+          client.GetCloudflare({}),
+          ({ account }) => account !== null,
+          5 * MINUTE,
+        );
+
+        const project = yield* client.CreateProject({
+          name: `acceptance-preview-${Date.now()}`,
+          instructions: "",
+          repositories: [],
+        });
+
+        const name = `preview-${Date.now().toString(36)}`;
+
+        yield* client.UpdateProject({ projectId: project.id, deploys: true });
+        yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+        const work = (threadId: ThreadId | null, title: string) =>
+          Effect.gen(function* () {
+            const from = Date.now();
+
+            const { threadId: thread, change } = yield* client.ProbeWork({
+              projectId: project.id,
+              threadId,
+              title,
+              files: previewFiles(title),
+            });
+
+            const preview = yield* askUntil(
+              client.GetPreview({ threadId: thread }),
+              (card) => card?.state === "failed" || (card?.state === "ready" && card.sha !== ""),
+              6 * MINUTE,
+            );
+
+            console.log(
+              JSON.stringify({
+                title,
+                commits: change?.commits,
+                state: preview?.state,
+                note: preview?.note,
+                seconds: Math.round((Date.now() - from) / 1000),
+              }),
+            );
+
+            return { thread, preview, address: preview?.addresses[0] ?? "" };
+          });
+
+        const first = yield* work(null, "One");
+        const page = yield* readPage(first.address);
+        const rows = yield* readPage(`${first.address}/api/items`);
+        const fault = yield* readPage(`${first.address}/api/fault`);
+        const second = yield* work(first.thread, "Two");
+
+        const newPage = yield* askUntil(
+          readPage(first.address),
+          (text) => text.includes("Two"),
+          MINUTE,
+        );
+
+        const start = new URL(first.address === "" ? "https://none" : first.address).hostname
+          .split("-")
+          .slice(0, 2)
+          .join("-");
+
+        yield* client.DeleteProject({ projectId: project.id });
+
+        const left = yield* askUntil(
+          scripts.pipe(Effect.map((all) => all.filter((id) => id.startsWith(`${start}-`)))),
+          (all) => all.length === 0,
+          3 * MINUTE,
+        );
+
+        return {
+          connected: status.account !== null,
+          ready: first.preview?.state === "ready",
+          staticFiles: page.includes("One"),
+          migrated: rows.includes("from the migration"),
+          throws: fault.includes("1101"),
+          sameAddress: second.address === first.address,
+          newCommit: newPage.includes("Two"),
+          removed: start.startsWith("fsp-") && left.length === 0,
+        };
+      });
+
+      const forget = Effect.promise(async () => {
+        for (const id of tokenIds)
+          await call(`/accounts/${accountId}/tokens/${id}`, { method: "DELETE" });
+      });
+
+      const checks = yield* run.pipe(Effect.ensuring(forget));
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, pass }));
 
       if (!pass) process.exitCode = 1;
 
@@ -2074,9 +2398,155 @@ process.exit(1);
       return;
     }
 
+    case "fix": {
+      // Farstep's own agent fixes a fault of Farstep (scripts/fix.ts). It works in a thread, on a
+      // stored copy of this checkout. Its change and its last words are the result; others judge.
+      const task = Schema.decodeUnknownSync(Task)(
+        JSON.parse(readFileSync("test-results/fix-task.json", "utf8")),
+      );
+
+      const project = yield* client.CreateProject({
+        name: "Farstep",
+        instructions: FIX_RULES,
+        repositories: [],
+      });
+
+      const name = `fix-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      // One commit with the files of this checkout: the agent needs no history.
+      const pushed = Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          'git push -q --force "$REMOTE" "$(git -c user.name=farstep -c user.email=farstep@localhost commit-tree -m Farstep HEAD^{tree}):refs/heads/main"',
+        ],
+        {
+          env: {
+            ...process.env,
+            REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+          },
+          stderr: "pipe",
+        },
+      );
+
+      if (!pushed.success)
+        throw new Error(`fix: no push. ${pushed.stderr.toString().replaceAll(secret, "***")}`);
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        projectId: project.id,
+        name: "Farstep",
+        size: "standard-3",
+        setupScript: `npm install -g bun@${Bun.version}\nbun install --frozen-lockfile`,
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("fix needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        threadEffort: "high",
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(yield* client.GetModelSettings({}), credential.provider)[0] ??
+            DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: task.title,
+        body: task.text,
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("fix: no thread started.");
+
+      const over = Date.now() + 35 * MINUTE;
+      let told = 0;
+      let shown = 0;
+      let patch = "";
+
+      /** Show the work as it goes: the log is all that is left of this deployment. */
+      const show = Effect.gen(function* () {
+        const entries = yield* transcript(threadId);
+
+        for (const entry of entries.slice(shown)) {
+          if (Entry.guards.ToolCall(entry))
+            console.log(`  ${entry.name} ${words(entry.input).slice(0, 200)}`);
+
+          if (Entry.guards.Assistant(entry) || Entry.guards.Notice(entry))
+            console.log(`  > ${words(entry.text)}`);
+        }
+
+        shown = entries.length;
+
+        return entries;
+      });
+
+      for (;;) {
+        yield* Effect.sleep("20 seconds");
+
+        const entries = yield* show;
+
+        const thread = (yield* client.ListThreads({ projectId: project.id })).find(
+          ({ id }) => id === threadId,
+        );
+
+        const late = Date.now() > over;
+
+        if (!late && (thread === undefined || !settled(thread.state))) continue;
+
+        const change = yield* client.GetChangeDiff({ threadId });
+
+        patch = change.truncated ? "" : change.patch;
+
+        const last = entries.filter(Entry.guards.Assistant).at(-1)?.text ?? "";
+
+        writeFileSync("test-results/fix-said.md", last);
+
+        // It asked something, or it stopped with nothing to show: nobody is here to answer.
+        if (patch === "" && told < 2 && !late) {
+          told += 1;
+          yield* send(
+            threadId,
+            "Nobody can answer you here. Decide by yourself, make the fix, check it and commit it.",
+          );
+          continue;
+        }
+
+        console.log(
+          JSON.stringify({ state: thread?.state, late, lines: patch.split("\n").length }),
+        );
+        break;
+      }
+
+      if (patch === "") throw new Error("fix: the agent made no change.");
+
+      writeFileSync("test-results/fix.patch", patch.endsWith("\n") ? patch : `${patch}\n`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, flow, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

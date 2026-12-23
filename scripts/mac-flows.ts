@@ -31,11 +31,14 @@ const FLOWS = {
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   merging: { scene: "general", shows: "Merge finished changes" },
+  "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
+  "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },
   plugins: { scene: "chat", shows: "Plugins" },
   reply: { scene: "home", shows: "Hello from the Mac app" },
   "review-agents": { scene: "review-agents", shows: "Review agents" },
   reviews: { scene: "finding-open", shows: "Farstep" },
+  "review-pane": { scene: "chat", shows: "Small fix only" },
   settings: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;
 

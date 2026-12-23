@@ -69,6 +69,7 @@ import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
+import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
@@ -120,6 +121,11 @@ export interface PiHost {
       turnId: string,
       entryId: EntryRecord["id"] | null,
     ) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /** The answer that a person stopped last, until the next message told the model of it. */
+  readonly stopped: {
+    readonly get: Effect.Effect<StoppedAnswer | undefined, never, RuntimeContext>;
+    readonly put: (answer: StoppedAnswer | null) => Effect.Effect<void, never, RuntimeContext>;
   };
   /** The DO's native SQLite storage, for the Pi Durable harness. */
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
@@ -175,6 +181,34 @@ export interface PiHost {
   /** The bytes of a project file, or null when it is gone. */
   readonly readFile: (path: string) => Effect.Effect<Uint8Array | null, never, RuntimeContext>;
 }
+
+/** An answer cut off by Stop, or by a message sent at once. */
+export interface StoppedAnswer {
+  /** A rewound chat starts a new conversation, and the stop is not part of that one. */
+  readonly generation: number;
+  /** What the person saw of it. */
+  readonly text: string;
+}
+
+/** The most text of a stopped answer that goes back to the model: its end counts. */
+const STOPPED_TEXT_LIMIT = 6000;
+
+/**
+ * The harness leaves a stopped answer out of the model's context. The model would then see
+ * two messages with no answer between them, and do the stopped one again.
+ */
+export const afterStop = (text: string, stopped: string) => {
+  const kept = stopped.trim().slice(-STOPPED_TEXT_LIMIT);
+
+  return [
+    "<stopped>",
+    "The person stopped your work on the message before this one. Do not go on with that work, and do not start it again, unless the message below asks for it.",
+    ...(kept === "" ? [] : ["The end of what you had written, which the person can see:", kept]),
+    "</stopped>",
+    "",
+    text,
+  ].join("\n");
+};
 
 /**
  * A user message with its attachments as content parts: small images as image
@@ -276,6 +310,8 @@ const LivePartial = EffectSchema.Struct({
             EffectSchema.Struct({
               type: EffectSchema.String,
               text: EffectSchema.optional(EffectSchema.String),
+              name: EffectSchema.optional(EffectSchema.String),
+              arguments: EffectSchema.optional(EffectSchema.Json),
             }),
           ),
         }),
@@ -295,6 +331,20 @@ export const partialText = (live: ConversationView["docs"][string] | undefined):
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
         .join(""),
   });
+
+const Titled = EffectSchema.Struct({ title: EffectSchema.String });
+
+/** The title of the page that the model writes now, in a call of `page_write`, or null. */
+export const partialPage = (live: ConversationView["docs"][string] | undefined): string | null => {
+  const part = Option.getOrNull(decodeLivePartial(live))?.generation?.message?.content.at(-1);
+
+  if (part?.type !== "toolCall" || part.name?.endsWith(PAGE_WRITE) !== true) return null;
+
+  return Option.match(EffectSchema.decodeUnknownOption(Titled)(part.arguments), {
+    onNone: () => A_PAGE,
+    onSome: ({ title }) => title || A_PAGE,
+  });
+};
 
 const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
@@ -566,15 +616,14 @@ const searchTools = (host: PiHost) =>
       }),
       defineTool({
         name: "glob",
-        description: "List files under a folder whose name fits a pattern such as *.ts.",
+        description:
+          "List the files under a folder whose path fits a pattern, such as **/* for all, *.ts at any depth or src/**/*.ts. node_modules is left out.",
         parameters: obj({ pattern: str(), path: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
             const result = await host.runPromise(
-              host.sh(
-                `find ${quoteSh(args.path)} \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${quoteSh(args.pattern)} -print | head -500`,
-              ),
+              host.sh(WorkspaceTools.globScript(args.pattern, args.path)),
             );
 
             return text(result.output === "" ? "No match." : result.output);
@@ -624,7 +673,7 @@ const codingTools = (
     defineTool({
       name: "read",
       description:
-        "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
+        "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
       parameters: obj({ path: str(), offset: opt(num()), limit: opt(num()) }),
       replay: "safe",
       execute: async (args, api) =>
@@ -1310,6 +1359,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       /** The turn this session reads for, and whether its cursor is the one in storage. */
       let activeTurn = "";
+      /** An idle session is stopped too, when its thread is resolved: no answer is cut then. */
+      let answering = false;
 
       /**
        * Start reading after the newest entry. One read from the newest end: a page from the
@@ -1346,6 +1397,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       // keeps the newest copy here, and each poll sends on what is new.
       let partial = "";
       let partialSent = "";
+      /** The page in progress, and what the thread was told of it. */
+      let page: string | null = null;
+      let pageSent: string | null = null;
       /** Partial text went out and was then taken back: wait for the entry before more. */
       let partialHeld = false;
       let watching: ConversationWatch | undefined;
@@ -1356,7 +1410,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         const handle = await conversation.watch(ctx, { min: 1 });
 
         handle.start((call) => {
-          if (call.kind === "value") partial = partialText(call.value.docs["pi.live"]);
+          if (call.kind === "value") {
+            partial = partialText(call.value.docs["pi.live"]);
+            page = partialPage(call.value.docs["pi.live"]);
+          }
 
           return Promise.resolve();
         });
@@ -1370,10 +1427,20 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         partial = "";
         partialSent = "";
         partialHeld = false;
+        page = null;
+        pageSent = null;
         await handle?.stop().catch(() => undefined);
       });
 
       /** The new part of the answer in progress, after the entries of this poll went out. */
+      const pageEvents = (): ReadonlyArray<AgentEvent> => {
+        if (page === pageSent) return [];
+
+        pageSent = page;
+
+        return [AgentEvent.cases.Making.make({ title: page })];
+      };
+
       const partialEvents = (wroteText: boolean): ReadonlyArray<AgentEvent> => {
         const now = partial;
 
@@ -1494,18 +1561,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 ? input.text
                 : `${input.text}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
 
+            const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            const told =
+              cut?.generation === context.generation ? afterStop(expanded, cut.text) : expanded;
 
             const submission = await conversation.submit(
               {
                 type: "input",
-                content: userContent(expanded, await filesOf(input)),
+                content: userContent(told, await filesOf(input)),
                 requestId: input.requestId,
               },
               ctx,
             );
 
             submissionId = submission.id;
+            answering = true;
+
+            if (cut !== undefined) await host.runPromise(host.stopped.put(null));
           },
           catch: (cause) =>
             new AdapterError({ message: `submit: ${String(cause)}`, retryable: true }),
@@ -1603,7 +1677,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         ),
         Stream.flatMap(([entries, done]) => {
           const written = entries.flatMap((entry) => eventsOf(entry, window));
-          const events = [...written, ...partialEvents(written.some(AgentEvent.guards.Text))];
+
+          const events = [
+            ...written,
+            ...partialEvents(written.some(AgentEvent.guards.Text)),
+            ...pageEvents(),
+          ];
 
           const end = Option.match(done, {
             onNone: (): ReadonlyArray<AgentEvent> => [],
@@ -1633,6 +1712,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         Stream.tap((event) =>
           Effect.sync(() => {
             if (AgentEvent.guards.Text(event)) lastText = event.text;
+
+            if (AgentEvent.guards.TurnEnded(event)) answering = false;
           }),
         ),
         Stream.mapEffect((event) =>
@@ -1683,7 +1764,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           }),
         stream,
         join,
-        stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
+        // The text is read before the abort: the harness drops it then.
+        stop: Effect.suspend(() =>
+          answering
+            ? host.stopped.put({ generation: context.generation, text: partial })
+            : Effect.void,
+        ).pipe(Effect.andThen(Effect.promise(() => conversation.abort(ctx))), Effect.ignore),
         answer: Effect.sync(() => lastText),
       };
 

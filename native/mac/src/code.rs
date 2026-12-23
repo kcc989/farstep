@@ -31,6 +31,16 @@ const MARKUP: &str = " html xml svg vue svelte astro ";
 /// These are text, not code.
 const PLAIN: &str = " text txt plain plaintext md markdown mdx console output log csv ";
 
+/// The language of a file, from its name: the scanner reads extensions as names. Empty: none.
+pub fn language_of_path(path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    match file.rsplit_once('.') {
+        _ if file == "dockerfile" || file == "makefile" => file,
+        Some((name, extension)) if !name.is_empty() => extension.to_owned(),
+        _ => String::new(),
+    }
+}
+
 fn has(list: &str, word: &str) -> bool {
     !word.is_empty() && list.contains(&format!(" {word} "))
 }

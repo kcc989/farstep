@@ -175,6 +175,20 @@ pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
     put(path, &serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
 }
 
+/// `reviews.json` in the deployment's folder: the comments that wait to be sent, by change.
+fn reviews_path() -> Option<PathBuf> {
+    Some(folder()?.join("reviews.json"))
+}
+
+pub fn read_reviews() -> BTreeMap<String, crate::review::Waiting> {
+    let bytes = reviews_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_reviews(reviews: &BTreeMap<String, crate::review::Waiting>) -> std::io::Result<()> {
+    put(reviews_path(), &serde_json::to_vec_pretty(reviews).map_err(std::io::Error::other)?)
+}
+
 /// `cache.json` in the deployment's folder (`cache.rs`).
 fn cache_path() -> Option<PathBuf> {
     Some(folder()?.join("cache.json"))
@@ -205,7 +219,7 @@ pub fn remove_cache() {
 /// Deletes all that is kept of this thread's deployment, the drafts too.
 pub fn remove_kept() {
     remove_cache();
-    if let Some(path) = drafts_path() {
+    for path in [drafts_path(), reviews_path()].into_iter().flatten() {
         let _gone = std::fs::remove_file(path);
     }
     if here().id.is_some()

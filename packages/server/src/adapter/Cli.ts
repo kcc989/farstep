@@ -1,6 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
+import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -177,6 +178,8 @@ const Line = Schema.Struct({
   /** Claude Code `--include-partial-messages`: one raw model stream event. */
   event: Schema.optional(
     Schema.Struct({
+      type: Schema.optional(Schema.String),
+      content_block: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) })),
       delta: Schema.optional(
         Schema.Struct({
           type: Schema.optional(Schema.String),
@@ -305,11 +308,14 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
       // Text as the model writes it. A subagent's text is not part of the answer.
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
+        const main = (line.parent_tool_use_id ?? null) === null;
 
-        return delta?.type === "text_delta" &&
-          delta.text !== undefined &&
-          delta.text !== "" &&
-          (line.parent_tool_use_id ?? null) === null
+        if (main && line.event?.type === "content_block_start")
+          return line.event.content_block?.name?.endsWith(PAGE_WRITE) === true
+            ? [AgentEvent.cases.Making.make({ title: A_PAGE })]
+            : [];
+
+        return delta?.type === "text_delta" && delta.text !== undefined && delta.text !== "" && main
           ? [AgentEvent.cases.TextDelta.make({ text: delta.text })]
           : [];
       }

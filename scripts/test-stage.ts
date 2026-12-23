@@ -45,15 +45,18 @@ const Check = Schema.Struct({
     "probe",
     "pipeline",
     "vault",
+    "preview",
     "copies",
     "flow",
     "speed",
     "signin",
     "signin-agy",
     "work",
+    "artifacts",
     "first-run",
     "scenarios",
     "search",
+    "fix",
   ]),
   /** What the check gets as its argument, such as the tasks of `work`. */
   only: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
@@ -61,11 +64,13 @@ const Check = Schema.Struct({
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
+/** Those that run when none is named. `artifacts` is not here: a model writes pages for minutes. */
 const CHECKS: ReadonlyArray<typeof Check.Encoded> = [
   { name: "smoke" },
   { name: "probe", optional: true },
   { name: "pipeline" },
   { name: "vault" },
+  { name: "preview" },
   { name: "copies" },
   { name: "flow" },
   { name: "speed", optional: true },

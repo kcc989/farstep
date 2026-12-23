@@ -119,8 +119,8 @@ describe("pushedBranches", () => {
   });
 });
 
-const deployOf = (packageJson: string | null, wrangler: boolean) =>
-  defaultSteps(packageJson, null, { wrangler })?.deploy?.command;
+const deployOf = (packageJson: string | null, tool: "wrangler" | "cf" | null) =>
+  defaultSteps(packageJson, null, { tool })?.deploy?.command;
 
 const worker = (method: string, path: string) =>
   uploadedWorker(method, new URL(`https://api.cloudflare.com/client/v4/accounts/a${path}`));
@@ -193,12 +193,13 @@ describe("a deploy", () => {
     expect(account({ deploys: undefined })).toBeNull();
   });
 
-  it("without a CI file, uses the deploy script, else Wrangler, else nothing", () => {
-    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', true)).toBe("npm run deploy");
-    expect(deployOf("{}", true)).toBe("npx --yes wrangler deploy");
-    expect(deployOf("{}", false)).toBeUndefined();
+  it("without a CI file, uses the deploy script, else the tool with a file, else nothing", () => {
+    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', "wrangler")).toBe("npm run deploy");
+    expect(deployOf("{}", "wrangler")).toBe("npx --yes wrangler deploy");
+    expect(deployOf("{}", "cf")).toBe("npx --yes cf deploy");
+    expect(deployOf("{}", null)).toBeUndefined();
     // Plain files with a Wrangler file: nothing to install.
-    expect(defaultSteps(null, null, { wrangler: true })?.install).toBeNull();
+    expect(defaultSteps(null, null, { tool: "wrangler" })?.install).toBeNull();
     expect(defaultSteps('{"scripts":{"deploy":"x","test":"y"}}', null)?.deploy).toBeNull();
   });
 
@@ -207,7 +208,7 @@ describe("a deploy", () => {
       "Deployed shop triggers (0.48 sec)",
       "  https://shop.acme.workers.dev",
       "  shop.example.com (custom domain)",
-      "  www.example.com/* (zone name: example.com)",
+      "|    www.example.com/* (zone name: example.com)",
       "See https://developers.cloudflare.com/workers for help",
     ].join("\n");
 

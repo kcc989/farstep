@@ -1,9 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { commandScript, commandText, editScript, readScript } from "./WorkspaceTools.ts";
+import {
+  commandScript,
+  commandText,
+  editScript,
+  globScript,
+  readScript,
+} from "./WorkspaceTools.ts";
 
 /** As `Box.sh` runs a script. */
 const sh = (script: string) => {
@@ -56,6 +62,29 @@ describe("a command", () => {
     expect(output.startsWith("1\n2\n")).toBe(true);
     expect(output.endsWith("20000\n")).toBe(true);
     expect(readFileSync(file, "utf8").split("\n")).toHaveLength(20_001);
+  });
+});
+
+describe("finding files", () => {
+  it("takes the patterns that models write", () => {
+    const top = mkdtempSync(join(tmpdir(), "glob-"));
+
+    mkdirSync(join(top, "src/lib"), { recursive: true });
+    mkdirSync(join(top, "node_modules/x"), { recursive: true });
+
+    for (const name of ["README.md", "src/a.ts", "src/lib/b.ts", "node_modules/x/c.ts"])
+      writeFileSync(join(top, name), "");
+
+    const found = (pattern: string) =>
+      sh(globScript(pattern, top))
+        .output.trim()
+        .split("\n")
+        .map((path) => path.replace(`${top}/`, ""));
+
+    expect(found("**/*")).toEqual(["README.md", "src/a.ts", "src/lib/b.ts"]);
+    expect(found("*.ts")).toEqual(["src/a.ts", "src/lib/b.ts"]);
+    expect(found("src/*.ts")).toEqual(["src/a.ts"]);
+    expect(sh(readScript(top)).output).toContain("README.md\nnode_modules/\nsrc/");
   });
 });
 

@@ -6,6 +6,7 @@ import {
   offerFor,
   offersOf,
 } from "@farstep/contract/Credential";
+import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
@@ -24,12 +25,14 @@ import {
   GetPreferences,
   GetProject,
   ListCredentials,
+  ListCustomizations,
   GetMe,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { stagedFiles } from "./Attachments.ts";
-import { ComposerFocus, PlusMenu } from "./Composer.ts";
+import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
+import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
 import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
@@ -106,6 +109,9 @@ export const newChatOptions = (
 
 const NewChatMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
+  MovedSlash: { delta: Schema.Number },
+  PickedSlash: { item: SlashItem },
+  ClosedSlash: {},
   /** choice is the picker's model as "credentialId|model", or "" when there is none. */
   SubmittedDraft: { choice: Schema.String },
   PickedModel: { value: Schema.String },
@@ -126,6 +132,8 @@ export const NewChatPage = Html.component({
   name: "NewChatPage",
   model: Schema.Struct({
     draft: Schema.String,
+    slashIndex: Schema.Number,
+    slashClosed: Schema.Boolean,
     files: Schema.Array(StagedFile),
     dragging: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
@@ -142,6 +150,14 @@ export const NewChatPage = Html.component({
       onChange: () => NewChatMessage.LoadedSetup(),
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    // Only read when the person types a `/`.
+    customizations: {
+      query: ListCustomizations,
+      args: ({ model }) =>
+        tokenOf(model.draft)?.kind === "slash"
+          ? { projectId: ProjectId.make(GENERAL_SCOPE) }
+          : undefined,
+    },
     me: { query: GetMe, args: () => ({}) },
     // Only read while the welcome flow is not done on this device.
     projects: {
@@ -170,6 +186,8 @@ export const NewChatPage = Html.component({
   .make({
     init: () => ({
       draft: "",
+      slashIndex: 0,
+      slashClosed: false,
       files: [],
       dragging: false,
       error: null,
@@ -177,7 +195,13 @@ export const NewChatPage = Html.component({
       onboarding: readOnboarding(),
     }),
     update: {
-      ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
+      ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+      MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
+      PickedSlash: ($, { item }) =>
+        SlashItem.guards.Insert(item)
+          ? $.evolve({ draft: replaceToken($.model.draft, item.text), slashIndex: 0 })
+          : $.model,
+      ClosedSlash: ($) => $.evolve({ slashClosed: true }),
       PickedModel: ($, { value }) =>
         $.evolve({ picked: value }).run(SaveNewChatModel.make({ value }).pipe(Command.asNoop)),
       /** Open the new chat's page at once; that page makes the chat and sends the message. */
@@ -274,6 +298,18 @@ export const NewChatPage = Html.component({
 
       const submit = NewChatMessage.SubmittedDraft({ choice: current });
 
+      // Null until the list is there.
+      const customizations = AsyncResult.match(h.queries.customizations, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value }) => value.items,
+      });
+
+      const rows = model.slashClosed ? [] : newChatRows(model.draft, customizations ?? []);
+      const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
+
+      const hasNone = model.draft === "/" && customizations !== null && rows.length === 0;
+
       return h.section.class("page new-chat").children(
         model.onboarding === "seen"
           ? setupCard(h, {
@@ -299,6 +335,18 @@ export const NewChatPage = Html.component({
               .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
               .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
               .children(
+                hasNone && !model.slashClosed
+                  ? h.p
+                      .class("slash-none")
+                      .children(
+                        "You have no skills or commands yet. Add them in ",
+                        h.a.attr("href", AppRoute.Plugins.href()).children("Plugins"),
+                        ".",
+                      )
+                  : null,
+                rows.length === 0
+                  ? null
+                  : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
                 stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
                 h.div.class("composer-row").children(
                   PlusMenu(h, {
@@ -325,8 +373,22 @@ export const NewChatPage = Html.component({
                     )
                     .on(
                       "keydown",
-                      ({ key, shift, composing }) =>
-                        key === "Enter" && !shift && !composing ? submit : undefined,
+                      ({ key, shift, composing }) => {
+                        const row = rows[active];
+
+                        if (row !== undefined && !composing) {
+                          if (key === "ArrowDown") return NewChatMessage.MovedSlash({ delta: 1 });
+
+                          if (key === "ArrowUp") return NewChatMessage.MovedSlash({ delta: -1 });
+
+                          if (key === "Escape") return NewChatMessage.ClosedSlash();
+
+                          if ((key === "Enter" && !shift) || key === "Tab")
+                            return NewChatMessage.PickedSlash({ item: row.item });
+                        }
+
+                        return key === "Enter" && !shift && !composing ? submit : undefined;
+                      },
                       { preventDefault: true },
                     ),
                   hasVoiceInput(hearsWith(credentials))
@@ -388,6 +450,7 @@ export const NewChatPage = Html.component({
   .pipe(
     Component.provide([
       ListCredentials.layer,
+      ListCustomizations.layer,
       GetModelSettings.layer,
       ListProjects.layer,
       GetGitHub.layer,

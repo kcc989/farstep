@@ -528,6 +528,15 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             });
           }),
 
+        /** Where a live pipeline put its preview so far. */
+        pendingAt: (id: string, key: string) =>
+          Effect.gen(function* () {
+            const line = (yield* opened(id, key))?.previewOf;
+            const preview = line === undefined ? null : yield* previewAt(line);
+
+            return preview?.pending.addresses ?? [];
+          }),
+
         /** A deploy step put a Worker into the account: its errors are this repository's. */
         noteDeployed: (id: string, key: string, worker: string) =>
           Effect.gen(function* () {

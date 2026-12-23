@@ -60,6 +60,13 @@ export const TASKS: ReadonlyArray<AgentTask> = [
       "I'm building a small SaaS on Cloudflare Workers, about 200 customers, mostly reads, some reporting queries. D1 or Postgres through Hyperdrive?",
     ],
   },
+  {
+    id: "page",
+    code: "none",
+    messages: [
+      "How large can one D1 database be on the paid plan? Look at https://developers.cloudflare.com/d1/platform/limits/ and tell me what it says.",
+    ],
+  },
 ];
 
 const PUSH = `git clone -q "$REMOTE" repo

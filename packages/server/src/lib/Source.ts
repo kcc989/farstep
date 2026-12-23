@@ -13,6 +13,7 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   ["autofix:", "auto-fix"],
   ["conflict:", "conflict"],
   ["review:", "review"],
+  ["page:", "review"],
   ["appr-", "approval"],
   ["route:", "route"],
   ["relay:", "thread"],

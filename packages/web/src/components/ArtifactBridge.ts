@@ -43,6 +43,8 @@ export const BridgeEvent = UiSchema.TaggedEnum({
   Question: { question: ToolQuestion },
   /** The owner allowed the tool from now on, and the server saved it. */
   Allowed: { server: Schema.String, tool: Schema.String },
+  /** The page's own code failed. The text comes from the page. */
+  Failed: { text: Schema.String },
 });
 
 export type BridgeEvent = typeof BridgeEvent.Type;
@@ -52,6 +54,12 @@ const PageMessage = Schema.Struct({
   id: Schema.Number,
   op: Schema.String,
   params: Schema.Json,
+});
+
+/** What the page says of its own faults (ArtifactPage.ts). */
+const FaultMessage = Schema.Struct({
+  farstep: Schema.Literal(1),
+  fault: Schema.Struct({ kind: Schema.String, text: Schema.String }),
 });
 
 const KeyParams = Schema.Struct({ key: Schema.String });
@@ -185,13 +193,17 @@ export class ArtifactHost extends Context.Service<
   );
 }
 
-/** Answers the messages of the page in this frame, and reports its questions. */
+/** Answers the messages of the page in this frame, and reports its questions and its faults. */
 export const ArtifactBridge = Mount.makeStream(
   "ArtifactBridge",
   {
     args: {
       projectId: Schema.String,
       artifactId: Schema.String,
+      /** The page has the bridge. Another page gets no answers: only its faults are read. */
+      bridge: Schema.Boolean,
+      /** Goes up when an agent changed the saved data. */
+      dataRevision: Schema.Number,
       /** The owner's answer to the last question. */
       answer: Schema.NullOr(
         Schema.Struct({
@@ -372,8 +384,49 @@ export const ArtifactBridge = Mount.makeStream(
             }
           });
 
+        const faults = Schema.decodeUnknownOption(FaultMessage);
+
+        yield* Stream.fromEventListener<MessageEvent>(window, "message").pipe(
+          Stream.filter((event) => event.source === frame.contentWindow),
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              const found = Option.getOrNull(faults(event.data));
+
+              // A file that did not load can be the reader's own network or ad filter.
+              if (found?.fault.kind === "script")
+                Queue.offerUnsafe(
+                  queue,
+                  BridgeEvent.Failed({ text: found.fault.text.slice(0, 300) }),
+                );
+            }),
+          ),
+          Effect.forkScoped,
+        );
+
+        if (!args.bridge) return yield* Effect.never;
+
+        let revision = args.dataRevision;
+
+        /** The page reads its data again, when it listens (`farstep.data.onChange`). */
+        const tellChanged = Effect.sync(() =>
+          frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*"),
+        );
+
+        // Another device can have changed the data while this one was out of sight.
+        yield* Stream.fromEventListener(window.document, "visibilitychange").pipe(
+          Stream.filter(() => window.document.visibilityState === "visible"),
+          Stream.runForEach(() => tellChanged),
+          Effect.forkScoped,
+        );
+
         yield* changes.pipe(
-          Stream.runForEach(({ answer }) => {
+          Stream.runForEach(({ answer, dataRevision }) => {
+            if (dataRevision !== revision) {
+              revision = dataRevision;
+
+              return tellChanged;
+            }
+
             const open = answer === null ? undefined : waiting.get(answer.callId);
 
             return answer === null || open === undefined

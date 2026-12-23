@@ -27,19 +27,26 @@ const start = async () => {
   frame.setAttribute("title", "Page");
   frame.srcdoc = sandboxDocument(page.html, page.theme);
 
-  // Only a page with the tight policy gets answers, as in the web app.
-  if (!usesArtifactBridge(page.html)) {
-    document.body.appendChild(frame);
-
-    return;
-  }
+  // Only a page with the tight policy gets answers, as in the web app. Each page tells of its faults.
+  const bridge = usesArtifactBridge(page.html);
 
   window.addEventListener("message", (event) => {
-    if (event.source === frame.contentWindow && event.data?.farstep === 1)
+    if (event.source !== frame.contentWindow || event.data?.farstep !== 1) return;
+
+    // A file that did not load can be the reader's own network or ad filter.
+    if (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- the app, not a window
       window.ipc.postMessage(JSON.stringify(event.data));
   });
   document.body.appendChild(frame);
+
+  if (!bridge) return;
+
+  // The data can have changed while this window was out of sight.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible")
+      frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*");
+  });
 
   for (;;) {
     try {

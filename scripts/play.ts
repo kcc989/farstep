@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import { type Scenario, scenariosOf } from "../packages/server/src/lib/Acceptance.ts";
 import { openBrowser } from "./play/browser.ts";
 import {
-  Issue,
+  type Issue,
   LABEL,
   Run,
   bodyOf,
@@ -31,6 +31,7 @@ import {
   type Result,
   verdict,
 } from "./play/faults.ts";
+import { env, github, issuesOf } from "./play/github.ts";
 import { type Tool, ask, spent } from "./play/model.ts";
 import { type Found, type Played, explore, play } from "./play/player.ts";
 
@@ -68,8 +69,6 @@ const PAGES = [
 
 const PAGES_A_RUN = 4;
 
-const env = (name: string) => process.env[name] ?? "";
-
 /** Do the work with a few at a time, in order. */
 const each = async <A, B>(items: ReadonlyArray<A>, work: (item: A) => Promise<B>) => {
   const results: Array<B> = [];
@@ -83,39 +82,6 @@ const each = async <A, B>(items: ReadonlyArray<A>, work: (item: A) => Promise<B>
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
 
   return results;
-};
-
-/* ---------- GitHub ---------- */
-
-const github = async (
-  path: string,
-  method = "GET",
-  body?: Readonly<Record<string, Schema.Json>>,
-) => {
-  const token = env("GITHUB_TOKEN");
-
-  const response = await fetch(`https://api.github.com/repos/${env("GITHUB_REPOSITORY")}${path}`, {
-    method,
-    headers: {
-      accept: "application/vnd.github+json",
-      "user-agent": "farstep-play",
-      ...(token === "" ? undefined : { authorization: `Bearer ${token}` }),
-    },
-    ...(body === undefined ? undefined : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(30_000),
-  });
-
-  if (!response.ok) throw new Error(`GitHub answered ${response.status} to ${method} ${path}`);
-
-  return response;
-};
-
-const issuesOf = async (): Promise<ReadonlyArray<Issue>> => {
-  if (env("GITHUB_REPOSITORY") === "") return [];
-
-  const response = await github(`/issues?labels=${LABEL}&state=all&per_page=100`);
-
-  return Schema.decodeUnknownSync(Schema.Array(Issue))(await response.json());
 };
 
 /* ---------- Plays ---------- */

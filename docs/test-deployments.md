@@ -23,15 +23,15 @@ when you ask for them: [scenarios.md](scenarios.md).
 
 `--config` takes a file or JSON. Everything has a default.
 
-| Setting    | What                                                                                                                                             | Default                              |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `hours`    | How long it may live, 1 to 72                                                                                                                    | 2                                    |
-| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                                        | `false`                              |
-| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                                              | `OPENROUTER_API_KEY`, when it is set |
-| `models`   | The only OpenRouter models it offers, first choice first                                                                                         | `deepseek/deepseek-v4.1-flash-1214`  |
-| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                                            | none                                 |
-| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for what the check gets as its argument, and `optional` when a failure is only shown | all that talk to the server          |
-| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                                               | none                                 |
+| Setting    | What                                                                                                                      | Default                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                           |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                     |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set        |
+| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`         |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                        |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | all that talk to the server but `artifacts` |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                        |
 
 ```json
 {
@@ -47,6 +47,10 @@ when you ask for them: [scenarios.md](scenarios.md).
 
 The name, the domains and Cloudflare Access cannot be set, and a `.env` in the folder does not
 set them either: they would reach what belongs to production.
+
+The check `preview` deploys the preview of a real change: static files, a database, a second push
+and the removal. It makes a Cloudflare token for the test and deletes it at the end. The token of
+the run needs **Account API Tokens: Edit** for that. Without it the check does nothing and says so.
 
 ## The first run
 
@@ -65,7 +69,7 @@ when each task ends; whether the answers are good is for a reader. It runs only 
 ```
 
 - The tasks are in `scripts/agent-work/tasks.ts`: a bug, a feature in two messages, a question and
-  advice on code, a question on a large repository, and a plain chat. `only` picks some of them.
+  advice on code, a question on a large repository, a plain chat, and a web page to read. `only` picks some of them.
 - The code of the first four is `scripts/agent-work/app`, a small app with faults planted in it.
 - Each transcript goes to `test-results/work/<task>/` and to the log, with every tool call. Read
   the calls that failed or came back empty first: they show what a tool or a prompt lacks.

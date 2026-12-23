@@ -582,15 +582,21 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       return {
         packageJson: await source.text(job.sha, "package.json"),
         lockfile: await first(Checks.LOCKFILES),
-        wrangler: deploys && (await first(Checks.WRANGLER_FILES)) !== null,
+        tool: !deploys
+          ? null
+          : (await first(Checks.WRANGLER_FILES)) !== null
+            ? ("wrangler" as const)
+            : (await first(Checks.CF_FILES)) !== null
+              ? ("cf" as const)
+              : null,
       };
     });
 
     const plan = Checks.defaultSteps(
       found.packageJson,
       found.lockfile,
-      // Only a Wrangler file says for sure that the deploy can run as a preview.
-      deploys && (found.wrangler || !job.preview) ? { wrangler: found.wrangler } : null,
+      // Only these tools' files say for sure that the deploy can run as a preview.
+      deploys && (found.tool !== null || !job.preview) ? { tool: found.tool } : null,
     );
 
     if (plan === null || (job.action === PREVIEW_ONLY && plan.deploy === null)) return;

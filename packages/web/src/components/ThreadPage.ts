@@ -120,7 +120,14 @@ import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
-import { ComposerFocus, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
+import {
+  ComposerFocus,
+  FocusOnOpen,
+  isAlmostFull,
+  PlusMenu,
+  UsageRing,
+  slashMenu,
+} from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { MergePanel, MergeWhenReady } from "./Merging.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
@@ -170,7 +177,6 @@ import { AppRoute } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
 import {
-  type MenuRow,
   PromptArgument,
   promptCommand,
   replaceToken,
@@ -556,6 +562,9 @@ const liveProse = (h: H, id: string, text: string) => {
  * turn, so the working time next to it is always in the same place.
  */
 const activityOf = (view: ThreadView): string => {
+  // A page can take minutes to write, and the answer shows none of it: say what is made.
+  if (view.making !== undefined) return `Making ${view.making}`;
+
   if (view.live !== null && !view.live.quiet) return "Writing";
 
   const last = blocksOf(view.entries).at(-1);
@@ -567,6 +576,21 @@ const activityOf = (view: ThreadView): string => {
   const running = last.calls.findLast((call) => !over.has(call.callId));
 
   return running === undefined ? stepsLive([], false) : stepsLive([stepNameOf(running)], true);
+};
+
+/** How many times the agents of this thread changed the saved data of a page. */
+const dataChanges = (entries: ReadonlyArray<Entry>) => {
+  const calls = new Set(
+    entries.flatMap((entry) =>
+      Entry.guards.ToolCall(entry) &&
+      /^mcp__artifacts__(data_set|data_delete|page_use)$/.test(entry.name)
+        ? [entry.callId]
+        : [],
+    ),
+  );
+
+  return entries.filter((entry) => Entry.guards.ToolResult(entry) && calls.has(entry.callId))
+    .length;
 };
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
@@ -1228,7 +1252,7 @@ const header = (
                 .class("input thread-rename-input")
                 .attr("aria-label", "Thread title")
                 .attr("maxlength", "200")
-                .attr("autofocus", "")
+                .onMount(FocusField())
                 .value(edit.renaming)
                 .on("input", ({ value }) => ThreadPageMessage.ChangedTitle({ text: value }))
                 .on("keydown", ({ key }) =>
@@ -2825,33 +2849,6 @@ const fetchPrompt = (
         ThreadPageMessage.FailedPrompt({ reason: `Could not get the ${name} prompt.` }),
     }),
   );
-
-/** The / or @ menu over the composer. */
-const slashMenu = (h: H, rows: ReadonlyArray<MenuRow>, active: number) =>
-  h.div
-    .class("slash-menu")
-    .attr("role", "listbox")
-    .attr("aria-label", "Commands and resources")
-    .children(
-      rows.flatMap((row, index) => [
-        index === 0 || rows[index - 1]?.group !== row.group
-          ? h.div.key(`g-${row.group}-${index}`).class("slash-group").children(row.group)
-          : null,
-        h.button
-          .key(row.key)
-          .class("slash-row", index === active && "slash-row-on")
-          .attr("type", "button")
-          .attr("role", "option")
-          .attr("aria-selected", index === active ? "true" : "false")
-          .on("mousedown", ThreadPageMessage.PickedSlash({ item: row.item }), {
-            preventDefault: true,
-          })
-          .children(
-            h.span.class("slash-label").children(row.label),
-            h.span.class("slash-detail").children(row.detail),
-          ),
-      ]),
-    );
 
 const PromptForm = Schema.Struct({
   server: Schema.String,
@@ -4655,7 +4652,11 @@ export const ThreadPageNoDeps = Html.component({
                         .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
                         .children(
                           model.prompt === null ? null : promptForm(h, model.prompt),
-                          rows.length === 0 ? null : slashMenu(h, rows, active),
+                          rows.length === 0
+                            ? null
+                            : slashMenu(h, rows, active, (item) =>
+                                ThreadPageMessage.PickedSlash({ item }),
+                              ),
                           stagedFiles(h, model.files, (file) =>
                             ThreadPageMessage.RemovedFile({ file }),
                           ),
@@ -4831,6 +4832,7 @@ export const ThreadPageNoDeps = Html.component({
                         artifactId: model.artifact.artifactId,
                         version: model.artifact.version,
                         standalone: false,
+                        dataRevision: dataChanges(value.entries),
                       },
                       onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
                     })

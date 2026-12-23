@@ -18,6 +18,8 @@ For work on a codebase, make a [project](/start/first-project/) instead. It can 
 | Speak your message                  | The microphone. Farstep writes your words in the box, and you send them. |
 | Change model, effort or permissions | The controls below the box                                               |
 
+A new chat gets its `@` list, and the commands below, with its first message.
+
 Voice input uses your OpenRouter key. Without one, the microphone uses your browser's own dictation, where the browser has it.
 
 These commands work in every chat:

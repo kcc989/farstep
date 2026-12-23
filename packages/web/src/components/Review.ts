@@ -21,6 +21,7 @@ import { Html } from "effect/ui/html";
 import { DiffTag, GetThreadDiff, ListReviews, SendReview } from "../client/Rpc.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
+import { FocusText } from "./Focus.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { severityMark } from "./ReviewAgents.ts";
 
@@ -137,7 +138,7 @@ const commentBox = (h: H, text: string) =>
     h.textarea
       .class("review-input")
       .attr("rows", "3")
-      .attr("autofocus", "autofocus")
+      .onMount(FocusText())
       .attr("maxlength", String(MAX_REVIEW_TEXT))
       .attr("placeholder", "Tell the agent what to change on this line")
       .attr("aria-label", "Comment")

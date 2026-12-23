@@ -95,6 +95,7 @@ import {
   type PiConversationId,
   type PiEntryId,
   type PiHost,
+  type StoppedAnswer,
   sample,
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
@@ -208,6 +209,9 @@ const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
 /** A merge waits for the end of this turn. */
 const LAND_AFTER = "land-after";
+
+/** The answer that was stopped last, for the next message to an agent on the Pi harness. */
+const PI_STOPPED = "pi:stopped";
 
 /** The changes that an agent asked to merge and the owner approved; none: merge all. */
 const LAND_ONLY = "land-only";
@@ -929,6 +933,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
       let writing: Draft.Draft | null = null;
+      // The title of the page in it that is not whole yet, as the watchers know it.
+      let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
 
@@ -1771,6 +1777,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             put: (turnId, entryId) =>
               state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
           },
+          stopped: {
+            get: state.storage.get<StoppedAnswer>(PI_STOPPED).pipe(Effect.orDie),
+            put: (answer) =>
+              (answer === null
+                ? state.storage.delete(PI_STOPPED)
+                : state.storage.put(PI_STOPPED, answer)
+              ).pipe(Effect.asVoid, Effect.orDie),
+          },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
@@ -2142,11 +2156,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
           TextDelta: () => Effect.void,
+          Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
             const text = Draft.shown(value.text);
 
             writing = null;
+            makingPage = null;
 
             return Effect.andThen(
               text === ""
@@ -2158,6 +2174,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Thinking: (value) =>
             append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
           ToolCall: (value) => {
+            makingPage = null;
+
+            // Its draft had no text yet: the next text belongs to an entry after this call.
+            if (writing?.sent === "") writing = null;
+
             // The emoji on the message shows it: a step would say it twice.
             if (value.name === REACT_CALL) {
               reactCalls.add(value.callId);
@@ -2223,14 +2244,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(Effect.asVoid);
 
       /** Show partial text to the watchers. Nothing is stored. */
-      const recordDelta = (text: string) =>
+      const recordDelta = (text: string, inTool?: string | null) =>
         Effect.gen(function* () {
           const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
           const [next, send] = Draft.grow(before, text);
 
           writing = next;
 
-          if (send === "") return;
+          const page = inTool ?? Draft.making(next.raw);
+
+          if (send === "" && page === makingPage) return;
+
+          makingPage = page;
 
           yield* PubSub.publish(
             events,
@@ -2238,17 +2263,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               entryId: next.entryId,
               text: send,
               offset: next.sent.length - send.length,
+              ...(page === null ? undefined : { making: page }),
             }),
           );
         });
 
-      const record = (event: AgentEvent) =>
-        AgentEvent.guards.TextDelta(event)
-          ? recordDelta(event.text)
+      const record = (event: AgentEvent) => {
+        if (AgentEvent.guards.TextDelta(event)) return recordDelta(event.text);
+
+        return AgentEvent.guards.Making(event)
+          ? recordDelta("", event.title)
           : Effect.andThen(
               changeRun((draft) => Runs.note(draft, event)),
               recordEvent(event),
             );
+      };
 
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
@@ -5316,13 +5345,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
-                ...(writing === null || writing.sent === ""
+                ...(writing === null || (writing.sent === "" && makingPage === null)
                   ? []
                   : [
                       ThreadEvent.cases.Delta.make({
                         entryId: writing.entryId,
                         text: writing.sent,
                         offset: 0,
+                        ...(makingPage === null ? undefined : { making: makingPage }),
                       }),
                     ]),
               ];

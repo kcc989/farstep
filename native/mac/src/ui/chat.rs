@@ -137,8 +137,8 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let width = sizes::panel(s, window, space);
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
-        let body = if let Some(tab) = page::on_show(s) {
-            super::page::panel(s, p, width, tab)
+        let body = if let Some(id) = page::on_show(s) {
+            super::page::panel(s, p, width, id)
         } else if s.issues.open {
             super::issues::panel(s, p, width, room)
         } else if s.context.open {
@@ -185,7 +185,8 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
 
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel.
 fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
-    let page = page::on_show(s).map(|tab| tab.artifact_id.as_str());
+    // A page with no tab is a part of the Context tab.
+    let page = page::on_show(s).filter(|id| page::tab_of(s, id).is_some());
     let issues = s.issues.open && page.is_none();
     let context = s.context.open && !issues && page.is_none();
     let pages = page::tabs(s);
@@ -299,6 +300,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let items = items_of(&entries);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
+        _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live => "Writing",
         Some(Entry::ToolCall { name, .. }) => steps_live(Some(name)),
         _ => steps_live(None),

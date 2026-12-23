@@ -44,6 +44,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         || s.editing.take().is_some()
         || s.renaming.take().is_some()
         || s.share.take().is_some()
+        || s.review.as_mut().is_some_and(|pane| pane.editing.take().is_some())
     {
         // The field that had the keys is gone.
         tx.blur();
@@ -105,6 +106,7 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => open_aside(s, tx),
         },
         Key::Command('\'') if chat => flip_detail(s),
+        Key::Command('\\') if chat => crate::review::toggle(s),
         Key::Command('.') if chat && !ev.mods.shift => pick_thread_model(s, tx),
         Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
             let by = if ev.key == Key::Up { -1 } else { 1 };

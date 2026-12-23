@@ -38,14 +38,20 @@ const MESSAGE_LIMIT: usize = 4000;
 /// Requests of one page that run at once, and the most that wait.
 const AT_ONCE: usize = 6;
 const WAITING_LIMIT: usize = 1000;
+/// The most characters of a page's fault that are shown and sent.
+const FAULT_LIMIT: usize = 300;
+/// The longest name of a tab (`PROJECT_TAB_NAME_LIMIT`).
+const TAB_NAME_LIMIT: usize = 24;
 /// Threads save new versions while the page is open.
 const READ_AGAIN_MS: f64 = 60_000.0;
 
 /// The pages of the side panel.
 #[derive(Default)]
 pub struct Panel {
-    /// The artifact whose tab is on show, or none: then a tab of the app itself is.
+    /// The artifact on show, or none: then a tab of the app itself is.
     pub open: Option<String>,
+    /// The page was opened from the Context tab, so it needs no tab of its own.
+    pub listed: bool,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
@@ -102,9 +108,20 @@ enum News {
     #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
     Page(u64, Value),
     Done(u64, Job, Outcome),
+    /// The message that asks for a fix was sent, or not.
+    Asked(u64, bool),
     /// The process that drew the page ended.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
     Gone(u64),
+}
+
+/// Whether the agent was asked to correct the page.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Asked {
+    #[default]
+    No,
+    Sent,
+    Failed,
 }
 
 /// The page on show.
@@ -123,6 +140,9 @@ pub struct Frame {
     loaded: Option<(f64, bool)>,
     epoch: u64,
     work: Work,
+    /// What failed in the page's own code. The text comes from the page.
+    pub fault: Option<String>,
+    pub asked: Asked,
     sender: Sender<News>,
     inbox: Receiver<News>,
     waker: Option<Waker>,
@@ -223,6 +243,21 @@ fn reply(id: &Value, value: &Value) -> Value {
 
 fn refusal(id: &Value, Failure(code, message): &Failure) -> Value {
     json!({ "farstep": 1, "id": id, "ok": false, "code": code, "message": message })
+}
+
+/// What the page says of its own failed code (`FaultMessage`).
+fn fault_of(message: &Value) -> Option<String> {
+    let fault = message.get("fault").filter(|_| message.get("farstep") == Some(&json!(1)))?;
+    let text = fault.get("text")?.as_str()?;
+    (fault.get("kind")?.as_str()? == "script").then(|| text.chars().take(FAULT_LIMIT).collect())
+}
+
+/// What the agent is told of the fault, in the words of the web app.
+fn fix_text(artifact_id: &str, version: f64, fault: &str) -> String {
+    let fault = fault.replace('\n', " ");
+    format!(
+        "The page \"{artifact_id}\" (version {version}) shows this error when I use it. Please correct it.\n\n    {fault}"
+    )
 }
 
 /// Reads one message of the page (`answerTo`). Nothing in it is trusted. `None`: it is no request.
@@ -367,6 +402,8 @@ impl Frame {
             loaded: None,
             epoch: 0,
             work: Work::default(),
+            fault: None,
+            asked: Asked::No,
             sender,
             inbox,
             waker,
@@ -413,8 +450,17 @@ impl Frame {
                         self.post(&refusal(job.id(), &Failure("refused", "Too many requests at once.".into())));
                     }
                     Some(Err((id, failure))) => self.post(&refusal(&id, &failure)),
-                    None => {}
+                    None => {
+                        if let Some(fault) = fault_of(&message).filter(|_| self.fault.is_none()) {
+                            self.fault = Some(fault);
+                            changed = true;
+                        }
+                    }
                 },
+                News::Asked(epoch, sent) if epoch == self.epoch => {
+                    self.asked = if sent { Asked::Sent } else { Asked::Failed };
+                    changed = true;
+                }
                 News::Done(epoch, job, outcome) if epoch == self.epoch => {
                     let had = self.work.question.is_some();
                     if let Some(message) = self.work.done(job, outcome) {
@@ -430,7 +476,7 @@ impl Frame {
                     self.view = Some(None);
                     changed = true;
                 }
-                News::Page(..) | News::Done(..) | News::Gone(_) => {}
+                News::Page(..) | News::Done(..) | News::Asked(..) | News::Gone(_) => {}
             }
         }
         while let Some(job) = self.work.next() {
@@ -461,6 +507,8 @@ impl Frame {
             self.page = None;
             self.epoch += 1;
             self.work = Work::default();
+            self.fault = None;
+            self.asked = Asked::No;
             let theme = if wanted.1 { "dark" } else { "light" };
             let site = crate::web_view::Site {
                 host: HOST_HTML.into(),
@@ -518,9 +566,49 @@ pub fn tab_of<'a>(s: &'a State, artifact_id: &str) -> Option<&'a ProjectTab> {
     tabs(s).iter().find(|tab| tab.artifact_id == artifact_id)
 }
 
-/// The page tab on show. A page whose tab is gone gives its place to the app's own tabs.
-pub fn on_show(s: &State) -> Option<&ProjectTab> {
-    s.page.open.as_deref().and_then(|id| tab_of(s, id))
+/// The artifact on show. A page whose tab is gone gives its place to the app's own tabs.
+pub fn on_show(s: &State) -> Option<&str> {
+    s.page.open.as_deref().filter(|id| s.page.listed || tab_of(s, id).is_some())
+}
+
+/// Shows a page from the list in the Context tab, which stays open behind it.
+pub fn show_listed(s: &mut State, artifact_id: String) {
+    s.page.open = Some(artifact_id);
+    s.page.listed = true;
+}
+
+/// Goes back from a page to the list it was opened from.
+pub fn close(s: &mut State) {
+    s.page.open = None;
+    s.page.listed = false;
+}
+
+/// Asks the thread that made the page to correct it.
+pub fn ask_for_fix(s: &mut State) {
+    let Some(frame) = &mut s.page.frame else { return };
+    let (Some(Some(view)), Some(fault)) = (&frame.view, &frame.fault) else { return };
+    let text = fix_text(&frame.artifact_id, view.current.version.0, fault);
+    let thread_id = view.current.thread_id.clone();
+    let (sender, waker, epoch) = (frame.sender.clone(), frame.waker.clone(), frame.epoch);
+    frame.asked = Asked::Sent;
+    crate::config::spawn(move || {
+        let sent = crate::app::send_as_person(&client(), thread_id, text);
+        tell(&sender, waker.as_ref(), News::Asked(epoch, sent));
+    });
+}
+
+/// Closes the bar that shows the fault.
+pub fn ignore_fault(s: &mut State) {
+    if let Some(frame) = &mut s.page.frame {
+        frame.fault = None;
+        frame.asked = Asked::No;
+    }
+}
+
+/// The name a page's tab gets from its title (`tabNameOf`).
+pub fn tab_name(title: &str) -> String {
+    let words = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().take(TAB_NAME_LIMIT).collect::<String>().trim().to_owned()
 }
 
 /// Shows a page's tab.
@@ -529,14 +617,18 @@ pub fn show(s: &mut State, artifact_id: String) {
     s.context.open = false;
     s.issues.open = false;
     s.page.open = Some(artifact_id);
+    s.page.listed = false;
 }
 
 /// `show` for a headless scene, which draws once.
-pub fn show_now(s: &mut State, client: &Client, artifact_id: &str) {
+pub fn show_now(s: &mut State, client: &Client, artifact_id: &str, fault: Option<&str>) {
     show(s, artifact_id.to_owned());
+    // The sample page has a tab only in some scenes.
+    s.page.listed = true;
     let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
     let mut frame = Frame::new(project_id.clone(), artifact_id.to_owned(), None);
     frame.view = Some(read_page(client, &project_id, artifact_id));
+    frame.fault = fault.map(str::to_owned);
     s.page.frame = Some(frame);
 }
 
@@ -584,7 +676,7 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
         see_cards(s);
     }
     let there = matches!(s.route, Route::Project(_)) && !s.panel_hidden && s.beside.is_none();
-    let wanted = on_show(s).filter(|_| there).map(|tab| tab.artifact_id.clone()).zip(s.route.project_id());
+    let wanted = on_show(s).filter(|_| there).map(str::to_owned).zip(s.route.project_id());
     let Some((artifact_id, project_id)) = wanted else {
         s.page.frame = None;
         return false;
@@ -618,6 +710,9 @@ fn see_cards(s: &mut State) {
     }
     if let Some(frame) = &mut s.page.frame {
         frame.load();
+    }
+    if s.context.open {
+        crate::context::load_pages(s);
     }
     if let Some(project_id) = s.route.project_id().map(str::to_owned) {
         run_job(s, move |client| {
@@ -689,6 +784,8 @@ pub fn try_page() {
         // Stands in for the Api: one value to read, and the report.
         while let Ok(news) = frame.inbox.try_recv() {
             match news {
+                // The probe breaks rules on purpose, and says so.
+                News::Page(_, message) if message.get("fault").is_some() => {}
                 News::Page(_, message) => match job_of(&message) {
                     Some(Ok(Job::Data { id, request: ArtifactDataRequest::V0(get) })) if get.key == "hello" => {
                         frame.post(&reply(&id, &json!("hi")));
@@ -756,6 +853,20 @@ mod tests {
         assert!(matches!(ask("files.read", &json!({})), Some(Err((_, Failure("invalid", _))))));
         assert_eq!(job_of(&json!({ "id": 1, "op": "data.get", "params": {} })), None);
         assert_eq!(job_of(&json!("hello")), None);
+    }
+
+    #[test]
+    fn a_page_tells_of_its_own_failed_code_only() {
+        let fault = |kind: &str| json!({ "farstep": 1, "fault": { "kind": kind, "text": "x".repeat(400) } });
+        assert_eq!(fault_of(&fault("script")).unwrap().len(), FAULT_LIMIT);
+        assert_eq!(fault_of(&fault("load")), None);
+        assert_eq!(fault_of(&json!({ "fault": { "kind": "script", "text": "x" } })), None);
+        assert_eq!(job_of(&fault("script")), None);
+        assert_eq!(
+            fix_text("books", 2.0, "a\nb"),
+            "The page \"books\" (version 2) shows this error when I use it. Please correct it.\n\n    a b"
+        );
+        assert_eq!(tab_name("  Export timing   after the fix "), "Export timing after the");
     }
 
     #[test]
