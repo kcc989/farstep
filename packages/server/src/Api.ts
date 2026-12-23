@@ -2057,14 +2057,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** The saved data and the tabs of the project's artifacts, for its threads. */
-    const artifactsServer = (
-      {
-        projectId,
-        threadId,
-      }: { readonly projectId: string; readonly threadId?: string | undefined },
-      request: Request,
-    ) =>
+    const artifactsServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
+        const { projectId } = props;
+        // An agent in a container is named by threadId; a thread that is the client itself is not.
+        const threadId = props.threadId || props.clientId;
+
         if (request.method !== "POST")
           return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
 
