@@ -84,6 +84,9 @@ const READ_TOOLS: ReadonlyArray<string> = [
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
 
+/** Farstep's own web fetch, as Claude Code names it. */
+const WEB_FETCH = `mcp__${ProjectMcp.PROJECT_SERVER}__${ProjectMcp.FETCH_TOOL.name}`;
+
 /** Claude Code's tool name as a controls key. */
 export const claudeKey = (name: string): string => {
   if (name === "Bash" || name === "BashOutput" || name === "KillShell") return "bash";
@@ -95,7 +98,7 @@ export const claudeKey = (name: string): string => {
 
   if (name === "WebSearch") return "web_search";
 
-  if (name === "WebFetch") return "web_fetch";
+  if (name === "WebFetch" || name === WEB_FETCH) return "web_fetch";
 
   if (name === RUN_PROGRAM) return CODE_KEY;
 
@@ -108,7 +111,7 @@ const CLAUDE_TOOLS = new Map<string, ReadonlyArray<string>>([
   ["edit", ["Edit", "Write", "MultiEdit", "NotebookEdit"]],
   ["read", ["Read", "Grep", "Glob"]],
   ["web_search", ["WebSearch"]],
-  ["web_fetch", ["WebFetch"]],
+  ["web_fetch", [WEB_FETCH]],
   [CODE_KEY, [RUN_PROGRAM]],
 ]);
 
@@ -121,11 +124,12 @@ export const claudeArgs = (
   controls: EffectiveControls,
   servers: ReadonlyArray<string>,
 ): ReadonlyArray<string> => {
-  const denied = new Set<string>();
+  // Its fetch leaves from the container, where a page's host would be open to commands too.
+  const denied = new Set<string>(["WebFetch"]);
 
   if (!controls.webSearch) {
     denied.add("WebSearch");
-    denied.add("WebFetch");
+    denied.add(WEB_FETCH);
   }
 
   if (!controls.skills) denied.add("Skill");
@@ -160,7 +164,8 @@ export const claudeArgs = (
           ...READ_TOOLS,
         ]
       : []),
-    ...(denied.size === 0 ? [] : ["--disallowedTools", ...denied]),
+    "--disallowedTools",
+    ...denied,
   ];
 };
 

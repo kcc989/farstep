@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "./Environment.ts";
-import { DEFAULT_POLICY, hostAllowed } from "./Network.ts";
+import { DEFAULT_POLICY, type NetworkPolicy, requestAllowed, worthAsking } from "./Network.ts";
 
 describe("environment variables", () => {
   it("reads .env lines, quotes and comments", () => {
@@ -31,6 +31,12 @@ describe("environment variables", () => {
   });
 });
 
+const sends = (policy: NetworkPolicy, host: string, extra: ReadonlyArray<string> = []) =>
+  requestAllowed(policy, "POST", new URL(`https://${host}/`), extra);
+
+const reads = (policy: NetworkPolicy, host: string) =>
+  requestAllowed(policy, "GET", new URL(`https://${host}/`), []);
+
 describe("network access", () => {
   const vendor = ["api.anthropic.com"];
 
@@ -38,25 +44,47 @@ describe("network access", () => {
     const none = { ...DEFAULT_POLICY, network: "none" as const, allowedHosts: ["example.com"] };
     const secret = { name: "K", host: "api.example.net", header: "a", template: "{secret}" };
 
-    expect(hostAllowed(none, "github.com", [])).toBe(true);
-    expect(hostAllowed(none, "api.anthropic.com", vendor)).toBe(true);
-    expect(hostAllowed({ ...none, secrets: [secret] }, "api.example.net", [])).toBe(true);
-    expect(hostAllowed(none, "registry.npmjs.org", [])).toBe(false);
-    expect(hostAllowed(none, "example.com", [])).toBe(false);
+    expect(sends(none, "github.com")).toBe(true);
+    expect(sends(none, "api.anthropic.com", vendor)).toBe(true);
+    expect(sends({ ...none, secrets: [secret] }, "api.example.net")).toBe(true);
+    expect(reads(none, "registry.npmjs.org")).toBe(false);
+    expect(reads(none, "example.com")).toBe(false);
   });
 
-  it("Limited adds package managers when on, and listed hosts", () => {
+  it("Limited opens listed hosts, and package hosts for downloads", () => {
     const limited = { ...DEFAULT_POLICY, allowedHosts: ["*.example.com"] };
 
-    expect(hostAllowed(limited, "registry.npmjs.org", [])).toBe(true);
-    expect(hostAllowed(limited, "a.example.com", [])).toBe(true);
-    expect(hostAllowed(limited, "example.org", [])).toBe(false);
-    expect(hostAllowed({ ...limited, packageManagers: false }, "registry.npmjs.org", [])).toBe(
-      false,
+    expect(sends(limited, "a.example.com")).toBe(true);
+    expect(reads(limited, "example.org")).toBe(false);
+    expect(reads(limited, "someone.s3.amazonaws.com")).toBe(false);
+    expect(reads(limited, "registry.npmjs.org")).toBe(true);
+    expect(sends(limited, "registry.npmjs.org")).toBe(false);
+    expect(sends({ ...limited, allowedHosts: ["registry.npmjs.org"] }, "registry.npmjs.org")).toBe(
+      true,
     );
+    expect(reads({ ...limited, packageManagers: false }, "registry.npmjs.org")).toBe(false);
+
+    // A clone and `npm install` send a request to read.
+    for (const url of [
+      "https://gitlab.com/group/project.git/git-upload-pack",
+      "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    ])
+      expect(requestAllowed(limited, "POST", new URL(url), [])).toBe(true);
+
+    expect(
+      requestAllowed(limited, "POST", new URL("https://gitlab.com/a/b.git/git-receive-pack"), []),
+    ).toBe(false);
   });
 
   it("Full allows any host", () => {
-    expect(hostAllowed({ ...DEFAULT_POLICY, network: "full" }, "example.org", [])).toBe(true);
+    expect(sends({ ...DEFAULT_POLICY, network: "full" }, "example.org")).toBe(true);
+  });
+
+  it("asks about hosts that an agent wants, not about reports and parts of a page", () => {
+    expect(worthAsking("api.example.org", null)).toBe(true);
+    expect(worthAsking("example.org", "document")).toBe(true);
+    expect(worthAsking("ads.example.org", "script")).toBe(false);
+    expect(worthAsking("o1.ingest.sentry.io", null)).toBe(false);
+    expect(worthAsking("10.0.0.1", null)).toBe(false);
   });
 });

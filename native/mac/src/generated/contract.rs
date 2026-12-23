@@ -1628,6 +1628,8 @@ pub struct ProbeResult {
     pub unlisted_status: Num,
     #[serde(rename = "unlistedDeniedByProxy")]
     pub unlisted_denied_by_proxy: bool,
+    #[serde(rename = "pageTry", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub page_try: Option<Option<Vec<String>>>,
     #[serde(rename = "streamLagMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub stream_lag_ms: Option<Option<Vec<Num>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -3430,6 +3432,8 @@ pub struct Environment {
     pub package_managers: Option<bool>,
     #[serde(rename = "allowedHosts")]
     pub allowed_hosts: Vec<String>,
+    #[serde(rename = "webPages", default, skip_serializing_if = "Option::is_none")]
+    pub web_pages: Option<bool>,
     pub secrets: Vec<NetworkSecret>,
 }
 
@@ -3451,6 +3455,8 @@ pub struct SaveEnvironmentPayload {
     pub package_managers: bool,
     #[serde(rename = "allowedHosts")]
     pub allowed_hosts: Vec<String>,
+    #[serde(rename = "webPages", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub web_pages: Option<Option<bool>>,
     pub secrets: Vec<NetworkSecret>,
     #[serde(rename = "secretValues")]
     pub secret_values: std::collections::BTreeMap<String, String>,

@@ -67,6 +67,7 @@ const Draft = Schema.Struct({
   envVars: Schema.String,
   network: NetworkAccess,
   packageManagers: Schema.Boolean,
+  webPages: Schema.Boolean,
   /** The package-manager list is shown. */
   showList: Schema.Boolean,
   hosts: Schema.Array(Schema.String),
@@ -83,6 +84,9 @@ const Draft = Schema.Struct({
 
 type Draft = typeof Draft.Type;
 
+const WEB_PAGES_NOTE =
+  "Agents can read a page that you, a search or a page they read named. Commands and the browser reach only the hosts above, and package managers are for downloads only.";
+
 const draftOf = (environment: Environment | null): Draft => ({
   name: environment?.name ?? "Default",
   size: environment?.size ?? DEFAULT_SIZE,
@@ -90,6 +94,7 @@ const draftOf = (environment: Environment | null): Draft => ({
   envVars: environment?.envVars ?? "",
   network: environment?.network ?? "limited",
   packageManagers: environment?.packageManagers ?? true,
+  webPages: environment?.webPages ?? true,
   showList: false,
   hosts: environment?.allowedHosts ?? [],
   hostDraft: "",
@@ -108,6 +113,7 @@ const Message = UiSchema.TaggedEnum({
   ChangedEnvVars: { value: Schema.String },
   PickedNetwork: { network: NetworkAccess },
   ToggledPackageManagers: { on: Schema.Boolean },
+  ToggledWebPages: { on: Schema.Boolean },
   ToggledList: {},
   ChangedHostDraft: { value: Schema.String },
   SubmittedHost: {},
@@ -358,6 +364,7 @@ const EnvironmentEditor = Html.component({
       ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value }),
       PickedNetwork: ($, { network }) => $.evolve({ network }),
       ToggledPackageManagers: ($, { on }) => $.evolve({ packageManagers: on }),
+      ToggledWebPages: ($, { on }) => $.evolve({ webPages: on }),
       ToggledList: ($) => $.evolve({ showList: (shown) => !shown }),
       ChangedHostDraft: ($, { value }) => $.evolve({ hostDraft: value }),
       SubmittedHost: ($) => {
@@ -458,6 +465,7 @@ const EnvironmentEditor = Html.component({
             envVars: $.model.envVars,
             network: $.model.network,
             packageManagers: $.model.packageManagers,
+            webPages: $.model.webPages,
             allowedHosts: $.model.hosts,
             secrets: [...($.model.github ? githubSecrets : []), ...$.model.secrets],
             secretValues: values,
@@ -691,6 +699,14 @@ const EnvironmentEditor = Html.component({
                         .on("input", ({ value }) => Message.ChangedHostDraft({ value })),
                     ),
                 ),
+                h.label.class("check-row").children(
+                  h.input
+                    .attr("type", "checkbox")
+                    .prop("checked", model.webPages)
+                    .on("change", ({ checked }) => Message.ToggledWebPages({ on: checked })),
+                  h.span.children("Read web pages of other hosts"),
+                ),
+                h.p.class("muted small").children(WEB_PAGES_NOTE),
               ),
         ),
 

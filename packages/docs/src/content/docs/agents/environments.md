@@ -49,13 +49,26 @@ The agent sends its request to `https://api.stripe.com` with no key, and the pro
 | Level       | Containers can reach                                                                         |
 | ----------- | -------------------------------------------------------------------------------------------- |
 | **None**    | The Git hosts of the project, the agent's own model service, and hosts with a network secret |
-| **Limited** | The same, plus package managers and the hosts you add. This is the default.                  |
+| **Limited** | The same, plus the hosts you add, and downloads from package managers. This is the default.  |
 | **Full**    | Any host                                                                                     |
 
 Under **Limited**:
 
-- **Allow package managers** opens a list of common hosts, such as npm, PyPI, crates.io, Docker Hub, Debian and the large cloud platforms. The page shows the full list.
-- **Allowed hosts** takes names such as `example.com`, or `*.example.com` for all its subdomains.
-- An agent can also read pages that you, a search result or another page named. It can read them only, and not send anything.
+- **Allow package managers** opens a list of hosts to download from, such as npm, PyPI, crates.io, Docker Hub and Debian. The page shows the full list. Agents cannot send data to these hosts. Git clones and `npm audit` work.
+- **Allowed hosts** takes names such as `example.com`, or `*.example.com` for all its subdomains. Agents can read from these hosts and send data to them.
+- **Read web pages of other hosts** is on by default. It is for reading only, and commands and the browser do not get it.
 
-A request to any other host is refused, and the agent sees why.
+### Web pages
+
+Web search works at each level. To open a page, an agent asks a question about it, and a small model reads the page and answers. The agent can open:
+
+- an address that you wrote in a chat or in the project's instructions
+- an address that a search found
+- a link on a page that it read
+- any address on an allowed host
+
+It cannot open an address that it made up, because such an address could carry data out.
+
+### When a host is blocked
+
+The agent sees which host was refused. You get a card in the chat with the name of the host: press **Apply** to add it to the environment, or **Dismiss**. Farstep asks once for each host. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too.

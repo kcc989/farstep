@@ -35,7 +35,12 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
+import {
+  type AgentEdit,
+  BUTTONS_TARGET,
+  HOST_TARGET,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -276,6 +281,7 @@ const environments: Array<Environment> = [
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
     packageManagers: true,
+    webPages: true,
     allowedHosts: ["api.openai.com"],
     secrets: [
       {
@@ -1297,6 +1303,12 @@ addThread(
       text: "Proposed: Buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
+    Entry.cases.Notice.make({
+      id: "e12",
+      at: now - 1 * MINUTE,
+      text: "Blocked: api.example.com",
+      edit: { projectId, editId: "edt_host" },
+    }),
   ],
 );
 
@@ -1339,7 +1351,24 @@ const agentEdit = (
   };
 };
 
+const blockedHost = agentEdit(
+  "edt_host",
+  `${HOST_TARGET}api.example.com`,
+  "An agent tried to reach api.example.com, and the network access blocked it.",
+  null,
+  "api.example.com",
+  1,
+);
+
 agentEdits.set("proj_farstep", [
+  {
+    ...blockedHost,
+    edit: {
+      ...blockedHost.edit,
+      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
+      state: "proposed",
+    },
+  },
   agentEdit(
     "edt_rule",
     INSTRUCTIONS_TARGET,
@@ -4243,7 +4272,18 @@ const handlers = Api.toLayer({
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
         else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
-        else if (text === null) filesOf(key).delete(target);
+        else if (target.startsWith(HOST_TARGET)) {
+          const host = target.slice(HOST_TARGET.length);
+
+          for (const [index, environment] of environments.entries())
+            environments[index] = {
+              ...environment,
+              allowedHosts: [
+                ...environment.allowedHosts.filter((item) => item !== host),
+                ...(text === null ? [] : [host]),
+              ],
+            };
+        } else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
@@ -4467,12 +4507,20 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, size, ...rest }) =>
+  SaveEnvironment: ({
+    id: key,
+    secretValues: _values,
+    projectId: _project,
+    size,
+    webPages,
+    ...rest
+  }) =>
     Effect.sync(() => {
       const environment: Environment = {
         id: key ?? EnvironmentId.make(id("env")),
         image: "farstep/workspace",
         size: size ?? "standard-1",
+        webPages: webPages ?? true,
         ...rest,
       };
 

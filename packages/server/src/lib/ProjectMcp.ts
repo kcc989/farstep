@@ -121,6 +121,8 @@ export interface Caller {
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
   /** This worker checks the project's goal. */
   readonly checks?: boolean;
+  /** A CLI agent, which has no web fetch tool of Farstep's but this server's. */
+  readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
   readonly runs?: PreviewTools.Checked | null;
 }
@@ -155,6 +157,11 @@ export interface Deps {
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
   readonly refusal: (tool: string) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Answer a question about a web page, or say why the page cannot be read. */
+  readonly readPage: (
+    url: string,
+    question: string,
+  ) => Effect.Effect<string, never, RuntimeContext>;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   /** `wanted`: the model and effort that the project chat names for the thread. */
   readonly start: (
@@ -374,6 +381,26 @@ const CHAT_TOOLS = [...OwnerTools.CHAT_TOOLS, ...AgentEdits.TOOLS];
 
 const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
 
+/**
+ * Reads a web page for the agent, outside its container. It takes the place of a vendor CLI's
+ * own tool, whose requests look the same to the proxy as those of any command.
+ */
+export const FETCH_TOOL = {
+  name: "web_fetch",
+  description:
+    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      url: { type: "string", description: "The page's full address, exactly as you got it." },
+      question: { type: "string", description: "What you want to know from the page." },
+    },
+    required: ["url", "question"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
+
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
 /** Tools that change nothing, and the agent's own report: never asked about. */
@@ -395,21 +422,26 @@ export const toolsFor = (caller: Caller) => {
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
       : [Acceptance.TOOL, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
 
-  if (caller.kind === "chat") return CHAT_TOOLS;
+  const web = caller.cli === true ? [FETCH_TOOL] : [];
+
+  if (caller.kind === "chat") return [...web, ...CHAT_TOOLS];
 
   return caller.kind === "worker"
     ? [
+        ...web,
         Report.TOOL,
         ...TOOLS,
         ...GoalTools.WORKER_TOOLS,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
-    : [...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
+    : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
       );
 };
+
+const FetchArgs = Schema.Struct({ url: Schema.String, question: Schema.String });
 
 const isOneOf = (tools: ReadonlyArray<{ readonly name: string }>, name: string) =>
   tools.some((tool) => tool.name === name);
@@ -800,9 +832,18 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
     if (tool === undefined) return fail(`No tool named ${call.name}.`);
 
-    const off = yield* deps.refusal(nameOf(tool.name));
+    // The controls know it by the name that every agent's web fetch has.
+    const off = yield* deps.refusal(tool === FETCH_TOOL ? FETCH_TOOL.name : nameOf(tool.name));
 
     if (off !== null) return fail(off);
+
+    if (call.name === FETCH_TOOL.name) {
+      const given = Schema.decodeUnknownOption(FetchArgs)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      return ok(yield* deps.readPage(given.value.url, given.value.question));
+    }
 
     if (call.name === ReviewAgents.SUBMIT_TOOL) {
       const given = Schema.decodeUnknownOption(ReviewAgents.Submission)(call.arguments ?? {});
