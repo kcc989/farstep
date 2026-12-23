@@ -34,7 +34,7 @@ If the page asks for a token:
 
 The table shows the month so far, in UTC: what Farstep used, what the whole account used, what the plan includes, and the cost. Farstep reads the numbers again when they are more than an hour old. **Check now** reads them at once.
 
-- **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted. Two stages of one copy share their Artifacts namespaces, so those count for both.
+- **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted.
 - **Cost is an estimate.** The included amounts belong to the whole account. Farstep works out what the account pays above them at list prices, and takes the part that matches its own usage. Cloudflare bills some products in whole units and starts your month on its own day, so the invoice can differ.
 - **Not counted:** the $5 plan, model calls (Workers AI), Browser Run, logs, email, Workflows storage, and the Workers that agents' programs start. Cloudflare does not say which app used most of these.
 

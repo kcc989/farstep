@@ -24,6 +24,15 @@ export const STACK_NAME = /^[A-Za-z][A-Za-z0-9-]{0,30}$/.test(read("FARSTEP_NAME
 /** The lower-case prefix Cloudflare resource names use. */
 export const RESOURCE_PREFIX = STACK_NAME.toLowerCase();
 
+/**
+ * The Artifacts namespace of a deployment's memory or code. Alchemy puts the stage in the
+ * names it makes, but not in this one, so a test stage would read and write what production
+ * stored. Production's name has no stage: the data of every deployment is already there.
+ * The stage goes last, so that no other FARSTEP_NAME can give the same name.
+ */
+export const artifactsNamespace = (prefix: string, kind: "code" | "memory", stage: string) =>
+  stage === "prod" ? `${prefix}-${kind}` : `${prefix}-${kind}-${stage.toLowerCase()}`;
+
 /** Must be the version of the installed `@cloudflare/sandbox`: its server is in the image. */
 export const SANDBOX_SOURCE = "docker.io/cloudflare/sandbox:0.12.1";
 

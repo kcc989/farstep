@@ -2,7 +2,9 @@
 
 A project's code can live on GitHub or in the deployment itself. A stored
 repository is a git repository in Cloudflare Artifacts, in the namespace
-`<name>-code` (`farstep-code` by default). It needs no GitHub account or App.
+`<name>-code` (`farstep-code` by default). A stage other than `prod` has its own,
+`<name>-code-<stage>`, so a test never touches the code of production.
+It needs no GitHub account or App.
 
 ## Add one
 

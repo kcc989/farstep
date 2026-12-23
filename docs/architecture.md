@@ -270,7 +270,8 @@ Two scopes: **general memory** (about the owner, shared by every project and cha
 
 - **Files in git.** Each scope is a Cloudflare Artifacts repository in the
   `<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
-  `MEMORY.md` as the index. The binding reads trees, files and the log; it cannot write,
+  `MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
+  so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
   so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
   token. Every change is one commit whose author is the owner or the thread that made it,
   so the clients show history and restore any version. A new repository is seeded from
