@@ -43,6 +43,7 @@ import {
   EnvironmentId,
   McpConnectionId,
   ProjectId,
+  AutomationId,
   ScheduledTaskId,
   IssueId,
   ThreadId,
@@ -67,6 +68,13 @@ import {
 } from "./Project.ts";
 import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
+import {
+  Automation,
+  AutomationDraft,
+  AutomationList,
+  AutomationRun,
+  ProjectEvent,
+} from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Issue } from "./Issue.ts";
 import {
@@ -962,7 +970,69 @@ const WriteTextFile = Rpc.make("WriteTextFile", {
   error: ApiError,
 });
 
-// Scheduled tasks
+// Automations: agent work that starts at a time or on an event.
+
+const ListAutomations = Rpc.make("ListAutomations", {
+  payload: { projectId: ProjectId },
+  success: AutomationList,
+  error: ApiError,
+});
+
+/** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
+const SaveAutomation = Rpc.make("SaveAutomation", {
+  payload: {
+    projectId: ProjectId,
+    automationId: Schema.NullOr(AutomationId),
+    draft: AutomationDraft,
+  },
+  success: Automation,
+  error: ApiError,
+});
+
+const SetAutomationEnabled = Rpc.make("SetAutomationEnabled", {
+  payload: { projectId: ProjectId, automationId: AutomationId, enabled: Schema.Boolean },
+  success: Automation,
+  error: ApiError,
+});
+
+const DeleteAutomation = Rpc.make("DeleteAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Start one run now, with no event. */
+const RunAutomation = Rpc.make("RunAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Automation,
+  error: ApiError,
+});
+
+/** The last runs of an automation, also those that a limit stopped, newest first. */
+const ListAutomationRuns = Rpc.make("ListAutomationRuns", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Array(AutomationRun),
+  error: ApiError,
+});
+
+/** What happened in the project lately, newest first. */
+const ListProjectEvents = Rpc.make("ListProjectEvents", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ProjectEvent),
+  error: ApiError,
+});
+
+/**
+ * The address where a service posts errors from production. It holds a secret. `reset`: make
+ * a new one; the old one stops working.
+ */
+const GetErrorAddress = Rpc.make("GetErrorAddress", {
+  payload: { projectId: ProjectId, reset: Schema.Boolean },
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+// Scheduled tasks: automations with a schedule, for clients from before automations.
 
 const ListScheduledTasks = Rpc.make("ListScheduledTasks", {
   payload: { projectId: ProjectId },
@@ -1758,6 +1828,14 @@ export class Api extends RpcGroup.make(
   WriteTextFile,
   PinFile,
   DeleteFile,
+  ListAutomations,
+  SaveAutomation,
+  SetAutomationEnabled,
+  DeleteAutomation,
+  RunAutomation,
+  ListAutomationRuns,
+  ListProjectEvents,
+  GetErrorAddress,
   ListScheduledTasks,
   SaveScheduledTask,
   PauseScheduledTask,

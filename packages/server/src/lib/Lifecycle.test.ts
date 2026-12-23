@@ -1,7 +1,7 @@
 import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { fresh, MAX_CI_ROUNDS } from "./AutoFix.ts";
-import { type Ended, forProject, forThread, ProjectStep, ThreadStep } from "./Lifecycle.ts";
+import { deployNotice, type Ended, forThread, ThreadStep } from "./Lifecycle.ts";
 
 const SHA = "a".repeat(40);
 const seen = fresh(0);
@@ -55,27 +55,17 @@ describe("the end of a pipeline", () => {
     expect(guards.Wait(forThread(ended({ state: "cancelled" }), { head: SHA, seen }))).toBe(true);
   });
 
-  it("wakes the project chat for a failed merge, and only notes a deploy", () => {
-    const { guards, cases } = ProjectStep;
-    const failed = forProject(ended({}));
-
-    expect(guards.Wake(failed)).toBe(true);
-    expect(failed).toMatchObject({
-      notice: "The actions of shop failed after a merge (checks / test).",
-    });
-
+  it("shows where a deploy is live, and says nothing of other ends", () => {
     const deployed = ended({
       state: "success",
       steps: [step("deploy / ship", "deploy", "success")],
       addresses: ["https://shop.acme.workers.dev"],
     });
 
-    expect(forProject(deployed)).toEqual(
-      cases.Note.make({
-        notice: "Deployed shop at aaaaaaa. Live at https://shop.acme.workers.dev",
-      }),
+    expect(deployNotice(deployed)).toBe(
+      "Deployed shop at aaaaaaa. Live at https://shop.acme.workers.dev",
     );
-    expect(guards.Wait(forProject(ended({ state: "success" })))).toBe(true);
-    expect(guards.Wait(forProject(ended({ trigger: "manual" })))).toBe(true);
+    expect(deployNotice(ended({ state: "success" }))).toBe(null);
+    expect(deployNotice(ended({}))).toBe(null);
   });
 });

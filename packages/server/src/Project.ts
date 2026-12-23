@@ -6,13 +6,8 @@ import {
   resolveControls,
 } from "@farstep/contract/Controls";
 import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
-import {
-  IssueId,
-  McpConnectionId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@farstep/contract/Ids";
+import { type AutomationDraft, type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
+import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
   activityOf,
@@ -52,7 +47,6 @@ import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
-import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import {
@@ -66,7 +60,6 @@ import {
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -75,6 +68,8 @@ import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Automations from "./lib/Automations.ts";
+import * as Events from "./lib/Events.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
@@ -117,6 +112,12 @@ interface EventRunner {
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Runs what an automation or its timer starts; set once the automations exist. */
+interface AutomationRunner {
+  tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
+  fire: (job: Automations.Job) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** When each recent message from one thread was sent. */
@@ -216,8 +217,9 @@ const linearReplyFor = (
   };
 };
 
-/** What the owner fills in for a scheduled task. */
-export type ScheduledTaskDraft = Pick<ScheduledTask, "title" | "prompt" | "cron" | "timeZone">;
+/** The GitHub repositories of a project, as owner/name. */
+const githubOf = (repositories: ReadonlyArray<Repository>) =>
+  repositories.flatMap((repo) => (repositoryHost(repo) === "github" ? [repo.slug] : []));
 
 const titleOf = (text: string) => {
   const line = text.split("\n")[0]?.trim() ?? "";
@@ -1259,6 +1261,8 @@ This project is shared, so it has no general memory: use only the project scope,
         author?: Author,
         forwarded?: Forwarded,
         setup?: ThreadSetup.Setup,
+        /** The automations that led to it. */
+        chain: ReadonlyArray<string> = [],
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1273,6 +1277,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const summary = yield* worker.init({ id, projectId: project.id, kind: "worker", title });
 
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+          yield* automations.setChain(id, chain);
           yield* notePerson(id, author);
 
           // Before the first message, so its turn runs on them.
@@ -1292,6 +1297,7 @@ This project is shared, so it has no general memory: use only the project scope,
             source,
             forwarded,
           );
+          yield* emit(Events.threadStarted(summary));
 
           return summary;
         });
@@ -1377,6 +1383,15 @@ This project is shared, so it has no general memory: use only the project scope,
               ),
               Effect.catchCause(() => Effect.succeed(null)),
             ),
+        finished: (review) =>
+          kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (author) => emit(Events.ofReview(review, author)),
+              }),
+            ),
+          ),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
@@ -1384,77 +1399,129 @@ This project is shared, so it has no general memory: use only the project scope,
 
       reviewRunner.run = reviews.advance;
 
-      const scheduled = kv
-        .list(ScheduledTask, "sched:")
-        .pipe(Effect.map((rows) => rows.map(([, task]) => task)));
+      /* ---------- events and automations ---------- */
 
-      const taskOf = (id: ScheduledTaskId) =>
-        kv.get(ScheduledTask, `sched:${id}`).pipe(Effect.map(Option.getOrNull));
+      // The callbacks are made before the automations that they run, so they read them here.
+      const automationRunner: AutomationRunner = {
+        tick: () => Effect.void,
+        fire: () => Effect.void,
+      };
 
-      const saveTask = (task: ScheduledTask) =>
-        kv.put(ScheduledTask, `sched:${task.id}`, task).pipe(Effect.as(task));
+      // The name is from before automations: timers that wait now were set under it.
+      const tick = yield* Alchemy.makeCallback(
+        "scheduledTask",
+        Effect.fn(function* (payload: { readonly taskId: string }) {
+          yield* automationRunner.tick(payload.taskId);
+        }),
+      );
 
-      /**
-       * One run: a new worker thread with the prompt, or in a conversation, the prompt as
-       * the next message. The request id is the minute, so a redelivered tick starts nothing new.
-       */
-      const runTask = (task: ScheduledTask, now: number) =>
+      const fire = yield* Alchemy.makeCallback(
+        "automation",
+        Effect.fn(function* (job: Automations.Job) {
+          yield* automationRunner.fire(job);
+        }),
+      );
+
+      const automations = Automations.make({
+        kv,
+        now: () => Date.now(),
+        newId: () => AutomationId.make(newId("auto")),
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        isConversation: info.pipe(Effect.map((project) => project.kind === "conversation")),
+        start: (work) =>
+          startWorker(
+            work.title,
+            work.text,
+            work.requestId,
+            work.source,
+            [],
+            undefined,
+            undefined,
+            undefined,
+            work.chain,
+          ).pipe(Effect.map((summary) => summary.id)),
+        tellChat: (work) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const chat = threads.getByName(project.orchestratorId);
+            const context = yield* contextFor("orchestrator");
+
+            if (project.kind === "conversation")
+              yield* chat.send(
+                work.text,
+                work.requestId,
+                context,
+                undefined,
+                [],
+                undefined,
+                work.source,
+              );
+            else yield* chat.wake(work.source, work.requestId, work.text, work.notice, context);
+
+            return project.orchestratorId;
+          }),
+        tellThread: (id, work) =>
+          contextFor("worker").pipe(
+            Effect.flatMap((context) =>
+              threads
+                .getByName(id)
+                .wake(work.source, work.requestId, work.text, work.notice, context),
+            ),
+            Effect.as(id),
+          ),
+        later: (job) =>
+          fire
+            .schedule(`${job.automationId}:${job.eventId}`, { after: 0, payload: job })
+            .pipe(Effect.orDie),
+        arm: (id, schedule) =>
+          (schedule === null
+            ? tick.cancel(id)
+            : tick.schedule(id, { ...schedule, payload: { taskId: id } })
+          ).pipe(Effect.orDie),
+      });
+
+      automationRunner.tick = automations.tick;
+      automationRunner.fire = automations.fire;
+
+      /** Webhooks of a GitHub repository go to the projects that the first space lists for it. */
+      const noteGithub = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const { id } = yield* info;
+
+          yield* owners.getByName(Auth.FIRST_SPACE).noteGithubProjects(id, before, after);
+          yield* kv.put(Schema.Boolean, "github-noted", true);
+        });
+
+      /** For projects from before the list. */
+      const noteGithubOnce = Effect.gen(function* () {
+        if (Option.isNone(yield* kv.get(Schema.Boolean, "github-noted")))
+          yield* noteGithub([], githubOf((yield* info).repositories));
+      });
+
+      /** Something happened in this project: what Farstep itself does then, and the automations. */
+      const emit = (
+        draft: EventDraft,
+        chain?: ReadonlyArray<string>,
+      ): Effect.Effect<void, never, RuntimeContext> =>
+        Effect.gen(function* () {
+          yield* noteGithubOnce;
+
+          if (!(yield* automations.emit(draft, chain))) return;
+
+          if (draft.name === "change.merged" && draft.threadId !== null)
+            yield* closeIssueOf(draft.threadId);
+        });
+
+      /** The automations that led to what a thread's agent does now. */
+      const chainNow = (from: string) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const minute = Math.floor(now / 60_000) * 60_000;
-          const requestId = `sched:${task.id}:${minute}`;
 
-          const day = new Intl.DateTimeFormat("en-US", {
-            month: "short",
-            day: "numeric",
-            timeZone: task.timeZone,
-          }).format(minute);
+          if (from !== project.orchestratorId) return yield* automations.chainOf(from);
 
-          const text = `Scheduled task "${task.title}" (${describeCron(task.cron)}, ${task.timeZone}), run of ${day}.\n\n${task.prompt}`;
+          const asked = yield* threads.getByName(from).asked();
 
-          const start =
-            project.kind === "conversation"
-              ? Effect.gen(function* () {
-                  yield* threads
-                    .getByName(project.orchestratorId)
-                    .send(
-                      text,
-                      requestId,
-                      yield* contextFor("orchestrator"),
-                      undefined,
-                      [],
-                      undefined,
-                      "schedule",
-                    );
-
-                  return project.orchestratorId;
-                })
-              : startWorker(`${task.title} · ${day}`, text, requestId, "schedule").pipe(
-                  Effect.map((summary) => summary.id),
-                );
-
-          const outcome = yield* Effect.exit(start);
-          const latest = yield* taskOf(task.id);
-
-          // Deleted while the run started: it stays deleted.
-          if (latest === null) return task;
-
-          return yield* saveTask(
-            Exit.match(outcome, {
-              onSuccess: (threadId) => ({
-                ...latest,
-                runs: latest.runs + 1,
-                lastRunAt: minute,
-                lastThreadId: threadId,
-                lastError: null,
-              }),
-              onFailure: () => ({
-                ...latest,
-                lastRunAt: minute,
-                lastError: "Could not start the run",
-              }),
-            }),
-          );
+          return asked === null ? [] : yield* automations.chainOf(asked.requestId);
         });
 
       const issues = kv
@@ -1468,16 +1535,18 @@ This project is shared, so it has no general memory: use only the project scope,
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
 
       /** A thread's change merged: the issue it worked on is done. */
-      const closeIssueOf = (previous: ThreadSummary | null, next: ThreadSummary) =>
+      const closeIssueOf = (threadId: ThreadId) =>
         Effect.gen(function* () {
-          if (next.change?.state !== "merged" || previous?.change?.state === "merged") return;
-
           const issue = (yield* issues).find(
-            (item) => item.threadId === next.id && item.state === "open",
+            (item) => item.threadId === threadId && item.state === "open",
           );
 
           if (issue !== undefined)
-            yield* saveIssue({ ...issue, state: "closed", updatedAt: Date.now() });
+            yield* emit(
+              Events.ofIssue(
+                yield* saveIssue({ ...issue, state: "closed", updatedAt: Date.now() }),
+              ),
+            );
         });
 
       /** A merged change moves its repository on: the other open changes are now behind. */
@@ -1669,29 +1738,7 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
-      const tick = yield* Alchemy.makeCallback(
-        "scheduledTask",
-        Effect.fn(function* (payload: { readonly taskId: string }) {
-          const task = yield* taskOf(ScheduledTaskId.make(payload.taskId));
-
-          if (task === null || task.paused) return;
-
-          yield* runTask(task, Date.now());
-        }),
-      );
-
-      /** Keep the durable cron job in step with the stored task. */
-      const arm = (task: ScheduledTask) =>
-        (task.paused
-          ? tick.cancel(task.id)
-          : tick.schedule(task.id, {
-              cron: task.cron,
-              timeZone: task.timeZone,
-              payload: { taskId: task.id },
-            })
-        ).pipe(Effect.orDie);
-
-      /* MCP events: each event starts work, like a scheduled task run. */
+      /* MCP events: each event starts work, like an automation. */
       // The callback is made before the events host that it runs, so it reads it here.
       const eventRunner: EventRunner = { run: () => Effect.void };
 
@@ -1833,6 +1880,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (target !== undefined) {
             yield* notePerson(target.id, asked.author);
+            yield* automations.setChain(target.id, yield* automations.chainOf(asked.requestId));
             yield* openFor(target);
 
             yield* threads
@@ -1860,6 +1908,7 @@ This project is shared, so it has no general memory: use only the project scope,
               asked.author,
               forwarded,
               chosen.setup,
+              yield* automations.chainOf(asked.requestId),
             ));
 
           yield* chat.note(
@@ -1908,7 +1957,7 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** A new worker thread for an issue, saved on the issue. */
-      const startIssueThread = (issue: Issue, author?: Author) =>
+      const startIssueThread = (issue: Issue, author?: Author, chain?: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           // The old thread's id is in the request id: a second press starts no second thread.
           const summary = yield* startWorker(
@@ -1918,6 +1967,9 @@ This project is shared, so it has no general memory: use only the project scope,
             "issue",
             [],
             author,
+            undefined,
+            undefined,
+            chain,
           );
 
           // The start took calls: the owner may have edited, closed or deleted the issue.
@@ -1973,8 +2025,10 @@ This project is shared, so it has no general memory: use only the project scope,
             });
 
             yield* kv.put(ThreadSummary, `thread:${orchestratorId}`, summary);
+            yield* saveInfo(project);
+            yield* noteGithub([], githubOf(project.repositories));
 
-            return yield* saveInfo(project);
+            return project;
           }),
 
         get: () =>
@@ -2104,6 +2158,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* saveInfo({ ...(yield* info), ...patch });
 
+            if (patch.repositories !== undefined)
+              yield* noteGithub(githubOf(before.repositories), githubOf(patch.repositories));
+
             const project = yield* settled;
             const model = modelOf(project, "orchestrator");
 
@@ -2140,15 +2197,18 @@ This project is shared, so it has no general memory: use only the project scope,
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
 
+        /** Another part of Farstep saw something happen in this project. */
+        emit: (draft: EventDraft) => emit(draft),
+
         /** A pipeline of one of the repositories ended: tell the agent it is about. */
         pipelineEnded: (ended: Lifecycle.Ended) =>
           Effect.gen(function* () {
             const { pipeline, fork, defaultBranch } = ended;
-            const project = yield* info;
-            const requestId = Lifecycle.requestIdOf(ended);
+            const all = yield* summaries;
+            const landed = `landed:${pipeline.repository.toLowerCase()}`;
 
             if (fork !== null || pipeline.branch !== defaultBranch) {
-              const owns = (yield* summaries).find(
+              const owns = all.find(
                 (item) =>
                   item.change?.repository === pipeline.repository &&
                   item.change.branch === pipeline.branch &&
@@ -2157,20 +2217,92 @@ This project is shared, so it has no general memory: use only the project scope,
 
               if (owns !== undefined) yield* threads.getByName(owns.id).checksEnded(ended);
 
+              yield* Effect.forEach(Events.ofPipeline(ended, owns?.id ?? null), (event) =>
+                emit(event),
+              );
+
               return;
             }
 
-            const chat = threads.getByName(project.orchestratorId);
+            const notice = Lifecycle.deployNotice(ended);
+            const project = yield* info;
 
-            yield* Lifecycle.ProjectStep.match(Lifecycle.forProject(ended), {
-              Wait: () => Effect.void,
-              Note: ({ notice }) =>
-                chat.note(Entry.cases.Notice.make({ id: "", at: 0, text: notice }), requestId),
-              Wake: ({ text, notice }) =>
-                contextFor("orchestrator").pipe(
-                  Effect.flatMap((context) => chat.wake(requestId, text, notice, context)),
-                ),
+            if (notice !== null)
+              yield* threads
+                .getByName(project.orchestratorId)
+                .note(
+                  Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+                  Lifecycle.requestIdOf(ended),
+                );
+
+            // The default branch has what the last merge brought: its thread is the cause.
+            const merged = Option.getOrNull(yield* kv.get(ThreadId, landed));
+            const cause = pipeline.trigger === "merge" ? merged : null;
+            const known = all.find((item) => item.id === cause)?.id ?? null;
+
+            yield* Effect.forEach(Events.ofPipeline(ended, known), (event) => emit(event));
+          }),
+
+        /** GitHub told of an issue or a pull request of one of the repositories. */
+        githubEvent: (draft: EventDraft) =>
+          Effect.gen(function* () {
+            const slug = (draft.facts["repository"] ?? "").toLowerCase();
+            const project = yield* info;
+
+            if (!githubOf(project.repositories).some((name) => name.toLowerCase() === slug)) return;
+
+            const all = yield* summaries;
+
+            const thread = draft.name.startsWith("issue.")
+              ? undefined
+              : (all.find((item) => item.prUrl === draft.url) ??
+                // The webhook can come before the thread has its pull request's address.
+                all.find(
+                  (item) =>
+                    item.kind === "worker" &&
+                    item.prUrl === null &&
+                    item.change === undefined &&
+                    item.branch !== null &&
+                    item.branch === draft.facts["branch"] &&
+                    draft.facts["from"] !== OUTSIDE,
+                ));
+
+            if (thread === undefined) return yield* emit(draft);
+
+            if (draft.name === "change.merged")
+              yield* kv.put(ThreadId, `landed:${slug}`, thread.id);
+
+            yield* emit({
+              ...draft,
+              threadId: thread.id,
+              facts: { ...draft.facts, from: "team" },
             });
+          }),
+
+        /** An error report from production. False: the address is not this project's. */
+        productionError: (key: string, body: string, source: string) =>
+          Effect.gen(function* () {
+            const own = yield* kv.get(Schema.String, "hook-key");
+
+            if (Option.isNone(own) || own.value !== key) return false;
+
+            yield* emit(Events.ofError(body, source, Date.now()));
+
+            return true;
+          }),
+
+        /** The secret part of the address for error reports; `reset` makes a new one. */
+        hookKey: (reset: boolean) =>
+          Effect.gen(function* () {
+            const own = yield* kv.get(Schema.String, "hook-key");
+
+            if (Option.isSome(own) && !reset) return own.value;
+
+            const next = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "");
+
+            yield* kv.put(Schema.String, "hook-key", next);
+
+            return next;
           }),
 
         /** Drop a deleted thread from the list. */
@@ -2196,12 +2328,16 @@ This project is shared, so it has no general memory: use only the project scope,
             if (previous !== null && previous.updatedAt > next.updatedAt) return;
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
-            yield* closeIssueOf(previous, next);
             yield* tellBehind(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
             yield* reviews.authorChanged(previous, next);
+
+            if (next.change?.state === "merged" && previous?.change?.state !== "merged")
+              yield* kv.put(ThreadId, `landed:${next.change.repository.toLowerCase()}`, next.id);
+
+            yield* Effect.forEach(Events.ofThread(previous, next), (event) => emit(event));
           }),
 
         reviews: (threadId: ThreadId | null) => reviews.list(threadId),
@@ -2277,6 +2413,8 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
               yield* notePerson(threadId, sender.author);
             }
+
+            if (source === "person") yield* automations.clearChain(threadId);
 
             const reviewed = yield* reviews.contextOf(threadId);
 
@@ -2441,6 +2579,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
 
+            yield* automations.setChain(target.id, yield* automations.chainOf(sender.id));
             // The hourly limit of the sender also stops two threads that reopen each other.
             yield* openFor(target);
             yield* threads.getByName(target.id).send(
@@ -2499,6 +2638,9 @@ This project is shared, so it has no general memory: use only the project scope,
               "thread",
               [],
               yield* authorOf(sender.id),
+              undefined,
+              undefined,
+              yield* automations.chainOf(sender.id),
             );
 
             yield* threads.getByName(sender.id).note(
@@ -2536,7 +2678,17 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (full !== null) return { ok: false as const, reason: full };
 
-            const summary = yield* startWorker(title, task, `${kept}:${last ?? "first"}`, "issue");
+            const summary = yield* startWorker(
+              title,
+              task,
+              `${kept}:${last ?? "first"}`,
+              "issue",
+              [],
+              undefined,
+              undefined,
+              undefined,
+              yield* chainNow(from),
+            );
 
             yield* kv.put(ThreadId, kept, summary.id);
 
@@ -2581,7 +2733,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (full !== null) return { ok: false as const, reason: full };
 
-            const { summary } = yield* startIssueThread(issue);
+            const { summary } = yield* startIssueThread(issue, undefined, yield* chainNow(from));
 
             return { ok: true as const, id: summary.id, title: summary.title };
           }),
@@ -2665,64 +2817,66 @@ This project is shared, so it has no general memory: use only the project scope,
             return { threadId: id, ...result };
           }),
 
-        scheduledTasks: () =>
-          scheduled.pipe(Effect.map((all) => all.toSorted((a, b) => a.createdAt - b.createdAt))),
+        automations: () => automations.list,
 
-        /** Create (id null) or change a task. Null when the id names no task. */
-        saveScheduledTask: (id: ScheduledTaskId | null, draft: ScheduledTaskDraft) =>
+        /** Create (id null) or change one. A string is why not; null: the id names none. */
+        saveAutomation: (id: AutomationId | null, draft: AutomationDraft) =>
+          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true)),
+
+        /**
+         * An agent makes or changes one. Work that an automation started cannot turn on another:
+         * it is saved as off, and the owner turns it on.
+         */
+        agentAutomation: (from: string, id: AutomationId | null, draft: AutomationDraft) =>
           Effect.gen(function* () {
-            const existing = id === null ? null : yield* taskOf(id);
+            yield* noteGithubOnce;
 
-            if (id !== null && existing === null) return null;
+            const byItself = (yield* chainNow(from)).length > 0;
 
-            const task: ScheduledTask = {
-              id: existing?.id ?? ScheduledTaskId.make(newId("sch")),
-              paused: false,
-              createdAt: Date.now(),
-              runs: 0,
-              lastRunAt: null,
-              lastThreadId: null,
-              lastError: null,
-              ...existing,
-              ...draft,
-            };
+            if (byItself && id !== null)
+              return "An automation started this work, so it cannot change automations. Tell the owner what you would change.";
 
-            yield* saveTask(task);
-            yield* arm(task);
-
-            return task;
+            return yield* automations.save(id, draft, "agent", !byItself);
           }),
 
-        pauseScheduledTask: (id: ScheduledTaskId, paused: boolean) =>
+        /** The same limit for turning one on. A string is why not. */
+        agentSetAutomation: (from: string, id: AutomationId, enabled: boolean) =>
           Effect.gen(function* () {
-            const existing = yield* taskOf(id);
-
-            if (existing === null) return null;
-
-            const task = yield* saveTask({ ...existing, paused });
-
-            yield* arm(task);
-
-            return task;
+            return enabled && (yield* chainNow(from)).length > 0
+              ? "An automation started this work, so it cannot turn automations on. Ask the owner."
+              : yield* automations.setEnabled(id, enabled);
           }),
 
-        deleteScheduledTask: (id: ScheduledTaskId) =>
+        /** The same limit for a delete. A string is why not. */
+        agentDeleteAutomation: (from: string, id: AutomationId) =>
           Effect.gen(function* () {
-            yield* tick.cancel(id).pipe(Effect.orDie);
-            yield* kv.remove(`sched:${id}`);
+            if ((yield* chainNow(from)).length > 0)
+              return "An automation started this work, so it cannot delete automations. Ask the owner.";
+
+            yield* automations.remove(id);
+
+            return null;
           }),
 
-        runScheduledTask: (id: ScheduledTaskId) =>
-          Effect.gen(function* () {
-            const task = yield* taskOf(id);
+        setAutomation: (id: AutomationId, enabled: boolean) => automations.setEnabled(id, enabled),
 
-            return task === null ? null : yield* runTask(task, Date.now());
-          }),
+        deleteAutomation: (id: AutomationId) => automations.remove(id),
+
+        runAutomation: (id: AutomationId) => automations.runByHand(id),
+
+        automationRuns: (id: AutomationId) => automations.runs(id),
+
+        events: () => automations.events,
 
         issues: () => issues.pipe(Effect.map(sortIssues)),
 
         /** Create (id null) or change an issue. Null when the id names no issue. */
-        saveIssue: (id: IssueId | null, draft: Pick<Issue, "title" | "body">) =>
+        saveIssue: (
+          id: IssueId | null,
+          draft: Pick<Issue, "title" | "body">,
+          /** The thread whose agent does it. */
+          from?: string,
+        ) =>
           Effect.gen(function* () {
             const now = Date.now();
 
@@ -2740,7 +2894,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(Schema.Number, "issue-count", number);
 
-            return yield* saveIssue({
+            const issue = yield* saveIssue({
               id: IssueId.make(newId("iss")),
               number,
               ...draft,
@@ -2749,15 +2903,29 @@ This project is shared, so it has no general memory: use only the project scope,
               createdAt: now,
               updatedAt: now,
             });
+
+            yield* emit(
+              Events.ofIssue(issue),
+              from === undefined ? undefined : yield* chainNow(from),
+            );
+
+            return issue;
           }),
 
-        setIssueState: (id: IssueId, state: Issue["state"]) =>
+        setIssueState: (id: IssueId, state: Issue["state"], from?: string) =>
           Effect.gen(function* () {
             const existing = yield* issueOf(id);
 
             if (existing === null || existing.state === state) return existing;
 
-            return yield* saveIssue({ ...existing, state, updatedAt: Date.now() });
+            const issue = yield* saveIssue({ ...existing, state, updatedAt: Date.now() });
+
+            yield* emit(
+              Events.ofIssue(issue),
+              from === undefined ? undefined : yield* chainNow(from),
+            );
+
+            return issue;
           }),
 
         deleteIssue: (id: IssueId) => kv.remove(`issue:${id}`),
