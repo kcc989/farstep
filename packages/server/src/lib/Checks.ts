@@ -89,6 +89,8 @@ export const RunRequest = Schema.Struct({
   host: Schema.optionalKey(RepositoryHost),
   /** The connected Cloudflare account its deploy steps use; null or missing: none. */
   accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The commit is a change's, and its deploy steps deploy a preview of it. */
+  preview: Schema.optionalKey(Schema.Boolean),
   /** Missing: a push. */
   trigger: Schema.optionalKey(PipelineTrigger),
   /** The one action to run; null or missing: those that listen to the trigger. */
@@ -128,8 +130,13 @@ export type Report = typeof Report.Type;
 /** The header that names the pipeline on a call from the Ci Worker, as JSON of a RunRef. */
 export const RUN_HEADER = "x-farstep-ci-run";
 
-/** Set on a request that a step's container made: "check" or "deploy". Absent on a report. */
+/** Set on a request that a step's container made. Absent on a report. */
 export const STEP_HEADER = "x-farstep-ci-step";
+
+/** What a step's container may do on the network. */
+export const StepRole = Schema.Literals(["check", "deploy", "preview"]);
+
+export type StepRole = typeof StepRole.Type;
 
 /* ---------- steps ---------- */
 
@@ -141,7 +148,10 @@ export const StepOptions = Schema.Struct({
   env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   cache: Schema.optionalKey(Schema.Struct({ inputs: Schema.Array(Schema.String) })),
   config: Schema.optionalKey(Schema.Struct({ timeout: Schema.optionalKey(Schema.Number) })),
-  /** Runs only on the default branch, and is the only step that can use the Cloudflare token. */
+  /**
+   * The only step that can use the Cloudflare token. On the default branch it deploys; for a
+   * change it deploys the change's preview; on other branches it does not run.
+   */
   deploy: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -186,6 +196,7 @@ export const stepCommand = (
     readonly branch: string;
     readonly sha: string;
     readonly accountId?: string | null;
+    readonly preview?: boolean;
   },
 ) => {
   const values: Record<string, string> = {};
@@ -200,6 +211,8 @@ export const stepCommand = (
     values["CLOUDFLARE_API_TOKEN"] = TOKEN_PLACEHOLDER;
 
     if (facts.accountId != null) values["CLOUDFLARE_ACCOUNT_ID"] = facts.accountId;
+
+    if (facts.preview === true) values["FARSTEP_PREVIEW"] = "true";
   }
 
   for (const [name, value] of Object.entries(options.env ?? {})) {

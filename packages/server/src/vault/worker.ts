@@ -7,8 +7,11 @@ import { DurableObject } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type CloudflareError, wantsToken } from "../lib/CloudflareAccount.ts";
+import { AppError, ErrorQuery } from "../lib/AppErrors.ts";
+import * as PreviewGate from "../lib/PreviewGate.ts";
+import type { Send } from "../lib/PreviewGate.ts";
 import * as Vault from "../lib/Vault.ts";
-import { refusal } from "../lib/VaultGuard.ts";
+import { type Asked, refusal } from "../lib/VaultGuard.ts";
 
 /**
  * The Vault Worker: the only one with the Cloudflare tokens (lib/Vault.ts). It has no address,
@@ -55,6 +58,8 @@ const costOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.ReadCost));
 
 const adoptOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.Adopt));
 
+const errorsOf = Schema.decodeUnknownSync(Schema.fromJsonString(ErrorQuery));
+
 export class TokenVault extends DurableObject<Env> {
   private readonly vault = Vault.make(
     {
@@ -78,8 +83,14 @@ export class TokenVault extends DurableObject<Env> {
   );
 
   /** For the Worker below, which is the only one that can call it. */
-  deployToken() {
-    return Effect.runPromise(this.vault.deployToken);
+  deployAccess(): Promise<Access | null> {
+    return Effect.runPromise(
+      Effect.all([this.vault.deployToken, this.vault.status]).pipe(
+        Effect.map(([token, { account }]) =>
+          token === null || account === null ? null : { token, accountId: account.id },
+        ),
+      ),
+    );
   }
 
   override async fetch(request: Request) {
@@ -98,6 +109,8 @@ export class TokenVault extends DurableObject<Env> {
         return reply(CloudflareCost, this.vault.connectCost(connectOf(body)));
       case "/cost/disconnect":
         return reply(CloudflareCost, this.vault.disconnectCost);
+      case "/errors":
+        return reply(Schema.Array(AppError), this.vault.errors(errorsOf(body)));
       case "/adopt":
         return reply(Schema.Null, this.vault.adopt(adoptOf(body)).pipe(Effect.as(null)));
       default:
@@ -112,12 +125,104 @@ const denied = (reason: string) =>
     headers: { "x-farstep-denied": "1" },
   });
 
+/** Sends a request with the token, when it leaves Farstep's own resources alone. */
+const sender =
+  (env: Env, token: string) =>
+  async (asked: Asked): Promise<Response> => {
+    const authorization = `Bearer ${token}`;
+
+    const reason = await refusal(
+      asked,
+      {
+        prefix: env.FARSTEP_NAME,
+        stage: env.ALCHEMY_STAGE,
+        domains: [env.FARSTEP_DOMAIN, env.FARSTEP_API_DOMAIN].filter((domain) => domain !== ""),
+      },
+      async (address) => {
+        const found = await fetch(address, { headers: { authorization } });
+
+        if (found.status === 404) return null;
+
+        // Not JSON, so the change is refused: what it would change is not known.
+        return found.ok ? found.text() : "";
+      },
+    );
+
+    if (reason !== null) return denied(reason);
+
+    const headers = new Headers(asked.headers);
+
+    headers.set("authorization", authorization);
+
+    // A redirect goes back to the step, so the token never follows one to another host.
+    return fetch(asked.url, {
+      method: asked.method,
+      headers,
+      body: asked.body,
+      redirect: "manual",
+    });
+  };
+
+/** How the preview's gate sends a request: through the same guard as a deploy's. */
+const previewSend =
+  (env: Env, token: string): Send =>
+  async (path, init) => {
+    const request = new Request(`https://api.cloudflare.com/client/v4${path}`, init);
+
+    return sender(
+      env,
+      token,
+    )({
+      method: request.method,
+      url: request.url,
+      headers: request.headers,
+      body: request.method === "GET" ? null : await request.arrayBuffer(),
+    });
+  };
+
+const grantOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.PreviewGrant));
+
+const removalOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.RemovePreview));
+
+const uploadedText = Schema.encodeSync(Schema.fromJsonString(PreviewGate.Uploaded));
+
+interface Access {
+  readonly token: string;
+  readonly accountId: string;
+}
+
+/** A preview step's request, as far as its gate lets it go. */
+const forwardPreview = async (
+  asked: Asked,
+  grant: Vault.PreviewGrant,
+  env: Env,
+  access: Access,
+) => {
+  const { response, uploaded, refused } = await PreviewGate.pass(
+    asked,
+    { ...grant, accountId: access.accountId },
+    previewSend(env, access.token),
+  );
+
+  const answer = new Response(response.body, response);
+
+  if (uploaded !== null)
+    answer.headers.set(Vault.UPLOADED, encodeURIComponent(uploadedText(uploaded)));
+
+  if (refused !== null) answer.headers.set(Vault.REFUSED, encodeURIComponent(refused));
+
+  return answer;
+};
+
 /** A deploy step's request, with the token in place of the placeholder. */
-const forward = async (request: Request, env: Env, token: () => Promise<string | null>) => {
+const forward = async (request: Request, env: Env, access: () => Promise<Access | null>) => {
   const url = request.headers.get(Vault.FORWARD_URL) ?? "";
   const headers = new Headers(request.headers);
 
+  const grant = request.headers.get(Vault.FORWARD_PREVIEW);
+
   headers.delete(Vault.FORWARD_URL);
+  headers.delete(Vault.FORWARD_PREVIEW);
 
   if (!URL.canParse(url) || !wantsToken(headers.get("authorization")))
     return denied("this request does not ask for the token");
@@ -125,35 +230,15 @@ const forward = async (request: Request, env: Env, token: () => Promise<string |
   const body =
     request.method === "GET" || request.method === "HEAD" ? null : await request.arrayBuffer();
 
-  const plain = await token();
+  const found = await access();
 
-  if (plain === null) return denied("no Cloudflare account is connected");
+  if (found === null) return denied("no Cloudflare account is connected");
 
-  const authorization = `Bearer ${plain}`;
+  const asked = { method: request.method, url, headers, body };
 
-  const reason = await refusal(
-    { method: request.method, url, headers, body },
-    {
-      prefix: env.FARSTEP_NAME,
-      stage: env.ALCHEMY_STAGE,
-      domains: [env.FARSTEP_DOMAIN, env.FARSTEP_API_DOMAIN].filter((domain) => domain !== ""),
-    },
-    async (address) => {
-      const found = await fetch(address, { headers: { authorization } });
-
-      if (found.status === 404) return null;
-
-      // Not JSON, so the change is refused: what it would change is not known.
-      return found.ok ? found.text() : "";
-    },
-  );
-
-  if (reason !== null) return denied(reason);
-
-  headers.set("authorization", authorization);
-
-  // A redirect goes back to the step, so the token never follows one to another host.
-  return fetch(url, { method: request.method, headers, body, redirect: "manual" });
+  return grant === null
+    ? sender(env, found.token)(asked)
+    : forwardPreview(asked, grantOf(decodeURIComponent(grant)), env, found);
 };
 
 export default {
@@ -161,8 +246,23 @@ export default {
   async fetch(request: Request, env: Env) {
     const vault = env.VAULT.getByName("tokens");
 
-    return new URL(request.url).pathname === "/forward"
-      ? forward(request, env, () => vault.deployToken())
-      : vault.fetch(request);
+    const access = () => vault.deployAccess();
+
+    switch (new URL(request.url).pathname) {
+      case "/forward":
+        return forward(request, env, access);
+      case "/preview/remove": {
+        const { prefix } = removalOf(await request.text());
+        const found = await access();
+
+        // Without the account there is nothing that can be reached, and nothing to wait for.
+        return Response.json(
+          found === null ||
+            (await PreviewGate.remove(found.accountId, prefix, previewSend(env, found.token))),
+        );
+      }
+      default:
+        return vault.fetch(request);
+    }
   },
 };

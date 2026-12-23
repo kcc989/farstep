@@ -39,6 +39,8 @@ export type Uploaded = typeof Uploaded.Type;
 export interface Passed {
   readonly response: Response;
   readonly uploaded: Uploaded | null;
+  /** Why the request may not go on, when that is not Cloudflare's own word. */
+  readonly refused: string | null;
 }
 
 /** Sends a request with the token on it. The path starts after `/client/v4`. */
@@ -97,15 +99,17 @@ const refused = (message: string) =>
     { status: 403 },
   );
 
+const Envelope = Schema.fromJsonString(Schema.Struct({ result: Schema.Unknown }));
+
+/** The result of a call, or null when it is not what was expected. */
 const jsonOf = async <S extends Schema.Codec<unknown, unknown>>(
   schema: S,
   response: Response,
 ): Promise<S["Type"] | null> =>
-  Option.getOrNull(
-    Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ result: schema })))(
-      await response.text(),
-    ),
-  )?.result ?? null;
+  Schema.decodeUnknownOption(Envelope)(await response.text()).pipe(
+    Option.flatMap(({ result }) => Schema.decodeUnknownOption(schema)(result)),
+    Option.getOrNull,
+  );
 
 const Namespace = Schema.Struct({ id: Schema.String, title: Schema.String });
 
@@ -119,6 +123,11 @@ const Subdomain = Schema.Struct({ subdomain: Schema.String });
 
 class Failed extends Error {}
 
+const failed = async (what: string, response: Response) =>
+  new Failed(
+    `Cloudflare did not make ${what}: ${response.status} ${(await response.text()).slice(0, 300)}`,
+  );
+
 const json = (method: string, body: Schema.Json) => ({
   method,
   headers: new Headers({ "content-type": "application/json" }),
@@ -130,11 +139,6 @@ const resourcesOf = (preview: Preview, send: Send) => {
   const mine = (name: string) => name.startsWith(`${preview.prefix}-`);
 
   const get = (path: string) => send(`${account}${path}`, { method: "GET" });
-
-  const failed = async (what: string, response: Response) =>
-    new Failed(
-      `Cloudflare did not make ${what}: ${response.status} ${(await response.text()).slice(0, 300)}`,
-    );
 
   const namespaceNamed = async (title: string) => {
     for (let page = 1; page <= PAGES; page++) {
@@ -348,6 +352,7 @@ const bindingOf = async (
         ...(script === "" ? undefined : { script_name: own(script) }),
       };
     }
+
     case "workflow": {
       const script = text(binding["script_name"]);
 
@@ -358,6 +363,7 @@ const bindingOf = async (
         ...(script === "" ? undefined : { script_name: own(script) }),
       };
     }
+
     case "service":
       return {
         ...only(binding, ["entrypoint"]),
@@ -411,7 +417,7 @@ const metadataOf = async (asked: JsonObject, preview: Preview, resources: Resour
 
   const migrations = migrationsOf(asked["migrations"]);
 
-  const metadata: JsonObject = {
+  const metadata = {
     ...only(asked, SETTINGS),
     ...(migrations === null ? undefined : { migrations }),
     bindings,
@@ -456,16 +462,22 @@ const bodyOf = (body: ArrayBuffer | null): JsonObject | null =>
     ? null
     : Option.getOrNull(Schema.decodeUnknownOption(JsonText)(new TextDecoder().decode(body)));
 
+const answer = (response: Response): Passed => ({ response, uploaded: null, refused: null });
+
+const refusal = (message: string): Passed => ({ ...answer(refused(message)), refused: message });
+
+const tail = (parts: ReadonlyArray<string>) =>
+  parts.map((part) => `/${encodeURIComponent(part)}`).join("");
+
 /** Send a preview's request to Cloudflare as far as it may go. */
 export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<Passed> => {
   const url = new URL(asked.url);
   const resources = resourcesOf(preview, send);
   const own = (name: string) => ownName(preview.prefix, name);
   const reads = asked.method === "GET" || asked.method === "HEAD";
-  const answer = (response: Response): Passed => ({ response, uploaded: null });
 
   const refuse = (what: string) =>
-    answer(refused(`${what} is not possible in a preview (${asked.method} ${url.pathname})`));
+    refusal(`${what} is not possible in a preview (${asked.method} ${url.pathname})`);
 
   if (url.protocol !== "https:" || url.hostname !== HOST || url.port !== "")
     return refuse("another host");
@@ -523,8 +535,6 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
   };
 
   const goJson = (path: string, body: JsonObject) => go(path, JSON.stringify(body));
-  const tail = (parts: ReadonlyArray<string>) =>
-    parts.map((part) => `/${encodeURIComponent(part)}`).join("");
 
   const upload = async (worker: string, path: string): Promise<Passed> => {
     const form = await new Response(asked.body, {
@@ -551,7 +561,9 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     for (const [name, value] of form.entries()) {
       if (name === "metadata" || name === "settings") continue;
 
-      if (value instanceof File) body.append(name, value, value.name);
+      const file: unknown = value;
+
+      if (file instanceof File) body.append(name, file, file.name);
       else body.append(name, value);
     }
 
@@ -571,6 +583,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     return {
       response,
       uploaded: { worker, address: await resources.address(worker), left: next.left },
+      refused: null,
     };
   };
 
@@ -706,7 +719,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
       if (name === "") return reads ? answer(reply([])) : refuse("a queue with no name");
 
       const found = await jsonOf(
-        Schema.Array(Queue),
+        Schema.Array(Schema.Record(Schema.String, Schema.Json)),
         await send(`${resources.account}/queues?name=${await resources.queue(name)}`, {
           method: "GET",
         }),
@@ -784,7 +797,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
         return refuse("this call");
     }
   } catch (cause) {
-    if (cause instanceof Failed) return answer(refused(cause.message));
+    if (cause instanceof Failed) return refusal(cause.message);
 
     throw cause;
   }
@@ -793,6 +806,8 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 /* ---------- the end of a preview ---------- */
 
 const Script = Schema.Struct({ id: Schema.String });
+
+const Consumer = Schema.Struct({ consumer_id: Schema.String });
 
 const Named = Schema.Struct({ name: Schema.String });
 
@@ -846,11 +861,15 @@ export const remove = async (accountId: string, prefix: string, send: Send): Pro
     mine(item.queue_name),
   );
 
-  // A Worker that reads a queue cannot go before the queue does.
-  for (const queue of queues) await drop(`/queues/${queue.queue_id}`);
+  // A Worker cannot go while it reads a queue, and a queue cannot go while a Worker sends to it.
+  for (const { queue_id: id } of queues)
+    for (const consumer of (await list(Schema.Array(Consumer), `/queues/${id}/consumers`)) ?? [])
+      await drop(`/queues/${id}/consumers/${consumer.consumer_id}`);
 
   for (const { id } of (await list(Schema.Array(Script), "/workers/scripts")) ?? [])
     if (mine(id)) await drop(`/workers/scripts/${encodeURIComponent(id)}?force=true`);
+
+  for (const { queue_id: id } of queues) await drop(`/queues/${id}`);
 
   for (let page = 1; page <= PAGES; page++) {
     const found = await list(
