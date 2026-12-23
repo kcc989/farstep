@@ -101,6 +101,10 @@ takes about 5 to 10 minutes. At the end it prints:
     https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
 ```
 
+A copy that already has an owner gets only its address there, for example after an
+update. When `setup` cannot tell (Cloudflare Access is in front of it), it still
+prints the link.
+
 ### How it builds without Docker
 
 Agents work in a container image with git, Claude Code and Antigravity. Before
