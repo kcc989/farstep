@@ -55,7 +55,7 @@ A failed scenario goes back to the thread by itself, for up to 3 rounds. An agen
 Open a list with 12 rows and press Export. A CSV file downloads, with one line for each row.
 ```
 
-The verifier plays all of them for each change. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
+The verifier plays them for each change. If there are more than 8, it plays those that the change can affect, and says how many it left out and why. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
 
 The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If the change has a [preview](/connect/cloudflare/#previews), the verifier can use it, with your test keys. If your app needs a key and there is no preview, the result is **Not run**.
 

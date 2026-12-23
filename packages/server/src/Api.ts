@@ -2424,7 +2424,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 }
 
                 const refused = yield* project.submitReview(threadId, {
-                  summary: given.summary,
+                  summary: Acceptance.summaryOf(wanted.scenarios, given),
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",

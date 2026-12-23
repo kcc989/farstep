@@ -405,6 +405,36 @@ it("refuses a result with a missing scenario or no evidence", () => {
   ).toContain("title");
 });
 
+const longList = (count: number) =>
+  Acceptance.scenariosOf(
+    `\u001Eproject\t.farstep/acceptance/app.md\n${Array.from({ length: count }, (_, index) => `## C${index}\nIt works.\n`).join("\n")}\u001Echange\t.farstep/acceptance/new.md\n## New\nIt works.\n`,
+  );
+
+const seen = (id: string) => ({ id, result: "passed", notes: "Saw it.", output: "ok" }) as const;
+
+it("leaves out only checks of a long list, with a reason, and none that failed before", () => {
+  const given = (count: number, why = "They are other pages.") => ({
+    summary: "Works.",
+    scenarios: [seen("app/c0"), seen("new/new")],
+    left_out: { ids: Array.from({ length: count - 1 }, (_, index) => `app/c${index + 1}`), why },
+  });
+
+  const problem = (count: number, result: Acceptance.Submission) =>
+    Acceptance.submissionProblem(longList(count), result, []);
+
+  expect(problem(9, given(9))).toBeNull();
+  expect(problem(9, given(8))).toContain("app/c8");
+  expect(problem(9, given(9, ""))).toContain("why");
+  expect(problem(8, given(8))).toContain("Leave nothing out");
+  expect(problem(9, { ...given(9), left_out: { ids: ["new/new"], why: "No." } })).toContain("adds");
+  expect(Acceptance.summaryOf(longList(9), given(9))).toContain("8 of 10 acceptance checks");
+
+  const failed = Acceptance.proofOf(longList(9), { ...seen("app/c1"), result: "failed" }, []);
+
+  expect(Acceptance.dropped([failed], [])).toContain("app/c1");
+  expect(Acceptance.dropped([{ ...failed, result: "passed" }], [])).toBeNull();
+});
+
 it("fits path patterns", () => {
   expect(fits([], ["a.ts"])).toBe(true);
   expect(fits(["*.css"], ["packages/web/src/styles.css"])).toBe(true);

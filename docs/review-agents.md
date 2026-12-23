@@ -83,7 +83,10 @@ change cannot write to any of the three for its own check.
 
 - `project`: acceptance checks, in `.farstep/acceptance/*.md` on the default branch. Each `## `
   heading is one scenario, and the text below it says what a person does and must see. A file
-  with no such heading is one scenario. At most 40 scenarios and 100 KB for a run.
+  with no such heading is one scenario. At most 40 scenarios and 100 KB for a run. It plays all of
+  them when there are at most 8. With more, it may leave out those that the change cannot reach
+  (`left_out`). It must say why, and the summary says how many. It cannot leave out one that failed
+  in an earlier round, or one that the change adds.
 - `change`: new scenarios that the change adds. A scenario that the change edits or removes is
   played as the default branch has it, so an author cannot weaken its own judge.
 - `task`: up to 8 that the verifier writes from the task when the checks do not cover it. They

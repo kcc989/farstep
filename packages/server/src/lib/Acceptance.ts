@@ -31,6 +31,10 @@ export type Scenario = typeof Scenario.Type;
 /** Scenarios that one run plays from the repository, and those the verifier may add. */
 const MAX_SCENARIOS = 40;
 const MAX_ADDED = 8;
+
+/** With more checks than this, a run may leave out those that its change cannot reach. */
+const PLAY_ALL = 8;
+
 const MAX_FILES = 40;
 const MAX_BYTES = 100_000;
 
@@ -96,16 +100,22 @@ export const scenariosOf = (output: string): ReadonlyArray<Scenario> => {
   return [...found.values()].slice(0, MAX_SCENARIOS);
 };
 
+const mayLeaveOut = (scenarios: ReadonlyArray<Scenario>) =>
+  scenarios.filter((item) => item.source === "project").length > PLAY_ALL;
+
 /** The list as the verifier reads it. */
 export const listText = (scenarios: ReadonlyArray<Scenario>) =>
   scenarios.length === 0
     ? "This repository has no acceptance checks.\n"
-    : scenarios
-        .map(
+    : [
+        mayLeaveOut(scenarios)
+          ? `These ${scenarios.length} checks cover the whole project. Play those that this change can reach, and name the others in "left_out".\n`
+          : "Play every one of these.\n",
+        ...scenarios.map(
           (item) =>
             `## ${item.title}\nid: ${item.id}${item.source === "change" ? "\nThe author added this one in the change." : ""}\n\n${item.text}\n`,
-        )
-        .join("\n");
+        ),
+      ].join("\n");
 
 /* ---------- How the project is run ---------- */
 
@@ -203,6 +213,9 @@ export const Submission = Schema.Struct({
   summary: Schema.String,
   how_to_run: Schema.optional(Schema.String),
   no_screenshot: Schema.optional(Schema.String),
+  left_out: Schema.optional(
+    Schema.Struct({ ids: Schema.Array(Schema.String), why: Schema.String }),
+  ),
   scenarios: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -249,7 +262,19 @@ export const submissionProblem = (
 ): string | null => {
   const ids = given.scenarios.map((item) => item.id);
   const known = new Set(scenarios.map((item) => item.id));
-  const missing = [...known].filter((id) => !ids.includes(id));
+  const leftOut = new Set(given.left_out?.ids);
+  const missing = [...known].filter((id) => !ids.includes(id) && !leftOut.has(id));
+
+  if (leftOut.size > 0) {
+    if (!mayLeaveOut(scenarios))
+      return `Leave nothing out: this project has at most ${PLAY_ALL} checks.`;
+
+    if (scenarios.some((item) => item.source === "change" && leftOut.has(item.id)))
+      return "Play the scenarios that this change adds.";
+
+    if ((given.left_out?.why ?? "").trim() === "")
+      return 'Say in the "why" of "left_out" why this change cannot reach those checks.';
+  }
 
   if (missing.length > 0)
     return `These scenarios have no result: ${missing.join(", ")}. Play them, or give "blocked" with the reason.`;
@@ -259,7 +284,8 @@ export const submissionProblem = (
   if (ids.length === 0)
     return "Give at least one scenario. With no acceptance checks, write them from the task.";
 
-  if (ids.length - known.size > MAX_ADDED) return `Add at most ${MAX_ADDED} scenarios of your own.`;
+  if (ids.filter((id) => !known.has(id)).length > MAX_ADDED)
+    return `Add at most ${MAX_ADDED} scenarios of your own.`;
 
   if (
     files.some((file) => PAGE.test(file)) &&
@@ -274,6 +300,17 @@ export const submissionProblem = (
       .map((item) => problemWith(item, known.has(item.id)))
       .find((problem) => problem !== null) ?? null
   );
+};
+
+/** What the owner reads first: the verifier's words, and how much of the list it did not play. */
+export const summaryOf = (scenarios: ReadonlyArray<Scenario>, given: Submission) => {
+  const count = scenarios.filter(
+    ({ id }) => given.left_out?.ids.includes(id) && !given.scenarios.some((item) => item.id === id),
+  ).length;
+
+  return count === 0
+    ? given.summary
+    : `${given.summary.trim()}\n\n${count} of ${scenarios.length} acceptance checks were not played: ${given.left_out?.why.trim() ?? ""}`;
 };
 
 /** A played scenario as the change keeps it. The words of a listed one come from the list. */
@@ -301,10 +338,15 @@ const RANK: Readonly<Record<Proof["result"], number>> = { failed: 0, blocked: 1,
 export const worstFirst = (proof: ReadonlyArray<Proof>) =>
   proof.toSorted((a, b) => RANK[a.result] - RANK[b.result]);
 
-/** Scenarios that the verifier wrote before and now leaves out: a failure must not just go away. */
+/**
+ * Scenarios that the verifier wrote before, or saw fail, and now leaves out: a failure must not
+ * just go away.
+ */
 export const dropped = (before: ReadonlyArray<Proof>, now: ReadonlyArray<Proof>): string | null => {
   const gone = before.filter(
-    (item) => item.source === "task" && !now.some((next) => next.id === item.id),
+    (item) =>
+      (item.source === "task" || item.result === "failed") &&
+      !now.some((next) => next.id === item.id),
   );
 
   return gone.length === 0
@@ -326,8 +368,9 @@ Start it:
 - Do not change the code, its tests or its settings to make something run. Your own scripts and data go in /tmp.
 
 Play it:
-- ${dir}/scenarios.md holds the acceptance checks that this change is judged by. Play every one of them, in the words that are written there.
-- Then read the task and ${dir}/change.diff, and write 1 to ${MAX_ADDED} scenarios of your own: what a person does, and what they must see. First what the task asks for and the checks do not cover. Then the places where this change is most likely to be wrong. The task says what is right, never the code. A small change needs few.
+- Read the task and ${dir}/change.diff first, then ${dir}/scenarios.md. It holds the acceptance checks of the project and says which of them to play. Play those in the words that are written there.
+- Then write 1 to ${MAX_ADDED} scenarios of your own: what a person does, and what they must see. First what the task asks for and the checks do not cover. Then the places where this change is most likely to be wrong. The task says what is right, never the code. A small change needs few.
+- Do the steps of one scenario in one command where you can, and print only the lines that you need. A usual change takes under 40 commands. After about 70, give the result with what you have seen by then; what you did not get to is a sentence in the summary.
 - One happy try in an empty app hides most faults. Try what fits the change: do it with something already there, do it twice, do something else after it, reload or start again and look if it is still so, stop halfway, give it nothing, a long text or odd characters. Then use what stands next to it: the pages, commands and callers of the changed code that the task does not name must still work.
 - Unit tests alone are no proof. Do what a user does. For a web page, use the command \`browser\` (run \`browser help\`): open it, click, type, read the result, and take a screenshot with \`browser screenshot /tmp/<name>.png\`. A request with curl does not show that a page works. For a command or an API, call it and keep the output.
 - When the change touches what a page looks like, look at it in a wide window and on a phone (\`browser resize phone\`), and give the screenshot. Look at each screenshot before you use it. It must show the result, not a spinner or an empty page.
@@ -402,7 +445,7 @@ export const role = (agent: Pick<ReviewAgent, "name" | "instructions">, dir: str
 export const TOOL = {
   name: PROOF_TOOL,
   description:
-    "Give the result of your run. Call it once, with one entry for every scenario of the list and for each one that you wrote. Files are uploaded from your workspace.",
+    "Give the result of your run. Call it once, with one entry for every scenario that you played from the list and for each one that you wrote. Files are uploaded from your workspace.",
   inputSchema: {
     type: "object",
     properties: {
@@ -419,6 +462,13 @@ export const TOOL = {
         type: "string",
         description:
           "Only when the change touches files of a page and no result has a screenshot: why there is nothing to see.",
+      },
+      left_out: {
+        type: "object",
+        description: `Only when the project has more than ${PLAY_ALL} acceptance checks: those that this change cannot reach, and why in one sentence.`,
+        properties: { ids: { type: "array", items: { type: "string" } }, why: { type: "string" } },
+        required: ["ids", "why"],
+        additionalProperties: false,
       },
       scenarios: {
         type: "array",

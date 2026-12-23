@@ -20,6 +20,8 @@ import { spent } from "./verify-eval/model.ts";
 
 const args = process.argv.slice(2);
 
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
+
 const flag = (name: string, fallback: string) => {
   const index = args.indexOf(`--${name}`);
 

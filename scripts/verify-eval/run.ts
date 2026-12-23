@@ -215,6 +215,15 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
   const folder = mkdtempSync(join(tmpdir(), "verify-eval-"));
   const head = prepare(item, folder);
   const { sh, stop } = await machine(folder);
+
+  const clean = () => {
+    stop();
+    rmSync(folder, { recursive: true, force: true });
+  };
+
+  // A run that is stopped leaves no machine behind.
+  process.once("exit", clean);
+
   const model = wanted === "" ? MODEL : wanted;
   const started = Date.now();
   const lines: Array<string> = [];
@@ -384,7 +393,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
 
     return end(null);
   } finally {
-    stop();
-    rmSync(folder, { recursive: true, force: true });
+    clean();
+    process.off("exit", clean);
   }
 };
