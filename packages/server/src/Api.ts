@@ -97,11 +97,8 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
-<<<<<<< HEAD
 import * as Share from "./lib/Share.ts";
-=======
 import { VaultWorker } from "./Vault.ts";
->>>>>>> origin/claude/project-thread-ibp1vh
 import * as CiClient from "./lib/CiClient.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";

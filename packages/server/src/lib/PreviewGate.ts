@@ -497,6 +497,9 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
   if (segments[0] === "memberships" && reads)
     return answer(reply([{ account: { id: preview.accountId, name: "Preview" } }]));
 
+  if (segments[0] === "user" && reads)
+    return answer(reply({ id: "preview", email: "preview", status: "active" }));
+
   if (segments[0] !== "accounts" || segments[1] !== preview.accountId)
     return refuse("a call outside the account's Workers and storage");
 
@@ -579,7 +582,6 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     if (kind === "domains") return reads ? answer(reply([])) : refuse("a domain");
 
-    // Asset uploads, for a step that sends its placeholder there too.
     if (asName === "" || !["scripts", "services", "workers"].includes(kind))
       return refuse("this call");
 
