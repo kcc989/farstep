@@ -5541,6 +5541,9 @@
                         "unanswered": {
                           "type": "boolean"
                         },
+                        "relayed": {
+                          "type": "string"
+                        },
                         "forwarded": {
                           "type": "object",
                           "properties": {
@@ -6596,6 +6599,9 @@
                         },
                         "input": {
                           "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -7548,6 +7554,9 @@
                             },
                             "unanswered": {
                               "type": "boolean"
+                            },
+                            "relayed": {
+                              "type": "string"
                             },
                             "forwarded": {
                               "type": "object",
@@ -8604,6 +8613,9 @@
                             },
                             "input": {
                               "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -9553,6 +9565,9 @@
                           },
                           "unanswered": {
                             "type": "boolean"
+                          },
+                          "relayed": {
+                            "type": "string"
                           },
                           "forwarded": {
                             "type": "object",
@@ -10608,6 +10623,9 @@
                             "type": "string"
                           },
                           "input": {
+                            "type": "string"
+                          },
+                          "reason": {
                             "type": "string"
                           }
                         },

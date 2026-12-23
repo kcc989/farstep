@@ -1620,7 +1620,10 @@ addThread(
       at: now - 5 * MINUTE,
       approvalId: "appr_demo",
       tool: "bash",
-      input: JSON.stringify({ command: "rm -rf packages/*/dist" }),
+      input: JSON.stringify({
+        command: "rm -rf packages/*/dist && git push origin --delete old-build",
+      }),
+      reason: "This also deletes the branch old-build on GitHub, which you did not ask for.",
     }),
   ],
 );

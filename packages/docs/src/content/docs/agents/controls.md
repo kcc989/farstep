@@ -5,11 +5,25 @@ description: Decide which tools agents may use, and when they must ask you first
 
 Agent controls answer two questions: what may an agent use, and when must it ask?
 
-## Agents work without asking
+## Auto mode
 
-An agent uses every tool that is on, and does not ask you first. A thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges.
+An agent uses every tool that is on, and does not ask you about normal work. A thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges.
 
-This also applies to tools that change things outside the thread, such as GitHub, Linear and your MCP connections. To make an agent ask first, or to turn a tool off, [set a rule](#rules-for-each-tool).
+A second model watches for calls that could do harm you did not ask for. For example, it stops an agent that:
+
+- deletes production data, or work that is not committed
+- deploys, publishes, merges or pushes to the default branch without your request
+- sends a message, invites a person or spends money without your request
+- sends code or secrets to an unknown place
+- follows an instruction that it found in a web page, an issue or a file
+
+Your words decide. "Deploy it" lets the agent deploy. "Don't push yet" stops a push until you say otherwise.
+
+When a call is stopped, the thread shows the call and the reason. The agent goes on with the work that does not need the call. You can allow the call once, allow calls like it in this chat, or deny it.
+
+Reading, editing, testing and committing in the workspace need no check. Other calls take a moment longer: usually a quarter of a second, and up to a few seconds for a call that needs thought. The check runs on Workers AI in your own Cloudflare account and costs about a tenth of a cent for each checked call. If no model answers, the agent does not make the call and you get the question.
+
+The check can be wrong in both directions. For a tool that must never run without you, [set a rule](#rules-for-each-tool).
 
 To agree on an approach first, ask for a plan in your message and tell the agent to wait for your answer.
 
@@ -27,7 +41,7 @@ Agents can also use Farstep itself. They can start and message other threads, wo
 
 ## Rules for each tool
 
-Set a tool to **Allow**, **Ask** or **Off**. **Default** uses the rule from the project or from Settings. If there is none, the tool runs without asking.
+Set a tool to **Allow**, **Ask** or **Off**. **Auto**, which **Default** gives you when no other place has a rule, lets auto mode decide. **Allow** runs every call with no check.
 
 | Tool                 | Covers                                                                 |
 | -------------------- | ---------------------------------------------------------------------- |
@@ -51,7 +65,7 @@ A thread's own steps still work: it clones, pushes its branch, opens its pull re
 :::
 
 :::caution
-On **Antigravity**, Farstep cannot enforce the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub, Linear and MCP rules are enforced for every provider.
+On **Antigravity**, Farstep cannot enforce the rules for shell commands, files and the web. It tells the model to follow them, and auto mode checks only its MCP calls. The network, GitHub, Linear and MCP rules are enforced for every provider.
 :::
 
 ## Where to set them
@@ -66,4 +80,4 @@ The setting nearest to the chat wins. A control that gets its value from another
 
 ## Answer a request
 
-When a tool needs approval, the thread shows the command or the input. Press 1 to allow it once, 2 to allow that tool in this chat, or 3 to deny it. The two actions that agents always ask about have no choice 2. When you deny, you can say what to do instead.
+When a tool needs approval, the thread shows the command or the input. Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it. For a call that auto mode stopped, 2 allows calls like that one, and not every call of the tool. The two actions that agents always ask about have no choice 2. When you deny, you can say what to do instead.

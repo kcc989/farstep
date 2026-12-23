@@ -704,6 +704,8 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unanswered: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        relayed: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         forwarded: Option<Forwarded>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
@@ -821,6 +823,8 @@ pub enum Entry {
         approval_id: String,
         tool: String,
         input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     #[serde(rename = "ApprovalDone")]
     ApprovalDone {

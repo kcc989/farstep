@@ -108,6 +108,7 @@ import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
+import * as AutoMode from "./lib/AutoMode.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
@@ -648,6 +649,10 @@ const askedIn = (turn: Turn) => ({
 /** The forwarded part of a message, for a copy of it. */
 const passedOn = (forwarded: Forwarded | undefined) =>
   forwarded === undefined ? {} : { forwarded };
+
+/** Marks a message in the transcript that is not a person's own words. */
+const relayedFrom = (source: MessageSource, forwarded: Forwarded | undefined) =>
+  source === "person" || forwarded !== undefined ? {} : { relayed: source };
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
@@ -2567,6 +2572,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
+            ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -3641,6 +3647,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kick;
         });
 
+      /** What auto mode knows of this chat. A rewind empties it. */
+      let chatRecord = AutoMode.EMPTY;
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -3648,6 +3657,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
+        judge: (tool, input, answers) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+            const current = yield* meta;
+
+            // Read only what is new: a long chat has thousands of entries.
+            for (;;) {
+              const page = yield* entriesAfter(chatRecord.upTo, 500);
+
+              if (page.length === 0) break;
+
+              chatRecord = AutoMode.recorded(chatRecord, page);
+            }
+
+            // What woke the agent is not in the transcript in full.
+            const { turn } = current;
+
+            const woken =
+              turn === null || sourceOf(turn) === "person" || turn.forwarded !== undefined
+                ? []
+                : [{ from: sourceOf(turn), text: turn.text }];
+
+            return yield* AutoMode.judge(
+              (model, body) =>
+                Effect.tryPromise(() =>
+                  // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                  binding.run(model as Parameters<typeof binding.run>[0], body, {
+                    gateway: { id },
+                  }),
+                ),
+              {
+                repositories: (current.context?.repositories ?? []).map(
+                  (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
+                ),
+                said: [...chatRecord.said, ...woken],
+                actions: chatRecord.actions,
+                ...answers,
+              },
+              tool,
+              input,
+            );
+          }),
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
@@ -4738,6 +4790,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     attachments: [...attachments],
                     ...Runs.authored(author),
                     ...passed,
+                    ...relayedFrom(source, forwarded),
                   }),
               );
             }
@@ -5523,6 +5576,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const { rewoundForward: _older, ...current } = yield* meta;
             const { forwarded } = target.value;
+
+            chatRecord = AutoMode.EMPTY;
 
             const rewound: Meta = {
               ...current,
