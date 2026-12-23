@@ -1,7 +1,7 @@
 import * as Interaction from "alchemy/Interaction";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { SCOPES, withAnswers } from "./cloudflare-sign-in.ts";
+import { SCOPES, scopesFor, withAnswers } from "./cloudflare-sign-in.ts";
 
 const prompts = Effect.runSync(
   Effect.provide(Interaction.Interaction, Interaction.layerNonInteractive()),
@@ -21,7 +21,7 @@ const person = {
   },
 };
 
-const { prompt } = withAnswers(person);
+const { prompt } = withAnswers(person, SCOPES);
 
 const options = (...values: ReadonlyArray<string>) =>
   values.map((value) => ({ value, label: value }));
@@ -42,6 +42,17 @@ describe("the Cloudflare sign-in", () => {
         }),
       ),
     ).toEqual(SCOPES);
+  });
+
+  it("asks for the right to make tokens only when Farstep makes one", () => {
+    expect(scopesFor([])).toEqual(SCOPES);
+    expect(SCOPES).not.toContain("account_api_tokens:create");
+    expect(scopesFor(["cost"])).toContain("account-analytics.read");
+    expect(scopesFor(["cost"])).not.toContain("d1.write");
+
+    expect(
+      scopesFor(["cost", "deploys"]).filter((scope) => scope === "account_api_tokens:create"),
+    ).toHaveLength(1);
   });
 
   it("leaves the account to the person", () => {

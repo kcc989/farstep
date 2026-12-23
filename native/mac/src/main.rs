@@ -7,6 +7,7 @@
 mod account;
 mod app;
 mod audio;
+mod automations;
 mod beside;
 mod browser;
 mod cache;
@@ -118,7 +119,7 @@ const SCENES: &[Scene] = &[
     }),
     ("memory", |s| open_settings(s, Route::Memory)),
     ("app-general", |s| open_settings(s, Route::General)),
-    ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
+    ("automations", |s| open_window(s, Route::Automations("proj_farstep".into()))),
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),

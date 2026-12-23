@@ -7,6 +7,7 @@
  *   … bun scripts/acceptance.ts timing <owner/repo>
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
+ *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   OPENROUTER_API_KEY=… bun scripts/acceptance.ts key
@@ -30,6 +31,7 @@ import {
 import { Entry, RESUMED_NOTICE, ThreadEvent, type ThreadSummary } from "@farstep/contract/Thread";
 import { appendFileSync } from "node:fs";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
+import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -129,6 +131,37 @@ const ciFile = (step: string) =>
   await ci.runner({ name: "check", command: ${JSON.stringify(step)} });
 }
 `;
+
+/**
+ * A deploy step that asks Cloudflare for three things with the placeholder token: a Worker that
+ * does not exist, Farstep's own Vault Worker, and an upload that would bind to it.
+ */
+const vaultProbe = (worker: string) => `const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+const scripts = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/";
+const headers = { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN };
+const bind = new FormData();
+bind.set("metadata", JSON.stringify({ bindings: [{ type: "service", name: "V", service: "${worker}" }] }));
+const ask = async (name, url, init) => {
+  const response = await fetch(url, { ...init, headers });
+  const text = (await response.text()).replace(/\\s+/g, " ").slice(0, 300);
+  console.log(name, response.status, response.headers.get("x-farstep-denied") ?? "-", text);
+};
+await ask("other", scripts + "farstep-probe-none/settings", {});
+await ask("own", scripts + "${worker}", { method: "DELETE" });
+await ask("bind", scripts + "farstep-probe-none", { method: "PUT", body: bind });
+`;
+
+const askCloudflare = async (path: string, init: RequestInit, bearer: string) => {
+  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+  });
+
+  return { status: response.status, text: await response.text() };
+};
+
+/** An answer as `vaultProbe` prints it. */
+const words = (text: string) => text.replace(/\s+/g, " ").slice(0, 300);
 
 const settled = (state: ThreadSummary["state"]) =>
   state === "ReadyForReview" ||
@@ -1237,6 +1270,153 @@ git push -q origin HEAD:endless`,
       const pass = Object.values(checks).every(Boolean);
 
       console.log(JSON.stringify({ ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "vault": {
+      // The Vault Worker on a real deployment: a secret that the setup puts on it stays after the
+      // next deploy, the Api does not have it, and a deploy step gets it only for what is not
+      // Farstep's own. The token is not a real one: Cloudflare's own answer to it shows that it
+      // took the place of the placeholder.
+      const stage = repo;
+      const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+      const prefix = (process.env["FARSTEP_NAME"] ?? "farstep").toLowerCase();
+      const fake = crypto.randomUUID().replaceAll("-", "").padEnd(40, "x");
+
+      const call = async <T>(path: string, init: RequestInit = {}): Promise<Answer<T>> =>
+        JSON.parse(
+          (await askCloudflare(path, init, process.env["CLOUDFLARE_API_TOKEN"] ?? "")).text,
+        );
+
+      const found = yield* Effect.promise(() =>
+        call<ReadonlyArray<{ readonly id: string }>>(`/accounts/${accountId}/workers/scripts`),
+      );
+
+      const nameOf = (part: string) =>
+        found.result.find(({ id }) => id.startsWith(`${prefix}-${part}-${stage}-`))?.id ?? "";
+
+      const worker = nameOf("vault");
+
+      const secretsOf = (script: string) =>
+        call<ReadonlyArray<{ readonly name: string }>>(
+          `/accounts/${accountId}/workers/scripts/${script}/secrets`,
+        ).then((list) => list.result.map(({ name }) => name));
+
+      const place = () =>
+        placeTokens({
+          call,
+          accountId,
+          worker,
+          prefix,
+          wanted: { usage: false, deploys: true },
+          old: { usage: "", deploys: fake },
+          say: (text) => console.log(text),
+        });
+
+      const placed = yield* Effect.promise(place);
+
+      // Another account name changes the Vault Worker, so this deploy uploads it again.
+      const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
+        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, FARSTEP_ACCOUNT_NAME: "Acceptance" },
+      });
+
+      const vaultSecrets = yield* Effect.promise(() => secretsOf(worker));
+      const apiSecrets = yield* Effect.promise(() => secretsOf(nameOf("api")));
+
+      // The new version takes a moment to reach the address.
+      yield* Effect.sleep("15 seconds");
+
+      const status = yield* client.GetCloudflare({});
+      const project = yield* newProject(`acceptance-vault-${Date.now()}`);
+      const name = `vault-${Date.now().toString(36)}`;
+
+      yield* client.UpdateProject({ projectId: project.id, deploys: true });
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      const file = `export default async function build(ci: any): Promise<void> {
+  await ci.runner({ name: "ship", command: "node probe.mjs", deploy: true });
+}
+`;
+
+      const pushed = yield* Effect.promise(
+        () =>
+          Bun.spawn(
+            [
+              "sh",
+              "-c",
+              `set -e
+dir=$(mktemp -d)
+git clone -q "$REMOTE" "$dir"
+cd "$dir"
+git config user.name acceptance
+git config user.email acceptance@farstep.internal
+mkdir -p .farstep
+printf %s "$CI_FILE" > .farstep/ci.ts
+printf %s "$PROBE" > probe.mjs
+git add -A
+git commit -q -m "Add a deploy"
+git push -q origin HEAD:main`,
+            ],
+            {
+              env: {
+                ...process.env,
+                REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+                CI_FILE: file,
+                PROBE: vaultProbe(worker),
+              },
+              // Git's own words can have the remote's token in them.
+              stderr: "ignore",
+            },
+          ).exited,
+      );
+
+      const at = { projectId: project.id, repository: name };
+      const started = yield* client.StartPipeline({ ...at, branch: "main" });
+      const from = Date.now();
+      let state = started.state;
+
+      while ((state === "queued" || state === "running") && Date.now() - from < 4 * MINUTE) {
+        yield* Effect.sleep("3 seconds");
+        state = (yield* client.GetPipeline({ ...at, pipelineId: started.id })).state;
+      }
+
+      const log = (yield* client.GetPipelineLog({ ...at, pipelineId: started.id, step: 0 })).text;
+      const line = (start: string) => log.split("\n").find((text) => text.startsWith(start)) ?? "";
+      const other = `/accounts/${accountId}/workers/scripts/farstep-probe-none/settings`;
+      const withFake = yield* Effect.promise(() => askCloudflare(other, {}, fake));
+
+      const withPlaceholder = yield* Effect.promise(() =>
+        askCloudflare(other, {}, "farstep-egress"),
+      );
+
+      const checks = {
+        placed: placed.includes("deploys"),
+        deployed: deploy.exitCode === 0,
+        secretStays: vaultSecrets.includes(SECRETS.deploys),
+        apiHasNone: !apiSecrets.some((item) => Object.values(SECRETS).includes(item)),
+        connected: status.account?.name === "Acceptance" && status.connectedAt === null,
+        ran: pushed === 0 && state === "success",
+        tokenAdded:
+          line("other") === `other ${withFake.status} - ${words(withFake.text)}` &&
+          words(withFake.text) !== words(withPlaceholder.text),
+        ownRefused: line("own").startsWith("own 403 1 "),
+        bindRefused: line("bind").startsWith("bind 403 1 "),
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(log.replaceAll(fake, "***"));
+      console.log(JSON.stringify({ fake: withFake.text, placeholder: withPlaceholder.text }));
+      console.log(JSON.stringify({ ...checks, status, state, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 

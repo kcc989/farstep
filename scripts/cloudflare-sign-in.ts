@@ -1,7 +1,7 @@
 /**
  * The browser sign-in to Cloudflare, for `bun run setup`:
  *
- *   bun scripts/cloudflare-sign-in.ts <profile>
+ *   bun scripts/cloudflare-sign-in.ts <profile> <add|reconfigure> [cost] [deploys]
  *
  * It is Alchemy's own OAuth sign-in, saved in the same Alchemy profile that the
  * deploy reads. Alchemy asks how to sign in and which permissions to request.
@@ -35,16 +35,6 @@ export const SCOPES: ReadonlyArray<OAuthScopeId> = [
   "artifacts.write",
   "aig.read",
   "aig.write",
-  // The tokens for the cost page and for deploys of your projects
-  // (scripts/cloudflare-tokens.ts). A new token can hold only what this sign-in has.
-  "account_api_tokens:create",
-  "account-analytics.read",
-  "workers-kv-storage.read",
-  "workers-kv-storage.write",
-  "d1.read",
-  "d1.write",
-  "queues.read",
-  "queues.write",
   // Your own domain.
   "zone.read",
   "dns.read",
@@ -54,6 +44,31 @@ export const SCOPES: ReadonlyArray<OAuthScopeId> = [
   // Cloudflare Access.
   "access.read",
   "access.write",
+];
+
+/**
+ * What Farstep needs only when it makes tokens of its own (scripts/cloudflare-tokens.ts): the
+ * right to make them, and what they hold, because a token gets no more than the sign-in has.
+ */
+const EXTRA_SCOPES = {
+  cost: ["account_api_tokens:create", "account-analytics.read"],
+  deploys: [
+    "account_api_tokens:create",
+    "workers-kv-storage.read",
+    "workers-kv-storage.write",
+    "d1.read",
+    "d1.write",
+    "queues.read",
+    "queues.write",
+  ],
+} satisfies Record<string, ReadonlyArray<OAuthScopeId>>;
+
+export type Extra = keyof typeof EXTRA_SCOPES;
+
+const EXTRAS: ReadonlyArray<Extra> = ["cost", "deploys"];
+
+export const scopesFor = (extras: ReadonlyArray<Extra>): ReadonlyArray<OAuthScopeId> => [
+  ...new Set([...SCOPES, ...extras.flatMap((extra) => EXTRA_SCOPES[extra])]),
 ];
 
 /** Alchemy's questions, by their text. A question it renames goes to the person again. */
@@ -69,6 +84,7 @@ const choice = <Value>(
 /** Answers the questions above, and passes every other one on. */
 export const withAnswers = (
   interaction: Interaction.Interaction["Service"],
+  scopes: ReadonlyArray<OAuthScopeId>,
 ): Interaction.Interaction["Service"] => ({
   ...interaction,
   prompt: {
@@ -86,32 +102,42 @@ export const withAnswers = (
     multiSelect: (options) => {
       if (options.message !== SCOPE_LIST) return interaction.prompt.multiSelect(options);
 
-      const answers = SCOPES.flatMap((scope) => choice(options.options, scope) ?? []);
+      const answers = scopes.flatMap((scope) => choice(options.options, scope) ?? []);
 
-      return answers.length === SCOPES.length
+      return answers.length === scopes.length
         ? Effect.succeed(answers)
         : interaction.prompt.multiSelect(options);
     },
   },
 });
 
-const signIn = (profile: string) =>
-  Alchemist.Profile.configure({ profile, provider: "Cloudflare", action: "add" }).pipe(
+const signIn = (
+  profile: string,
+  action: "add" | "reconfigure",
+  scopes: ReadonlyArray<OAuthScopeId>,
+) =>
+  Alchemist.Profile.configure({ profile, provider: "Cloudflare", action }).pipe(
     Effect.provide(
-      Layer.effect(Interaction.Interaction, Effect.map(Interaction.Interaction, withAnswers)).pipe(
-        Layer.provide(Interaction.layer()),
-      ),
+      Layer.effect(
+        Interaction.Interaction,
+        Effect.map(Interaction.Interaction, (interaction) => withAnswers(interaction, scopes)),
+      ).pipe(Layer.provide(Interaction.layer())),
     ),
     Effect.provide(Alchemist.layer()),
     Effect.scoped,
   );
 
 if (import.meta.main) {
-  const profile = process.argv[2];
+  const [profile, action, ...rest] = process.argv.slice(2);
 
-  if (profile === undefined) throw new Error("Usage: bun scripts/cloudflare-sign-in.ts <profile>");
+  if (profile === undefined || (action !== "add" && action !== "reconfigure"))
+    throw new Error(
+      "Usage: bun scripts/cloudflare-sign-in.ts <profile> <add|reconfigure> [cost] [deploys]",
+    );
 
-  await Effect.runPromise(signIn(profile)).catch((error: Error) => {
+  await Effect.runPromise(
+    signIn(profile, action, scopesFor(EXTRAS.filter((extra) => rest.includes(extra)))),
+  ).catch((error: Error) => {
     console.error(`  ${error.message}`);
     process.exit(1);
   });
