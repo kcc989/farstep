@@ -808,6 +808,8 @@ const program = Effect.gen(function* () {
       const edits = yield* client.ListAgentEdits(at);
       const skill = edits.find((edit) => edit.title === "Skill probe");
       const hook = edits.find((edit) => edit.title === "Hooks and plugins");
+      const button = edits.find((edit) => edit.title === "Buttons in the project chat");
+      const automation = edits.find((edit) => edit.title === "Automation Probe");
       const before = yield* client.ListCustomizations(at);
 
       const decide = (edit: typeof skill, action: "apply" | "undo") =>
@@ -821,7 +823,33 @@ const program = Effect.gen(function* () {
       const undone = [yield* decide(hook, "undo"), yield* decide(skill, "undo")];
       const after = yield* client.ListCustomizations(at);
 
+      const buttonsNow = client
+        .GetProject(at)
+        .pipe(Effect.map(({ buttons }) => (buttons ?? []).map(({ label }) => label).join()));
+
+      const madeByProbe = client
+        .ListAutomations(at)
+        .pipe(
+          Effect.map(({ automations: all }) => all.filter(({ title }) => title === "Probe").length),
+        );
+
+      const buttons = [
+        yield* buttonsNow,
+        yield* decide(button, "apply"),
+        yield* buttonsNow,
+        yield* decide(button, "undo"),
+        yield* buttonsNow,
+      ];
+
+      const automations = [
+        yield* madeByProbe,
+        yield* decide(automation, "undo"),
+        yield* madeByProbe,
+      ];
+
       const checks = {
+        buttonWaitsAndUndoes: buttons.join("|") === "|applied|Probe|undone|",
+        automationUndoes: automations.join() === "1,undone,0",
         claudeWriteRefused: result.claudeWriteStatus === 403,
         skillAppliedAtOnce: skill?.state === "applied" && before.items.length === 1,
         hookWaits: hook?.state === "proposed" && before.settings.hooks.length === 0,

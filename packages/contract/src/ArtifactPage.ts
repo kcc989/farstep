@@ -49,7 +49,10 @@ export const ARTIFACT_BRIDGE = `(() => {
     call: async (server, tool, args) =>
       ask("tools.call", { server, tool, argsJson: jsonOf(args || {}) }),
   });
-  const project = Object.freeze({ get: () => ask("project.get", {}) });
+  const project = Object.freeze({
+    get: () => ask("project.get", {}),
+    send: async (text) => ask("project.send", { text: String(text) }),
+  });
   Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
 })();`;
 

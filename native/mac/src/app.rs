@@ -1415,6 +1415,11 @@ pub fn say(thread_id: String, text: String) {
     });
 }
 
+/// Sends a message that the person agreed to. Blocking: runs off the UI thread.
+pub fn send_as_person(client: &Client, thread_id: String, text: String) -> bool {
+    client.call::<SendMessage>(&message(thread_id, text, None)).is_ok()
+}
+
 /// Adds files to the composer, within the attachment limits.
 pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());

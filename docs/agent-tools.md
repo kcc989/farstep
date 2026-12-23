@@ -16,7 +16,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.           |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
 | `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                           |
-| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins and instructions, with Undo.               |
+| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.      |
 | `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                         |
 | `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).          |
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                     |
@@ -50,11 +50,15 @@ with the text from before, so Undo puts that back. Undo and Apply refuse when so
 the text since. The thread and the project chat show a card, and Plugins > Changes by agents
 lists them all.
 
-| Group            | What                                                                                                                                                                                                      |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                           |
-| Waits for a yes  | Instructions, hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
-| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                               |
+| Group            | What                                                                                                                                                                                                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                                                                                            |
+| Waits for a yes  | Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                                                                |
+
+What an agent does to an automation is recorded too (`automation:<id>`), with Undo; it takes
+effect at once. When an automation started the agent's work, no person asked for it, so every
+`customize` waits for a yes.
 
 A proposal does not stop the agent: it goes on with its task. `customize_read` shows what the
 owner dismissed or undid, so that it is not proposed again. A chat's rule for

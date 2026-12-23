@@ -6,7 +6,12 @@ import {
   resolveControls,
 } from "@farstep/contract/Controls";
 import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
-import { type AutomationDraft, type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
+import {
+  Automation,
+  type AutomationDraft,
+  type EventDraft,
+  OUTSIDE,
+} from "@farstep/contract/Automation";
 import {
   AutomationId,
   type GoalId,
@@ -40,7 +45,7 @@ import type {
   ArtifactTool,
   ArtifactToolGrant,
 } from "@farstep/contract/Artifact";
-import { AgentEdit } from "@farstep/contract/AgentEdit";
+import { AgentEdit, AUTOMATION_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import {
   Customization,
   ClaudeSettings,
@@ -222,6 +227,8 @@ const lessonsKey = (threadId: string) => `lessons:${threadId}`;
 const PINNED_PROMPT_LIMIT = 48_000;
 const FILE_LIST_LIMIT = 200;
 
+const isAutomation = Schema.is(Automation);
+
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
@@ -284,6 +291,7 @@ export type ProjectPatch = {
     K in
       | "name"
       | "instructions"
+      | "buttons"
       | "repositories"
       | "environmentId"
       | "model"
@@ -874,6 +882,25 @@ This project is shared, so it has no general memory: use only the project scope,
       const agentEdits = kv
         .list(AgentEdit, "edit:")
         .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
+
+      /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
+      const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
+        Effect.gen(function* () {
+          const all = yield* agentEdits;
+
+          const old = all.filter(
+            (item, index) =>
+              index >= AgentEdits.KEPT - 1 ||
+              (item.state === "proposed" && item.target === edit.target),
+          );
+
+          yield* Effect.forEach(old, (item) =>
+            Effect.andThen(kv.remove(`edit:${item.id}`), kv.remove(`edit-text:${item.id}`)),
+          );
+
+          yield* kv.put(AgentEdits.Texts, `edit-text:${edit.id}`, texts);
+          yield* kv.put(AgentEdit, `edit:${edit.id}`, edit);
+        });
 
       const customization = Effect.gen(function* () {
         const items = yield* kv
@@ -1772,23 +1799,33 @@ This project is shared, so it has no general memory: use only the project scope,
             )
           : MemoryRepo.open(memoryRepos, project.id, memory);
 
-        const prompt = Learn.promptOf(scope, yield* repo.files, exchanges);
+        const known = yield* repo.files;
+        const prompt = Learn.promptOf(scope, known, exchanges);
 
-        if (prompt === null) return [];
+        if (prompt === null) return { lessons: [], repeats: [] };
 
         const ids = yield* owner.credentialIds();
 
-        const changes =
+        const found =
           (yield* SmallModel.ask(credentials, ids, null, prompt, Learn.parse)) ??
           (yield* SmallModel.askWorkersAi(ai, prompt, Learn.parse));
 
-        if (changes === null) return null;
+        if (found === null) return null;
+
+        // Read before this pass writes: a line it adds now was not said before.
+        const repeats = exchanges.some((item) => item.person.trim() !== "")
+          ? Learn.repeatsIn(
+              known.find((file) => file.path === Learn.CORRECTIONS)?.content ?? null,
+              found.again,
+              thread.id,
+            )
+          : [];
 
         const author = MemoryRepo.threadAuthor(thread.title, thread.id);
         const stamp = Learn.stampOf(Date.now(), thread.id);
         const saved: Array<string> = [];
 
-        for (const change of changes) {
+        for (const change of found.changes) {
           let lessons: ReadonlyArray<string> = [];
 
           const commit = yield* repo.change(
@@ -1825,7 +1862,119 @@ This project is shared, so it has no general memory: use only the project scope,
           );
         }
 
-        return saved;
+        return { lessons: saved, repeats };
+      });
+
+      /** Keep an edit, and show its card in the thread and in the project chat. */
+      const recordEdit = Effect.fn(function* (
+        edit: AgentEdit,
+        texts: AgentEdits.Texts,
+        text: string,
+      ) {
+        const project = yield* info;
+
+        yield* addAgentEdit(edit, texts);
+
+        const note = Entry.cases.Notice.make({
+          id: "",
+          at: 0,
+          text,
+          edit: { projectId: project.id, editId: edit.id },
+        });
+
+        yield* threads.getByName(edit.threadId).note(note);
+
+        if (edit.threadId !== project.orchestratorId)
+          yield* threads.getByName(project.orchestratorId).note(note);
+      });
+
+      /** An automation as an edit keeps it; null when there is none. */
+      const automationText = (id: string) =>
+        Effect.map(automations.list, (all) => {
+          const found = all.find((item) => item.id === id);
+
+          return found === undefined ? null : AgentEdits.automationText(found);
+        });
+
+      /** Run a change by an agent to one automation, and record what it did. */
+      const recorded = <A, E, R>(
+        from: string,
+        id: AutomationId | null,
+        change: Effect.Effect<A, E, R>,
+        idOf: (result: A) => string | null,
+      ) =>
+        Effect.gen(function* () {
+          const before = id === null ? null : yield* automationText(id);
+          const result = yield* change;
+          const changed = id ?? idOf(result);
+          const after = changed === null ? null : yield* automationText(changed);
+
+          if (changed === null || before === after) return result;
+
+          const thread = (yield* summaries).find((item) => item.id === from);
+          const said = AgentEdits.automationChange(before, after);
+
+          yield* recordEdit(
+            {
+              id: newId("edt"),
+              at: Date.now(),
+              threadId: from,
+              threadTitle: thread?.title ?? "Project chat",
+              title: said.title,
+              target: `${AUTOMATION_TARGET}${changed}`,
+              reason: said.reason,
+              asks: null,
+              state: "applied",
+              patch: AgentEdits.patchOf(before, after),
+            },
+            { before, after },
+            `${said.title}. ${said.reason}`,
+          );
+
+          return result;
+        });
+
+      /**
+       * The owner had to say a correction again, so memory did not hold it. Propose it as a
+       * rule in the instructions, which every agent reads. Nothing changes until they agree,
+       * and a rule that was proposed before is not proposed again, whatever they answered.
+       */
+      const proposeRules = Effect.fn(function* (
+        thread: ThreadSummary,
+        repeats: ReadonlyArray<Learn.Repeat>,
+      ) {
+        const project = yield* info;
+        const edits = yield* agentEdits;
+
+        // It would take the place of a proposal that the owner has not answered yet.
+        if (edits.some((edit) => edit.target === INSTRUCTIONS_TARGET && edit.state === "proposed"))
+          return;
+
+        const open = repeats.filter(
+          ({ rule }, index) =>
+            repeats.findIndex((item) => item.rule === rule) === index &&
+            !edits.some((edit) => edit.target === INSTRUCTIONS_TARGET && edit.patch.includes(rule)),
+        );
+
+        const before = project.instructions || null;
+        const after = Learn.instructionsWith(project.instructions, open);
+
+        if (after === null || after.length > AgentEdits.TEXT_LIMIT) return;
+
+        const edit: AgentEdit = {
+          id: newId("edt"),
+          at: Date.now(),
+          threadId: thread.id,
+          threadTitle: thread.title,
+          title: AgentEdits.titleOf(INSTRUCTIONS_TARGET),
+          target: INSTRUCTIONS_TARGET,
+          reason: Learn.reasonOf(open),
+          asks: AgentEdits.asksOf(INSTRUCTIONS_TARGET, after, before, false),
+          state: "proposed",
+          patch: AgentEdits.patchOf(before, after),
+        };
+
+        yield* recordEdit(edit, { before, after }, `Proposed: ${edit.title}. ${edit.reason}`);
       });
 
       /** Learn from a thread that went quiet, off the thread's turn: a pass can take a minute. */
@@ -1862,7 +2011,11 @@ This project is shared, so it has no general memory: use only the project scope,
                 Effect.catchCause((cause) =>
                   Effect.logWarning(`memory: no pass over ${scope}`, cause).pipe(Effect.as(null)),
                 ),
-                Effect.map((lessons) => ({ scope, lessons })),
+                Effect.map((found) => ({
+                  scope,
+                  lessons: found?.lessons ?? null,
+                  repeats: found?.repeats ?? [],
+                })),
               ),
             { concurrency: 2 },
           );
@@ -1886,6 +2039,13 @@ This project is shared, so it has no general memory: use only the project scope,
                   text: Learn.noticeOf(scope, lessons),
                 }),
               );
+
+          const repeats = results.flatMap((result) => result.repeats);
+
+          if (project.kind !== "conversation" && repeats.length > 0)
+            yield* proposeRules(thread, repeats).pipe(
+              Effect.catchCause((cause) => Effect.logWarning("memory: no proposal", cause)),
+            );
 
           const failed = results.some((result) => result.lessons === null);
           const failures = failed ? pending.failures + 1 : 0;
@@ -3179,7 +3339,12 @@ This project is shared, so it has no general memory: use only the project scope,
             if (byItself && id !== null)
               return "An automation started this work, so it cannot change automations. Tell the owner what you would change.";
 
-            return yield* automations.save(id, draft, "agent", !byItself);
+            return yield* recorded(
+              from,
+              id,
+              automations.save(id, draft, "agent", !byItself),
+              (saved) => (isAutomation(saved) ? saved.id : null),
+            );
           }),
 
         /** The same limit for turning one on. A string is why not. */
@@ -3187,7 +3352,7 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             return enabled && (yield* chainNow(from)).length > 0
               ? "An automation started this work, so it cannot turn automations on. Ask the owner."
-              : yield* automations.setEnabled(id, enabled);
+              : yield* recorded(from, id, automations.setEnabled(id, enabled), () => id);
           }),
 
         /** The same limit for a delete. A string is why not. */
@@ -3196,9 +3361,26 @@ This project is shared, so it has no general memory: use only the project scope,
             if ((yield* chainNow(from)).length > 0)
               return "An automation started this work, so it cannot delete automations. Ask the owner.";
 
-            yield* automations.remove(id);
+            yield* recorded(from, id, automations.remove(id), () => id);
 
             return null;
+          }),
+
+        /** Whether an automation led to this thread's work: then no person asked for it. */
+        byItself: (from: string) => Effect.map(chainNow(from), (chain) => chain.length > 0),
+
+        automationText,
+
+        /** Undo of an agent's change to an automation. A string is why not. */
+        restoreAutomation: (id: AutomationId, text: string | null) =>
+          Effect.gen(function* () {
+            if (text === null) return yield* automations.remove(id).pipe(Effect.as(null));
+
+            const kept = AgentEdits.automationIn(text);
+
+            return kept === null
+              ? "The automation from before could not be read."
+              : yield* automations.restore(id, kept.draft, kept.enabled);
           }),
 
         setAutomation: (id: AutomationId, enabled: boolean) => automations.setEnabled(id, enabled),
@@ -3545,24 +3727,7 @@ This project is shared, so it has no general memory: use only the project scope,
             return edit === undefined || texts === null ? null : { edit, texts };
           }),
 
-        /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
-        addAgentEdit: (edit: AgentEdit, texts: AgentEdits.Texts) =>
-          Effect.gen(function* () {
-            const all = yield* agentEdits;
-
-            const old = all.filter(
-              (item, index) =>
-                index >= AgentEdits.KEPT - 1 ||
-                (item.state === "proposed" && item.target === edit.target),
-            );
-
-            yield* Effect.forEach(old, (item) =>
-              Effect.andThen(kv.remove(`edit:${item.id}`), kv.remove(`edit-text:${item.id}`)),
-            );
-
-            yield* kv.put(AgentEdits.Texts, `edit-text:${edit.id}`, texts);
-            yield* kv.put(AgentEdit, `edit:${edit.id}`, edit);
-          }),
+        addAgentEdit,
 
         /** Count one change by an agent. A string is why it may not make one now. */
         countAgentEdit: () =>

@@ -437,6 +437,29 @@ export const make = (deps: Deps) => {
         return automation;
       }),
 
+    /** Put an automation back as it was, also one that is gone. */
+    restore: (id: AutomationId, draft: AutomationDraft, enabled: boolean) =>
+      Effect.gen(function* () {
+        const existing = yield* read(id);
+
+        if (existing === null && (yield* list).length >= MAX_AUTOMATIONS)
+          return `A project has at most ${MAX_AUTOMATIONS} automations.`;
+
+        const automation = yield* write({
+          ...fresh,
+          id,
+          by: "agent",
+          createdAt: now(),
+          ...existing,
+          ...draft,
+          enabled,
+        });
+
+        yield* arm(automation);
+
+        return null;
+      }),
+
     setEnabled: (id: string, enabled: boolean) =>
       Effect.gen(function* () {
         const existing = yield* read(id);

@@ -10,7 +10,13 @@
  */
 import { readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
-import { asksOf, patchOf, titleOf } from "../packages/server/src/lib/AgentEdits.ts";
+import {
+  asksOf,
+  buttonsIn,
+  buttonsText,
+  patchOf,
+  titleOf,
+} from "../packages/server/src/lib/AgentEdits.ts";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
@@ -29,7 +35,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import { type AgentEdit, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
+import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -299,6 +305,12 @@ const projects: Array<Project> = [
     },
     createdAt: now - 2 * 24 * 60 * MINUTE,
     tabs: [{ artifactId: "release", name: "Release", icon: "rocket" }],
+    buttons: [
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+    ],
   },
   ...[
     { key: "proj_notes", name: "Field notes", icon: "book" as const, hue: "teal" as const },
@@ -1264,6 +1276,12 @@ addThread(
       text: "Proposed: Project instructions.",
       edit: { projectId, editId: "edt_rule" },
     }),
+    Entry.cases.Notice.make({
+      id: "e11",
+      at: now - 1 * MINUTE,
+      text: "Proposed: Buttons in the project chat.",
+      edit: { projectId, editId: "edt_button" },
+    }),
   ],
 );
 
@@ -1313,6 +1331,28 @@ agentEdits.set("proj_farstep", [
     "Use Bun, not npm.\nKeep pull requests small.\n",
     "Use Bun, not npm.\nKeep pull requests small.\nSave research and notes in the project files, not in a pull request.\n",
     2,
+  ),
+  agentEdit(
+    "edt_button",
+    BUTTONS_TARGET,
+    "You asked for the release notes by hand on each of the last three Fridays.",
+    buttonsText([
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+    ]),
+    buttonsText([
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+      {
+        label: "Write release notes",
+        message: "Write the release notes for everything merged since the last tag.",
+      },
+    ]) ?? "",
+    4,
   ),
   agentEdit(
     "edt_skill",
@@ -4095,6 +4135,7 @@ const handlers = Api.toLayer({
         const text = action === "undo" ? before : after;
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
+        else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
         else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
