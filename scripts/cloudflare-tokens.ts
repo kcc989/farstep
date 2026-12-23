@@ -26,6 +26,8 @@ const GRANTS: Readonly<Record<TokenUse, Grant>> = {
       "D1 Write",
       "Queues Write",
       "Account Settings Read",
+      // To read the errors of what projects deployed: Cloudflare asks for this right to query logs.
+      "Workers Observability Write",
     ],
     zone: ["Workers Routes Write", "Zone Read"],
   },

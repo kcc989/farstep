@@ -228,6 +228,9 @@ export const changeAt = (url: string) => {
   return match === null ? null : { repository: match[1] ?? "", number: Number(match[2]) };
 };
 
+/** Names of repositories are the same in any case. */
+export const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** What `changesOf` reads. */
 export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prUrl"> & {
   readonly branch?: string | null;

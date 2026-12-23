@@ -42,6 +42,7 @@ import {
   type CheckSummary,
   type CommitRef,
   DEPLOY_ACTION,
+  PREVIEW_ONLY,
 } from "@farstep/contract/Checks";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
@@ -108,6 +109,8 @@ import {
   type SharedThread,
   THREAD_TITLE_LIMIT,
   changesOf,
+  mainChangeOf,
+  sameRepo,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -132,6 +135,9 @@ import * as Acceptance from "./lib/Acceptance.ts";
 import { VaultWorker } from "./Vault.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as PreviewGate from "./lib/PreviewGate.ts";
+import type * as PreviewTools from "./lib/PreviewTools.ts";
+import * as Vault from "./lib/Vault.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
@@ -694,6 +700,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
             });
       });
 
+    /** The test keys of live previews: one deploy sends many requests. */
+    const previewKeys = new Map<
+      string,
+      { readonly keys: Readonly<Record<string, string>>; readonly until: number }
+    >();
+
+    const previewKeysOf = (projectId: string, prefix: string) =>
+      Effect.gen(function* () {
+        const known = previewKeys.get(prefix);
+
+        if (known !== undefined && known.until > Date.now()) return known.keys;
+
+        const keys = yield* projects.getByName(projectId).previewKeysFor(prefix);
+
+        previewKeys.set(prefix, { keys, until: Date.now() + 30_000 });
+
+        return keys;
+      });
+
     /* ---------- repositories stored in Farstep ---------- */
 
     /** Remove a thread's copy of a repository. Its live pipelines end first: they read the copy. */
@@ -832,7 +857,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Only a merge moves the default branch: an agent's push to it is refused.
               trigger: moved.branch === listed.defaultBranch ? "merge" : "push",
               fork: target.fork,
-              accountId: yield* accountFor(project, listed, moved.branch, target.fork),
+              ...(yield* placeFor(project, listed, moved.branch, target.fork)),
             })
             .pipe(
               Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
@@ -891,6 +916,110 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 fork,
               }),
           );
+
+    /** Where the deploy steps of a pipeline may deploy: production, a change's preview, or nowhere. */
+    const placeFor = (
+      project: Pick<ProjectInfo, "deploys">,
+      repository: Repository,
+      branch: string,
+      fork: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const line = CloudflareAccounts.previewOf({
+          deploys: project.deploys,
+          repository,
+          branch,
+          fork,
+        });
+
+        if (line === null)
+          return {
+            accountId: yield* accountFor(project, repository, branch, fork),
+            previewOf: null,
+          };
+
+        const { account } = yield* Effect.flatMap(cloudflareVault, (tokens) => tokens.status);
+
+        return { accountId: account?.id ?? null, previewOf: account === null ? null : line };
+      });
+
+    /** The pipelines of a project's repository, by the name they are kept under. */
+    const storeOf = (projectId: string, repo: Repository) =>
+      repositoryHost(repo) === "github"
+        ? Effect.succeed(CloudflareAccounts.githubStore(projectId, repo.slug))
+        : projects.getByName(projectId).codeStore(repo.slug);
+
+    /** The previews of these repositories end: the project goes, or it stops to use them. */
+    const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
+      Effect.forEach(
+        repos,
+        (repo) =>
+          Effect.flatMap(storeOf(projectId, repo), (store) =>
+            pipelines.getByName(store).endPreviews(projectId),
+          ).pipe(Effect.catchCause((cause) => Effect.logWarning("previews not ended", cause))),
+        { concurrency: 4, discard: true },
+      );
+
+    /** Whether a host is a preview of one of the project's changes. */
+    const isOwnPreview = (projectId: string, host: string) =>
+      Effect.gen(function* () {
+        if (!PreviewGate.isPreviewHost(host)) return false;
+
+        const { repositories } = yield* projects.getByName(projectId).get();
+
+        const hosts = yield* Effect.forEach(
+          repositories,
+          (repo) =>
+            Effect.flatMap(storeOf(projectId, repo), (store) =>
+              pipelines.getByName(store).previewHosts(projectId),
+            ),
+          { concurrency: 4 },
+        );
+
+        return hosts.flat().includes(host);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("previews not read", cause).pipe(Effect.as(false)),
+        ),
+      );
+
+    /** A pull request got commits, or closed: its preview follows, in each project that has deploys on. */
+    const previewPull = (pull: GitHubApp.PullEvent) =>
+      Effect.gen(function* () {
+        for (const projectId of yield* owner().githubDeploys(pull.slug)) {
+          yield* Effect.gen(function* () {
+            const project = yield* projects.getByName(projectId).get();
+
+            const repository = project.repositories.find(
+              (repo) => isOnGitHub(repo) && repo.slug.toLowerCase() === pull.slug.toLowerCase(),
+            );
+
+            if (repository === undefined) return;
+
+            const store = CloudflareAccounts.githubStore(projectId, repository.slug);
+            const pipeline = pipelines.getByName(store);
+
+            if (!pull.open) return yield* pipeline.endPreview(pull.branch);
+
+            const place = yield* placeFor(project, repository, pull.branch, null);
+
+            if (place.previewOf === null) return;
+
+            yield* pipeline.start({
+              projectId,
+              store,
+              repository: repository.slug,
+              defaultBranch: repository.defaultBranch,
+              branch: pull.branch,
+              sha: pull.sha,
+              trigger: "push",
+              host: "github",
+              action: PREVIEW_ONLY,
+              ...place,
+            });
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning("GitHub: no preview", cause)));
+        }
+      });
 
     /** A merge on GitHub starts the actions of the repository in each project that has deploys on. */
     const deployMerged = (merge: GitHubApp.Merge) =>
@@ -1458,6 +1587,54 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return HttpServerResponse.empty({ status: 201 });
       });
 
+    /** A deploy step's request to Cloudflare, for production or for the preview of its change. */
+    const cloudflareForward = (
+      tokens: typeof vault,
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      headers: Headers,
+    ) =>
+      Effect.gen(function* () {
+        const run = props.pipeline;
+
+        if (run === undefined) return yield* tokens.forward(request, headers);
+
+        const pipeline = pipelines.getByName(run.store);
+
+        if (props.ci === "deploy") {
+          const response = yield* tokens.forward(request, headers);
+          const worker = CloudflareAccounts.uploadedWorker(request.method, new URL(request.url));
+
+          if (worker !== null && response.ok) yield* pipeline.noteDeployed(run.id, run.key, worker);
+
+          return response;
+        }
+
+        if (run.preview === null || props.projectId === null)
+          return new Response("this change has no preview\n", { status: 403 });
+
+        const answer = yield* tokens.forward(request, headers, {
+          prefix: run.preview,
+          keys: yield* previewKeysOf(props.projectId, run.preview),
+        });
+
+        const uploaded = Vault.uploadedOf(answer.headers.get(Vault.UPLOADED));
+        const refused = answer.headers.get(Vault.REFUSED);
+
+        if (uploaded !== null || refused !== null)
+          yield* pipeline.notePreview(run.id, run.key, {
+            uploaded,
+            refused: refused === null ? null : decodeURIComponent(refused),
+          });
+
+        const response = new Response(answer.body, answer);
+
+        response.headers.delete(Vault.UPLOADED);
+        response.headers.delete(Vault.REFUSED);
+
+        return response;
+      });
+
     const egress = (props: Extract<InterceptProps, { _tag: "Egress" }>) =>
       Effect.gen(function* () {
         const request = yield* webRequest;
@@ -1504,7 +1681,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // A deploy step of a project that deploys to the connected account.
         const deploying =
-          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST;
+          (props.ci === "deploy" || props.ci === "preview") &&
+          place?.deploys === true &&
+          url.hostname === Checks.DEPLOY_HOST;
 
         const tokens = deploying ? yield* cloudflareVault : null;
 
@@ -1524,11 +1703,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
             .readsHost(url.hostname)
             .pipe(Effect.catch(() => Effect.succeed(false))));
 
+        // Limited also lets a chat use the previews of its project's changes.
+        const ownPreview =
+          policy.network === "limited" &&
+          props.threadId !== null &&
+          props.projectId !== null &&
+          (yield* isOwnPreview(props.projectId, url.hostname));
+
         if (
           !linearHost &&
           gitHost === null &&
           cloudflare === null &&
           !readsKnownPage &&
+          !ownPreview &&
           !hostAllowed(policy, url.hostname, props.extraHosts)
         ) {
           yield* Effect.logWarning(
@@ -1554,7 +1741,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (value === undefined || !hostMatches(url.hostname, secret.host)) continue;
 
             // Any branch can hold any check, so only a deploy step gets the deploy token.
-            if (props.ci === "check" && url.hostname === Checks.DEPLOY_HOST) continue;
+            if (
+              props.ci !== undefined &&
+              props.ci !== "deploy" &&
+              url.hostname === Checks.DEPLOY_HOST
+            )
+              continue;
 
             // The connected account goes first.
             if (cloudflare !== null) continue;
@@ -1577,7 +1769,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           if (cloudflare !== null && CloudflareAccounts.wantsToken(headers.get("authorization"))) {
             // The Vault adds the token and sends the request, so the token is never in here.
-            return yield* cloudflare.forward(request, headers).pipe(
+            return yield* cloudflareForward(cloudflare, props, request, headers).pipe(
               Effect.map((response) => HttpServerResponse.fromWeb(response)),
               Effect.orElseSucceed(() =>
                 HttpServerResponse.text("farstep egress: upstream failed\n", { status: 502 }),
@@ -1939,10 +2131,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 sha,
                 trigger: "manual",
                 fork: copied ? holder : null,
-                accountId: yield* accountFor(info, found.repo, branch, copied ? holder : null),
+                ...(yield* placeFor(info, found.repo, branch, copied ? holder : null)),
               });
             }),
           watch: (name) => stub.watchCi(name),
+        };
+
+        const preview: PreviewTools.Deps = {
+          now: () => Date.now(),
+          change,
+          previewOf: (repository, line) =>
+            pipelineOf(info.id, repository).pipe(
+              Effect.flatMap((found) => found.stub.previewOf(line)),
+              Effect.catchTags({
+                NotFound: () => Effect.succeed(null),
+                Invalid: () => Effect.succeed(null),
+              }),
+            ),
+          deployed: Effect.forEach(
+            // Only these have pipelines: not a repository on another Git host.
+            info.repositories.filter((repo) => serverOf(repo) === null || isOnGitHub(repo)),
+            (repo) => Effect.flatMap(pipelinesOf(repo.slug), (found) => found.stub.deployed()),
+            { concurrency: 4 },
+          ).pipe(Effect.map((lists) => lists.flat())),
+          errors: (workers, since) =>
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.errors({ workers, since })),
         };
 
         /** Copy a file of the caller's workspace to project storage. */
@@ -2004,6 +2217,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const reply = yield* ProjectMcp.handle(
           {
             change,
+            preview,
             owner: ownerTools,
             edits: {
               customize: (asked) =>
@@ -2494,6 +2708,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const merge = GitHubApp.mergeOf(event, body);
 
         if (merge !== null) yield* deployMerged(merge);
+
+        const pull = GitHubApp.pullEventOf(event, body);
+
+        if (pull !== null) yield* previewPull(pull);
 
         const told = Events.ofGithub(event, body);
 
@@ -3184,10 +3402,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             message: `The checks of ${name} run on ${serverOf(repo)?.address ?? "its Git host"}, not in Farstep.`,
           });
 
-        const store =
-          repositoryHost(repo) === "github"
-            ? CloudflareAccounts.githubStore(projectId, repo.slug)
-            : yield* projects.getByName(projectId).codeStore(name);
+        const store = yield* storeOf(projectId, repo);
 
         return { project, repo, store, stub: pipelines.getByName(store) };
       });
@@ -3942,6 +4157,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [],
               );
 
+              yield* endPreviews(project.id, repositories);
+              yield* stub.endPreviewKeys(null);
+
               yield* owner().noteGithubProjects(
                 project.id,
                 repositories.map((repo) => repo.slug),
@@ -4035,6 +4253,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   CloudflareAccounts.githubDeploysOf(before),
                   CloudflareAccounts.githubDeploysOf(project),
                 );
+
+              yield* endPreviews(
+                project.id,
+                project.deploys !== true
+                  ? before.deploys === true
+                    ? before.repositories
+                    : []
+                  : before.repositories.filter(
+                      (repo) => !project.repositories.some((item) => item.slug === repo.slug),
+                    ),
+              );
 
               if (payload.name !== undefined)
                 yield* owner().renameProject(project.id, project.name);
@@ -4462,6 +4691,59 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap(({ stub }) => stub.list()),
               asApiError,
             ),
+
+          GetPreview: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+
+              const changes = changesOf(summary);
+              const wanted = payload.repository;
+
+              const change =
+                wanted === undefined
+                  ? mainChangeOf(changes)
+                  : changes.find((item) => sameRepo(item.repository, wanted));
+
+              if (change === undefined) return null;
+
+              // A change of a stored repository is known by its thread, a pull request by its branch.
+              const line = change.url === null ? summary.id : change.branch;
+
+              const found = yield* pipelineOf(summary.projectId, change.repository).pipe(
+                // Another Git host than GitHub: it has no pipelines here.
+                Effect.catchTags({
+                  NotFound: () => Effect.succeed(null),
+                  Invalid: () => Effect.succeed(null),
+                }),
+              );
+
+              return found === null ? null : yield* found.stub.previewOf(line);
+            }).pipe(asApiError),
+
+          ListPreviewKeys: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.previewKeys()),
+              asApiError,
+            ),
+
+          SavePreviewKey: ({ projectId, ...key }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(projectId);
+              const problem = yield* stub.savePreviewKey(key);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* stub.previewKeys();
+            }).pipe(asApiError),
+
+          DeletePreviewKey: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              yield* stub.deletePreviewKey(payload.name);
+
+              return yield* stub.previewKeys();
+            }).pipe(asApiError),
 
           GetPipeline: (payload) =>
             pipelineOf(payload.projectId, payload.repository).pipe(
@@ -6590,22 +6872,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /* ---------- calls from the Ci Worker ---------- */
 
     /** The projects of live pipelines, by key, so that an install of many packages asks once. */
-    const ciProjects = new Map<string, { readonly projectId: string; readonly until: number }>();
+    const ciProjects = new Map<
+      string,
+      {
+        readonly found: { readonly projectId: string; readonly preview: string | null };
+        readonly until: number;
+      }
+    >();
 
     const ciProject = (run: Checks.RunRef) =>
       Effect.gen(function* () {
         const id = `${run.store}/${run.id}/${run.key}`;
         const known = ciProjects.get(id);
 
-        if (known !== undefined && known.until > Date.now()) return known.projectId;
+        if (known !== undefined && known.until > Date.now()) return known.found;
 
         ciProjects.delete(id);
 
-        const projectId = yield* pipelines.getByName(run.store).projectOf(run.id, run.key);
+        const found = yield* pipelines.getByName(run.store).projectOf(run.id, run.key);
 
-        if (projectId !== null) ciProjects.set(id, { projectId, until: Date.now() + 30_000 });
+        if (found !== null) ciProjects.set(id, { found, until: Date.now() + 30_000 });
 
-        return projectId;
+        return found;
       });
 
     /**
@@ -6636,9 +6924,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return taken ? HttpServerResponse.empty({ status: 204 }) : denied("no such pipeline");
         }
 
-        const projectId = yield* ciProject(run.value);
+        const found = yield* ciProject(run.value);
 
-        if (projectId === null) return denied("no such pipeline");
+        if (found === null) return denied("no such pipeline");
 
         const headers = new Headers(request.headers);
 
@@ -6647,10 +6935,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return yield* internal(
           InterceptProps.cases.Egress.make({
-            projectId,
+            projectId: found.projectId,
             threadId: null,
             extraHosts: [],
-            ci: step === "deploy" ? "deploy" : "check",
+            // A change's pipeline never deploys to production, whatever the step says.
+            ci:
+              step === "deploy" && found.preview === null
+                ? "deploy"
+                : step === "preview"
+                  ? "preview"
+                  : "check",
+            pipeline: { ...run.value, preview: found.preview },
           }),
         ).pipe(
           Effect.provideService(

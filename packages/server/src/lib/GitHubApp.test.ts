@@ -7,6 +7,7 @@ import {
   findRepository,
   listRepositories,
   mergeOf,
+  pullEventOf,
   signatureValid,
 } from "./GitHubApp.ts";
 
@@ -119,5 +120,26 @@ describe("mergeOf", () => {
     });
     expect(mergeOf("pull_request", mergeBody(false))).toBeNull();
     expect(mergeOf("issues", mergeBody(true))).toBeNull();
+  });
+});
+
+const pullBody = (action: string, from: string | null) =>
+  JSON.stringify({
+    action,
+    pull_request: {
+      head: { ref: "x", sha: "abc", repo: from === null ? null : { full_name: from } },
+    },
+    repository: { full_name: "acme/shop" },
+  });
+
+describe("pullEventOf", () => {
+  it("tells of commits and the end of the repository's own pull requests, never a fork's", () => {
+    const pull = { slug: "acme/shop", branch: "x", sha: "abc", open: true };
+
+    expect(pullEventOf("pull_request", pullBody("synchronize", "acme/shop"))).toEqual(pull);
+    expect(pullEventOf("pull_request", pullBody("closed", "acme/shop"))?.open).toBe(false);
+    expect(pullEventOf("pull_request", pullBody("opened", "mallory/shop"))).toBeNull();
+    expect(pullEventOf("pull_request", pullBody("opened", null))).toBeNull();
+    expect(pullEventOf("pull_request", pullBody("labeled", "acme/shop"))).toBeNull();
   });
 });

@@ -191,6 +191,14 @@ const setup = (caller: Caller, off = false) => {
       startPipeline: () => unused,
       watch: () => Effect.succeed(null),
     },
+    preview: {
+      now: () => 0,
+      // SAFETY: the tests here call no preview tool.
+      change: {} as never,
+      previewOf: () => unused,
+      deployed: unused,
+      errors: () => unused,
+    },
     goals: {
       goal: Effect.succeed(null),
       propose: (draft) =>

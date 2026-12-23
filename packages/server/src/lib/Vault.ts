@@ -10,8 +10,11 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { accountsOf, checkWorkers, CloudflareError } from "./CloudflareAccount.ts";
+import * as AppErrors from "./AppErrors.ts";
 import * as Costs from "./CloudflareCost.ts";
 import * as Crypto from "./Crypto.ts";
+import { namesOf } from "./VaultGuard.ts";
+import { Uploaded } from "./PreviewGate.ts";
 
 /**
  * The Cloudflare tokens, and all that uses them. It runs in the Vault Worker (vault/worker.ts),
@@ -25,6 +28,35 @@ import * as Crypto from "./Crypto.ts";
 
 /** The header that says where a deploy step's request goes. */
 export const FORWARD_URL = "x-farstep-forward-url";
+
+/** The header that makes the request a preview's: what it may touch, and the test keys it gets. */
+export const FORWARD_PREVIEW = "x-farstep-forward-preview";
+
+export const PreviewGrant = Schema.Struct({
+  prefix: Schema.String,
+  keys: Schema.Record(Schema.String, Schema.String),
+});
+
+export type PreviewGrant = typeof PreviewGrant.Type;
+
+/** On the answer to a preview's request: what an upload made. */
+export const UPLOADED = "x-farstep-uploaded";
+
+/** A header holds only plain characters, so the text goes there encoded. */
+export const uploadedText = (uploaded: Uploaded) =>
+  encodeURIComponent(Schema.encodeSync(Schema.fromJsonString(Uploaded))(uploaded));
+
+export const uploadedOf = (header: string | null): Uploaded | null =>
+  header === null
+    ? null
+    : Option.getOrNull(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Uploaded))(decodeURIComponent(header)),
+      );
+
+/** On the answer to a preview's request: why it may not do that. */
+export const REFUSED = "x-farstep-refused";
+
+export const RemovePreview = Schema.Struct({ prefix: Schema.String });
 
 export const Connect = Schema.Struct({
   token: Schema.String,
@@ -146,6 +178,24 @@ export const make = (store: Store, settings: Settings) => {
     return settings.deployToken === "" ? null : settings.deployToken;
   });
 
+  /** The errors of the Workers named, for the project that deployed them. */
+  const errors = (query: AppErrors.ErrorQuery) =>
+    Effect.gen(function* () {
+      const token = yield* deployToken;
+      const { account } = yield* status;
+
+      if (token === null || account === null)
+        return yield* new CloudflareError({ message: "No Cloudflare account is connected." });
+
+      // Farstep's own logs have what its people wrote.
+      if (query.workers.some(namesOf(settings)))
+        return yield* new CloudflareError({ message: "That is a Worker of Farstep itself." });
+
+      return query.workers.length === 0
+        ? []
+        : yield* AppErrors.read(token, account.id, query, Date.now());
+    });
+
   const read = (token: string) =>
     Costs.read(
       { token, accountId: settings.account.id },
@@ -261,6 +311,7 @@ export const make = (store: Store, settings: Settings) => {
   return {
     status,
     deployToken,
+    errors,
     cost,
     connect,
     disconnect,

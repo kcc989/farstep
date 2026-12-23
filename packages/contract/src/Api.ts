@@ -11,7 +11,7 @@ import {
   ArtifactToolReply,
   ArtifactView,
 } from "./Artifact.ts";
-import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
+import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -37,7 +37,13 @@ import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHostInfo, GitHostRepositories } from "./GitHosts.ts";
 import { GitHubLookup, GitHubRepositories, GitHubRepository, GitHubStatus } from "./GitHub.ts";
-import { CloudflareConnected, CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
+import {
+  CloudflareConnected,
+  CloudflareCost,
+  CloudflareStatus,
+  PreviewKey,
+  PreviewKeyKind,
+} from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -369,6 +375,38 @@ const ListChecks = Rpc.make("ListChecks", {
 const ListActions = Rpc.make("ListActions", {
   payload: { projectId: ProjectId, repository: Schema.String },
   success: Schema.Array(Action),
+  error: ApiError,
+});
+
+/** The preview of a thread's change, to `repository` when it has several; null: it has none. */
+const GetPreview = Rpc.make("GetPreview", {
+  payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
+  success: Schema.NullOr(Preview),
+  error: ApiError,
+});
+
+/** The test keys that previews of a project's changes get. */
+const ListPreviewKeys = Rpc.make("ListPreviewKeys", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const SavePreviewKey = Rpc.make("SavePreviewKey", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.String,
+    kind: PreviewKeyKind,
+    value: Schema.String,
+    limitUsd: Schema.NullOr(Schema.Number),
+  },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const DeletePreviewKey = Rpc.make("DeletePreviewKey", {
+  payload: { projectId: ProjectId, name: Schema.String },
+  success: Schema.Array(PreviewKey),
   error: ApiError,
 });
 
@@ -1858,6 +1896,10 @@ export class Api extends RpcGroup.make(
   GetChecks,
   ListChecks,
   ListActions,
+  GetPreview,
+  ListPreviewKeys,
+  SavePreviewKey,
+  DeletePreviewKey,
   ListPipelines,
   GetPipeline,
   GetPipelineLog,

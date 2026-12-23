@@ -37,12 +37,33 @@ const PERMISSIONS = [
   { key: "workers_routes", type: "edit" },
   { key: "zone", type: "read" },
   { key: "account_analytics", type: "read" },
+  // Workers Observability: Edit. Cloudflare asks for it to read logs. The form takes the id.
+  { key: "82c075da3f4647a2a03becd0fe240f8a", type: "edit" },
 ];
 
 /** Cloudflare's form for a new account token, with the name and the permissions filled in. */
 export const CLOUDFLARE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodeURIComponent(
   JSON.stringify(PERMISSIONS),
 )}&name=${encodeURIComponent("Farstep")}`;
+
+/* ---------- test keys for previews ---------- */
+
+/** `openrouter`: a management key, which makes one key with a spending limit for each preview. */
+export const PreviewKeyKind = Schema.Literals(["value", "openrouter"]);
+
+export type PreviewKeyKind = typeof PreviewKeyKind.Type;
+
+/** A key that previews of a project's changes get in place of production's. Its value never leaves the server. */
+export const PreviewKey = Schema.Struct({
+  /** The secret's name in the Worker. */
+  name: Schema.String,
+  kind: PreviewKeyKind,
+  /** What the key of one preview may spend, in US dollars. Null for a value: Farstep cannot limit it. */
+  limitUsd: Schema.NullOr(Schema.Number),
+  updatedAt: Schema.Number,
+});
+
+export type PreviewKey = typeof PreviewKey.Type;
 
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 

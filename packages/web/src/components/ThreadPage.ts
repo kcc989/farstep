@@ -113,6 +113,7 @@ import { GoalCard } from "./Goal.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
+import { ChangePreview } from "./Preview.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -2007,6 +2008,12 @@ const changeCard = (
             h,
             checks.filter(({ repository }) => alone || repository === change.repository),
           ),
+      open && summary.state !== "Resolved"
+        ? ChangePreview(h, {
+            key: `preview-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+            props: { threadId: summary.id, repository: change.repository },
+          })
+        : null,
       alone && open ? autoFixRow(h, summary) : null,
       ReviewFindings(h, {
         key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
