@@ -51,6 +51,14 @@ jobs:
       - name: Docs site (fails on a broken link)
         run: bun run --cwd packages/docs build
 
+      # Also on a pull request, so that a token that no longer finds it fails before the merge.
+      - name: Find the Cloudflare account
+        if: env.HAS_DEPLOY_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
+
       # Deploy stage prod on a push to main, in the same job. Alchemy builds the
       # workspace image during the deploy, so a broken image fails it here too.
       - name: Deploy (stage prod)
@@ -62,8 +70,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           # Optional runtime token with only the Agent Memory edit permission. Unset turns recall off.
           AGENT_MEMORY_TOKEN: ${{ secrets.AGENT_MEMORY_TOKEN }}
-          # The account ID is not a secret. A fork sets it as a repo variable; the fallback is the upstream owner's only.
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
           # Cloudflare Access (docs/trust-boundaries.md): repo variable FARSTEP_ACCESS=on|off. Upstream defaults on, forks off.
           FARSTEP_ACCESS: ${{ vars.FARSTEP_ACCESS || (github.repository_owner == 'kcc989' && 'on' || 'off') }}
           # One email or a comma-separated list (docs/people.md).
@@ -88,7 +94,6 @@ jobs:
         if: steps.deploy.outcome == 'success' && env.HAS_CHECK_TOKEN == 'true' && vars.FARSTEP_DEPLOY_CHECK != 'off'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
           FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
           FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}
           FARSTEP_TOKEN: ${{ secrets.FARSTEP_TOKEN }}
@@ -120,5 +125,4 @@ jobs:
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
         run: bun run --cwd packages/docs deploy --stage prod --yes

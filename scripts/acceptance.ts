@@ -739,7 +739,6 @@ const program = Effect.gen(function* () {
       const environment = yield* client.SaveEnvironment({
         id: null,
         name: "Acceptance probe",
-        image: "farstep/workspace",
         setupScript: "",
         envVars: "",
         network: "limited",

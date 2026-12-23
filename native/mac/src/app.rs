@@ -39,7 +39,7 @@ use crate::generated::contract::{
     ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
     UpdateProjectPayload,
 };
-use crate::generated::contract::{GetMe, Repository, ThreadKind};
+use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
 use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
@@ -327,6 +327,7 @@ pub struct State {
     pub project_instructions: rune::TextEdit,
     /// The Environment settings' fields.
     pub env_name: rune::TextEdit,
+    pub env_size: WorkspaceSize,
     pub env_setup: rune::TextEdit,
     pub env_hosts: Vec<String>,
     pub env_vars: rune::TextEdit,
@@ -369,13 +370,17 @@ pub struct State {
     /// Preferences' edits: about you, and the response style.
     pub pref_text: rune::TextEdit,
     pub pref_style: ResponseStyle,
+    /// The time zone, and who commits are by; empty for this Mac's zone and for Farstep.
+    pub pref_zone: rune::TextEdit,
+    pub pref_commit_name: rune::TextEdit,
+    pub pref_commit_email: rune::TextEdit,
     /// The style whose sample is on show; it saves only when the person uses it.
     pub pref_preview: Option<ResponseStyle>,
     /// "Saved", or why saving failed.
     /// Whether the last save worked, until the next edit.
     pub pref_notice: Option<Result<(), String>>,
     /// What the fields held at the last look, and when an edit that is not saved came.
-    pub pref_seen: Option<((String, ResponseStyle), Option<f64>)>,
+    pub pref_seen: Option<(Preferences, Option<f64>)>,
     /// A skill archive is being unpacked and stored.
     pub skills_uploading: bool,
     /// A `farstep://connect` link waiting for the owner to confirm it in Connection details.
@@ -668,6 +673,7 @@ impl Default for State {
             parked: Default::default(),
             device_notice: None,
             env_name: rune::TextEdit::default(),
+            env_size: DEFAULT_SIZE,
             env_setup: rune::TextEdit::default(),
             env_hosts: Vec::new(),
             env_vars: rune::TextEdit::default(),
@@ -727,6 +733,9 @@ impl Default for State {
             usage_refreshing: false,
             pref_text: rune::TextEdit::default(),
             pref_style: ResponseStyle::Normal,
+            pref_zone: rune::TextEdit::default(),
+            pref_commit_name: rune::TextEdit::default(),
+            pref_commit_email: rune::TextEdit::default(),
             pref_preview: None,
             pref_notice: None,
             pref_seen: None,
@@ -1194,6 +1203,10 @@ pub fn fill_forms(s: &mut State) {
         let saved = s.data.preferences.as_ref();
         s.pref_text = rune::TextEdit::new(saved.map(|saved| saved.instructions.clone()).unwrap_or_default());
         s.pref_style = saved.map_or(ResponseStyle::Normal, |saved| saved.style);
+        let kept = |value: Option<&String>| rune::TextEdit::new(value.cloned().unwrap_or_default());
+        s.pref_zone = kept(saved.and_then(|saved| saved.time_zone.as_ref()));
+        s.pref_commit_name = kept(saved.and_then(|saved| saved.commit_name.as_ref()));
+        s.pref_commit_email = kept(saved.and_then(|saved| saved.commit_email.as_ref()));
         s.pref_preview = None;
         s.pref_notice = None;
         s.pref_seen = None;
@@ -1201,6 +1214,7 @@ pub fn fill_forms(s: &mut State) {
     if let Route::Environment(_) = &s.route {
         let env = s.data.environment.as_ref();
         s.env_name = rune::TextEdit::new(env.map(|env| env.name.clone()).unwrap_or_else(|| "Default".into()));
+        s.env_size = env.and_then(|env| env.size).unwrap_or(DEFAULT_SIZE);
         s.env_setup = rune::TextEdit::new(env.map(|env| env.setup_script.clone()).unwrap_or_default());
         s.env_hosts = env.map(|env| env.allowed_hosts.clone()).unwrap_or_default();
         s.env_vars = rune::TextEdit::new(env.and_then(|env| env.env_vars.clone()).unwrap_or_default());
@@ -1236,6 +1250,9 @@ pub fn save_project(s: &mut State) {
     run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
 }
 
+/// `DEFAULT_SIZE`: the size of a workspace that nobody chose one for.
+pub const DEFAULT_SIZE: WorkspaceSize = WorkspaceSize::Standard1;
+
 /// Saves the Environment settings, and links a new environment to the project.
 pub fn save_environment(s: &mut State) {
     let Route::Environment(project_id) = s.route.clone() else { return };
@@ -1244,7 +1261,7 @@ pub fn save_environment(s: &mut State) {
         id: existing.as_ref().map(|env| env.id.clone()),
         project_id: Some(Some(project_id.clone())),
         name: s.env_name.text.trim().to_owned(),
-        image: existing.as_ref().map(|env| env.image.clone()).unwrap_or_else(|| "farstep/workspace".into()),
+        size: Some(Some(s.env_size)),
         setup_script: s.env_setup.text.clone(),
         allowed_hosts: s.env_hosts.clone(),
         env_vars: s.env_vars.text.clone(),
@@ -2167,6 +2184,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.person = Some(me.member.name.clone());
         data_out.person_id = Some(me.member.id.clone());
         data_out.me = Some(me.member);
+        note_time_zone(client);
     }
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
@@ -2994,7 +3012,7 @@ fn autosave(s: &mut State, tx: &mut rune::Tx) {
     if s.route != Route::Preferences || !s.data.loaded {
         return;
     }
-    let now = (s.pref_text.text.clone(), s.pref_style);
+    let now = edited_preferences(s);
     match &s.pref_seen {
         Some((seen, at)) if *seen == now => {
             if at.is_some_and(|at| now_ms() - at >= PAUSE) {
@@ -3013,9 +3031,36 @@ fn autosave(s: &mut State, tx: &mut rune::Tx) {
     }
 }
 
+/// What the fields of Preferences hold. One that was never set stays unset while it is empty.
+fn edited_preferences(s: &State) -> Preferences {
+    let saved = s.data.preferences.as_ref();
+    let field = |edit: &rune::TextEdit, before: Option<&String>| {
+        let text = edit.text.trim();
+        (!text.is_empty() || before.is_some()).then(|| text.to_owned())
+    };
+    Preferences {
+        instructions: s.pref_text.text.clone(),
+        style: s.pref_style,
+        time_zone: field(&s.pref_zone, saved.and_then(|saved| saved.time_zone.as_ref())),
+        commit_name: field(&s.pref_commit_name, saved.and_then(|saved| saved.commit_name.as_ref())),
+        commit_email: field(&s.pref_commit_email, saved.and_then(|saved| saved.commit_email.as_ref())),
+    }
+}
+
+/// Tells the Api this Mac's time zone, once and after each change: agents use it while the
+/// person has not set one.
+fn note_time_zone(client: &Client) {
+    static NOTED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let zone = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+    let Ok(mut noted) = NOTED.lock() else { return };
+    if *noted != zone && client.call::<NoteTimeZone>(&NoteTimeZonePayload { time_zone: zone.clone() }).is_ok() {
+        *noted = zone;
+    }
+}
+
 /// Saves Preferences when they changed.
 pub fn save_preferences(s: &mut State) {
-    let preferences = Preferences { instructions: s.pref_text.text.clone(), style: s.pref_style };
+    let preferences = edited_preferences(s);
     let fits = preferences.instructions.chars().count() <= PREFERENCES_LIMIT;
     let new = s.data.preferences.as_ref().is_some_and(|saved| *saved != preferences);
     if let Some((_, at)) = &mut s.pref_seen {
@@ -3030,7 +3075,7 @@ pub fn save_preferences(s: &mut State) {
         let saved = client()
             .call::<SavePreferences>(&SavePreferencesPayload { preferences: preferences.clone() })
             .map(|_| preferences)
-            .map_err(|_| "Could not save.".to_owned());
+            .map_err(|e| crate::integrations::error_text(e, "Could not save."));
         if sender.send((generation, Update::PreferencesSaved(saved))).is_ok()
             && let Some(wake) = &waker
         {

@@ -229,6 +229,7 @@ const environments: Array<Environment> = [
     id: EnvironmentId.make("env_default"),
     name: "Default",
     image: "farstep/workspace",
+    size: "standard-1",
     setupScript: "bun install",
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
@@ -3480,8 +3481,9 @@ const handlers = Api.toLayer({
     ),
   SavePreferences: ({ preferences: next }) =>
     Effect.sync(() => {
-      preferences = next;
+      preferences = { ...preferences, ...next };
     }),
+  NoteTimeZone: () => Effect.void,
   ResolvePendingMemory: ({ id: changeId, approve }) =>
     Effect.sync(() => {
       const index = pendingMemory.findIndex((item) => item.id === changeId);
@@ -3691,9 +3693,15 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, ...rest }) =>
+  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, size, ...rest }) =>
     Effect.sync(() => {
-      const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
+      const environment: Environment = {
+        id: key ?? EnvironmentId.make(id("env")),
+        image: "farstep/workspace",
+        size: size ?? "standard-1",
+        ...rest,
+      };
+
       const index = environments.findIndex((item) => item.id === environment.id);
 
       if (index >= 0) environments.splice(index, 1, environment);

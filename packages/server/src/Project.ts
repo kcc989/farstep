@@ -1,5 +1,4 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { WorkspaceSize } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
@@ -48,8 +47,8 @@ import {
   parseSettings,
   type ProjectCustomization,
 } from "@farstep/contract/Customization";
-import { parseEnv } from "@farstep/contract/Environment";
-import { preferencesPrompt } from "@farstep/contract/Preferences";
+import { DEFAULT_SIZE, parseEnv, type WorkspaceSize } from "@farstep/contract/Environment";
+import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences";
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
@@ -269,6 +268,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
   "Project",
   Effect.gen(function* () {
     const threads = yield* Thread;
+
+    /** A resolved thread runs nothing: a message to it would wait there for ever. */
+    const openFor = (target: ThreadSummary) =>
+      target.state === "Resolved" ? threads.getByName(target.id).reopen() : Effect.void;
+
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const ai = yield* SystemOne.AiBinding;
@@ -288,10 +292,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.sync(() => spaceName),
       );
 
-      /** Linear is the first space's: its agent acts in the deployment's Linear workspace. */
-      const linearAuth = Effect.suspend(() =>
-        spaceName === Auth.FIRST_SPACE ? owner.linearAuth() : Effect.succeed(null),
-      );
+      /** The deployment's Linear workspace, which every project's agents may use. */
+      const linearAuth = Effect.suspend(() => owner.linearAuth());
 
       const info = kv.get(ProjectInfo, "info").pipe(
         Effect.flatMap(
@@ -364,6 +366,21 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** The space whose connections an entry of the gateway names. */
       const spaceOfEntry = (userId: string | undefined) =>
         userId === undefined ? Effect.succeed(spaceName) : spaceOfPerson(userId);
+
+      /**
+       * The time zone and commit author of the person whose work a thread does: in a shared
+       * project the author, or the sharer when there is none or their space is not known.
+       */
+      const personOf = (author: Author | undefined) =>
+        Effect.gen(function* () {
+          if (!inTeam()) return yield* owner.person();
+
+          const { sharing } = yield* info;
+          const known = author === undefined ? null : yield* spaceOfPerson(author.userId);
+          const space = known ?? (yield* spaceOfEntry(sharing?.sharedBy));
+
+          return space === null ? null : yield* owners.getByName(space).person();
+        });
 
       const handing = yield* Semaphore.make(1);
       /** One pass at a time: a second would take a turn that began after the first. */
@@ -862,7 +879,7 @@ This project is shared, so it has no general memory: use only the project scope,
               ),
             );
 
-      const contextNow = (kind: "orchestrator" | "worker") =>
+      const contextNow = (kind: "orchestrator" | "worker", author?: Author) =>
         Effect.gen(function* () {
           const project = yield* info;
           const team = inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : [];
@@ -882,6 +899,7 @@ This project is shared, so it has no general memory: use only the project scope,
             custom,
             layers,
             model,
+            person,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -901,6 +919,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 chosen,
                 project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
               ),
+              personOf(author),
             ],
             { concurrency: "unbounded" },
           );
@@ -908,6 +927,9 @@ This project is shared, so it has no general memory: use only the project scope,
           const prefs = preferencesPrompt(preferences);
 
           const environmentContext = {
+            timeZone: person?.timeZone ?? null,
+            commit: person?.commit ?? DEFAULT_COMMIT,
+            size: environment?.size ?? DEFAULT_SIZE,
             trial: trial ? spaceName : null,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -1124,8 +1146,8 @@ This project is shared, so it has no general memory: use only the project scope,
         yield* kv.remove("moving");
       }).pipe(settling.withPermits(1));
 
-      const contextFor = (kind: "orchestrator" | "worker") =>
-        Effect.andThen(settleMove, contextNow(kind));
+      const contextFor = (kind: "orchestrator" | "worker", author?: Author) =>
+        Effect.andThen(settleMove, contextNow(kind, author));
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
@@ -1263,7 +1285,7 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* worker.send(
             task,
             requestId,
-            yield* contextFor("worker"),
+            yield* contextFor("worker", author),
             undefined,
             attachments,
             author,
@@ -1811,9 +1833,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (target !== undefined) {
             yield* notePerson(target.id, asked.author);
-
-            // A resolved thread runs nothing, so the message would wait there for ever.
-            if (target.state === "Resolved") yield* threads.getByName(target.id).reopen();
+            yield* openFor(target);
 
             yield* threads
               .getByName(target.id)
@@ -2102,6 +2122,13 @@ This project is shared, so it has no general memory: use only the project scope,
             return yield* toClient;
           }),
 
+        /** The zone of the person whose work a thread does; null when no app told it yet. */
+        timeZoneOf: (threadId: string) =>
+          authorOf(threadId).pipe(
+            Effect.flatMap(personOf),
+            Effect.map((person) => person?.timeZone ?? null),
+          ),
+
         /** Start a new thread's workspace before its first message, with what that message would get. */
         warmThread: (threadId: ThreadId, kind: "orchestrator" | "worker") =>
           contextFor(kind).pipe(
@@ -2274,7 +2301,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .send(
                 text,
                 requestId,
-                yield* contextFor(kind),
+                yield* contextFor(kind, sender?.author),
                 undefined,
                 attachments,
                 sender?.author,
@@ -2414,10 +2441,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
 
+            // The hourly limit of the sender also stops two threads that reopen each other.
+            yield* openFor(target);
             yield* threads.getByName(target.id).send(
               `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
               requestId,
-              yield* contextFor(kind),
+              yield* contextFor(kind, yield* authorOf(sender.id)),
               Entry.cases.Message.make({
                 id: "",
                 at: 0,
