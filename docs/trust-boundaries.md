@@ -95,6 +95,9 @@ flowchart LR
 16. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
     settings there run in every thread. Agents change them only with `customize`
     ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
+17. A message in the person's name needs their eyes first. A button that an agent adds to the
+    project chat waits for a yes, with its message in view, and `farstep.project.send` shows
+    the text before each send. `change_merge` still asks, whatever a message says.
 
 ## Canary
 

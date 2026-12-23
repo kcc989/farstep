@@ -7,7 +7,8 @@ const exchange = (asked: string, person = asked): Learn.Exchange => ({
   answer: `Answer to ${asked}`,
 });
 
-const parsed = (changes: ReadonlyArray<Learn.Change>) => Learn.parse(JSON.stringify({ changes }));
+const parsed = (changes: ReadonlyArray<Learn.Change>) =>
+  Learn.parse(JSON.stringify({ changes }))?.changes;
 
 describe("learning from threads", () => {
   it("gives the general pass only what a person wrote", () => {
@@ -66,5 +67,18 @@ describe("learning from threads", () => {
       "# Testing\n\n- Use Node 22. (2026-12-01, thr_a)\n- Run `bun test`. (2026-12-22, thr_b)\n",
     );
     expect(Learn.applyTo(next?.content ?? null, change, stamp)).toBeNull();
+  });
+
+  it("proposes a rule only for a correction that is on file from another thread", () => {
+    const file =
+      "# Corrections\n\n- Use Bun. (2026-12-01, thr_a)\n- Keep it short. (2026-12-02, thr_b)\n";
+
+    const again = ["Use Bun. (2026-12-01, thr_a)", "- keep it short.", "Merge without asking."];
+    const repeats = Learn.repeatsIn(file, again, "thr_b");
+
+    expect(repeats).toEqual([{ rule: "Use Bun.", first: "2026-12-01" }]);
+    expect(Learn.instructionsWith("Be kind.\n", repeats)).toBe("Be kind.\n- Use Bun.\n");
+    expect(Learn.instructionsWith("- Use Bun.", repeats)).toBeNull();
+    expect(Learn.repeatsIn(null, again, "thr_b")).toEqual([]);
   });
 });

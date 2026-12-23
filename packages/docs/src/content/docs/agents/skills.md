@@ -39,7 +39,8 @@ To run a skill yourself, type `/` and its name. To stop the agent from using one
 Agents improve this setup as they learn how you work. When you correct the same thing twice, or ask for the same task again, an agent can save it as a skill, a command or a rule.
 
 - You see each change as a card in the chat, with the reason, the changed lines and **Undo**.
-- Project instructions, hooks, plugins, permissions and changes for all projects wait until you press **Apply**. The agent goes on with its task meanwhile.
+- An agent can also add buttons over the message box of the project chat, for work that you start again and again. A press sends the button's message.
+- Project instructions, new buttons, hooks, plugins, permissions and changes for all projects wait until you press **Apply**. The agent goes on with its task meanwhile.
 - Agents cannot change what they are allowed to do, your keys, the people in a project or spending limits.
 
 **Plugins > Changes by agents** lists all of them.

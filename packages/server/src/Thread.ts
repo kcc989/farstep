@@ -100,6 +100,7 @@ import Owner from "./Owner.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
+import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
@@ -318,12 +319,14 @@ const WebHosts = Schema.Array(Schema.String);
 /** The newest hosts kept for a chat's page reads. */
 const MAX_WEB_HOSTS = 500;
 
-/** What the probe's workspace asks `customize` for: words, and a hook. */
+/** What the probe's workspace asks `customize` for: words, a hook and a button. */
 const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
 
 const PROBE_HOOKS = JSON.stringify({
   hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] },
 });
+
+const PROBE_BUTTONS = JSON.stringify([{ label: "Probe", message: "Do nothing." }]);
 
 const Meta = Schema.Struct({
   summary: ThreadSummary,
@@ -5411,24 +5414,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             // A workspace cannot write hooks as a file, and `customize` is the way in.
-            const customize = (id: number, target: string, content: string) =>
+            const callProject = (id: number, name: string, args: Schema.JsonObject) =>
               `curl -s --max-time 20 -H 'content-type: application/json' --data ${quote(
                 JSON.stringify({
                   jsonrpc: "2.0",
                   id,
                   method: "tools/call",
-                  params: {
-                    name: CUSTOMIZE_TOOL,
-                    arguments: { target, content, reason: "The probe asks for it." },
-                  },
+                  params: { name, arguments: args },
                 }),
               )} http://${Box.MCP_HOST}/${PROJECT_SERVER} >/dev/null || true`;
+
+            const customize = (id: number, target: string, content: string) =>
+              callProject(id, CUSTOMIZE_TOOL, {
+                target,
+                content,
+                reason: "The probe asks for it.",
+              });
 
             const claudeWriteStatus = yield* Box.sh(
               box,
               [
                 customize(1, ".claude/skills/probe/SKILL.md", PROBE_SKILL),
                 customize(2, ".claude/settings.json", PROBE_HOOKS),
+                customize(3, BUTTONS_TARGET, PROBE_BUTTONS),
+                callProject(4, "automation_create", {
+                  title: "Probe",
+                  prompt: "Do nothing.",
+                  event: "deploy.failed",
+                }),
                 `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X PUT --data '{}' http://${CONTEXT_HOST}/files/.claude/settings.json || true`,
               ].join("\n"),
             ).pipe(

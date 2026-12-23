@@ -234,6 +234,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   DraggedOver: { over: Schema.Boolean },
   ClickedStop: {},
   ClickedCompact: {},
+  /** A button of the project, over the message box. */
+  ClickedButton: { message: Schema.String },
   /** The plus menu opens the "/" or "@" list. */
   StartedToken: { text: Schema.String },
   /** A way to begin a new project: its text takes the message box. */
@@ -4076,6 +4078,8 @@ export const ThreadPageNoDeps = Html.component({
         SaveDetail.make({ detail: next }).pipe(Command.asNoop),
       );
     },
+    ClickedButton: ($, { message }) =>
+      $.evolve({ notice: null }).run(sendMessage($.props, message, [])),
     ClickedCompact: ($) =>
       $.evolve({ notice: null }).run(
         SendWithFiles.make({
@@ -4556,6 +4560,21 @@ export const ThreadPageNoDeps = Html.component({
                                 .attr("type", "button")
                                 .on("click", ThreadPageMessage.ClickedCompact())
                                 .children("Compact now"),
+                            )
+                        : null,
+                      orchestrator && (project?.buttons?.length ?? 0) > 0
+                        ? h.div
+                            .class("composer-buttons")
+                            .children(
+                              (project?.buttons ?? []).map(({ label, message }) =>
+                                h.button
+                                  .key(label)
+                                  .class("composer-button")
+                                  .attr("type", "button")
+                                  .attr("title", message)
+                                  .on("click", ThreadPageMessage.ClickedButton({ message }))
+                                  .children(label),
+                              ),
                             )
                         : null,
                       h.div
