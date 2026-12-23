@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::generated::contract::{
     AuthInput, AuthInputPayload, AuthStep, Provider, StartAuth, StartAuthPayload, StartAuthPayloadMethod,
 };
-use crate::rpc::Client;
+use crate::rpc::{Client, RpcError};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
@@ -277,7 +277,10 @@ pub fn store(
             }
             _ => true,
         })
-        .map_err(|e| format!("Could not reach the server: {e}"))?;
+        .map_err(|e| match e {
+            RpcError::Denied(_) => crate::deployments::NOT_SIGNED_IN.to_owned(),
+            e => format!("Could not reach the server: {e}"),
+        })?;
     result
 }
 

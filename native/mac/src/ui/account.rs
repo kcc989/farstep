@@ -34,13 +34,29 @@ fn day_of(secs: i64) -> String {
 
 /// Not signed in, or a server that did not answer: the way in, and nothing else to read first.
 fn signed_out(s: &State, p: &Palette) -> El {
-    let title = if config::token().is_some() { "Farstep did not answer" } else { "Sign in" };
-    let sub = if config::token().is_some() {
+    let silent = config::token().is_some() && !s.data.denied;
+    let title = if silent { "Farstep did not answer" } else { "Sign in" };
+    let sub = if silent {
         "Check the server under Connection details, or sign in again."
     } else {
         "Your browser signs you in and sends you back here."
     };
     section(p, title, None, [note(p, sub).mb(10.0), browser_form(s, p)])
+}
+
+/// The page while the server does not take this Mac's sign-in: nothing on it would work.
+pub fn gate(s: &State, p: &Palette) -> El {
+    let middle = |el: El| row().w_full().justify_center().child(el);
+    col().w_full().h_full().items_center().pt(148.0).child(
+        col()
+            .w(480.0)
+            .gap(12.0)
+            .child(middle(icon(&icons::MARK, 52.0, p.primary.c())))
+            .child(middle(label("Sign in to Farstep", sans(28.0, 42.0, 600.0).tracking(-0.56), p.ink.c())))
+            .child(middle(note(p, "Your browser signs you in and sends you back here.")))
+            .child(browser_form(s, p))
+            .children(s.device_notice.as_ref().map(|notice| middle(note(p, notice)))),
+    )
 }
 
 fn sign_in_here(s: &mut State) {
