@@ -607,6 +607,19 @@ const program = Effect.gen(function* () {
       const wanted = repo === "" ? [] : repo.split(",");
       const tasks = AGENT_TASKS.filter(({ id }) => wanted.length === 0 || wanted.includes(id));
 
+      const settings = yield* client.GetModelSettings({});
+
+      // A client picks the model of a new project, so this does too: the first one offered.
+      const choices = (yield* client.ListCredentials()).flatMap((credential) =>
+        pickerModels(settings, credential.provider)
+          .slice(0, 1)
+          .map((model) => ({ credentialId: credential.id, model })),
+      );
+
+      const model = choices[0];
+
+      if (model === undefined) return yield* Effect.fail(new Error("work: no model to run on"));
+
       const doTask = (task: (typeof AGENT_TASKS)[number]) =>
         Effect.gen(function* () {
           const project = yield* client.CreateProject({
@@ -615,6 +628,8 @@ const program = Effect.gen(function* () {
             repositories: [],
             kind: task.code === "none" ? "conversation" : "project",
           });
+
+          yield* client.UpdateProject({ projectId: project.id, model });
 
           if (task.code !== "none") {
             const name = `${task.id}-${Date.now().toString(36)}`;
@@ -656,6 +671,7 @@ const program = Effect.gen(function* () {
             const text = transcriptText(thread, yield* transcript(thread.id));
 
             writeFileSync(`${folder}/${index}-${thread.kind}.md`, text);
+            console.log(`::group::${task.id}/${index}-${thread.kind}\n${text}\n::endgroup::`);
 
             const diff = yield* client.GetChangeDiff({ threadId: thread.id }).pipe(Effect.option);
 
