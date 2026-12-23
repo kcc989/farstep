@@ -669,7 +669,11 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                 close(
                   id,
                   Checks.endState(pipeline.steps, error),
-                  error ?? (pipeline.steps.length === 0 ? Checks.NO_CHECKS_NOTE : null),
+                  error ??
+                    pipeline.note ??
+                    (pipeline.steps.length === 0 && pipeline.action !== PREVIEW_ONLY
+                      ? Checks.NO_CHECKS_NOTE
+                      : null),
                 ).pipe(Effect.andThen(state.storage.setAlarm(now))),
             });
 

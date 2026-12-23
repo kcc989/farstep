@@ -4,19 +4,20 @@ Every thread has a built-in MCP server, `project`, with Farstep's own actions. P
 Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
 so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
 
-| Tools                                                                          | What they do                                                                           |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `thread_list`, `thread_read`, `thread_start`, `thread_message`                 | Other threads. The result says at once whether a thread started or a message was sent. |
-| `thread_update`                                                                | Only the project chat: stop, resolve, reopen or rename a worker thread.                |
-| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.          |
-| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                    |
-| `change_merge`                                                                 | Merge, always with the owner's approval.                                               |
-| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
-| `settings_read`, `settings_update`, `secret_request`                           | Instructions and environment. A change always needs the owner's approval.              |
-| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                         |
-| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).          |
-| `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                     |
-| `react`                                                                        | An emoji on the message that the agent answers.                                        |
+| Tools                                                                          | What they do                                                                                                   |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `thread_list`, `thread_read`, `thread_start`, `thread_message`                 | Other threads. The result says at once whether a thread started or a message was sent.                         |
+| `thread_update`                                                                | Only the project chat: stop, resolve, reopen or rename a worker thread.                                        |
+| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.                                  |
+| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                            |
+| `change_merge`                                                                 | Merge, always with the owner's approval.                                                                       |
+| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |
+| `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
+| `settings_read`, `settings_update`, `secret_request`                           | Instructions and environment. A change always needs the owner's approval.                                      |
+| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                                                 |
+| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                  |
+| `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
+| `react`                                                                        | An emoji on the message that the agent answers.                                                                |
 
 ## One name for a change
 

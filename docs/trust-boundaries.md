@@ -76,6 +76,10 @@ flowchart LR
     on from a deploy step, in a project that has deploys on. An agent's container and a check
     never get it. A deploy step runs the code of the default branch, so who can merge can use what
     the token allows. Each person on the deployment can turn deploys on in their own projects.
+    The preview of a change runs code that nobody merged. So the Api marks its requests, and the
+    Vault lets them pass `lib/PreviewGate.ts` first: they reach only names with the preview's own
+    prefix, production's storage is replaced by empty storage, and all else is refused. The step
+    cannot take the mark off. A preview gets the project's test keys, never a production secret.
 12. A deploy step cannot use the token against Farstep. The Vault refuses a request that names one
     of Farstep's own Workers or buckets, binds to one, takes over its domain, or changes the
     `alchemy-state-store` Worker, the workers.dev subdomain or API tokens
@@ -85,6 +89,9 @@ flowchart LR
 13. The token for the cost on the Usage page is a second one, with one permission, Account
     Analytics: Read. The Vault asks `api.cloudflare.com/client/v4/graphql` with it. Only admins
     see the answer or change the token.
+    The deploy token also has Workers Observability: Edit, because Cloudflare wants it for a
+    query of the logs. The Vault uses it for one question: the errors of Workers that the
+    project's own pipelines deployed. The answer has no header, query string or visitor data.
 14. The installer can make both tokens in the deployment's own account. It asks first, the default
     is no, and only a yes makes the sign-in ask for the permission to create tokens. It puts them
     on the Vault Worker as secrets, straight to Cloudflare: they are not in `.env` and not in

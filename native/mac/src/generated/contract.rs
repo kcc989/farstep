@@ -993,6 +993,64 @@ pub struct Action {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PreviewState {
+    #[serde(rename = "building")]
+    Building,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "none")]
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    pub state: PreviewState,
+    pub sha: String,
+    pub addresses: Vec<String>,
+    pub left: Vec<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PreviewKeyKind {
+    #[serde(rename = "value")]
+    Value,
+    #[serde(rename = "openrouter")]
+    Openrouter,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PreviewKey {
+    pub name: String,
+    pub kind: PreviewKeyKind,
+    #[serde(rename = "limitUsd", default)]
+    pub limit_usd: Option<Num>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavePreviewKeyPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    pub kind: PreviewKeyKind,
+    pub value: String,
+    #[serde(rename = "limitUsd", default)]
+    pub limit_usd: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeletePreviewKeyPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PipelineTrigger {
     #[serde(rename = "push")]
     Push,
@@ -1024,6 +1082,8 @@ pub enum StepKind {
     Check,
     #[serde(rename = "deploy")]
     Deploy,
+    #[serde(rename = "preview")]
+    Preview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3887,6 +3947,46 @@ impl Rpc for ListActions {
     const TAG: &'static str = "ListActions";
     type Payload = ListActionsPayload;
     type Success = Vec<Action>;
+}
+
+pub type GetPreviewPayload = WatchThreadPayload;
+
+/// The `GetPreview` RPC.
+pub struct GetPreview;
+
+impl Rpc for GetPreview {
+    const TAG: &'static str = "GetPreview";
+    type Payload = GetPreviewPayload;
+    type Success = Option<Preview>;
+}
+
+pub type ListPreviewKeysPayload = GetProjectPayload;
+
+/// The `ListPreviewKeys` RPC.
+pub struct ListPreviewKeys;
+
+impl Rpc for ListPreviewKeys {
+    const TAG: &'static str = "ListPreviewKeys";
+    type Payload = ListPreviewKeysPayload;
+    type Success = Vec<PreviewKey>;
+}
+
+/// The `SavePreviewKey` RPC.
+pub struct SavePreviewKey;
+
+impl Rpc for SavePreviewKey {
+    const TAG: &'static str = "SavePreviewKey";
+    type Payload = SavePreviewKeyPayload;
+    type Success = Vec<PreviewKey>;
+}
+
+/// The `DeletePreviewKey` RPC.
+pub struct DeletePreviewKey;
+
+impl Rpc for DeletePreviewKey {
+    const TAG: &'static str = "DeletePreviewKey";
+    type Payload = DeletePreviewKeyPayload;
+    type Success = Vec<PreviewKey>;
 }
 
 pub type ListPipelinesPayload = ListActionsPayload;

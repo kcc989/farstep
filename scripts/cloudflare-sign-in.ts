@@ -60,6 +60,9 @@ const EXTRA_SCOPES = {
     "d1.write",
     "queues.read",
     "queues.write",
+    "workers-observability.read",
+    "workers-observability.write",
+    "workers-observability-telemetry.write",
   ],
 } satisfies Record<string, ReadonlyArray<OAuthScopeId>>;
 

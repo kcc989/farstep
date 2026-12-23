@@ -67,7 +67,9 @@ The file cannot import other files or packages. A step has Node, npm, bun and gi
 | `push`  | A thread pushes its branch at the end of a turn, or you merge a change          |
 | `merge` | You merge a change into the default branch. Actions on `push` run then as well. |
 
-For code on GitHub, Farstep acts on merges only, and only if [deploys are on](/connect/cloudflare/) for the project.
+For a change that is not merged, the action named `deploy` runs too, and deploys a [preview](/connect/cloudflare/#previews).
+
+For code on GitHub, Farstep acts on merges and previews only, and only if [deploys are on](/connect/cloudflare/) for the project.
 
 You can also run any action yourself: press its **Run** button on the checks page.
 
