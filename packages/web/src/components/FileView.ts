@@ -10,6 +10,7 @@ import { WriteTextFile } from "../client/Rpc.ts";
 import { codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
+import { FocusStart } from "./Focus.ts";
 
 /** One project file, read in the Context panel: Markdown, text or an image. Text can be edited. */
 
@@ -115,7 +116,7 @@ const content = Html.component({
           h.textarea
             .class("ctx-textarea file-textarea")
             .attr("aria-label", `Text of ${h.props.file.path}`)
-            .attr("autofocus", "autofocus")
+            .onMount(FocusStart())
             .value(model.draft)
             .on("input", ({ value }) => Message.Changed({ value })),
           model.failed
