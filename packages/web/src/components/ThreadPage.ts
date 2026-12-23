@@ -110,6 +110,7 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { GoalCard } from "./Goal.ts";
+import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
@@ -4602,6 +4603,16 @@ export const ThreadPageNoDeps = Html.component({
                       orchestrator && project !== null
                         ? GoalCard(h, {
                             key: `goal-${project.id}`,
+                            props: { projectId: project.id },
+                            onEmit: {
+                              Opened: ({ threadId }) =>
+                                ThreadPageMessage.OpenedThread({ threadId }),
+                            },
+                          })
+                        : null,
+                      orchestrator && project !== null
+                        ? PrinciplesOffer(h, {
+                            key: `principles-${project.id}`,
                             props: { projectId: project.id },
                             onEmit: {
                               Opened: ({ threadId }) =>

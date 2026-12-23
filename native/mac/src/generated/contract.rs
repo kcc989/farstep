@@ -2983,12 +2983,23 @@ pub struct AutomationList {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: String,
+    pub about: String,
+    pub draft: AutomationDraft,
+    #[serde(rename = "needsSetup")]
+    pub needs_setup: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaveAutomationPayload {
     #[serde(rename = "projectId")]
     pub project_id: String,
     #[serde(rename = "automationId", default)]
     pub automation_id: Option<String>,
     pub draft: AutomationDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub routine: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3302,6 +3313,28 @@ pub struct ActOnGoalPayload {
     #[serde(rename = "goalId")]
     pub goal_id: String,
     pub action: GoalAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Principles {
+    pub offer: bool,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrinciplesAnswer {
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "no")]
+    No,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerPrinciplesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub answer: PrinciplesAnswer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5309,6 +5342,17 @@ impl Rpc for ListAutomations {
     type Success = AutomationList;
 }
 
+pub type ListRoutinesPayload = GetProjectPayload;
+
+/// The `ListRoutines` RPC.
+pub struct ListRoutines;
+
+impl Rpc for ListRoutines {
+    const TAG: &'static str = "ListRoutines";
+    type Payload = ListRoutinesPayload;
+    type Success = Vec<Routine>;
+}
+
 /// The `SaveAutomation` RPC.
 pub struct SaveAutomation;
 
@@ -5503,6 +5547,26 @@ impl Rpc for ActOnGoal {
     const TAG: &'static str = "ActOnGoal";
     type Payload = ActOnGoalPayload;
     type Success = Option<Goal>;
+}
+
+pub type GetPrinciplesPayload = GetProjectPayload;
+
+/// The `GetPrinciples` RPC.
+pub struct GetPrinciples;
+
+impl Rpc for GetPrinciples {
+    const TAG: &'static str = "GetPrinciples";
+    type Payload = GetPrinciplesPayload;
+    type Success = Principles;
+}
+
+/// The `AnswerPrinciples` RPC.
+pub struct AnswerPrinciples;
+
+impl Rpc for AnswerPrinciples {
+    const TAG: &'static str = "AnswerPrinciples";
+    type Payload = AnswerPrinciplesPayload;
+    type Success = Principles;
 }
 
 /// The `ListCredentials` RPC.

@@ -6412,6 +6412,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* branch === null ? main : read(branch).pipe(Effect.catch(() => main));
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
+        /** The files on the default branch of a repository on a Git host; null: it cannot be read. */
+        pathsOf: (repo: Repository) =>
+          hostOf("system", repo)
+            .files(repo.slug, repo.defaultBranch)
+            .pipe(Effect.catch(() => Effect.succeed(null))),
+
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
         diff: (repository?: string, scope?: DiffScope) =>
           meta.pipe(

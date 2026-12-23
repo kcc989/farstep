@@ -36,6 +36,7 @@ mod merging;
 mod models;
 mod page;
 mod plugins;
+mod principles;
 mod projects;
 mod repos;
 mod reveal;

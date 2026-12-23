@@ -113,6 +113,7 @@ import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
+import * as Principles from "./lib/Principles.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -3603,8 +3604,53 @@ This project is shared, so it has no general memory: use only the project scope,
         automations: () => automations.list,
 
         /** Create (id null) or change one. A string is why not; null: the id names none. */
-        saveAutomation: (id: AutomationId | null, draft: AutomationDraft) =>
-          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true)),
+        saveAutomation: (id: AutomationId | null, draft: AutomationDraft, routine?: string) =>
+          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true, routine)),
+
+        /** What a person said to the principles files. With `ask`, whether it is time to offer them. */
+        principles: () =>
+          Effect.gen(function* () {
+            const answered = Option.getOrNull(yield* kv.get(Principles.Answered, "principles"));
+            const all = yield* summaries;
+            const threadId = answered?.threadId ?? null;
+
+            return {
+              ask: answered === null && Principles.isTimeToOffer(all),
+              threadId: all.some((item) => item.id === threadId) ? threadId : null,
+            };
+          }),
+
+        answerPrinciples: (answer: "no" | "have") =>
+          kv.put(Principles.Answered, "principles", { answer, threadId: null }),
+
+        /** Start the thread that drafts them, or give the one that does. Null: no repository. */
+        draftPrinciples: (author?: Author) =>
+          Effect.gen(function* () {
+            const [repo] = (yield* info).repositories;
+
+            if (repo === undefined) return null;
+
+            const answered = Option.getOrNull(yield* kv.get(Principles.Answered, "principles"));
+
+            if (
+              answered !== null &&
+              (yield* summaries).some((item) => item.id === answered.threadId)
+            )
+              return answered.threadId;
+
+            const { id } = yield* startWorker(
+              Principles.DRAFT_TITLE,
+              Principles.draftTask(repo.slug),
+              `principles:${answered?.threadId ?? "first"}`,
+              "person",
+              [],
+              author,
+            );
+
+            yield* kv.put(Principles.Answered, "principles", { answer: "draft", threadId: id });
+
+            return id;
+          }),
 
         /**
          * An agent makes or changes one. Work that an automation started cannot turn on another:

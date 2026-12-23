@@ -12,6 +12,7 @@ get a trigger setting of its own.
 | Wiring: `emit`, timers, how a prompt goes | `Project.ts`                                                     |
 | Tools for agents                          | `automation_*` in `lib/OwnerTools.ts`                            |
 | Pages                                     | `web/src/components/Automations.ts`, `native/mac` `schedules.rs` |
+| Ready-made routines                       | `packages/server/src/lib/Routines.ts`                            |
 
 Actions with no agent (checks, deploys) stay in `.farstep/ci.ts`, on `push` and `merge`
 ([checks.md](checks.md)). Their ends are events here.
@@ -55,6 +56,20 @@ Each project has two automations (`PRESETS`): the project chat looks into a fail
 checks that fail after a merge. The owner can change them or turn them off. A failed check of an
 open change goes to its thread with auto-fix, not with an automation, because it counts tries for
 each commit.
+
+## Ready-made routines
+
+`ROUTINES` holds automations for upkeep that a person turns on in one press: dead code, flaky tests,
+CI time, bundle size and so on. A routine is a draft of a normal automation, and nothing more: after
+it is on, the same page, limits and log apply, and the owner can change all of it.
+
+- `traitsOf` reads the paths of the project's repositories, and `offered` leaves out what they
+  cannot use: no CI routine without CI. To add one, write its draft and name the traits it needs.
+- None is on from the start.
+- Its automation has the id `routine-<id>`, so two presses, or two people, make one automation.
+- At its time it does not run while the thread of its last run works, waits for a person or has an
+  open change (`waits`). It would find the same things again and open a second change for them.
+- Its prompt says how to prove a finding, when to change nothing, and how much to change at most.
 
 Scheduled tasks from before became automations with the same id (`ready`), so their timers go on.
 The `*ScheduledTask` RPCs stay for released Mac apps and show automations with a schedule.
