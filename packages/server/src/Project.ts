@@ -2831,8 +2831,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
         reviewer: (threadId: string) => reviews.reviewer(threadId),
 
-        /** Whether this thread runs a change to prove it. */
-        runsChange: (threadId: string) => reviews.runs(threadId),
+        /** The change that this thread runs to prove it, or null. */
+        changeRunBy: (threadId: string) => reviews.runBy(threadId),
 
         startReview: (threadId: ThreadId, agentId: string | null) =>
           reviews.startNow(threadId, agentId),

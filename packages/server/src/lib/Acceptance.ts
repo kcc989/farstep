@@ -213,6 +213,7 @@ How to check:
 - Read ${dir}/scenarios.md first. It holds the acceptance checks that this change is judged by. Play every one of them, in the words that are written there.
 - Then compare them with the task. When they do not cover what the task asks for, write 1 to ${MAX_ADDED} scenarios of your own: what a person does, and what they must see. Take them from the task, not from the code. With no acceptance checks, these are the whole result.
 - The code is in the checkout, at the exact commit. Install what it needs and start the software from there. When an earlier round left a server running, stop it and build again: old code proves nothing.
+- The project may also deploy each change. Call preview_read once the checkout runs: when it gives an address, that is the same commit as a real deployment, with test keys. Use it for what the checkout cannot do, such as a scenario that needs a key or a service, and say in the notes that you used it. After you tried it, read app_errors: a page can look right while the server fails.
 - Do not change the code, its tests or its settings to make something run. Your own scripts go in /tmp.
 - Unit tests alone are no proof. Do what a user does. For a web page, use the command \`browser\` (run \`browser help\`): open it, click, type, read the result, and take a screenshot with \`browser screenshot /tmp/<name>.png\`. A request with curl does not show that a page works. For a command or an API, call it and keep the output.
 - One happy try in an empty app hides most faults. Do it with something already there, do it a second time, and check that what was there before is still right.
@@ -221,7 +222,7 @@ How to check:
 Results:
 - passed: you did it and saw the expected result. Give the evidence.
 - failed: you did it and saw something else. Say the steps, what you expected and what came, so that the author can do the same.
-- blocked: you could not run it, for example because a key, a service or a network host is missing. Say what is missing. Never call it passed because the code looks right.
+- blocked: you could not run it in the checkout or on a preview, for example because a key, a service or a network host is missing. Say what is missing. Never call it passed because the code looks right.
 
 You have no secrets of the project, and you cannot push or merge. Do not look for a way around that.
 

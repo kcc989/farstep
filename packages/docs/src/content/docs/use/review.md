@@ -45,7 +45,7 @@ Open a list with 12 rows and press Export. A CSV file downloads, with one line f
 
 The verifier plays all of them for each change. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
 
-The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If your app needs a key to start, the result is **Not run**.
+The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If the change has a [preview](/connect/cloudflare/#previews), the verifier can use it, with your test keys. If your app needs a key and there is no preview, the result is **Not run**.
 
 ## Let it fix the pull request
 
