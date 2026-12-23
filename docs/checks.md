@@ -124,7 +124,8 @@ it once: in the welcome flow, step **Choose where projects deploy**, or later in
 Settings > Tools > Cloudflare. **Create a token on Cloudflare** opens
 Cloudflare's form for an account token with the permissions filled in
 (`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
-account, and keeps it sealed in the first space's `Owner` Durable Object. When the
+account, and keeps it sealed in the `Vault` Worker, which also sends the deploy steps'
+requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 

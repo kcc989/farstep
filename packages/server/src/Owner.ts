@@ -16,7 +16,6 @@ import {
 } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
-import { CloudflareAccount, CloudflareCostReport } from "@farstep/contract/Cloudflare";
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import {
   CredentialId,
@@ -39,6 +38,7 @@ import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
 import * as Team from "./lib/Team.ts";
+import { CostRecord, DeployRecord } from "./lib/Vault.ts";
 import { ShadowRecord } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
@@ -113,28 +113,6 @@ export const LinearAuthRecord = Schema.Struct({
 });
 
 export type LinearAuthRecord = typeof LinearAuthRecord.Type;
-
-/** The Cloudflare account projects deploy to; the token sealed by the data key. */
-export const CloudflareRecord = Schema.Struct({
-  account: CloudflareAccount,
-  token: Schema.String,
-  connectedAt: Schema.Number,
-});
-
-export type CloudflareRecord = typeof CloudflareRecord.Type;
-
-/**
- * What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last
- * report. An empty token: the installer's (FARSTEP_USAGE_TOKEN) read it.
- */
-export const CloudflareCostRecord = Schema.Struct({
-  token: Schema.String,
-  report: CloudflareCostReport,
-  /** The token is the one for deploys, so it goes when that one goes. */
-  shared: Schema.optionalKey(Schema.Boolean),
-});
-
-export type CloudflareCostRecord = typeof CloudflareCostRecord.Type;
 
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
@@ -452,24 +430,18 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.getOrNull),
             ),
 
-        /* ---------- Cloudflare: where projects deploy ---------- */
+        /* ---------- Cloudflare: tokens from before the Vault Worker ---------- */
 
-        cloudflare: () => kv.get(CloudflareRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
-
-        saveCloudflare: (record: CloudflareRecord) =>
-          kv.put(CloudflareRecord, "cloudflare", record),
+        cloudflare: () => kv.get(DeployRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
 
         forgetCloudflare: () => kv.remove("cloudflare"),
 
-        /* ---------- Cloudflare: what this Farstep costs ---------- */
-
         cloudflareCost: () =>
-          kv.get(CloudflareCostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
-
-        saveCloudflareCost: (record: CloudflareCostRecord) =>
-          kv.put(CloudflareCostRecord, "cloudflare-cost", record),
+          kv.get(CostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
 
         forgetCloudflareCost: () => kv.remove("cloudflare-cost"),
+
+        /* ---------- deploys from GitHub ---------- */
 
         /** The projects that deploy a GitHub repository after each merge. */
         githubDeploys: (slug: string) => ids(`github:deploys:${slug.toLowerCase()}`),
