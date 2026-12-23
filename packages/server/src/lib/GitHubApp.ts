@@ -319,7 +319,7 @@ export const installationToken = (jwt: string, installationId: number, limits?: 
   githubFetch(`/app/installations/${installationId}/access_tokens`, {
     method: "POST",
     bearer: jwt,
-    headers: { "content-type": "application/json" },
+    headers: limits === undefined ? {} : { "content-type": "application/json" },
     body: limits === undefined ? null : JSON.stringify(limits),
   }).pipe(
     decodeJson(AccessToken),
