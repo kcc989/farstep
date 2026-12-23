@@ -3,11 +3,12 @@ import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/C
 import {
   EMPTY_MODEL_SETTINGS,
   ModelSettings,
-  type Provider,
+  Provider,
   ProviderModels,
 } from "@farstep/contract/Credential";
 import { ProjectCustomization } from "@farstep/contract/Customization";
 import {
+  commitAuthor,
   DEFAULT_PREFERENCES,
   fromStored,
   Preferences,
@@ -32,6 +33,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -49,6 +51,9 @@ export const ProjectRef = Schema.Struct({
 export type ProjectRef = typeof ProjectRef.Type;
 
 const Ids = Schema.Array(Schema.String);
+
+/** The model ids a provider offered at `checkedAt`; none when they could not be read. */
+const DefaultList = Schema.Struct({ models: Ids, checkedAt: Schema.Number });
 
 /** Sealed (AES-GCM) secret values of one environment, by secret name. */
 const SealedValues = Schema.Record(Schema.String, Schema.String);
@@ -183,6 +188,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           ),
         );
 
+      const preferences = kv
+        .get(StoredPreferences, "preferences")
+        .pipe(Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })));
+
       const teamSpend = Effect.gen(function* () {
         const month = Team.monthOf(Date.now());
         const people = (yield* kv.list(PersonSpend, `spend:${month}:`)).map(([, row]) => row);
@@ -300,14 +309,28 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .pipe(Effect.orDie);
           }),
 
-        preferences: () =>
-          kv
-            .get(StoredPreferences, "preferences")
-            .pipe(
-              Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })),
-            ),
+        preferences: () => preferences,
 
-        savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
+        /** An older app does not know every key: what it leaves out stays. */
+        savePreferences: (value: Preferences) =>
+          Effect.flatMap(preferences, (before) =>
+            kv.put(Preferences, "preferences", { ...before, ...value }),
+          ),
+
+        /** The zone of the device the person used last. */
+        noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** What agents need to know of the person they work for, next to the preferences. */
+        person: () =>
+          Effect.gen(function* () {
+            const saved = yield* preferences;
+            const device = yield* kv.get(Schema.String, "device-zone");
+
+            return {
+              timeZone: saved.timeZone?.trim() || Option.getOrNull(device),
+              commit: commitAuthor(saved),
+            };
+          }),
 
         modelSettings: () =>
           kv
@@ -318,10 +341,11 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         saveModelSettings: (value: ModelSettings) =>
           kv.get(ModelSettings, "model-settings").pipe(
             Effect.flatMap((before) => {
+              const { defaults: _, ...changes } = value;
               const saved = Option.getOrElse(before, () => EMPTY_MODEL_SETTINGS);
 
               return kv.put(ModelSettings, "model-settings", {
-                ...value,
+                ...changes,
                 favorites: value.favorites ?? saved.favorites,
                 claudeChats: value.claudeChats ?? saved.claudeChats,
               });
@@ -576,6 +600,39 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         saveProviderModels: (provider: Provider, value: ProviderModels) =>
           kv.put(ProviderModels, `provider-models:${provider}`, value),
+
+        /** The lists that the default models are chosen from. They are read again on their own. */
+        defaultLists: () =>
+          Effect.forEach(Provider.literals, (provider) =>
+            kv.get(DefaultList, `default-list:${provider}`).pipe(
+              Effect.map((list) => ({
+                provider,
+                models: Option.isNone(list) ? [] : list.value.models,
+              })),
+            ),
+          ),
+
+        saveDefaultList: (provider: Provider, models: ReadonlyArray<string>) =>
+          kv.put(DefaultList, `default-list:${provider}`, { models, checkedAt: Date.now() }),
+
+        /** Which of these lists to read now. Each counts as read, so only one caller gets it. */
+        takeDueLists: (providers: ReadonlyArray<Provider>) =>
+          Effect.filter(providers, (provider) =>
+            Effect.gen(function* () {
+              const key = `default-list:${provider}`;
+              const list = yield* kv.get(DefaultList, key);
+
+              if (Option.isSome(list) && !DefaultModels.isDue(provider, list.value.checkedAt))
+                return false;
+
+              yield* kv.put(DefaultList, key, {
+                models: Option.isNone(list) ? [] : list.value.models,
+                checkedAt: Date.now(),
+              });
+
+              return true;
+            }),
+          ),
 
         /** The general `.claude/` folder as parsed by its storage scope; kept here for prompts. */
         generalCustomization: () =>

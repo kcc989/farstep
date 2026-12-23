@@ -10,6 +10,15 @@ export const Preferences = Schema.Struct({
   /** What agents should know about the owner and how they want answers. */
   instructions: Schema.String,
   style: ResponseStyle,
+  /**
+   * The person's IANA time zone, such as "Europe/London". "" is the zone of the device they
+   * used last. A save without this key, from an older app, keeps the stored value; the same
+   * holds for the two below.
+   */
+  timeZone: Schema.optionalKey(Schema.String),
+  /** Who the commits of the person's agents are by. "" is Farstep. */
+  commitName: Schema.optionalKey(Schema.String),
+  commitEmail: Schema.optionalKey(Schema.String),
 });
 
 export type Preferences = typeof Preferences.Type;
@@ -18,20 +27,62 @@ export const DEFAULT_PREFERENCES: Preferences = { instructions: "", style: "norm
 
 /** Preferences as storage holds them: the style may be one that Farstep no longer has. */
 export const StoredPreferences = Schema.Struct({
-  instructions: Schema.String,
+  ...Preferences.fields,
   style: Schema.String,
 });
 
 /** The saved preferences, with a removed style read as "normal" and the instructions kept. */
-export const fromStored = ({
-  instructions,
-  style,
-}: typeof StoredPreferences.Type): Preferences => ({
-  instructions,
+export const fromStored = ({ style, ...rest }: typeof StoredPreferences.Type): Preferences => ({
+  ...rest,
   style: Schema.is(ResponseStyle)(style) ? style : DEFAULT_PREFERENCES.style,
 });
 
 export const PREFERENCES_LIMIT = 4000;
+
+/** The author of commits when the person set none. */
+export const DEFAULT_COMMIT = {
+  name: "Farstep",
+  email: "farstep@users.noreply.github.com",
+} as const;
+
+export const CommitAuthor = Schema.Struct({ name: Schema.String, email: Schema.String });
+
+export type CommitAuthor = typeof CommitAuthor.Type;
+
+export const commitAuthor = (preferences: Preferences): CommitAuthor => ({
+  name: preferences.commitName?.trim() || DEFAULT_COMMIT.name,
+  email: preferences.commitEmail?.trim() || DEFAULT_COMMIT.email,
+});
+
+export const isTimeZone = (zone: string) => {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone !== "";
+  } catch {
+    return false;
+  }
+};
+
+/** Why these preferences cannot be saved, or null. */
+export const preferencesProblem = (preferences: Preferences): string | null => {
+  const zone = preferences.timeZone?.trim() ?? "";
+  const name = preferences.commitName?.trim() ?? "";
+  const email = preferences.commitEmail?.trim() ?? "";
+
+  if (preferences.instructions.length > PREFERENCES_LIMIT)
+    return `Keep preferences under ${PREFERENCES_LIMIT} characters.`;
+
+  if (zone !== "" && !isTimeZone(zone))
+    return `Unknown time zone ${zone}. Use a name such as Europe/London.`;
+
+  // Git does not take these characters in a name.
+  if (name.length > 100 || /[<>\n\r]/.test(name))
+    return "Use a shorter commit name, without < or >.";
+
+  if (email !== "" && (email.length > 200 || !/^[^\s<>@]+@[^\s<>@]+$/.test(email)))
+    return "That commit email is not an email address.";
+
+  return null;
+};
 
 export const STYLE_LABEL = {
   normal: "Normal",

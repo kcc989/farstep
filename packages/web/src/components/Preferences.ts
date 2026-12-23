@@ -1,5 +1,6 @@
 import { Invalid } from "@farstep/contract/Errors";
 import {
+  DEFAULT_COMMIT,
   DEFAULT_PREFERENCES,
   type Preferences,
   PREFERENCES_LIMIT,
@@ -24,6 +25,8 @@ const Message = UiSchema.TaggedEnum({
   /** Shows the style's sample; nothing is saved. */
   PickedStyle: { style: ResponseStyle },
   UsedStyle: { style: ResponseStyle },
+  PickedTimeZone: { value: Schema.String },
+  ChangedCommit: { field: Schema.Literals(["commitName", "commitEmail"]), value: Schema.String },
   Saved: { edit: Schema.Number, error: Schema.NullOr(Schema.String) },
 });
 
@@ -52,8 +55,34 @@ const SAMPLE: Record<ResponseStyle, string> = {
     "The deployment failed because the build exceeded its memory limit while bundling the documentation site. I have increased the limit to 8 GB and repeated the deployment, which completed successfully.",
 };
 
+/** The edits of the last section: only the keys that changed. */
+const Details = Schema.Struct({
+  timeZone: Schema.optionalKey(Schema.String),
+  commitName: Schema.optionalKey(Schema.String),
+  commitEmail: Schema.optionalKey(Schema.String),
+});
+
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+const ZONES = Intl.supportedValuesOf("timeZone");
+
 const savedOf = (result: AsyncResult.AsyncResult<Preferences, unknown>) =>
   AsyncResult.getOrElse(result, () => DEFAULT_PREFERENCES);
+
+/** What a save sends: the saved values with every edit on top. */
+const withEdits = (
+  saved: Preferences,
+  edits: {
+    readonly instructions: string | null;
+    readonly style: ResponseStyle | null;
+    readonly details: typeof Details.Type;
+  },
+): Preferences => ({
+  ...saved,
+  ...edits.details,
+  instructions: edits.instructions ?? saved.instructions,
+  style: edits.style ?? saved.style,
+});
 
 const save = (preferences: Preferences, edit: number) =>
   SavePreferences.make({ preferences }).pipe(
@@ -76,6 +105,7 @@ export const PreferencesPage = Html.component({
     style: Schema.NullOr(ResponseStyle),
     /** The style whose sample is on show; it saves only when the person uses it. */
     preview: Schema.NullOr(ResponseStyle),
+    details: Details,
     /** Counts the edits, so that an old save does not drop a newer edit. */
     edit: Schema.Number,
     notice: Schema.NullOr(Schema.String),
@@ -89,6 +119,7 @@ export const PreferencesPage = Html.component({
       instructions: null,
       style: null,
       preview: null,
+      details: {},
       edit: 0,
       notice: null,
       failed: false,
@@ -103,28 +134,12 @@ export const PreferencesPage = Html.component({
       },
       Paused: ($, { edit }) =>
         edit === $.model.edit && $.model.instructions !== null
-          ? $.run(
-              save(
-                {
-                  instructions: $.model.instructions,
-                  style: $.model.style ?? savedOf($.queries.saved).style,
-                },
-                edit,
-              ),
-            )
+          ? $.run(save(withEdits(savedOf($.queries.saved), $.model), edit))
           : $.model,
       LeftInstructions: ($) =>
         $.model.instructions === null
           ? $.model
-          : $.run(
-              save(
-                {
-                  instructions: $.model.instructions,
-                  style: $.model.style ?? savedOf($.queries.saved).style,
-                },
-                $.model.edit,
-              ),
-            ),
+          : $.run(save(withEdits(savedOf($.queries.saved), $.model), $.model.edit)),
       ClickedStarter: ($, { text }) => {
         const saved = savedOf($.queries.saved);
         const now = ($.model.instructions ?? saved.instructions).trimEnd();
@@ -132,7 +147,7 @@ export const PreferencesPage = Html.component({
         const edit = $.model.edit + 1;
 
         return $.evolve({ instructions, edit, notice: null, failed: false }).run(
-          save({ instructions, style: $.model.style ?? saved.style }, edit),
+          save({ ...withEdits(saved, $.model), instructions }, edit),
         );
       },
       PickedStyle: ($, { style }) => $.evolve({ preview: style }),
@@ -141,14 +156,30 @@ export const PreferencesPage = Html.component({
         const saved = savedOf($.queries.saved);
 
         return $.evolve({ style, preview: null, edit, notice: null, failed: false }).run(
-          save({ instructions: $.model.instructions ?? saved.instructions, style }, edit),
+          save({ ...withEdits(saved, $.model), style }, edit),
+        );
+      },
+      PickedTimeZone: ($, { value }) => {
+        const edit = $.model.edit + 1;
+        const details = { ...$.model.details, timeZone: value };
+
+        return $.evolve({ details, edit, notice: null, failed: false }).run(
+          save(withEdits(savedOf($.queries.saved), { ...$.model, details }), edit),
+        );
+      },
+      ChangedCommit: ($, { field, value }) => {
+        const edit = $.model.edit + 1;
+        const details = { ...$.model.details, [field]: value.trim() };
+
+        return $.evolve({ details, edit, notice: null, failed: false }).run(
+          save(withEdits(savedOf($.queries.saved), { ...$.model, details }), edit),
         );
       },
       Saved: ($, { edit, error }) => {
         if (error !== null) return $.evolve({ notice: error, failed: true });
 
         return edit === $.model.edit
-          ? $.evolve({ instructions: null, style: null, notice: "Saved" })
+          ? $.evolve({ instructions: null, style: null, details: {}, notice: "Saved" })
           : $.model;
       },
     },
@@ -158,7 +189,26 @@ export const PreferencesPage = Html.component({
       const instructions = model.instructions ?? saved.instructions;
       const style = model.style ?? saved.style;
       const shown = model.preview ?? style;
+      const now = withEdits(saved, model);
+      const zone = now.timeZone ?? "";
       const starters = STARTERS.filter((text) => !instructions.includes(text));
+
+      const commitField = (
+        field: "commitName" | "commitEmail",
+        label: string,
+        placeholder: string,
+      ) =>
+        h.label.class("field").children(
+          h.span.class("field-label small").children(label),
+          h.input
+            .attr("type", field === "commitEmail" ? "email" : "text")
+            .attr("autocomplete", "off")
+            .attr("aria-label", label)
+            .attr("placeholder", placeholder)
+            .disabled(!loaded)
+            .value(now[field] ?? "")
+            .on("change", ({ value }) => Message.ChangedCommit({ field, value })),
+        );
 
       return h.div.class("st-page").children(
         settingsSection(
@@ -212,6 +262,42 @@ export const PreferencesPage = Html.component({
                     .disabled(!loaded)
                     .on("click", Message.UsedStyle({ style: shown }))
                     .children(`Use ${STYLE_LABEL[shown]}`),
+            ),
+        ),
+        settingsSection(
+          h,
+          "Time and commits",
+          h.label.class("field").children(
+            h.span.class("field-label small").children("Time zone"),
+            h.select
+              .attr("aria-label", "Time zone")
+              .disabled(!loaded)
+              .on("change", ({ value }) => Message.PickedTimeZone({ value }))
+              .children(
+                h.option
+                  .key("")
+                  .attr("value", "")
+                  .selected(zone === "")
+                  .children(`Same as my device (${deviceZone().replaceAll("_", " ")})`),
+                (zone === "" || ZONES.includes(zone) ? ZONES : [zone, ...ZONES]).map((name) =>
+                  h.option
+                    .key(name)
+                    .attr("value", name)
+                    .selected(name === zone)
+                    .children(name.replaceAll("_", " ")),
+                ),
+              ),
+          ),
+          h.div
+            .class("field-pair")
+            .children(
+              commitField("commitName", "Commit author", DEFAULT_COMMIT.name),
+              commitField("commitEmail", "Commit email", DEFAULT_COMMIT.email),
+            ),
+          h.p
+            .class("st-note")
+            .children(
+              "Agents use your time zone for dates and scheduled tasks, and make commits as this author.",
             ),
         ),
         h.p

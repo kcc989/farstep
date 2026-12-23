@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readUse } from "./Box.ts";
+import { readUse, sizeFor } from "./Box.ts";
 
 describe("readUse", () => {
   it("sees a quiet workspace whose files are all saved", () => {
@@ -12,5 +12,17 @@ describe("readUse", () => {
 
   it("saves again when it cannot read the workspace", () => {
     expect(readUse("")).toEqual({ busy: false, saved: false });
+  });
+});
+
+describe("sizeFor", () => {
+  it("gives a project the size it chose", () => {
+    expect(sizeFor("standard-3", 0)).toBe("standard-3");
+    expect(sizeFor("standard-1", 5e9)).toBe("standard-1");
+  });
+
+  it("keeps a disk that holds the save when the project chose a smaller one", () => {
+    expect(sizeFor("basic", 6e9)).toBe("standard-2");
+    expect(sizeFor("standard-1", 19e9)).toBe("standard-4");
   });
 });

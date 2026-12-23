@@ -8,6 +8,8 @@ import { gitSteps, pick } from "./MergeMethod.ts";
 // These run real git many times, which is slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
+const AS = "git -c user.name=Ada -c user.email=ada@example.com";
+
 it("follows the project's choice only where the repository allows it", () => {
   const noSquash = {
     allow_squash_merge: false,
@@ -41,7 +43,7 @@ const land = (way: "squash" | "merge" | "rebase", clash: boolean) => {
     `echo c > ${clash ? "a" : "c"} && git add . && git commit -q -m two`,
     "git checkout -q main && echo d >> a && git commit -q -am other",
     "git fetch -q . work",
-    ...gitSteps(way, "main", "'Land it'"),
+    ...gitSteps(way, AS, "main", "'Land it'"),
     "git branch --show-current",
     "git log --first-parent --format=%s main",
   ].join("\n");
@@ -66,7 +68,7 @@ it("squashes a branch that a rebase would make conflict again", () => {
     "git checkout -q main && echo theirs > a && git commit -q -am other",
     "git checkout -q work && git merge -q main >/dev/null; echo both > a && git commit -q -am fixed",
     "git checkout -q main && git fetch -q . work",
-    ...gitSteps("rebase", "main", "'Land it'"),
+    ...gitSteps("rebase", AS, "main", "'Land it'"),
     "cat a && git log --format=%s main",
   ].join("\n");
 

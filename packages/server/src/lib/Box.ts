@@ -1,5 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import type { WorkspaceSize } from "@farstep/contract/Api";
+import { DEFAULT_SIZE, type WorkspaceSize } from "@farstep/contract/Environment";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -43,13 +43,28 @@ export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>
     yield* box.interceptOutboundHttps("*", egress);
   });
 
+/** Each size with its disk in GB, the smallest first. */
+const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
+  ["basic", 4],
+  ["standard-1", 8],
+  ["standard-2", 12],
+  ["standard-3", 16],
+  ["standard-4", 20],
+];
+
+/** Room for the image and for new files next to what a save holds. */
+const SPARE_GB = 3;
+
 /**
- * The size of a workspace: 1/2 vCPU, 4 GiB memory, 8 GB disk. The default ("lite":
- * 1/16 vCPU, 256 MiB, 2 GB disk) cannot hold the image. On the speed probe the vendor
- * CLI started as fast on this size as on "standard-2"; only "standard-4" was faster
- * (1.3 s against 2 to 3 s), at three times the memory cost.
+ * The size to start a saved workspace on: the one the project wants, or the next one whose
+ * disk holds the save. A save that does not fit would not restore, and its work would be lost.
  */
-export const INSTANCE: WorkspaceSize = "standard-1";
+export const sizeFor = (wanted: WorkspaceSize, savedBytes: number): WorkspaceSize => {
+  const from = DISKS.findIndex(([size]) => size === wanted);
+  const fits = DISKS.slice(from).find(([, disk]) => savedBytes / 1e9 + SPARE_GB <= disk);
+
+  return fits?.[0] ?? "standard-4";
+};
 
 /**
  * How long a workspace stays up with nothing to do. The platform counts it from when the
@@ -94,14 +109,14 @@ export interface StartTimes {
  * the egress handler; the MCP host goes to the MCP gateway. Hostname
  * intercepts are registered before the `*` rules so they win.
  */
-export const start = (box: ContainerClient, intercepts: Intercepts) =>
-  Effect.map(startTimed(box, intercepts), ({ started }) => started);
+export const start = (box: ContainerClient, intercepts: Intercepts, size?: WorkspaceSize) =>
+  Effect.map(startTimed(box, intercepts, size), ({ started }) => started);
 
 /** `start`, with the time each part took. */
 export const startTimed = (
   box: ContainerClient,
   intercepts: Intercepts,
-  size: WorkspaceSize = INSTANCE,
+  size: WorkspaceSize = DEFAULT_SIZE,
   /** A saved filesystem (see `snapshot`) to start from in place of the image. */
   snapshotId?: string,
 ) =>

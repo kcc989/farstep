@@ -17,8 +17,9 @@ delegate an issue to it to start a thread.
    from Linear.
 5. Press **Connect Linear**, then **Continue in Linear**, and approve the app for
    the workspace. Linear sends you back; the workspace shows in Settings.
-6. Optional: pick the project where mentions and delegations start threads (the
-   first project otherwise).
+6. Optional: pick the project where your mentions and delegations start threads
+   (your first project otherwise). Each person picks their own; a Linear user is
+   matched to a person here by email address.
 
 The Api paths `/linear/*` stay open behind Cloudflare Access (the single-use
 OAuth state and the webhook signature are the checks).

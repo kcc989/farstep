@@ -19,9 +19,8 @@ In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
-The project chat gets its real tools over the fixed threads (`scripts/route-eval/tools.ts`). A
-call is written down and answered, and changes nothing. Workers get no tools, since their
-messages are blocks. One repeat is 48 cases, about 100 short model calls.
+The project chat and the workers get their real tools over the fixed threads
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 48 cases, about 100 short model calls.
 
 ## What is scored
 
@@ -39,13 +38,14 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | worker-message | A worker messages another thread only when their work depends on each other         |
 
 A run passes when its set of routes equals one of the case's accepted sets, and
-every `mustMention` word appears in the handoff text (task or message), which
+every `mustMention` word appears in the handoff text (the forwarded message and the note), which
 checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
 sentence case and no end stop, and reported apart.
 
 ## Results with tool calls
 
-Not measured yet. The project chat moved from `farstep-route` blocks to tools on 2026-12-22,
+Not measured yet. The project chat moved from `farstep-route` blocks to tools and
+forwarded messages on 2026-12-22,
 and the results below are from the blocks.
 
 ## Results (2026-12-20, 2 runs per case, OpenRouter)

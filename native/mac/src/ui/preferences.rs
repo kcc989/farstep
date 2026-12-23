@@ -3,7 +3,7 @@
 
 use rune::{El, TextEdit, col, el, row, text_input};
 
-use super::flat::{bad, line, note, page, rows, section, segments, soft_button, text_link};
+use super::flat::{bad, field, input, line, note, page, rows, section, segments, share, soft_button, text_link};
 use super::parts::{elevate, icon, label, link};
 use super::{look, memory};
 use crate::app::{PREFERENCES_LIMIT, Route, State};
@@ -120,6 +120,25 @@ fn answers(s: &State, p: &Palette) -> El {
     section(p, "How agents answer", None, [row().w_full().child(pick), card])
 }
 
+/// The zone agents use for dates and schedules, and who their commits are by.
+fn details(s: &State, p: &Palette) -> El {
+    let device = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+    let zone = input(p, "pref-zone", "Time zone", &s.pref_zone, false, &format!("Same as this Mac ({device})"))
+        .on_edit(|s: &mut State| &mut s.pref_zone);
+    let name = input(p, "pref-commit-name", "Commit author", &s.pref_commit_name, false, "Farstep")
+        .on_edit(|s: &mut State| &mut s.pref_commit_name);
+    let email =
+        input(p, "pref-commit-email", "Commit email", &s.pref_commit_email, false, "farstep@users.noreply.github.com")
+            .on_edit(|s: &mut State| &mut s.pref_commit_email);
+    let commit = row().w_full().pt(12.0).gap(16.0).child(share(field(p, "Commit author", name))).child(share(field(
+        p,
+        "Commit email",
+        email,
+    )));
+    let about = "Agents use your time zone for dates and scheduled tasks, and make commits as this author.";
+    section(p, "Time and commits", None, [field(p, "Time zone", zone), commit, note(p, about).mt(8.0)])
+}
+
 /// What the last save did.
 fn saved(s: &State, p: &Palette) -> El {
     if s.data.loaded && s.data.preferences.is_none() {
@@ -167,5 +186,5 @@ fn remembers(s: &State, p: &Palette) -> El {
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
-    page("preferences-page", [about(s, p), answers(s, p), saved(s, p).mt(-14.0), remembers(s, p)])
+    page("preferences-page", [about(s, p), answers(s, p), details(s, p), saved(s, p).mt(-14.0), remembers(s, p)])
 }

@@ -93,7 +93,7 @@ impl Frame {
     /// Runs `job` off the UI thread. Its news is dropped if the frame is gone by then.
     fn spawn(&self, job: impl FnOnce() -> News + Send + 'static) {
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
-        std::thread::spawn(move || tell(&sender, waker.as_ref(), job()));
+        crate::config::spawn(move || tell(&sender, waker.as_ref(), job()));
     }
 
     fn load(&self) {

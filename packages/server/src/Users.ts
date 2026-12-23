@@ -212,6 +212,8 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
 
         members: () => Effect.sync((): ReadonlyArray<Member> => Auth.members(sql)),
 
+        spaceOfEmail: (email: string) => Effect.sync(() => Auth.spaceOfEmail(sql, email)),
+
         invite: (email: string, name: string, role: Role) =>
           Effect.gen(function* () {
             const added = Auth.addMember(sql, { name, email, role });

@@ -6,10 +6,15 @@
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type * as Schema from "effect/Schema";
-import { answer, TOOLS, type Handoff } from "./tools.ts";
+import { answer, type Caller, type Handoff, toolsOf } from "./tools.ts";
 
 const log = process.env["ROUTE_EVAL_LOG"] ?? "/dev/null";
 const handoffs: Array<Handoff> = [];
+
+const caller: Caller = {
+  kind: process.env["ROUTE_EVAL_KIND"] === "worker" ? "worker" : "orchestrator",
+  words: process.env["ROUTE_EVAL_WORDS"] ?? "",
+};
 
 interface Request {
   readonly id?: string | number;
@@ -31,10 +36,15 @@ const resultOf = ({ method, params }: Request) => {
 
   // As in production, the CLI must not hide these behind its tool search.
   if (method === "tools/list")
-    return { tools: TOOLS.map((tool) => ({ ...tool, _meta: { "anthropic/alwaysLoad": true } })) };
+    return {
+      tools: toolsOf(caller.kind).map((tool) => ({
+        ...tool,
+        _meta: { "anthropic/alwaysLoad": true },
+      })),
+    };
 
   if (method === "tools/call") {
-    const reply = answer(params?.name ?? "", params?.arguments ?? {}, handoffs);
+    const reply = answer(caller, params?.name ?? "", params?.arguments ?? {}, handoffs);
 
     if (reply.handoff !== null) {
       handoffs.push(reply.handoff);

@@ -7,12 +7,14 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | Tools                                                                         | What they do                                                                           |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `thread_list`, `thread_read`, `thread_start`, `thread_message`                | Other threads. The result says at once whether a thread started or a message was sent. |
+| `thread_update`                                                               | Only the project chat: stop, resolve, reopen or rename a worker thread.                |
 | `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`     | The project's issues, or with `repository` the issues of a GitHub repository.          |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
 | `change_merge`                                                                | Merge, always with the owner's approval.                                               |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
 | `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
 | `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
+| `share_files`                                                                 | Pictures and files in the chat, from the workspace or the project.                     |
 | `react`                                                                       | An emoji on the message that the agent answers.                                        |
 
 ## One name for a change
@@ -70,7 +72,7 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 | Threads started by one worker's agent        | 3 an hour                                                   |
 | Threads started by all agents of a project   | 10 an hour (`thread_start` by the project chat not counted) |
 | Threads the project chat starts or continues | 4 for one message                                           |
-| Messages from one worker                     | 6 an hour, with the `farstep-message` blocks                |
+| Messages from one worker                     | 6 an hour, also counting `farstep-message` blocks           |
 | Issues created by one thread                 | 20 an hour                                                  |
 | Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
 | Scheduled tasks                              | 10 in a project, each at most once an hour                  |
@@ -78,13 +80,40 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 ## The project chat
 
 The project chat hands out work with the same `thread_start` and `thread_message`, with a
-description of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). `Project.routeFromChat` runs
-the call for the message that is answered now, so the thread gets that message's files and
-author. The chat learns in the same turn when a call fails. A call starts the work at once: a
-Stop after it does not take it back. The chat's controls apply, so a rule that turns
-`thread_start` off stops the project chat from starting threads.
+schema of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). It writes no task. The thread
+gets the person's message word for word, with its files and author, and clients show it as
+"Forwarded from project chat" (`forwarded` on the `User` entry). The chat may add a `note` of at
+most 800 characters: which ask is the thread's part, or a fact from the chat. When a thread's
+message started the turn there are no words to forward, so the note is the whole message.
 
-It wrote `farstep-route` blocks in its reply before. A task that quoted a code fence broke them.
+`Project.routeFromChat` runs the call for the message that is answered now. The chat learns in
+the same turn when a call fails. A call starts the work at once: a Stop after it does not take
+it back. The chat's controls apply, so a rule that turns `thread_start` off stops the project
+chat from starting threads.
+
+`thread_start` also takes a `model` and an `effort` there. A name such as "opus" or "sonnet 5.6"
+means the first model of the owner's list that has all of its words, in order (`lib/ThreadSetup.ts`); a name
+or effort that does not fit fails, and the result lists those that do. Without them the thread
+follows the project. They are the thread's own settings, as if a person chose them in the thread.
+
+`thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in
+the transcript of a thread that it stopped. `thread_message` to a resolved
+thread reopens it first, also when a worker sends it; the hourly limit stops two threads that
+reopen each other.
+
+## Reading other threads
+
+`thread_read` gives a thread's state, its last report and its newest messages: what people and
+the agent wrote, with the paths of files, without tool calls (`lib/Conversation.ts`). One read is
+about 14,000 characters; `before` reads on. "project" is the project chat.
+
+## Sharing files
+
+`share_files` puts an answer with `attachments` in the transcript. A path that is no project file
+is one in the workspace: the thread runs a script there that sends the file to the project files
+host (`lib/Share.ts`), under `attachments/<thread id>/`. A chat with no workspace can show
+project files only, such as a picture that a thread shared. The project chat shows a worker's
+pictures under its report. Limits: 10 files a call, 30 MB a file. They are not in share links.
 
 ## GitHub App permission
 

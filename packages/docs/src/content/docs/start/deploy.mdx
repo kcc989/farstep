@@ -53,11 +53,11 @@ You need only a browser. GitHub Actions builds and deploys for you.
 
 3. In the fork, open **Settings > Secrets and variables > Actions** and add these:
 
-   | Name                    | Kind     | Value                                                                 |
-   | ----------------------- | -------- | --------------------------------------------------------------------- |
-   | `CLOUDFLARE_API_TOKEN`  | Secret   | The token from step 2                                                 |
-   | `FARSTEP_CLAIM_CODE`    | Secret   | A long random string, such as the output of `openssl rand -hex 12`    |
-   | `CLOUDFLARE_ACCOUNT_ID` | Variable | Your account ID, on the right of **Workers & Pages** in the dashboard |
+   | Name                    | Kind     | Value                                                                                                                      |
+   | ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+   | `CLOUDFLARE_API_TOKEN`  | Secret   | The token from step 2                                                                                                      |
+   | `FARSTEP_CLAIM_CODE`    | Secret   | A long random string, such as the output of `openssl rand -hex 12`                                                         |
+   | `CLOUDFLARE_ACCOUNT_ID` | Variable | Only if the token reaches several accounts: the ID of the one to use, on the right of **Workers & Pages** in the dashboard |
 
 4. Open **Actions > CI** and run the workflow on `main`.
 

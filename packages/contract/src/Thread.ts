@@ -426,6 +426,14 @@ export type ArtifactTabChange = typeof ArtifactTabChange.Type;
 
 const reactions = Schema.optionalKey(Schema.Array(Reaction));
 
+/** A person wrote the message in the project chat, which passed it on word for word. */
+export const Forwarded = Schema.Struct({
+  /** What the project chat adds for the thread's agent; empty when the message says it all. */
+  note: Schema.String,
+});
+
+export type Forwarded = typeof Forwarded.Type;
+
 /** One transcript entry. The transcript is the thread's source of truth for clients. */
 export const Entry = Schema.TaggedUnion({
   User: {
@@ -437,9 +445,17 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    forwarded: Schema.optionalKey(Forwarded),
     reactions,
   },
-  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String, reactions },
+  Assistant: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    /** Files that the agent shows, such as a screenshot (`share_files`). */
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    reactions,
+  },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
   ToolCall: {
     id: Schema.String,
@@ -469,6 +485,8 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     threadId: ThreadId,
     report: WorkerReport,
+    /** What the worker showed with `share_files` in the turn that it reports. */
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
     reactions,
   },
   /** A message between two threads of one project: "out" on the sender, "in" on the receiver. */

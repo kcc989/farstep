@@ -371,9 +371,12 @@ pub fn watch(slot: Slot, waker: Waker) {
                     }
                 }
             }
-            let found = fetch(newest, &running, &home.bundle, |build| {
-                tried = true;
-                step(Step::Downloading(build));
+            // The feed of the deployment in use now, to the end of the download.
+            let found = config::on(config::here(), || {
+                fetch(newest, &running, &home.bundle, |build| {
+                    tried = true;
+                    step(Step::Downloading(build));
+                })
             });
             let mut wait = CHECK_EVERY;
             match found {
@@ -651,6 +654,7 @@ fn at_rest(s: &State) -> bool {
         && s.browser_sign_in.is_none()
         && s.staged.is_empty()
         && !s.drafts.hold_files()
+        && s.parked.values().all(|page| page.connect.is_empty() && page.staged.is_empty() && !page.drafts.hold_files())
 }
 
 /// Each poll: installs the build that is ready when nobody is using the Mac.

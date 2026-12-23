@@ -5185,6 +5185,18 @@
                         "unanswered": {
                           "type": "boolean"
                         },
+                        "forwarded": {
+                          "type": "object",
+                          "properties": {
+                            "note": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "note"
+                          ],
+                          "additionalProperties": false
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -5262,6 +5274,45 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "name",
+                              "contentType",
+                              "size"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "reactions": {
                           "type": "array",
@@ -5619,6 +5670,45 @@
                             "failureCause"
                           ],
                           "additionalProperties": false
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "name",
+                              "contentType",
+                              "size"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "reactions": {
                           "type": "array",
@@ -7081,6 +7171,18 @@
                             "unanswered": {
                               "type": "boolean"
                             },
+                            "forwarded": {
+                              "type": "object",
+                              "properties": {
+                                "note": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "note"
+                              ],
+                              "additionalProperties": false
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -7158,6 +7260,45 @@
                             },
                             "text": {
                               "type": "string"
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "contentType": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "name",
+                                  "contentType",
+                                  "size"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "reactions": {
                               "type": "array",
@@ -7515,6 +7656,45 @@
                                 "failureCause"
                               ],
                               "additionalProperties": false
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "contentType": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "name",
+                                  "contentType",
+                                  "size"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "reactions": {
                               "type": "array",
@@ -8974,6 +9154,18 @@
                           "unanswered": {
                             "type": "boolean"
                           },
+                          "forwarded": {
+                            "type": "object",
+                            "properties": {
+                              "note": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "note"
+                            ],
+                            "additionalProperties": false
+                          },
                           "reactions": {
                             "type": "array",
                             "items": {
@@ -9051,6 +9243,45 @@
                           },
                           "text": {
                             "type": "string"
+                          },
+                          "attachments": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contentType": {
+                                  "type": "string"
+                                },
+                                "size": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "contentType",
+                                "size"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "reactions": {
                             "type": "array",
@@ -9408,6 +9639,45 @@
                               "failureCause"
                             ],
                             "additionalProperties": false
+                          },
+                          "attachments": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contentType": {
+                                  "type": "string"
+                                },
+                                "size": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "contentType",
+                                "size"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "reactions": {
                             "type": "array",
@@ -19419,6 +19689,15 @@
                 "explanatory",
                 "formal"
               ]
+            },
+            "timeZone": {
+              "type": "string"
+            },
+            "commitName": {
+              "type": "string"
+            },
+            "commitEmail": {
+              "type": "string"
             }
           },
           "required": [
@@ -19454,6 +19733,15 @@
                   "explanatory",
                   "formal"
                 ]
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "commitName": {
+                "type": "string"
+              },
+              "commitEmail": {
+                "type": "string"
               }
             },
             "required": [
@@ -19488,6 +19776,15 @@
                   "explanatory",
                   "formal"
                 ]
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "commitName": {
+                "type": "string"
+              },
+              "commitEmail": {
+                "type": "string"
               }
             },
             "required": [
@@ -19499,6 +19796,37 @@
         },
         "required": [
           "preferences"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "NoteTimeZone",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "timeZone",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeZone"
         ],
         "additionalProperties": false
       }
@@ -19605,6 +19933,39 @@
                     "key",
                     "subscription"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defaults": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "claude-subscription",
+                          "antigravity-subscription",
+                          "codex-subscription",
+                          "openrouter-key",
+                          "anthropic-key"
+                        ]
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  }
                 },
                 {
                   "type": "null"
@@ -19732,6 +20093,39 @@
                     "type": "null"
                   }
                 ]
+              },
+              "defaults": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "claude-subscription",
+                            "antigravity-subscription",
+                            "codex-subscription",
+                            "openrouter-key",
+                            "anthropic-key"
+                          ]
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -19848,6 +20242,39 @@
                       "key",
                       "subscription"
                     ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "defaults": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "claude-subscription",
+                            "antigravity-subscription",
+                            "codex-subscription",
+                            "openrouter-key",
+                            "anthropic-key"
+                          ]
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
                   },
                   {
                     "type": "null"
@@ -26334,6 +26761,16 @@
               "image": {
                 "type": "string"
               },
+              "size": {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
               "setupScript": {
                 "type": "string"
               },
@@ -26418,13 +26855,6 @@
         },
         {
           "name": "name",
-          "schema": {
-            "type": "string"
-          },
-          "required": true
-        },
-        {
-          "name": "image",
           "schema": {
             "type": "string"
           },
@@ -26527,6 +26957,27 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "size",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -26542,6 +26993,16 @@
             },
             "image": {
               "type": "string"
+            },
+            "size": {
+              "type": "string",
+              "enum": [
+                "basic",
+                "standard-1",
+                "standard-2",
+                "standard-3",
+                "standard-4"
+              ]
             },
             "setupScript": {
               "type": "string"
@@ -26631,8 +27092,22 @@
           "name": {
             "type": "string"
           },
-          "image": {
-            "type": "string"
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "setupScript": {
             "type": "string"
@@ -26694,7 +27169,6 @@
         "required": [
           "id",
           "name",
-          "image",
           "setupScript",
           "envVars",
           "network",
