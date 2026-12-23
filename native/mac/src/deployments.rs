@@ -14,6 +14,9 @@ use crate::app::{ConnectLink, Data, Route, State, Voice, navigate, now_ms};
 use crate::browser::Handoff;
 use crate::config::{self, Config, DEFAULT_API, Deployment};
 
+/// Why a call failed that the server refused to this Mac.
+pub const NOT_SIGNED_IN: &str = "This Mac is not signed in to Farstep. Sign in under Settings > Account.";
+
 /// The pages of the deployments that are not in use, by `Deployment::id`.
 pub type Parked = HashMap<Option<String>, Box<State>>;
 
@@ -313,6 +316,14 @@ pub fn poll(s: &mut State) -> bool {
     let Some(result) = done else { return false };
     s.browser_sign_in = None;
     match result {
+        // Cloudflare Access let the browser in, but nobody is signed in to Farstep there. A newer
+        // web app has the person sign in first.
+        Ok(handoff) if handoff.token.is_empty() => {
+            s.device_notice = Some(format!(
+                "Your browser is not signed in to Farstep at {}. Sign in there, then try again.",
+                host(&handoff.web)
+            ));
+        }
         Ok(mut handoff) => {
             let direct = handoff.direct.take();
             sign_in(s, of_browser(handoff), direct.as_deref());

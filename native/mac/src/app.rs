@@ -45,7 +45,7 @@ use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
-use crate::rpc::Client;
+use crate::rpc::{Client, RpcError};
 use std::collections::BTreeMap;
 
 /// The screens, after the web app's routes.
@@ -155,6 +155,8 @@ pub struct Data {
     pub projects: Vec<Project>,
     /// Whether `projects` could be read: `None` while it loads.
     pub projects_read: Option<bool>,
+    /// The server does not take this Mac's sign-in, or there is none.
+    pub denied: bool,
     pub project: Option<Project>,
     /// The owner's name, for the greeting of a project with no threads yet.
     pub person: Option<String>,
@@ -2120,9 +2122,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     // An Api that can't be reached leaves the screens empty; say why on stderr.
     let projects = client.call::<ListProjects>(&()).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
     let projects_read = Some(projects.is_ok());
+    let denied = matches!(projects, Err(RpcError::Denied(_)));
     let projects = projects.unwrap_or_default();
     let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
-    let mut data_out = Data { projects, projects_read, pending_memory: pending, loaded: true, ..Data::default() };
+    let mut data_out =
+        Data { projects, projects_read, denied, pending_memory: pending, loaded: true, ..Data::default() };
 
     if let Some(project_id) = route.project_id().map(str::to_owned) {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
@@ -2714,6 +2718,11 @@ pub fn connect_local(s: &mut State, provider: Provider, renew: Option<String>) {
         return;
     }
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if s.data.denied {
+        // The server would refuse what the provider's sign-in makes.
+        s.connect.insert(card, Connect { cancel, error: Some(crate::deployments::NOT_SIGNED_IN.into()) });
+        return;
+    }
     s.connect.insert(card.clone(), Connect { cancel: cancel.clone(), error: None });
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
