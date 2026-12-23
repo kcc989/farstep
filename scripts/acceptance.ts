@@ -1644,7 +1644,7 @@ process.exit(1);
 
       const mergeHeard = yield* heard(
         project.orchestratorId,
-        "failed after a merge (checks / test)",
+        "failed (checks / test). Automation: ",
       );
 
       const f = yield* work("Fix it", { "fixed.txt": "fixed" });
