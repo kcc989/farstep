@@ -14,7 +14,7 @@ export const CredentialsTag = Query.Tag("credentials");
 export const EnvironmentsTag = Query.Tag("environments");
 export const MemoryTag = Query.Tag("memory");
 export const ArtifactsTag = Query.Tag("artifacts");
-export const SchedulesTag = Query.Tag("schedules");
+export const AutomationsTag = Query.Tag("automations");
 export const IssuesTag = Query.Tag("issues");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
@@ -465,6 +465,22 @@ export class MemoryHistory extends UiRpc.QueryService<MemoryHistory>()("farstep/
   staleTime: "10 seconds",
 }) {}
 
+export class GetMemoryLearning extends UiRpc.QueryService<GetMemoryLearning>()(
+  "farstep/GetMemoryLearning",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetMemoryLearning",
+    tags: [MemoryTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SetMemoryLearning extends UiRpc.CommandService<SetMemoryLearning>()(
+  "farstep/SetMemoryLearning",
+  { group: Api, client: ApiClient, tag: "SetMemoryLearning", invalidates: () => [MemoryTag] },
+) {}
+
 export class ReadMemoryVersion extends UiRpc.QueryService<ReadMemoryVersion>()(
   "farstep/ReadMemoryVersion",
   { group: Api, client: ApiClient, tag: "ReadMemoryVersion", staleTime: "1 hour" },
@@ -580,41 +596,72 @@ export class StartMcpSignIn extends UiRpc.CommandService<StartMcpSignIn>()(
   { group: Api, client: ApiClient, tag: "StartMcpSignIn", invalidates: () => [] },
 ) {}
 
-export class ListScheduledTasks extends UiRpc.QueryService<ListScheduledTasks>()(
-  "farstep/ListScheduledTasks",
+export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
+  "farstep/ListAutomations",
   {
     group: Api,
     client: ApiClient,
-    tag: "ListScheduledTasks",
-    tags: [SchedulesTag],
+    tag: "ListAutomations",
+    tags: [AutomationsTag],
     staleTime: "10 seconds",
-    refetchInterval: "60 seconds",
+    refetchInterval: "30 seconds",
   },
 ) {}
 
-export class SaveScheduledTask extends UiRpc.CommandService<SaveScheduledTask>()(
-  "farstep/SaveScheduledTask",
-  { group: Api, client: ApiClient, tag: "SaveScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
-
-export class PauseScheduledTask extends UiRpc.CommandService<PauseScheduledTask>()(
-  "farstep/PauseScheduledTask",
-  { group: Api, client: ApiClient, tag: "PauseScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
-
-export class DeleteScheduledTask extends UiRpc.CommandService<DeleteScheduledTask>()(
-  "farstep/DeleteScheduledTask",
-  { group: Api, client: ApiClient, tag: "DeleteScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
-
-export class RunScheduledTask extends UiRpc.CommandService<RunScheduledTask>()(
-  "farstep/RunScheduledTask",
+export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
+  "farstep/ListAutomationRuns",
   {
     group: Api,
     client: ApiClient,
-    tag: "RunScheduledTask",
-    invalidates: () => [SchedulesTag, ThreadsTag],
+    tag: "ListAutomationRuns",
+    tags: [AutomationsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "30 seconds",
   },
+) {}
+
+export class ListProjectEvents extends UiRpc.QueryService<ListProjectEvents>()(
+  "farstep/ListProjectEvents",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListProjectEvents",
+    tags: [AutomationsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "30 seconds",
+  },
+) {}
+
+export class SaveAutomation extends UiRpc.CommandService<SaveAutomation>()(
+  "farstep/SaveAutomation",
+  { group: Api, client: ApiClient, tag: "SaveAutomation", invalidates: () => [AutomationsTag] },
+) {}
+
+export class SetAutomationEnabled extends UiRpc.CommandService<SetAutomationEnabled>()(
+  "farstep/SetAutomationEnabled",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetAutomationEnabled",
+    invalidates: () => [AutomationsTag],
+  },
+) {}
+
+export class DeleteAutomation extends UiRpc.CommandService<DeleteAutomation>()(
+  "farstep/DeleteAutomation",
+  { group: Api, client: ApiClient, tag: "DeleteAutomation", invalidates: () => [AutomationsTag] },
+) {}
+
+export class RunAutomation extends UiRpc.CommandService<RunAutomation>()("farstep/RunAutomation", {
+  group: Api,
+  client: ApiClient,
+  tag: "RunAutomation",
+  invalidates: () => [AutomationsTag, ThreadsTag],
+}) {}
+
+export class GetErrorAddress extends UiRpc.CommandService<GetErrorAddress>()(
+  "farstep/GetErrorAddress",
+  { group: Api, client: ApiClient, tag: "GetErrorAddress", invalidates: () => [] },
 ) {}
 
 /* Issues. */
@@ -684,6 +731,12 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()(
   "farstep/SavePreferences",
   { group: Api, client: ApiClient, tag: "SavePreferences", invalidates: () => [PreferencesTag] },
 ) {}
+
+export class NoteTimeZone extends UiRpc.CommandService<NoteTimeZone>()("farstep/NoteTimeZone", {
+  group: Api,
+  client: ApiClient,
+  tag: "NoteTimeZone",
+}) {}
 
 export const PlanUsageTag = Query.Tag("plan-usage");
 

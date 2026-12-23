@@ -86,6 +86,7 @@ const ENVIRONMENT: Environment = {
   id: EnvironmentId.make("env_1"),
   name: "Default",
   image: "",
+  size: "standard-1",
   setupScript: "",
   envVars: "MODE=quiet-value",
   network: "limited",
@@ -117,6 +118,7 @@ const setup = (caller: Caller, off = false) => {
 
   const approvals: Array<string> = [];
   const landed: Array<string> = [];
+  const acts: Array<string> = [];
   const unused = Effect.die("not used in this test");
 
   const threads = Effect.succeed([
@@ -172,10 +174,12 @@ const setup = (caller: Caller, off = false) => {
     owner: {
       now: () => 0,
       remind: () => unused,
-      schedules: unused,
-      createSchedule: () => unused,
-      pauseSchedule: () => unused,
-      deleteSchedule: () => unused,
+      timeZone: Effect.succeed(null),
+      automations: unused,
+      saveAutomation: () => unused,
+      setAutomation: () => unused,
+      deleteAutomation: () => unused,
+      automationRuns: () => unused,
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
@@ -187,11 +191,13 @@ const setup = (caller: Caller, off = false) => {
         Effect.succeed(paths.includes("/tmp/none.png") ? "/tmp/none.png does not exist." : null),
     },
     threads,
-    start: (title) =>
+    act: (id, action) => Effect.sync(() => void acts.push(`${action} ${id}`)),
+    rename: (id, title) => Effect.sync(() => void acts.push(`rename ${id} ${title}`)),
+    start: (title, _task, wanted) =>
       Effect.sync(() => {
         if (started.length === 1) return { ok: false, reason: "the limit" };
 
-        started.push(title);
+        started.push([title, wanted.model, wanted.effort].filter(Boolean).join(" "));
 
         return { ok: true, id: "thr_new", title };
       }),
@@ -234,7 +240,7 @@ const setup = (caller: Caller, off = false) => {
       ),
     );
 
-  return { approvals, call, issues, landed, requests, started };
+  return { acts, approvals, call, issues, landed, requests, started };
 };
 
 it("tells the agent at once when a thread did not start", async () => {
@@ -276,6 +282,39 @@ it("lets the project chat hand out work with no text of its own", async () => {
 
   expect(tools.map((tool) => tool.name)).not.toContain("change_open");
   expect(JSON.stringify(tools)).not.toContain("farstep-message");
+});
+
+it("lets only the project chat stop, resolve, reopen and rename threads", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+
+  // The thread is idle and open, so these two have nothing to do.
+  await chat.call("thread_update", { threadId: "thr_a", action: "stop" });
+  await chat.call("thread_update", { threadId: "thr_a", action: "reopen" });
+  expect(chat.acts).toEqual([]);
+
+  await chat.call("thread_update", { threadId: "thr_a", action: "resolve", title: "Dark mode" });
+  expect(chat.acts).toEqual(["rename thr_a Dark mode", "resolve thr_a"]);
+  expect((await chat.call("thread_update", { threadId: "thr_chat", action: "stop" })).isError).toBe(
+    true,
+  );
+  expect((await chat.call("thread_update", { threadId: "thr_a" })).isError).toBe(true);
+
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect(
+    (await worker.call("thread_update", { threadId: "thr_pr", action: "resolve" })).isError,
+  ).toBe(true);
+});
+
+it("passes on the model and effort only for the project chat", async () => {
+  const wanted = { title: "Fix login", task: "Do it.", model: "opus", effort: "high" };
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  await chat.call("thread_start", wanted);
+  await worker.call("thread_start", wanted);
+  expect(chat.started).toEqual(["Fix login opus high"]);
+  expect(worker.started).toEqual(["Fix login"]);
 });
 
 it("reads what was written in another thread, in pieces", async () => {

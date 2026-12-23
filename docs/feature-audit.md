@@ -83,7 +83,7 @@ has to put the right files in the container.
 | Artifacts                     | HTML pages, versions, saved data, MCP tools                           | Have   |
 | Cards in answers              | weather, scores and map cards from live sources (`cards` MCP server)  | Have   |
 | Connectors                    | MCP connections per project                                           | Have   |
-| Scheduled tasks               | cron per project (PR 23)                                              | Have   |
+| Automations                   | schedules and events per project                                      | Have   |
 | Search                        | ⌘K over projects and threads                                          | Have   |
 | File uploads in a message     | none (Context panel only)                                             | Gap    |
 | Images in the composer        | none                                                                  | Gap    |

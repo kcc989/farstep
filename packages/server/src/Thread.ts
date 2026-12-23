@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck, WorkspaceSize } from "@farstep/contract/Api";
+import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
@@ -20,7 +20,9 @@ import {
   type BrowserInput,
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
+import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { CommitAuthor, DEFAULT_COMMIT } from "@farstep/contract/Preferences";
 import {
   MergeMethod as MergeMethodSetting,
   codeForkRemote,
@@ -216,6 +218,11 @@ export const TurnContext = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** The size of the project's workspaces. */
+  size: Schema.optionalKey(WorkspaceSize),
+  /** The zone of the person the thread works for, and who its commits are by. */
+  timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  commit: Schema.optionalKey(CommitAuthor),
   /** Environment variables, exported in every command the agent runs. */
   envVars: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
@@ -1264,8 +1271,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               clones,
               `cd /workspace/${quote(repoDir(primary))}`,
               `echo "$PWD" > /var/farstep/cwd`,
-              'git config --global user.name "Farstep"',
-              'git config --global user.email "farstep@users.noreply.github.com"',
               "git fetch -q origin",
               storedCheckout !== ""
                 ? storedCheckout
@@ -1423,7 +1428,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ]),
           );
 
-          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE}`;
+          const commit = current.context?.commit ?? DEFAULT_COMMIT;
+
+          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE} && git config --global user.name ${quote(commit.name)} && git config --global user.email ${quote(commit.email)}`;
 
           // The project's .claude folder: skills, agents, commands, hooks and plugins.
           const sync =
@@ -1487,7 +1494,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize,
+            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, saved?.bytes ?? 0),
             saved !== null && saved.image === image ? saved.id : undefined,
           );
 
@@ -1712,7 +1719,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ];
 
         return Prompt.sections(
-          { kind, model, workspace, runs: runsChange(current), now: new Date() },
+          {
+            kind,
+            model,
+            workspace,
+            runs: runsChange(current),
+            now: new Date(),
+            timeZone: current.context?.timeZone ?? null,
+          },
           own,
         );
       };
@@ -2188,13 +2202,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, which feeds it to Agent Memory. */
+      /** Hand the finished turn to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
             user: askedIn(turn).text,
+            person: [turn, ...(turn.joined ?? [])]
+              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+              .join("\n\n"),
             assistant: SystemOne.withoutMessageBlocks(Report.withoutReportBlock(answer)),
           }),
         );
@@ -3350,6 +3367,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         head: string | null,
       ) =>
         Effect.gen(function* () {
+          const by = current.context?.commit ?? DEFAULT_COMMIT;
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
           const copy = codeForkRemote(change.repository, current.summary.id);
 
@@ -3366,6 +3384,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
               ...MergeMethod.gitSteps(
                 MergeMethod.localWay(yield* landMethod),
+                `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
                 quote(change.base),
                 quote(message),
               ),
@@ -3494,22 +3513,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         prepared = null;
 
         yield* touch;
-        yield* Box.start(box, {
-          egress: yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-              systemKey: yield* systemKey,
-            }),
-          ),
-          mcp: yield* loopback(
-            InterceptProps.cases.Mcp.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-            }),
-          ),
-        });
+        yield* Box.start(
+          box,
+          {
+            egress: yield* loopback(
+              InterceptProps.cases.Egress.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+                extraHosts: [],
+                systemKey: yield* systemKey,
+              }),
+            ),
+            mcp: yield* loopback(
+              InterceptProps.cases.Mcp.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+              }),
+            ),
+          },
+          current.context?.size,
+        );
 
         yield* landChange(current, open, yield* systemEnv, head);
 
@@ -4294,12 +4317,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Add a system entry (routing, reports, notices) without running a turn. A caller that
          * may try again gives a `noteId`, and the entry is added once.
          */
-        /** A pipeline ended that this chat's agent must look at: run a turn on it. */
-        wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
+        /** Something happened that this chat's agent must look at: run a turn on it. */
+        wake: (
+          source: MessageSource,
+          requestId: string,
+          text: string,
+          notice: string,
+          context: TurnContext,
+        ) =>
           Effect.gen(function* () {
             yield* saveMeta({ ...(yield* meta), context });
             yield* enqueue(
-              "checks",
+              source,
               requestId,
               text,
               Entry.cases.Notice.make({ id: "", at: 0, text: notice }),

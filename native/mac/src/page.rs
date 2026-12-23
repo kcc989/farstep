@@ -354,7 +354,7 @@ impl Frame {
         self.asked_at = now_ms();
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         let (project_id, artifact_id) = (self.project_id.clone(), self.artifact_id.clone());
-        std::thread::spawn(move || {
+        crate::config::spawn(move || {
             tell(&sender, waker.as_ref(), News::View(read_page(&client(), &project_id, &artifact_id)));
         });
     }
@@ -408,7 +408,7 @@ impl Frame {
         while let Some(job) = self.work.next() {
             let (sender, waker, epoch) = (self.sender.clone(), self.waker.clone(), self.epoch);
             let (project_id, artifact_id) = (self.project_id.clone(), self.artifact_id.clone());
-            std::thread::spawn(move || {
+            crate::config::spawn(move || {
                 let outcome = run(&client(), project_id, artifact_id, &job);
                 tell(&sender, waker.as_ref(), News::Done(epoch, job, outcome));
             });

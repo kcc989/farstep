@@ -94,10 +94,12 @@ export const UpcallBody = Schema.TaggedUnion({
     text: Schema.String,
     requestId: Schema.String,
   },
-  /** A turn finished: its prompt and final answer, for Agent Memory to learn from. */
+  /** A turn finished: its prompt and final answer, for memory to learn from. */
   Turn: {
     threadId: Schema.String,
     user: Schema.String,
+    /** The part of `user` that a person wrote in this thread. */
+    person: Schema.String,
     assistant: Schema.String,
   },
   /** A model call or CLI turn reported tokens and cost. */

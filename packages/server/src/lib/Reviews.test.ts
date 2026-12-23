@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
+import { ofReview } from "./Events.ts";
 import { checkout, fits, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
@@ -93,6 +94,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     taskOf: () => Effect.succeed("Import notes from CSV."),
     filesOf: () => Effect.succeed(null),
+    finished: () => Effect.void,
     erase: () => Effect.void,
     later: () => Effect.void,
   });
@@ -230,6 +232,9 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   ).toContain("own-1");
   await flow.answer({ summary: "", findings: [], proof: [played({ result: "blocked" })] });
   expect(await state(b)).toBe("incomplete");
+  expect(
+    (await flow.list()).map((review) => ofReview(review, summaryOf(author, "worker")).facts),
+  ).toMatchObject([{ outcome: "no result" }]);
   expect(flow.asked).toHaveLength(1);
 
   // The same change on newer work of the base is another commit: it runs again.

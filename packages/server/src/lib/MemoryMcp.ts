@@ -302,7 +302,9 @@ const history = (deps: Deps, scope: Memory.MemoryScope, path: string | undefined
 
 const missing = (field: string) => fail(`Give ${field}.`);
 
-/** Agent Memory's answers from each scope, then matching file lines. */
+const RECALL_LIMIT = 12;
+
+/** Agent Memory's answer, then the file lines that fit the question best. */
 const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
     const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
@@ -316,11 +318,17 @@ const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefin
         parts.push(`${scope} memory recalls: ${answer.answer.trim()}`);
     }
 
-    const lines = yield* searchAll(deps, query, only);
+    for (const scope of scopes) {
+      const repo = yield* deps.open(scope);
+      const hits = Memory.rank(scope, yield* repo.files, query, RECALL_LIMIT);
 
-    parts.push(lines.isError ? lines.text : `Matching file lines:\n${lines.text}`);
+      if (hits.length > 0)
+        parts.push(
+          `Lines in ${scope} memory:\n${hits.map((hit) => `${hit.path}:${hit.line}: ${hit.text}`).join("\n")}`,
+        );
+    }
 
-    return ok(parts.join("\n\n"));
+    return ok(parts.length === 0 ? "Memory has nothing on that." : parts.join("\n\n"));
   });
 
 /** A tools/call request: the tool's name and its arguments as the model wrote them. */

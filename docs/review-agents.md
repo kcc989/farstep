@@ -84,7 +84,7 @@ gives `blocked`.
 
 The verifier is a model: it can misread a page. Its thread shows each command that it ran. The
 model matters. In a trial on a small web app with a planted fault, GLM 5.3 used the browser and
-found it, and gpt-oss-120b used curl and called the change good in three runs of three. Give the
+found it in its one run, and gpt-oss-120b called the change good in both of its runs. Give the
 verifier a strong model.
 
 ## Merge

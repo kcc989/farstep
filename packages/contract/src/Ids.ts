@@ -31,3 +31,7 @@ export type ScheduledTaskId = typeof ScheduledTaskId.Type;
 export const IssueId = Schema.String.pipe(Schema.brand("IssueId"));
 
 export type IssueId = typeof IssueId.Type;
+
+export const AutomationId = Schema.String.pipe(Schema.brand("AutomationId"));
+
+export type AutomationId = typeof AutomationId.Type;

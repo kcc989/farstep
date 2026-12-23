@@ -11,16 +11,18 @@ import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   DeleteMemory,
+  GetMemoryLearning,
   ListMemory,
   ListPendingMemory,
   MemoryHistory,
   ReadMemoryVersion,
   ResolvePendingMemory,
+  SetMemoryLearning,
   WriteMemory,
 } from "../client/Rpc.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { icon } from "../ui/Icons.ts";
-import { settingsSection } from "../ui/Settings.ts";
+import { settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -154,6 +156,7 @@ interface Change {
 
 const VERBS = new Map([
   ["write", "Saved"],
+  ["learn", "Learned"],
   ["edit", "Edited"],
   ["append", "Added to"],
   ["delete", "Deleted"],
@@ -209,6 +212,7 @@ const Message = UiSchema.TaggedEnum({
     index: Schema.NullOr(Schema.String),
   },
   ClickedUndo: {},
+  ToggledLearning: { on: Schema.Boolean },
   Saved: { ok: Schema.Boolean },
 });
 
@@ -345,6 +349,10 @@ export const MemoryBrowser = Html.component({
       query: MemoryHistory,
       args: ({ props }) => ({ projectId: projectIdOf(props.projectId), path: null }),
     },
+    learning: {
+      query: GetMemoryLearning,
+      args: ({ props }) => ({ projectId: projectIdOf(props.projectId) }),
+    },
   },
 })
   .make({
@@ -436,6 +444,15 @@ export const MemoryBrowser = Html.component({
           followUp: deleted.index === null ? null : { path: INDEX, content: deleted.index },
         }).run(write($.props.projectId, deleted.path, deleted.content));
       },
+      ToggledLearning: ($, { on }) =>
+        $.evolve({ notice: null }).run(
+          SetMemoryLearning.make({ projectId: projectIdOf($.props.projectId), on }).pipe(
+            Command.match({
+              onSuccess: () => Message.Saved({ ok: true }),
+              onFailure: () => Message.Saved({ ok: false }),
+            }),
+          ),
+        ),
       Saved: ($, { ok }) => {
         if (!ok) return $.evolve({ notice: "Could not save. Try again.", followUp: null });
 
@@ -452,6 +469,7 @@ export const MemoryBrowser = Html.component({
     view: (h, model) => {
       const files = AsyncResult.getOrElse(h.queries.files, (): ReadonlyArray<MemoryFile> => []);
       const loading = AsyncResult.isInitial(h.queries.files);
+      const learning = AsyncResult.getOrElse(h.queries.learning, () => true);
 
       const activity = AsyncResult.getOrElse(
         h.queries.activity,
@@ -773,18 +791,26 @@ export const MemoryBrowser = Html.component({
             )
           : null;
 
-      return h.div
-        .class("setting mem")
-        .children(
-          head,
-          toolbar,
-          notice,
-          empty && model.mode !== "new" && model.view === "topics"
-            ? h.div.class("mem-split mem-split-empty").children(emptyState(h, scoped))
-            : h.div
-                .class("mem-split", model.paneOpen && "pane-open")
-                .children(list, gonePane ?? pane),
-        );
+      return h.div.class("setting mem").children(
+        head,
+        settingsRow(
+          h,
+          {
+            label: "Learn from threads",
+            sub: scoped
+              ? "When a thread goes quiet, a small model saves decisions, corrections and hard-won facts here."
+              : "When a chat goes quiet, a small model saves what you said about how you like work done.",
+          },
+          toggle(h, "Learn from threads", learning, Message.ToggledLearning({ on: !learning })),
+        ),
+        toolbar,
+        notice,
+        empty && model.mode !== "new" && model.view === "topics"
+          ? h.div.class("mem-split mem-split-empty").children(emptyState(h, scoped))
+          : h.div
+              .class("mem-split", model.paneOpen && "pane-open")
+              .children(list, gonePane ?? pane),
+      );
     },
   })
   .pipe(
@@ -793,6 +819,8 @@ export const MemoryBrowser = Html.component({
       MemoryHistory.layer,
       WriteMemory.layer,
       DeleteMemory.layer,
+      GetMemoryLearning.layer,
+      SetMemoryLearning.layer,
     ]),
   );
 

@@ -113,9 +113,16 @@ https://pub-e168cc3b072647f4b76d030549553fb8.r2.dev (`latest.json`, then the zip
 Anyone can download the signed app there. A server whose own `/mac/latest.json` has nothing
 makes the app update from that feed instead.
 
-Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
+Connect link: `farstep://connect?api=<url>&web=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
-opens Settings > Account and asks before it saves anything.
+opens Settings > General and asks before it saves anything. A server the app does not know is added
+to the ones it is signed in to.
+
+Several deployments: the one in use is at the top of `config.json`, the others under `others`. Each
+keeps its drafts, cache and messages apart: the first one beside the config, the rest in
+`deployments/<id>/`. A job off the UI thread must start with `config::spawn`, so that it stays with
+the deployment it was started for (`src/deployments.rs`). Updates come from the feed of the
+deployment in use, else the public one.
 
 ## MCP Apps
 

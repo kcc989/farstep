@@ -1,4 +1,4 @@
-//! The last answers of the Api, kept between runs in `cache.json` beside the config, so that a
+//! The last answers of the Api, kept between runs in the deployment's `cache.json`, so that a
 //! screen opens with what it showed last time while the Api is asked again.
 //!
 //! The answers are kept as the server sent them: one that a newer build cannot read counts as not
@@ -36,8 +36,8 @@ struct Cache {
     changed: bool,
 }
 
-/// `None` until the file is read.
-static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+/// By deployment (`Deployment::id`), each from when its file is read.
+static CACHES: Mutex<BTreeMap<Option<String>, Cache>> = Mutex::new(BTreeMap::new());
 /// Held while the file is written, so that an older copy never lands last.
 static WRITING: Mutex<()> = Mutex::new(());
 
@@ -49,7 +49,7 @@ pub fn owner_of(url: &str, token: Option<&str>) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// Who is signed in on this Mac now.
+/// Who is signed in to this thread's deployment.
 pub fn owner_now() -> String {
     owner_of(&crate::config::api_url(), crate::config::token().as_deref())
 }
@@ -90,10 +90,15 @@ impl Cache {
     }
 }
 
-/// Runs `act` on the cache, read from its file the first time.
+/// Whether `owner` is still signed in to this thread's deployment.
+fn still(owner: &str) -> bool {
+    crate::config::saved_here().is_some_and(|saved| owner == crate::config::on(saved, owner_now))
+}
+
+/// Runs `act` on the deployment's cache, read from its file the first time.
 fn with<T>(act: impl FnOnce(&mut Cache) -> T) -> T {
-    let mut cache = CACHE.lock().unwrap_or_else(|broken| broken.into_inner());
-    act(cache.get_or_insert_with(|| {
+    let mut caches = CACHES.lock().unwrap_or_else(|broken| broken.into_inner());
+    act(caches.entry(crate::config::here().id).or_insert_with(|| {
         crate::config::read_cache().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }))
 }
@@ -105,7 +110,7 @@ pub fn get(owner: &str, tag: &str, payload: &Value) -> Option<Value> {
 
 /// Keeps an answer, unless the person signed out or changed servers since the request.
 pub fn put(owner: &str, tag: &str, payload: &Value, answer: &Value) {
-    if KEPT.contains(&tag) && owner == owner_now() {
+    if KEPT.contains(&tag) && still(owner) {
         let changed = with(|cache| cache.put(owner, tag, payload, answer));
         if tag == "ListProjects"
             && changed
@@ -128,11 +133,19 @@ pub fn save() {
     }
 }
 
-/// Forgets everything, in the file too.
+/// Forgets everything of this thread's deployment, in the file too.
 pub fn clear() {
     let _writing = WRITING.lock().unwrap_or_else(|broken| broken.into_inner());
     with(|cache| *cache = Cache::default());
     crate::config::remove_cache();
+}
+
+/// Forgets this thread's deployment, which goes from this Mac: its cache, messages and drafts.
+pub fn forget() {
+    let _writing = WRITING.lock().unwrap_or_else(|broken| broken.into_inner());
+    let mut caches = CACHES.lock().unwrap_or_else(|broken| broken.into_inner());
+    caches.remove(&crate::config::here().id);
+    crate::config::remove_kept();
 }
 
 #[cfg(test)]

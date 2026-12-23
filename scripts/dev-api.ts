@@ -67,7 +67,7 @@ import {
   EnvironmentId,
   McpConnectionId,
   ProjectId,
-  ScheduledTaskId,
+  AutomationId,
   IssueId,
   ThreadId,
 } from "@farstep/contract/Ids";
@@ -101,7 +101,15 @@ import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
-import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
+import {
+  type Automation,
+  automationProblem,
+  type AutomationRun,
+  EVENT_KINDS,
+  IDEAS,
+  type ProjectEvent,
+  Trigger,
+} from "@farstep/contract/Automation";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
@@ -234,6 +242,7 @@ const environments: Array<Environment> = [
     id: EnvironmentId.make("env_default"),
     name: "Default",
     image: "farstep/workspace",
+    size: "standard-1",
     setupScript: "bun install",
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
@@ -360,6 +369,9 @@ if (process.env["FARSTEP_DEV_FRESH"] === "1") {
 const GENERAL = "general";
 
 /** Dev history: commits per scope, newest first, each with the file's content then. */
+/** The memory scopes that do not learn from threads. */
+const memoryLearningOff = new Set<string>();
+
 const memoryHistory = new Map<
   string,
   Array<MemoryVersion & { readonly path: string; readonly content: string | null }>
@@ -688,48 +700,136 @@ putFile(
   SHARED_SHOT.contentType,
 );
 
-const schedules: Array<ScheduledTask> = [
+const madeBefore = {
+  target: "thread" as const,
+  maxPerDay: 20,
+  lastThreadId: null,
+  lastError: null,
+};
+
+const automations: Array<Automation> = [
   {
-    id: ScheduledTaskId.make("sch_triage"),
+    ...madeBefore,
+    id: AutomationId.make("preset-failed-deploy"),
+    title: "Look into failed deploys",
+    prompt: "Tell the owner what failed. If the fix is clear, start a thread to fix it.",
+    on: Trigger.cases.Event.make({
+      event: "deploy.failed",
+      where: [{ fact: "trigger", like: "merge" }],
+    }),
+    target: "chat",
+    enabled: true,
+    by: "farstep",
+    createdAt: now - 12 * 24 * 60 * MINUTE,
+    runs: 2,
+    lastRunAt: now - 26 * 60 * MINUTE,
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("auto_bugs"),
+    title: "Reproduce new bugs",
+    prompt: "Write a failing test for the bug. If you cannot reproduce it, say what is missing.",
+    on: Trigger.cases.Event.make({
+      event: "issue.opened",
+      where: [{ fact: "title", like: "*bug*" }],
+    }),
+    enabled: true,
+    by: "agent",
+    createdAt: now - 4 * 24 * 60 * MINUTE,
+    runs: 5,
+    lastRunAt: now - 42 * MINUTE,
+    lastThreadId: ThreadId.make("thr_retry"),
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("sch_triage"),
     title: "Triage new issues",
     prompt: "Read issues opened since the last run, label them and reply to the clear ones.",
-    cron: "0 9 * * 1-5",
-    timeZone: "America/New_York",
-    paused: false,
+    on: Trigger.cases.Schedule.make({ cron: "0 9 * * 1-5", timeZone: "America/New_York" }),
+    enabled: true,
+    by: "person",
     createdAt: now - 3 * 24 * 60 * MINUTE,
     runs: 6,
     lastRunAt: now - 6 * 60 * MINUTE,
-    lastThreadId: null,
-    lastError: null,
   },
   {
-    id: ScheduledTaskId.make("sch_deps"),
+    ...madeBefore,
+    id: AutomationId.make("sch_deps"),
     title: "Update dependencies",
     prompt: "Bump patch versions, run the checks, open one pull request.",
-    cron: "0 7 * * 1",
-    timeZone: "UTC",
-    paused: true,
-    createdAt: now - 9 * 24 * 60 * MINUTE,
+    on: Trigger.cases.Schedule.make({ cron: "0 7 * * 1", timeZone: "UTC" }),
+    enabled: false,
+    by: "person",
+    createdAt: now - 2 * 24 * 60 * MINUTE,
     runs: 1,
     lastRunAt: now - 6 * 24 * 60 * MINUTE,
-    lastThreadId: null,
-    lastError: null,
   },
 ];
 
-const scheduleOf = (taskId: string) => {
-  const task = schedules.find((item) => item.id === taskId);
+const automationRuns: Array<AutomationRun> = [
+  {
+    id: "run_3",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 12 * MINUTE,
+    cause: "Issue #15 opened: Bug: the retry test waits for real time",
+    outcome: "skipped",
+    reason:
+      "Its own work led to this event. It did not run again, so that it does not go in circles.",
+    threadId: null,
+  },
+  {
+    id: "run_2",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 42 * MINUTE,
+    cause: "Issue #14 opened: Bug: a call is not tried again after a timeout",
+    outcome: "started",
+    reason: null,
+    threadId: ThreadId.make("thr_retry"),
+  },
+  {
+    id: "run_1",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 27 * 60 * MINUTE,
+    cause: "Issue #11 opened: Bug: search is empty after a rename",
+    outcome: "failed",
+    reason: "Could not start the run",
+    threadId: null,
+  },
+];
 
-  return task === undefined
-    ? Effect.fail(new NotFound({ what: "scheduled task", id: taskId }))
-    : Effect.succeed(task);
-};
+const projectEvents: ReadonlyArray<ProjectEvent> = [
+  ["issue.opened", "Issue #15 opened: Bug: the retry test waits for real time", 12],
+  ["checks.passed", "Checks of notes at 4f1c2aa passed", 31],
+  ["change.opened", "Change opened: Retry calls that time out", 33],
+  ["thread.finished", '"Retry calls that time out" reported: done', 33],
+  ["issue.opened", "Issue #14 opened: Bug: a call is not tried again after a timeout", 42],
+  ["deploy.finished", "Deployed notes at 91be0d3", 190],
+].map(([name, title, ago]) => ({
+  id: `event_${ago}_${name}`,
+  name: String(name),
+  title: String(title),
+  text: "",
+  url: null,
+  threadId: null,
+  facts: {},
+  at: now - Number(ago) * MINUTE,
+  chain: [],
+}));
 
-const replaceSchedule = (next: ScheduledTask) => {
-  const index = schedules.findIndex((item) => item.id === next.id);
+const automationOf = (automationId: string) =>
+  Effect.suspend(() => {
+    const found = automations.find((item) => item.id === automationId);
 
-  if (index === -1) schedules.push(next);
-  else schedules.splice(index, 1, next);
+    return found === undefined
+      ? Effect.fail(new NotFound({ what: "automation", id: automationId }))
+      : Effect.succeed(found);
+  });
+
+const replaceAutomation = (next: Automation) => {
+  const index = automations.findIndex((item) => item.id === next.id);
+
+  if (index === -1) automations.push(next);
+  else automations.splice(index, 1, next);
 
   return next;
 };
@@ -3388,6 +3488,13 @@ const handlers = Api.toLayer({
         .filter((item) => path === null || item.path === path)
         .map(({ commit, at, author, message }) => ({ commit, at, author, message })),
     ),
+  GetMemoryLearning: ({ projectId: scope }) =>
+    Effect.sync(() => !memoryLearningOff.has(scope ?? GENERAL)),
+  SetMemoryLearning: ({ projectId: scope, on }) =>
+    Effect.sync(() => {
+      if (on) memoryLearningOff.delete(scope ?? GENERAL);
+      else memoryLearningOff.add(scope ?? GENERAL);
+    }),
   ReadMemoryVersion: ({ projectId: scope, commit }) =>
     Effect.sync(
       () =>
@@ -3546,8 +3653,9 @@ const handlers = Api.toLayer({
     ),
   SavePreferences: ({ preferences: next }) =>
     Effect.sync(() => {
-      preferences = next;
+      preferences = { ...preferences, ...next };
     }),
+  NoteTimeZone: () => Effect.void,
   ResolvePendingMemory: ({ id: changeId, approve }) =>
     Effect.sync(() => {
       const index = pendingMemory.findIndex((item) => item.id === changeId);
@@ -3608,42 +3716,64 @@ const handlers = Api.toLayer({
       for (const item of store.keys())
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
-  ListScheduledTasks: () => Effect.succeed(schedules),
-  SaveScheduledTask: ({ taskId, title, prompt, cron, timeZone }) =>
+  ListAutomations: () => Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
+  SaveAutomation: ({ automationId, draft }) =>
     Effect.gen(function* () {
-      const problem = scheduleProblem(cron, timeZone, Date.now());
+      const problem = automationProblem(draft, Date.now());
 
       if (problem !== null) return yield* new Invalid({ message: problem });
 
-      const existing = taskId === null ? null : yield* scheduleOf(taskId);
+      const existing = automationId === null ? null : yield* automationOf(automationId);
 
-      return replaceSchedule({
-        id: ScheduledTaskId.make(id("sch")),
-        paused: false,
+      return replaceAutomation({
+        ...madeBefore,
+        id: AutomationId.make(id("auto")),
+        enabled: true,
+        by: "person",
         createdAt: Date.now(),
         runs: 0,
         lastRunAt: null,
-        lastThreadId: null,
-        lastError: null,
         ...existing,
-        title,
-        prompt,
-        cron,
-        timeZone,
+        ...draft,
       });
     }),
-  PauseScheduledTask: ({ taskId, paused }) =>
-    Effect.map(scheduleOf(taskId), (task) => replaceSchedule({ ...task, paused })),
-  DeleteScheduledTask: ({ taskId }) =>
+  SetAutomationEnabled: ({ automationId, enabled }) =>
+    Effect.map(automationOf(automationId), (item) => replaceAutomation({ ...item, enabled })),
+  DeleteAutomation: ({ automationId }) =>
     Effect.sync(() => {
-      const index = schedules.findIndex((item) => item.id === taskId);
+      const index = automations.findIndex((item) => item.id === automationId);
 
-      if (index !== -1) schedules.splice(index, 1);
+      if (index !== -1) automations.splice(index, 1);
     }),
-  RunScheduledTask: ({ taskId }) =>
-    Effect.map(scheduleOf(taskId), (task) =>
-      replaceSchedule({ ...task, runs: task.runs + 1, lastRunAt: Date.now() }),
-    ),
+  RunAutomation: ({ automationId }) =>
+    Effect.map(automationOf(automationId), (item) => {
+      const at = Date.now();
+
+      automationRuns.unshift({
+        id: id("run"),
+        automationId,
+        at,
+        cause: "Run by hand",
+        outcome: "started",
+        reason: null,
+        threadId: ThreadId.make("thr_retry"),
+      });
+
+      return replaceAutomation({ ...item, runs: item.runs + 1, lastRunAt: at });
+    }),
+  ListAutomationRuns: ({ automationId }) =>
+    Effect.sync(() => automationRuns.filter((item) => item.automationId === automationId)),
+  ListProjectEvents: () => Effect.succeed(projectEvents),
+  GetErrorAddress: ({ projectId: key, reset }) =>
+    Effect.succeed({
+      url: `https://api.example.com/hooks/${key}/${(reset ? "b" : "a").repeat(64)}`,
+    }),
+  // For clients from before automations; no client in this repository calls them.
+  ListScheduledTasks: () => Effect.succeed([]),
+  SaveScheduledTask: () => new Invalid({ message: "Use automations." }),
+  PauseScheduledTask: () => new Invalid({ message: "Use automations." }),
+  DeleteScheduledTask: () => Effect.void,
+  RunScheduledTask: () => new Invalid({ message: "Use automations." }),
   ListIssues: () => Effect.sync(() => sortIssues(issues)),
   SaveIssue: ({ issueId, title, body }) =>
     Effect.gen(function* () {
@@ -3757,9 +3887,15 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, ...rest }) =>
+  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, size, ...rest }) =>
     Effect.sync(() => {
-      const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
+      const environment: Environment = {
+        id: key ?? EnvironmentId.make(id("env")),
+        image: "farstep/workspace",
+        size: size ?? "standard-1",
+        ...rest,
+      };
+
       const index = environments.findIndex((item) => item.id === environment.id);
 
       if (index >= 0) environments.splice(index, 1, environment);

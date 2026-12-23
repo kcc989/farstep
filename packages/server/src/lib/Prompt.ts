@@ -91,11 +91,18 @@ export interface Agent {
   /** A reviewer that runs the change: it has a shell. */
   readonly runs?: boolean;
   readonly now: Date;
+  /** The IANA zone of the person it works for; unset while no app of theirs told it. */
+  readonly timeZone?: string | null;
 }
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** "Tuesday 2026-12-22": the date in a zone. */
+const dateIn = (now: Date, timeZone: string) =>
+  `${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone }).format(now)} ${new Intl.DateTimeFormat("en-CA", { dateStyle: "short", timeZone }).format(now)}`;
 
-const today = (now: Date) => `${WEEKDAYS[now.getUTCDay()]} ${now.toISOString().slice(0, 10)}`;
+const today = ({ now, timeZone }: Agent) =>
+  timeZone === undefined || timeZone === null
+    ? `Today is ${dateIn(now, "UTC")} (UTC).`
+    : `Today is ${dateIn(now, timeZone)} in the owner's time zone, ${timeZone}. Read the times the owner writes in that zone, and give times in it.`;
 
 /**
  * The whole prompt of one agent: what every model gets, then the project's and the
@@ -123,7 +130,7 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
   ),
   {
     key: "now",
-    text: `# Now\nToday is ${today(agent.now)} (UTC). You run on the model ${agent.model}.`,
+    text: `# Now\n${today(agent)} You run on the model ${agent.model}.`,
   },
 ];
 
