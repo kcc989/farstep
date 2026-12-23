@@ -98,7 +98,6 @@ import {
   automationProblem,
   DEFAULT_MAX_PER_DAY,
   EVENT_KINDS,
-  IDEAS,
   Trigger,
 } from "@farstep/contract/Automation";
 import type { ScheduledTask } from "@farstep/contract/Schedule";
@@ -163,6 +162,8 @@ import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
+import * as Principles from "./lib/Principles.ts";
+import * as Routines from "./lib/Routines.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -1003,6 +1004,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
       repositoryHost(repo) === "github"
         ? Effect.succeed(CloudflareAccounts.githubStore(projectId, repo.slug))
         : projects.getByName(projectId).codeStore(repo.slug);
+
+    /** The files of each repository of a project, on its default branch. */
+    const pathsIn = (project: Pick<ProjectInfo, "id" | "orchestratorId" | "repositories">) =>
+      Effect.forEach(
+        project.repositories,
+        (repo) =>
+          repositoryHost(repo) === "github"
+            ? threads.getByName(project.orchestratorId).pathsOf(repo)
+            : Effect.flatMap(projects.getByName(project.id).codeStore(repo.slug), (store) =>
+                CodeRepo.pathsOf(codeRepos, store, repo.defaultBranch),
+              ),
+        { concurrency: 4 },
+      ).pipe(Effect.map((all) => all.filter((paths) => paths !== null)));
 
     /** The previews of these repositories end: the project goes, or it stops to use them. */
     const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
@@ -5877,19 +5891,47 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ListAutomations: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((stub) => stub.automations()),
-              Effect.map((automations) => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
+              Effect.map((automations) => ({
+                automations,
+                events: EVENT_KINDS,
+                ideas: Routines.IDEAS,
+              })),
             ),
+
+          ListRoutines: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
+
+              // A repository that cannot be read offers nothing: the routines would be a guess.
+              const [files, automations] = yield* Effect.all([
+                pathsIn(project),
+                stub.automations(),
+              ]);
+
+              return Routines.offered(files.flatMap(Routines.traitsOf), automations);
+            }),
 
           SaveAutomation: (payload) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
               const draft = tidyAutomation(payload.draft);
-              const problem = automationProblem(draft, Date.now());
+
+              const { routine } = payload;
+
+              const problem =
+                routine !== undefined && !Routines.exists(routine)
+                  ? `There is no routine ${routine}.`
+                  : automationProblem(draft, Date.now());
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
               return yield* automationOr(
-                yield* stub.saveAutomation(payload.automationId, draft),
+                yield* stub.saveAutomation(
+                  payload.automationId,
+                  draft,
+                  payload.automationId === null ? routine : undefined,
+                ),
                 payload.automationId ?? "",
               );
             }),
@@ -6021,6 +6063,43 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 yield* stub.startIssue(payload.issueId, yield* teamAuthor),
                 payload.issueId,
               );
+            }),
+
+          GetPrinciples: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { ask, threadId } = yield* stub.principles();
+
+              if (!ask) return { offer: false, threadId };
+
+              // Read only when it is time, and not again once the files are found.
+              const files = yield* pathsIn(yield* stub.get());
+
+              if (files.some(Principles.hasPrinciples)) {
+                yield* stub.answerPrinciples("have");
+
+                return { offer: false, threadId };
+              }
+
+              return { offer: files.length > 0, threadId };
+            }),
+
+          AnswerPrinciples: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              if (payload.answer === "no") {
+                yield* stub.answerPrinciples("no");
+
+                return { offer: false, threadId: null };
+              }
+
+              const threadId = yield* stub.draftPrinciples(yield* teamAuthor);
+
+              if (threadId === null)
+                return yield* new Invalid({ message: "Add a repository to the project first." });
+
+              return { offer: false, threadId };
             }),
 
           GetGoal: (payload) =>

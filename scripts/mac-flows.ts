@@ -26,6 +26,7 @@ interface Flow {
 const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
+  routine: { scene: "automations", shows: "Not run yet" },
   context: { scene: "chat", shows: "Context" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   issues: { scene: "home", shows: "Add a search box to the notes list" },

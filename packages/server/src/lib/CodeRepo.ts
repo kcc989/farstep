@@ -165,6 +165,25 @@ export const find = (client: Client, name: string) =>
     Effect.mapError(failed(`open ${name}`)),
   );
 
+/** The paths of the files on a branch; null when the repository or the branch is not there. */
+export const pathsOf = (client: Client, name: string, branch: string) =>
+  find(client, name).pipe(
+    Effect.flatMap((repo) =>
+      repo === null
+        ? Effect.succeed(null)
+        : Effect.tryPromise({
+            try: () => repo.raw.readTree({ ref: branch, recursive: true }),
+            catch: failed(`list ${name}`),
+          }),
+    ),
+    Effect.map((tree) =>
+      tree === null
+        ? null
+        : tree.entries.flatMap((entry) => (entry.type === "blob" ? [entry.path] : [])),
+    ),
+    Effect.catch(() => Effect.succeed(null)),
+  );
+
 const FORK_POLLS = 40;
 
 /**
