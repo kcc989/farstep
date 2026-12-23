@@ -19791,6 +19791,19 @@
             "unlistedDeniedByProxy": {
               "type": "boolean"
             },
+            "pageTry": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "streamLagMs": {
               "anyOf": [
                 {
@@ -35182,6 +35195,9 @@
                   "type": "string"
                 }
               },
+              "webPages": {
+                "type": "boolean"
+              },
               "secrets": {
                 "type": "array",
                 "items": {
@@ -35366,6 +35382,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "webPages",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -35414,6 +35444,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "webPages": {
+              "type": "boolean"
             },
             "secrets": {
               "type": "array",
@@ -35519,6 +35552,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "webPages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secrets": {
             "type": "array",

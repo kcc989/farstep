@@ -220,19 +220,29 @@ without one keeps its short tool list.
 Agents search and read the web in every run mode, and the thread shows each search with its
 sources (`@farstep/contract/Web` reads them from any agent's step).
 
-- Mode B: the vendor CLIs use their own tools. Claude Code `WebSearch` and Antigravity search run
-  at the vendor, over the vendor hosts. Page fetches (`WebFetch`) leave the container and pass
-  through `Egress` like any request.
-- Mode A: the `farstep.web` Pi extension, on Cloudflare only (`lib/Web.ts`). `web_search` calls the
-  provider's own server-side search on the thread's credential: OpenAI `web_search` on the Codex
-  backend, the OpenRouter `web` plugin for API keys. It writes Claude Code's `WebSearch` output
-  format. `web_fetch` sends a GET through the `Egress` loopback, one hop at a time.
-- Fetches in every mode follow the environment's network level and allowed hosts. Search runs at
-  the provider and is not an egress request.
-- Under the Limited level a chat can still read the pages it found: the thread keeps the hosts
-  that the owner's messages, search results and read pages name, and `Egress` allows GET and
-  HEAD to those hosts for that thread. Other methods, and hosts nobody named, stay refused.
-  The None level refuses them too.
+- Search runs at the provider and is not an egress request. Mode B: Claude Code `WebSearch` and
+  Antigravity search run at the vendor. Mode A: `web_search` (`lib/Web.ts`) calls the provider's own
+  search on the thread's credential: OpenAI `web_search` on the Codex backend, the OpenRouter `web`
+  plugin for API keys. It writes Claude Code's `WebSearch` output format.
+- Page reads have a tier of their own. Commands and the browser follow the environment's allowed
+  hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
+  command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own
+  `WebFetch` is denied, because it leaves from the container.
+- `web_fetch` opens the exact addresses that a person wrote, a search found, or a page it read
+  holds (`lib/Pages.ts`; the project keeps them), and any address that the network access allows.
+  Links of a page count only when no command can reach its host, because an agent could have
+  written that page. Redirects of a named address are followed. `webPages: false` turns this tier
+  off, and so does the None level.
+- A small model without tools reads the page and answers the agent's question (`readerPrompt`).
+  With no small model, the agent gets the page's text.
+
+### Blocked hosts
+
+`Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
+`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
+Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
+hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
 

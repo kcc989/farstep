@@ -258,6 +258,19 @@ export type Render<R> = (url: string) => Effect.Effect<string | null, never, R>;
 
 const MAX_CHARS = 60_000;
 
+/** Set by Egress on a page that only the web page tier let through, not the network access. */
+export const PAGE_HEADER = "x-farstep-page";
+
+export const Page = Schema.Struct({
+  url: Schema.String,
+  status: Schema.Number,
+  text: Schema.String,
+  /** The page is outside the network access: no command of an agent can write to its host. */
+  outside: Schema.Boolean,
+});
+
+export type Page = typeof Page.Type;
+
 /** Fetch one page as text. Each redirect goes back through Egress, so each host is checked. */
 export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Render<R>) =>
   Effect.gen(function* () {
@@ -302,7 +315,7 @@ export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Rend
 
       const type = response.headers["content-type"] ?? "";
       const html = /html/i.test(type);
-      const plain = html ? htmlToText(body) : body;
+      const plain = html ? htmlToText(body, url.href) : body;
 
       // A JavaScript app sends a near-empty shell: render it to read what a person sees.
       const rendered =
@@ -312,14 +325,15 @@ export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Rend
 
       const text = rendered ?? plain;
 
-      return [
-        `URL: ${url.href}`,
-        `Status: ${response.status}`,
-        "",
-        text.length > MAX_CHARS
-          ? `${text.slice(0, MAX_CHARS)}\n\n[cut at ${MAX_CHARS} characters]`
-          : text,
-      ].join("\n");
+      return {
+        url: url.href,
+        status: response.status,
+        text:
+          text.length > MAX_CHARS
+            ? `${text.slice(0, MAX_CHARS)}\n\n[cut at ${MAX_CHARS} characters]`
+            : text,
+        outside: response.headers[PAGE_HEADER] !== undefined,
+      } satisfies Page;
     }
 
     return yield* new WebError({ message: "too many redirects" });
@@ -344,8 +358,22 @@ const decodeEntities = (text: string) =>
     return ENTITIES.get(code.toLowerCase()) ?? whole;
   });
 
-/** HTML as readable text: drops scripts and styles, keeps headings, list items and links. */
-export const htmlToText = (html: string) => {
+/** A link's full address, or null for one that opens no page. */
+const linkTo = (href: string, base: string | undefined) => {
+  const target = decodeEntities(href.trim());
+
+  if (target.startsWith("#") || !URL.canParse(target, base)) return null;
+
+  const url = new URL(target, base);
+
+  return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+};
+
+/**
+ * HTML as readable text: drops scripts and styles, keeps headings, list items and links.
+ * `base` is the page's own address, for its relative links.
+ */
+export const htmlToText = (html: string, base?: string) => {
   const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
 
   const body = html
@@ -354,9 +382,13 @@ export const htmlToText = (html: string) => {
     .replaceAll(/<h([1-6])[^>]*>/gi, (_whole, level: string) => `\n\n${"#".repeat(Number(level))} `)
     .replaceAll(/<li[^>]*>/gi, "\n- ")
     .replaceAll(
-      /<a\b[^>]*href="(https?:[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
-      (_whole, href: string, inner: string) =>
-        `[${inner.replaceAll(/<[^>]+>/g, "").trim()}](${href})`,
+      /<a\b[^>]*?\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi,
+      (_whole, double: string | undefined, single: string | undefined, inner: string) => {
+        const text = inner.replaceAll(/<[^>]+>/g, "").trim();
+        const href = linkTo(double ?? single ?? "", base);
+
+        return href === null ? text : `[${text}](${href.replaceAll("&", "&amp;")})`;
+      },
     )
     .replaceAll(/<(br|hr)\s*\/?>/gi, "\n")
     .replaceAll(/<\/(p|div|section|article|tr|h[1-6]|ul|ol|table|blockquote|pre)>/gi, "\n\n")

@@ -1,4 +1,9 @@
-import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
+import {
+  type AgentEdit,
+  BUTTONS_TARGET,
+  HOST_TARGET,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import { AutomationDraft } from "@farstep/contract/Automation";
 import { frontmatter, kindOf } from "@farstep/contract/Customization";
 import {
@@ -42,6 +47,9 @@ export const KEPT = 100;
 /** Edits by all agents of a project in one hour. */
 export const HOUR_LIMIT = 20;
 
+/** Blocked hosts that a project's owner is asked about in one hour. */
+export const HOST_LIMIT = 10;
+
 const PATCH_LIMIT = 40_000;
 
 const SKILL_FILE = /^\.claude\/skills\/([^/]+)\/(.+)$/;
@@ -63,6 +71,8 @@ export const titleOf = (target: string) => {
   if (target === INSTRUCTIONS_TARGET) return "Project instructions";
 
   if (target === BUTTONS_TARGET) return "Buttons in the project chat";
+
+  if (target.startsWith(HOST_TARGET)) return `Allow ${target.slice(HOST_TARGET.length)}`;
 
   const kind = kindOf(target);
   const skill = SKILL_FILE.exec(target);

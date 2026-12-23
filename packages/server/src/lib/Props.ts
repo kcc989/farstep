@@ -38,6 +38,11 @@ export const InterceptProps = Schema.TaggedUnion({
     ),
     /** Set for a review agent: it reads code hosts, and gets no secret of the project. */
     reviewer: Schema.optional(Schema.Boolean),
+    /**
+     * Set when the web fetch tool reads a page, which no container can do: true when the page's
+     * address was named to the agent, false when the agent wrote it itself. See Pages.ts.
+     */
+    page: Schema.optional(Schema.Boolean),
   },
   /**
    * threadId names the caller for the built-in memory server; missing on older stubs.
@@ -91,6 +96,10 @@ export const vendorHosts = {
 
 /** What a thread sends its project through the Upcall loopback. */
 export const UpcallBody = Schema.TaggedUnion({
+  /** Read a web page and answer a question about it; the answer is the text for the agent. */
+  ReadPage: { threadId: Schema.String, url: Schema.String, question: Schema.String },
+  /** Addresses that a search found: the project's agents may read them. */
+  Pages: { urls: Schema.Array(Schema.String) },
   Changed: { summary: ThreadSummary },
   /** May this thread's change merge now? The answer's text is why not, or empty. */
   MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },

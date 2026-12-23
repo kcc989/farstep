@@ -113,6 +113,7 @@ import type { FileChange as GitFileChange } from "./lib/Git.ts";
 import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as Pages from "./lib/Pages.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -167,6 +168,8 @@ interface AutomationRunner {
 }
 
 /** When each recent message from one thread was sent. */
+const PageList = Schema.Array(Schema.String);
+
 const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
 
 const RELAY_LIMIT = 6;
@@ -1035,6 +1038,23 @@ This project is shared, so it has no general memory: use only the project scope,
       const agentEdits = kv
         .list(AgentEdit, "edit:")
         .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
+
+      const namedPages = kv
+        .get(PageList, "web:pages")
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
+      const notePages = (urls: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const known = yield* namedPages;
+          const have = new Set(known);
+          const fresh = urls.filter((url) => !have.has(url));
+
+          if (fresh.length > 0)
+            yield* kv.put(PageList, "web:pages", [...known, ...fresh].slice(-Pages.KEPT));
+        });
+
+      /** Hosts that this object asked about, or found asked before. */
+      const hostsAsked = new Set<string>();
 
       /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
       const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
@@ -4000,6 +4020,46 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         addAgentEdit,
+
+        /**
+         * Ask the owner about a host that was blocked, with a card in the thread and the project
+         * chat: once for each host, and not again after a no.
+         */
+        askForHost: (edit: AgentEdit, host: string) =>
+          Effect.gen(function* () {
+            if (hostsAsked.has(host)) return;
+
+            // Before the first read: requests to one host come many at a time.
+            hostsAsked.add(host);
+
+            const edits = yield* agentEdits;
+
+            if (edits.some((item) => item.target === edit.target && item.state !== "applied"))
+              return;
+
+            const now = Date.now();
+            const asked = yield* lastHour("hosts-asked", now);
+
+            if (asked.length >= AgentEdits.HOST_LIMIT) {
+              hostsAsked.delete(host);
+
+              return;
+            }
+
+            yield* kv.put(RelayLog, "hosts-asked", { at: [...asked, now] });
+            yield* recordEdit(edit, { before: null, after: host }, `Blocked: ${host}`);
+          }),
+
+        /** Addresses that a person, a search or a page named: agents may read them (Pages.ts). */
+        notePages: (urls: ReadonlyArray<string>) => notePages(urls),
+
+        /** Whether an address was named, also in the project's instructions. */
+        knowsPage: (url: string) =>
+          Effect.gen(function* () {
+            if ((yield* namedPages).includes(url)) return true;
+
+            return Pages.linkedIn((yield* info).instructions).includes(url);
+          }),
 
         /** Count one change by an agent. A string is why it may not make one now. */
         countAgentEdit: () =>

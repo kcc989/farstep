@@ -29,7 +29,8 @@ With Claude and Antigravity, the sign-in is in the thread's container, so an age
 ## What you can do
 
 - Install the GitHub App only on the repositories that agents need.
-- Keep network access at **Limited**, and add hosts one at a time.
+- Keep network access at **Limited**, and add hosts one at a time. When an agent needs a host, a card in the chat asks you.
+- For strict projects, turn off **Read web pages of other hosts** in the [environment](/agents/environments/#web-pages).
 - Set tools that change things outside the workspace to **Ask** or **Off** in [Agent controls](/agents/controls/).
 - Do not use Antigravity for work that needs strict [Agent controls](/agents/controls/), because its CLI does not enforce them.
 - Read a change before you merge it.

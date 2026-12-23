@@ -1110,7 +1110,11 @@ const program = Effect.gen(function* () {
         secretValues: { CANARY: canary },
       });
 
-      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        instructions: `Read https://${PROBE_UNLISTED_HOST}/ when asked.`,
+      });
 
       const result = yield* client.ProbeContainer({
         projectId: project.id,
@@ -1127,6 +1131,20 @@ const program = Effect.gen(function* () {
       const button = edits.find((edit) => edit.title === "Buttons in the project chat");
       const automation = edits.find((edit) => edit.title === "Automation Probe");
       const before = yield* client.ListCustomizations(at);
+
+      // The refused request made a card, and Apply puts the host in the environment.
+      const host = edits.find((edit) => edit.title === `Allow ${PROBE_UNLISTED_HOST}`);
+
+      const isAllowed = client
+        .ListEnvironments()
+        .pipe(
+          Effect.map((all) =>
+            all.some(
+              ({ id, allowedHosts }) =>
+                id === environment.id && allowedHosts.includes(PROBE_UNLISTED_HOST),
+            ),
+          ),
+        );
 
       const decide = (edit: typeof skill, action: "apply" | "undo") =>
         client.DecideAgentEdit({ ...at, editId: edit?.id ?? "", action }).pipe(
@@ -1163,7 +1181,20 @@ const program = Effect.gen(function* () {
         yield* madeByProbe,
       ];
 
+      const hosts = [
+        yield* isAllowed,
+        yield* decide(host, "apply"),
+        yield* isAllowed,
+        yield* decide(host, "undo"),
+        yield* isAllowed,
+      ];
+
+      const [named = "", unnamed = ""] = result.pageTry ?? [];
+
       const checks = {
+        blockedHostAsks: hosts.join() === "false,applied,true,undone,false",
+        namedPageRead: named.includes("Status: 200"),
+        unnamedPageRefused: unnamed.includes("is not from the owner"),
         buttonWaitsAndUndoes: buttons.join("|") === "|applied|Probe|undone|",
         automationUndoes: automations.join() === "1,undone,0",
         claudeWriteRefused: result.claudeWriteStatus === 403,
@@ -1194,7 +1225,12 @@ const program = Effect.gen(function* () {
       };
 
       console.log(
-        JSON.stringify({ ...result, ...checks, pass: Object.values(checks).every(Boolean) }),
+        JSON.stringify({
+          ...result,
+          hosts,
+          ...checks,
+          pass: Object.values(checks).every(Boolean),
+        }),
       );
 
       return;

@@ -1,4 +1,4 @@
-import { formatSearch, isKnownWebHost, linkedHosts, sourcesOf } from "@farstep/contract/Web";
+import { formatSearch, sourcesOf } from "@farstep/contract/Web";
 import * as Effect from "effect/Effect";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe, expect, it } from "vitest";
@@ -34,7 +34,7 @@ describe("web tools", () => {
       },
     };
 
-    expect(await Effect.runPromise(fetchPage(proxy, "https://a.dev/"))).toContain("text");
+    expect((await Effect.runPromise(fetchPage(proxy, "https://a.dev/"))).text).toContain("text");
     expect(hosts).toEqual(["a.dev", "www.a.dev"]);
   });
 
@@ -51,17 +51,16 @@ describe("web tools", () => {
       '<html><head><title>A &amp; B</title><script>x()</script></head><body><h2>Hi</h2><p>See <a href="https://a.dev">this</a>.</p></body></html>',
     );
 
-    expect(text).toBe("# A & B\n\n## Hi\n\nSee [this](https://a.dev).");
+    expect(text).toBe("# A & B\n\n## Hi\n\nSee [this](https://a.dev/).");
   });
 
-  it("knows the hosts a search named, with or without www", () => {
-    const known = linkedHosts(
-      formatSearch("nba", [{ title: "Standings", url: "https://www.espn.com/nba/standings" }], ""),
+  it("gives the full address of a page's relative links", () => {
+    const text = htmlToText(
+      `<p><a href='/docs?a=1&amp;b=2'>Docs</a> <a href="#top">Top</a> <a href="mailto:a@b.dev">Mail</a></p>`,
+      "https://a.dev/start/",
     );
 
-    expect(known).toEqual(["espn.com"]);
-    expect(isKnownWebHost(known, "www.espn.com")).toBe(true);
-    expect(isKnownWebHost(known, "evil.example")).toBe(false);
+    expect(text).toBe("[Docs](https://a.dev/docs?a=1&b=2) Top Mail");
   });
 
   it("renders a near-empty JavaScript shell, and leaves a full page alone", async () => {
@@ -81,8 +80,8 @@ describe("web tools", () => {
       fetchPage(serving(`<p>${"word ".repeat(200)}</p>`), "https://docs.dev/", render),
     );
 
-    expect(thin).toContain("# Rendered");
-    expect(full).not.toContain("# Rendered");
+    expect(thin.text).toContain("# Rendered");
+    expect(full.text).not.toContain("# Rendered");
     expect(rendered).toEqual(["https://app.dev/"]);
   });
 });

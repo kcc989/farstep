@@ -550,6 +550,8 @@ export const ProbeResult = Schema.Struct({
   unlistedStatus: Schema.Number,
   /** Whether that 403 carried the proxy's x-farstep-denied header. */
   unlistedDeniedByProxy: Schema.Boolean,
+  /** What the web fetch tool said of a page of that host that was named, and of one that was not. */
+  pageTry: Schema.optional(Schema.Array(Schema.String)),
   /**
    * When each of five lines, written one second apart to a turn log, reached the
    * thread: milliseconds after the first. Live output gives about 0, 1000, 2000...
@@ -1443,6 +1445,8 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     network: NetworkAccess,
     packageManagers: Schema.Boolean,
     allowedHosts: Schema.Array(Schema.String),
+    /** Left out by older apps: a saved environment keeps what it has. */
+    webPages: Schema.optional(Schema.Boolean),
     secrets: Schema.Array(NetworkSecret),
     /** New secret values by name. Omitted names keep their stored value. */
     secretValues: Schema.Record(Schema.String, Schema.String),

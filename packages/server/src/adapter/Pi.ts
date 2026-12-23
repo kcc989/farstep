@@ -77,6 +77,7 @@ import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
@@ -181,7 +182,7 @@ export interface PiHost {
   /** Web tools on Cloudflare: provider search on this credential, fetch through Egress. */
   readonly web: {
     readonly search: (query: string) => Effect.Effect<string, never, RuntimeContext>;
-    readonly fetch: (url: string) => Effect.Effect<string, never, RuntimeContext>;
+    readonly fetch: (url: string, question: string) => Effect.Effect<string, never, RuntimeContext>;
   };
   /** Run an Effect from a Pi tool callback. */
   readonly runPromise: <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) => Promise<A>;
@@ -783,13 +784,12 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
       }),
       defineTool({
         name: "web_fetch",
-        description:
-          "Fetch one web page (https) and return it as text. Use it to read the pages a search found: search summaries are short and can be out of date. It reaches pages that a search result or the user named, and hosts the environment's network settings allow.",
-        parameters: obj({ url: str() }),
+        description: FETCH_TOOL.description,
+        parameters: obj({ url: str(), question: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "web_fetch", JSON.stringify(args), async () =>
-            text(await host.runPromise(host.web.fetch(args.url))),
+            text(await host.runPromise(host.web.fetch(args.url, args.question))),
           ),
       }),
     ].filter((tool) => offered(controls, tool.name)),
