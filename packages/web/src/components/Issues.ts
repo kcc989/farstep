@@ -85,13 +85,31 @@ const statusGlyph = (h: H, status: IssueStatus, thread: ThreadSummary | undefine
       : stateGlyph(h, thread.state);
 
 /** The open row of an issue: its description and what the owner can do with it. */
-const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined) => {
+const issueDetail = (
+  h: H,
+  issue: Issue,
+  thread: ThreadSummary | undefined,
+  waitsFor: ReadonlyArray<number>,
+) => {
   const active = thread !== undefined && thread.state !== "Resolved";
 
   return h.div.class("issue-detail").children(
     issue.body === ""
       ? h.p.class("issue-body muted").children("No description.")
       : h.p.class("issue-body").children(issue.body),
+    issue.criteria === undefined || issue.criteria.length === 0
+      ? null
+      : h.div
+          .class("issue-criteria")
+          .children(
+            h.span.class("muted").children("Done when"),
+            h.ul.children(issue.criteria.map((item) => h.li.key(item.id).children(item.text))),
+          ),
+    waitsFor.length === 0
+      ? null
+      : h.p
+          .class("issue-body muted")
+          .children(`Waits for ${waitsFor.map((number) => `#${number}`).join(", ")}.`),
     thread === undefined
       ? null
       : threadLink(h, thread)
@@ -137,6 +155,7 @@ const issueRow = (
   issue: Issue,
   thread: ThreadSummary | undefined,
   expanded: boolean,
+  waitsFor: ReadonlyArray<number>,
   now: number,
 ) => {
   const status = issueStatus(issue, thread);
@@ -166,7 +185,7 @@ const issueRow = (
                 .children(status),
           h.span.class("rail-thread-meta").children(ago(issue.updatedAt, now)),
         ),
-      expanded ? issueDetail(h, issue, thread) : null,
+      expanded ? issueDetail(h, issue, thread, waitsFor) : null,
     );
 };
 
@@ -338,6 +357,9 @@ export const IssuesPanel = Html.component({
             issue,
             issue.threadId === null ? undefined : byId.get(issue.threadId),
             model.expanded === issue.id,
+            (issue.blockedBy ?? []).filter((number) =>
+              open.some((other) => other.number === number),
+            ),
             now,
           ),
         );

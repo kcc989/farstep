@@ -626,17 +626,6 @@ const stateOfReport = (report: WorkerReport, changes: ReadonlyArray<ThreadChange
   return "WaitingOnYou";
 };
 
-const waitingReasonOf = (report: WorkerReport) => {
-  if (report.missing === true)
-    return `The agent ended its turn with no report, so check if the work is done.${report.summary === "" ? "" : ` Its last message:\n\n${report.summary}`}`;
-
-  if (report.outcome === "blocked") return report.summary;
-
-  if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
-
-  return null;
-};
-
 const quote = Box.quote;
 
 /** The skills section without the skills this chat turned off (one `- name: …` line each). */
@@ -2492,7 +2481,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
-          yield* setState(stateOfReport(report, changes), waitingReasonOf(report));
+          yield* setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
 
           if (!(yield* stands(turn))) return;
 
@@ -2658,7 +2647,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? setState("Idle")
               : setState(
                   stateOfReport(report, changesOf(current.summary)),
-                  waitingReasonOf(report),
+                  Report.waitingReasonOf(report),
                 );
 
             return;

@@ -9,6 +9,8 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `thread_list`, `thread_read`, `thread_start`, `thread_message`                 | Other threads. The result says at once whether a thread started or a message was sent. |
 | `thread_update`                                                                | Only the project chat: stop, resolve, reopen or rename a worker thread.                |
 | `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.          |
+| `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.         |
+| `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.         |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                    |
 | `change_merge`                                                                 | Merge, always with the owner's approval.                                               |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |

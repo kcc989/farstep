@@ -2764,6 +2764,12 @@ pub enum IssueState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueCriterion {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,
     pub number: Num,
@@ -2772,6 +2778,12 @@ pub struct Issue {
     pub state: IssueState,
     #[serde(rename = "threadId", default)]
     pub thread_id: Option<String>,
+    #[serde(rename = "goalId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub goal_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub criteria: Option<Option<Vec<IssueCriterion>>>,
+    #[serde(rename = "blockedBy", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub blocked_by: Option<Option<Vec<Num>>>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(rename = "updatedAt")]
@@ -2803,6 +2815,139 @@ pub struct DeleteIssuePayload {
     pub project_id: String,
     #[serde(rename = "issueId")]
     pub issue_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CriterionResult {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "blocked")]
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalCriterion {
+    pub id: String,
+    pub text: String,
+    pub result: CriterionResult,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalLimits {
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+    pub hours: Num,
+    pub threads: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GoalState {
+    #[serde(rename = "proposed")]
+    Proposed,
+    #[serde(rename = "active")]
+    Active,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GoalPhase {
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "stuck")]
+    Stuck,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "blocked")]
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalWork {
+    #[serde(rename = "issueId")]
+    pub issue_id: String,
+    pub number: Num,
+    pub title: String,
+    pub phase: GoalPhase,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    #[serde(rename = "waitsFor")]
+    pub waits_for: Vec<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Goal {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub outcome: String,
+    pub criteria: Vec<GoalCriterion>,
+    pub limits: GoalLimits,
+    pub state: GoalState,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub planning: bool,
+    #[serde(rename = "checkThreadId", default)]
+    pub check_thread_id: Option<String>,
+    pub work: Vec<GoalWork>,
+    #[serde(rename = "spentUsd")]
+    pub spent_usd: Num,
+    #[serde(rename = "workedMs")]
+    pub worked_ms: Num,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveGoalPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "goalId", default)]
+    pub goal_id: Option<String>,
+    pub outcome: String,
+    pub criteria: Vec<String>,
+    pub limits: GoalLimits,
+    pub start: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GoalAction {
+    #[serde(rename = "pause")]
+    Pause,
+    #[serde(rename = "resume")]
+    Resume,
+    #[serde(rename = "stop")]
+    Stop,
+    #[serde(rename = "finish")]
+    Finish,
+    #[serde(rename = "dismiss")]
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActOnGoalPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "goalId")]
+    pub goal_id: String,
+    pub action: GoalAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4818,6 +4963,35 @@ impl Rpc for StartIssue {
     const TAG: &'static str = "StartIssue";
     type Payload = StartIssuePayload;
     type Success = Issue;
+}
+
+pub type GetGoalPayload = GetProjectPayload;
+
+/// The `GetGoal` RPC.
+pub struct GetGoal;
+
+impl Rpc for GetGoal {
+    const TAG: &'static str = "GetGoal";
+    type Payload = GetGoalPayload;
+    type Success = Option<Goal>;
+}
+
+/// The `SaveGoal` RPC.
+pub struct SaveGoal;
+
+impl Rpc for SaveGoal {
+    const TAG: &'static str = "SaveGoal";
+    type Payload = SaveGoalPayload;
+    type Success = Goal;
+}
+
+/// The `ActOnGoal` RPC.
+pub struct ActOnGoal;
+
+impl Rpc for ActOnGoal {
+    const TAG: &'static str = "ActOnGoal";
+    type Payload = ActOnGoalPayload;
+    type Success = Option<Goal>;
 }
 
 /// The `ListCredentials` RPC.
