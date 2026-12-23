@@ -14,6 +14,7 @@ import {
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import { AutomationId } from "@farstep/contract/Ids";
 import type { Project } from "@farstep/contract/Project";
+import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,8 @@ import { fail, ok, tool } from "./ChangeTools.ts";
 
 export interface Deps {
   readonly now: () => number;
+  /** The zone of the person the thread works for; null when it is not known. */
+  readonly timeZone: Effect.Effect<string | null, never, RuntimeContext>;
   /** Wake the calling thread later. A string is why not. */
   readonly remind: (
     minutes: number,
@@ -70,6 +73,11 @@ export interface Deps {
     emoji: string,
     on: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Show files in the chat, of the workspace or of the project. A string is why not. */
+  readonly share: (
+    paths: ReadonlyArray<string>,
+    note: string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
 }
 
 const text = { type: "string" };
@@ -99,7 +107,11 @@ const AUTOMATION_FIELDS = {
     type: "string",
     description: "In place of event: five fields, minute first. At most once an hour.",
   },
-  timeZone: { type: "string", description: "With cron: an IANA name, such as America/New_York." },
+  timeZone: {
+    type: "string",
+    description:
+      "With cron: an IANA name, such as America/New_York. Omit it for the owner's own time zone.",
+  },
   target: {
     type: "string",
     enum: Target.literals,
@@ -108,6 +120,8 @@ const AUTOMATION_FIELDS = {
   },
   maxPerDay: { type: "number", description: "Runs that events may start in 24 hours. Default 20." },
 };
+
+export const SHARE_TOOL = "share_files";
 
 /** Tools for every chat, also one that belongs to no project. */
 export const CHAT_TOOLS = [
@@ -178,6 +192,21 @@ export const CHAT_TOOLS = [
     // It asks no one for approval.
     true,
   ),
+  tool(
+    SHARE_TOOL,
+    "Show files to the owner in this chat: images as pictures, other files as downloads. Use it for screenshots of what you built or found, and for files that the owner asked for. The owner cannot open paths in your workspace, so never only name one.",
+    {
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        description: `1 to ${MAX_ATTACHMENTS} files: paths in your workspace, such as /tmp/page.png, or paths of project files.`,
+      },
+      note: { type: "string", description: "One line on what they show. Optional." },
+    },
+    ["paths"],
+    // Only the people of this chat see it, so it asks no one.
+    true,
+  ),
 ];
 
 export const PROJECT_TOOLS = [
@@ -231,6 +260,7 @@ export const Args = Schema.Struct({
   maxPerDay: Schema.optional(Schema.Finite),
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
+  paths: Schema.optional(Schema.Array(Schema.String)),
   instructions: Schema.optional(Schema.String),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
@@ -253,7 +283,7 @@ const AGENT_AUTOMATIONS = 10;
 const HOUR_MS = 3_600_000;
 
 /** What starts the automation, from the arguments, else as it is now. A string is why not. */
-const triggerOf = (args: Args, now: Trigger | null): Trigger | string => {
+const triggerOf = (args: Args, now: Trigger | null, zone: string): Trigger | string => {
   if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
 
   const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
@@ -263,7 +293,7 @@ const triggerOf = (args: Args, now: Trigger | null): Trigger | string => {
   if (args.cron !== undefined)
     return Trigger.cases.Schedule.make({
       cron: args.cron.trim().replace(/\s+/g, " "),
-      timeZone: (args.timeZone ?? "").trim() || "UTC",
+      timeZone: (args.timeZone ?? "").trim() || zone,
     });
 
   if (now === null) return "Give an event or a cron schedule.";
@@ -278,8 +308,13 @@ const triggerOf = (args: Args, now: Trigger | null): Trigger | string => {
 };
 
 /** The automation that the arguments ask for. A string is why it is not possible. */
-const draftOf = (deps: Deps, args: Args, now: Automation | null): AutomationDraft | string => {
-  const on = triggerOf(args, now?.on ?? null);
+const draftOf = (
+  deps: Deps,
+  args: Args,
+  now: Automation | null,
+  zone: string,
+): AutomationDraft | string => {
+  const on = triggerOf(args, now?.on ?? null, zone);
 
   if (Schema.is(Schema.String)(on)) return on;
 
@@ -299,7 +334,7 @@ const automationLine = (automation: Automation) =>
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const draft = draftOf(deps, args, null);
+    const draft = draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -345,7 +380,7 @@ const updateAutomation = (deps: Deps, args: Args) =>
         : ok(`"${found.title}" is ${args.action}.`);
     }
 
-    const draft = draftOf(deps, args, found);
+    const draft = draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -568,6 +603,22 @@ export const call = (deps: Deps, name: string, args: Args) =>
         const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);
 
         return problem === null ? ok("Done.") : fail(problem);
+      }
+
+      case SHARE_TOOL: {
+        const paths = [...new Set((args.paths ?? []).map((path) => path.trim()))].filter(
+          (path) => path !== "",
+        );
+
+        if (paths.length === 0) return fail("Give paths.");
+
+        if (paths.length > MAX_ATTACHMENTS) return fail(`Give at most ${MAX_ATTACHMENTS} files.`);
+
+        const problem = yield* deps.share(paths, (args.note ?? "").trim());
+
+        return problem === null
+          ? ok("The owner sees them in this chat now.")
+          : fail(`Nothing was shown. ${problem}`);
       }
 
       default: {

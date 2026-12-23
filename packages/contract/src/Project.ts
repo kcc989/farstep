@@ -144,6 +144,16 @@ export const McpEventSubscription = Schema.Struct({
 
 export type McpEventSubscription = typeof McpEventSubscription.Type;
 
+/** The ways to put a change into the default branch, the one to use first when all are allowed. */
+export const MergeMethods = Schema.Literals(["squash", "merge", "rebase"]);
+
+export type MergeWay = typeof MergeMethods.Type;
+
+/** What a project prefers. "auto" leaves it to the settings of each repository. */
+export const MergeMethod = Schema.Literals(["auto", ...MergeMethods.literals]);
+
+export type MergeMethod = typeof MergeMethod.Type;
+
 /** Standing context plus the orchestrator thread. */
 /** A project holds repositories and threads; a conversation is a plain chat with no project. */
 export const ProjectKind = Schema.Literals(["project", "conversation"]);
@@ -262,6 +272,8 @@ export const Project = Schema.Struct({
   hue: Schema.optional(ProjectHue),
   /** Its deploy steps use the Cloudflare account connected to this Farstep. Missing: no. */
   deploys: Schema.optional(Schema.Boolean),
+  /** How its changes are merged, where the repository allows it. Missing: "auto". */
+  mergeMethod: Schema.optional(MergeMethod),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
   /** Missing on a project of one person. */

@@ -7,6 +7,8 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
+  /** Carries this sign-in to another address of the deployment (`?to=<origin>`). */
+  SignInOn: Route.make("/sign-in-on"),
   /** The welcome flow: model, GitHub and Linear, Cloudflare, preferences, first chat. */
   Welcome: Route.make("/welcome"),
   /** Models, by the address that sign-in links and OpenRouter's way back use. */
@@ -218,6 +220,7 @@ export const focusOf = (
       section: "chat" as const,
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
+    SignInOn: () => nowhere,
     Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
     // The account's settings are a window: the page under it has the focus.
     Settings: () => nowhere,

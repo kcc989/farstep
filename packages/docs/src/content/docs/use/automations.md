@@ -42,4 +42,6 @@ Events start at most 20 runs of one automation in 24 hours (you can change this 
 
 Runs must be at least 15 minutes apart. A cron expression has five fields: minute, hour, day, month and weekday. For example, `30 8 * * 1-5` runs at 8:30 on weekdays.
 
+An agent that makes a schedule for you uses your time zone. It is the zone of the device you used last, unless you set one in **Settings > Preferences**.
+
 To start a thread when something happens in another service, use [MCP events](/connect/mcp/#start-a-thread-on-an-event) or [Linear](/connect/linear/).

@@ -108,7 +108,7 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 26] = [
+const INDEX: [Entry; 27] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
@@ -126,6 +126,7 @@ const INDEX: [Entry; 26] = [
     ("Change files", "agent controls permissions edit", Route::Tools),
     ("Search the web and read pages", "agent controls permissions browse", Route::Tools),
     ("Name and email", "profile", Route::Account),
+    ("Deployments", "switch server account add another sign in", Route::Account),
     ("Signed in on", "devices sign out token cli sessions", Route::Account),
     ("Passkeys", "touch id face id sign-in security", Route::Account),
     ("Connection details", "server address url token cloudflare access this device", Route::Account),

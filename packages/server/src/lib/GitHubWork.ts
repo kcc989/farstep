@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { HostRefused } from "./GitHost.ts";
 import { MARKER } from "./AutoFix.ts";
 
 /**
@@ -15,21 +16,18 @@ export interface Answer {
   readonly text: string;
 }
 
+export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
 /** `path` starts at the API's root, such as /repos/owner/name/issues. */
 export type Call = (
-  method: "GET" | "POST" | "PATCH" | "PUT",
+  method: Method,
   path: string,
   body: Schema.JsonObject | null,
 ) => Effect.Effect<Answer, never, RuntimeContext>;
 
-/** Why GitHub did not do it, in words for the agent. */
-export class GitHubRefused extends Schema.TaggedError<GitHubRefused>()("GitHubRefused", {
-  message: Schema.String,
-}) {}
-
 const Problem = Schema.fromJsonString(Schema.Struct({ message: Schema.String }));
 
-const problemOf = ({ status, text }: Answer) => {
+export const problemOf = ({ status, text }: Answer) => {
   const said = Option.match(Schema.decodeUnknownOption(Problem)(text), {
     onNone: () => text.trim().slice(0, 300),
     onSome: (body) => body.message,
@@ -42,7 +40,7 @@ const problemOf = ({ status, text }: Answer) => {
 export const ask = <S extends Schema.Top>(
   call: Call,
   schema: S,
-  method: "GET" | "POST" | "PATCH" | "PUT",
+  method: Method,
   path: string,
   body: Schema.JsonObject | null = null,
 ) =>
@@ -50,11 +48,11 @@ export const ask = <S extends Schema.Top>(
     const answer = yield* call(method, path, body);
 
     if (answer.status < 200 || answer.status >= 300)
-      return yield* new GitHubRefused({ message: problemOf(answer) });
+      return yield* new HostRefused({ message: problemOf(answer) });
 
     return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(answer.text).pipe(
       Effect.mapError(
-        () => new GitHubRefused({ message: "GitHub sent an answer that cannot be read." }),
+        () => new HostRefused({ message: "GitHub sent an answer that cannot be read." }),
       ),
     );
   });
@@ -106,7 +104,7 @@ export const readIssue = (call: Call, slug: string, number: number) =>
       issue.pull_request === undefined
         ? Effect.succeed(issue)
         : Effect.fail(
-            new GitHubRefused({
+            new HostRefused({
               message: `#${number} of ${slug} is a pull request, not an issue.`,
             }),
           ),
