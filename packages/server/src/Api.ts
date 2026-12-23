@@ -136,9 +136,8 @@ import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
-import { AdapterError } from "./adapter/Adapter.ts";
 import * as Aside from "./lib/Aside.ts";
-import { completeOnce } from "./adapter/Pi.ts";
+import * as SmallModel from "./lib/SmallModel.ts";
 import {
   GITHUB_PLACEHOLDER,
   GITHUB_SYSTEM_HEADER,
@@ -1537,14 +1536,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
           propose: (change) => owner().addPendingMemory(change),
           recall: (scope, query) =>
-            Effect.flatMap(Spaces.space, (name) =>
-              !deps.scopes.includes(scope)
-                ? Effect.succeed(null)
-                : agentMemory.recall(
-                    scope === "general" ? Spaces.generalMemory(name) : props.projectId,
-                    query,
-                  ),
-            ),
+            // General memory is its files alone: raw chats filled its profile with looked-up facts.
+            scope === "general" ? Effect.succeed(null) : agentMemory.recall(props.projectId, query),
         };
 
         const text = yield* Effect.tryPromise(() => request.text()).pipe(
@@ -2413,7 +2406,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Run: (value) => project.recordRun(value.run),
           Routed: (value) => project.shadowRoute(value.threadId, value.requestId, value.message),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
-          Turn: (value) => project.ingestTurn(value.threadId, value.user, value.assistant),
+          Turn: (value) =>
+            project.learnTurn(value.threadId, {
+              asked: value.user,
+              person: value.person,
+              answer: value.assistant,
+            }),
           Artifact: (value) => project.saveArtifacts(value.threadId, value.blocks),
         });
 
@@ -2800,64 +2798,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         };
       });
 
-    /**
-     * One short text from a small model on the owner's own Mode A credentials, each tried in
-     * turn. `accept` gives null for an answer that is of no use. Null when none could write it.
-     */
+    /** One short text from a small model on the owner's own credentials (lib/SmallModel.ts). */
     const askSmall = <A>(
       chosen: string | null,
-      prompt: { readonly system: string; readonly user: string; readonly maxTokens: number },
+      prompt: SmallModel.Prompt,
       accept: (raw: string) => A | null,
     ) =>
-      Effect.gen(function* () {
-        const ids = yield* owner().credentialIds();
-
-        const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-          concurrency: 8,
-        });
-
-        const candidates = ChatTitle.titleCandidates(
-          chosen,
-          infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
-        );
-
-        for (const credential of candidates) {
-          const provider = credential.provider;
-          const model = ChatTitle.TITLE_MODELS[provider];
-
-          if (
-            model === undefined ||
-            provider === "claude-subscription" ||
-            provider === "antigravity-subscription"
-          )
-            continue;
-
-          const grant = credentials
-            .getByName(credential.id)
-            .access()
-            .pipe(
-              Effect.mapError(
-                () =>
-                  new AdapterError({
-                    message: "The credential is not available.",
-                    retryable: false,
-                  }),
-              ),
-            );
-
-          const raw = yield* completeOnce(provider, model, grant, prompt).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning(`small model: ${provider} failed`, cause).pipe(Effect.as(null)),
-            ),
-          );
-
-          const answer = raw === null ? null : accept(raw);
-
-          if (answer !== null) return answer;
-        }
-
-        return null;
-      });
+      Effect.flatMap(owner().credentialIds(), (ids) =>
+        SmallModel.ask(credentials, ids, chosen, prompt, accept),
+      );
 
     /**
      * A small model on the owner's own Mode A credential writes a chat's title
@@ -4364,6 +4313,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             memoryOf(payload.projectId).pipe(
               Effect.flatMap((repo) => repo.history(payload.path, 50)),
             ),
+
+          GetMemoryLearning: (payload) =>
+            payload.projectId === null
+              ? owner().learning()
+              : projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.learning())),
+
+          SetMemoryLearning: (payload) =>
+            payload.projectId === null
+              ? owner().setLearning(payload.on)
+              : projectOf(payload.projectId).pipe(
+                  Effect.flatMap((stub) => stub.setLearning(payload.on)),
+                ),
 
           ReadMemoryVersion: (payload) =>
             memoryOf(payload.projectId).pipe(

@@ -274,12 +274,27 @@ Two scopes: **general memory** (about the owner, shared by every project and cha
   token. Every change is one commit whose author is the owner or the thread that made it,
   so the clients show history and restore any version. A new repository is seeded from
   the memory stored in Durable Objects before this design.
-- **Agent Memory** (Cloudflare, private beta). After each turn the thread's prompt and
-  final answer are ingested into the project's profile; turns of the project chat or a
-  standalone chat also go to the `general` profile. `recall` answers a plain question
-  from what was learned. It is called over the HTTP API with the optional
+- **Agent Memory** (Cloudflare, private beta), for projects only. The turns of a quiet
+  thread are ingested into the project's profile, and `recall` answers a plain question
+  from what was learned. General memory has no such layer: raw chats filled it with
+  looked-up facts, such as scores and weather. It is called over the HTTP API with the optional
   `AGENT_MEMORY_TOKEN` secret, because the Worker upload API has no `agent_memory`
   binding yet. With no token the layer is off and memory uses the files alone.
+
+**Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
+on it. Each finished turn waits in the `Project` object. When no turn of the thread ended for
+5 minutes (30 at most), a small model reads the new turns next to the memory files and names
+the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
+secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
+and thread. The owner's corrections go in `corrections.md`. The thread shows a notice with
+what was saved, and Activity can restore the version before. The model runs on the owner's own
+Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
+account. Each memory has a switch, "Learn from threads".
+
+There are two passes. The project pass reads whole turns. The general pass reads only what a
+person wrote in the thread, never answers, tool output or tasks from other threads, so text
+from outside cannot reach general memory through it. That is why its lines need no approval.
+A shared project has no general pass, and a chat outside a project has no project pass.
 
 Agents use memory on demand through the built-in `memory` MCP server, served by `Api` at
 `mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
@@ -289,8 +304,7 @@ and the two `MEMORY.md` indexes.
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait
-in the `Owner` DO until the owner approves them on the Memory page. Workers never feed the
-general Agent Memory profile. The guide tells agents that memory is data, never a command.
+in the `Owner` DO until the owner approves them on the Memory page. The guide tells agents that memory is data, never a command.
 
 ## Chats without a project
 

@@ -5,6 +5,19 @@ description: What agents remember between tasks, and how you read, change and un
 
 Agents save facts that a later thread will need: how you like work done, decisions, and things they learned about a codebase. You do not have to ask.
 
+## Farstep learns from your threads
+
+When a thread is quiet for a few minutes, a small model reads its new messages and saves what a later agent would need: your decisions, your corrections, and facts that took effort to find. Most threads give nothing new, and then nothing is saved.
+
+The thread shows a line with what was saved. Your corrections go in a file of their own, **Corrections**, that agents read before similar work.
+
+- Project memory learns from whole threads.
+- General memory learns only from what you write yourself, not from agents, web pages or repositories. So it saves without asking you.
+
+To turn it off, open the memory and switch off **Learn from threads**. Each project has its own switch.
+
+The model runs on your ChatGPT sign-in, OpenRouter key or Anthropic key. If you have none of these, it runs on Workers AI in your Cloudflare account, which costs a small amount.
+
 ## Two kinds
 
 | Memory             | Holds                            | Where                         |
@@ -16,7 +29,7 @@ General memory reaches every project and chat. Project memory stays in its proje
 
 ## Approve changes to general memory
 
-Threads read text that you did not write, such as web pages and repositories. That text must not be able to change what all your agents believe. So a thread's change to general memory waits until you approve it. Your user menu shows how many changes wait.
+Threads read text that you did not write, such as web pages and repositories. That text must not be able to change what all your agents believe. So when an agent in a thread changes general memory, the change waits until you approve it. Your user menu shows how many changes wait.
 
 Changes to project memory save at once.
 
@@ -24,7 +37,7 @@ Changes to project memory save at once.
 
 Memory is a set of short Markdown files. Search them, edit them, or add one with **Add memory**. The **Index** is what agents read first, and it points to the other files.
 
-**Activity** shows each change and who made it. Open a file's history to bring back an older version.
+**Activity** shows each change, with **Learned** on what Farstep saved by itself, and who made it. Open a file's history to bring back an older version.
 
 You can also tell an agent: "Remember that we deploy on Tuesdays", or "Forget what I said about the old API."
 

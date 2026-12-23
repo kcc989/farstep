@@ -759,6 +759,12 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         watchNotifications: () => Stream.fromPubSub(notifications),
 
+        /** Whether general memory learns from what this person writes. On until they turn it off. */
+        learning: () =>
+          kv.get(Schema.Boolean, "learning").pipe(Effect.map(Option.getOrElse(() => true))),
+
+        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
+
         /** Whether this person takes part in the System One trial. Off until they turn it on. */
         trial: () => trial,
 

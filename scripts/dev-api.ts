@@ -354,6 +354,9 @@ if (process.env["FARSTEP_DEV_FRESH"] === "1") {
 const GENERAL = "general";
 
 /** Dev history: commits per scope, newest first, each with the file's content then. */
+/** The memory scopes that do not learn from threads. */
+const memoryLearningOff = new Set<string>();
+
 const memoryHistory = new Map<
   string,
   Array<MemoryVersion & { readonly path: string; readonly content: string | null }>
@@ -3287,6 +3290,13 @@ const handlers = Api.toLayer({
         .filter((item) => path === null || item.path === path)
         .map(({ commit, at, author, message }) => ({ commit, at, author, message })),
     ),
+  GetMemoryLearning: ({ projectId: scope }) =>
+    Effect.sync(() => !memoryLearningOff.has(scope ?? GENERAL)),
+  SetMemoryLearning: ({ projectId: scope, on }) =>
+    Effect.sync(() => {
+      if (on) memoryLearningOff.delete(scope ?? GENERAL);
+      else memoryLearningOff.add(scope ?? GENERAL);
+    }),
   ReadMemoryVersion: ({ projectId: scope, commit }) =>
     Effect.sync(
       () =>

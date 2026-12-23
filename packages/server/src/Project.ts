@@ -89,8 +89,11 @@ import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import * as Gateway from "./lib/McpGateway.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
+import type { FileChange as GitFileChange } from "./lib/Git.ts";
+import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as SmallModel from "./lib/SmallModel.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as Reviews from "./lib/Reviews.ts";
@@ -173,12 +176,8 @@ const skillsPrompt = (custom: ProjectCustomization) => {
 /** The text of a pinned file, kept here so a prompt never waits on storage. */
 const PinnedText = Schema.Struct({ text: Schema.String });
 
-/** One finished turn waiting for Agent Memory to learn from it. */
-const LearnJob = Schema.Struct({
-  threadId: Schema.String,
-  user: Schema.String,
-  assistant: Schema.String,
-});
+/** Where a thread's turns wait to be learned from. */
+const lessonsKey = (threadId: string) => `lessons:${threadId}`;
 
 const PINNED_PROMPT_LIMIT = 48_000;
 const FILE_LIST_LIMIT = 200;
@@ -1461,34 +1460,165 @@ This project is shared, so it has no general memory: use only the project scope,
           );
         });
 
+      const learning = kv
+        .get(Schema.Boolean, "learning")
+        .pipe(Effect.map(Option.getOrElse(() => true)));
+
       /**
-       * Agent Memory learns from a finished turn here, off the thread's turn: an ingest can take
-       * a minute, and the thread must not show Working for that time.
+       * One pass over a thread's new turns for one memory (lib/Learn.ts): a small model names
+       * the lines worth keeping, and each file is one commit in the thread's name. Gives the
+       * lines saved, or null when no model could answer.
        */
-      const learn = yield* Alchemy.makeCallback(
+      const learnFrom = Effect.fn(function* (
+        scope: Memory.MemoryScope,
+        thread: ThreadSummary,
+        exchanges: ReadonlyArray<Learn.Exchange>,
+      ) {
+        const project = yield* info;
+
+        const repo = yield* scope === "general"
+          ? MemoryRepo.open(
+              memoryRepos,
+              Spaces.generalMemory(spaceName),
+              Effect.suspend(() => owner.legacyMemory()),
+            )
+          : MemoryRepo.open(memoryRepos, project.id, memory);
+
+        const prompt = Learn.promptOf(scope, yield* repo.files, exchanges);
+
+        if (prompt === null) return [];
+
+        const ids = yield* owner.credentialIds();
+
+        const changes =
+          (yield* SmallModel.ask(credentials, ids, null, prompt, Learn.parse)) ??
+          (yield* SmallModel.askWorkersAi(ai, prompt, Learn.parse));
+
+        if (changes === null) return null;
+
+        const author = MemoryRepo.threadAuthor(thread.title, thread.id);
+        const stamp = Learn.stampOf(Date.now(), thread.id);
+        const saved: Array<string> = [];
+
+        for (const change of changes) {
+          let lessons: ReadonlyArray<string> = [];
+
+          const commit = yield* repo.change(
+            [change.path],
+            (current) =>
+              Effect.map(repo.list, (all): ReadonlyArray<GitFileChange> => {
+                const next = Learn.applyTo(current.get(change.path) ?? null, change, stamp);
+
+                lessons = next?.lessons ?? [];
+
+                return next === null || Memory.refusal(all, { ...next, path: change.path }) !== null
+                  ? []
+                  : [{ path: change.path, content: next.content }];
+              }),
+            `learn ${change.path}`,
+            author,
+          );
+
+          if (commit === null) continue;
+
+          saved.push(...lessons);
+
+          yield* repo.change(
+            [Memory.MEMORY_INDEX],
+            (current) => {
+              const content = Learn.indexWith(current.get(Memory.MEMORY_INDEX) ?? null, change);
+
+              return Effect.succeed(
+                content === null ? [] : [{ path: Memory.MEMORY_INDEX, content }],
+              );
+            },
+            `edit ${Memory.MEMORY_INDEX}`,
+            author,
+          );
+        }
+
+        return saved;
+      });
+
+      /** Learn from a thread that went quiet, off the thread's turn: a pass can take a minute. */
+      const learn: Alchemy.Callback<{ readonly id: string }> = yield* Alchemy.makeCallback(
         "learnTurn",
         Effect.fn(function* (payload: { readonly id: string }) {
-          const key = `learn:${payload.id}`;
-          const job = Option.getOrNull(yield* kv.get(LearnJob, key));
+          const key = lessonsKey(payload.id);
+          const pending = Option.getOrNull(yield* kv.get(Learn.Pending, key));
+          const thread = (yield* summaries).find((item) => item.id === payload.id);
 
-          if (job === null) return;
+          if (pending === null) return;
+
+          if (thread === undefined) return yield* kv.remove(key);
+
+          // A turn runs: the pass comes after it, unless the thread never goes quiet.
+          if (thread.state === "Working" && Learn.delay(pending, Date.now()) > 0)
+            return yield* learn
+              .schedule(payload.id, { after: Learn.delay(pending, Date.now()), payload })
+              .pipe(Effect.orDie);
 
           const project = yield* info;
-          const summary = (yield* summaries).find((item) => item.id === job.threadId);
+          const exchanges = pending.exchanges;
+          const scopes: Array<Memory.MemoryScope> = [];
 
-          if (summary !== undefined) {
-            const messages: ReadonlyArray<AgentMemory.Message> = [
-              { role: "user", content: job.user },
-              { role: "assistant", content: job.assistant },
-            ];
+          // A chat of its own has no later threads: only what holds everywhere is of use.
+          if (project.kind !== "conversation" && (yield* learning)) scopes.push("project");
 
-            yield* agentMemory.ingest(project.id, job.threadId, messages);
+          if (!inTeam() && (yield* owner.learning())) scopes.push("general");
 
-            if (summary.kind === "orchestrator" && !inTeam())
-              yield* agentMemory.ingest(Spaces.generalMemory(spaceName), job.threadId, messages);
-          }
+          const results = yield* Effect.forEach(
+            scopes,
+            (scope) =>
+              learnFrom(scope, thread, exchanges).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(`memory: no pass over ${scope}`, cause).pipe(Effect.as(null)),
+                ),
+                Effect.map((lessons) => ({ scope, lessons })),
+              ),
+            { concurrency: 2 },
+          );
 
-          yield* kv.remove(key);
+          if (scopes.includes("project"))
+            yield* agentMemory.ingest(
+              project.id,
+              thread.id,
+              exchanges.flatMap((item): ReadonlyArray<AgentMemory.Message> => [
+                { role: "user", content: item.asked },
+                { role: "assistant", content: item.answer },
+              ]),
+            );
+
+          for (const { scope, lessons } of results)
+            if (lessons !== null && lessons.length > 0)
+              yield* threads.getByName(thread.id).note(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: Learn.noticeOf(scope, lessons),
+                }),
+              );
+
+          const failed = results.some((result) => result.lessons === null);
+          const failures = failed ? pending.failures + 1 : 0;
+          const again = failed && failures < Learn.MAX_FAILURES;
+
+          // Turns that ended during the pass wait for the next one.
+          const now = Option.getOrNull(yield* kv.get(Learn.Pending, key));
+          const rest = again ? now : Learn.after(now, pending);
+
+          if (failed && !again)
+            yield* Effect.logWarning(`memory: gave up on ${exchanges.length} turns, no model`);
+
+          if (rest === null) return yield* kv.remove(key);
+
+          yield* kv.put(Learn.Pending, key, { ...rest, failures });
+          yield* learn
+            .schedule(payload.id, {
+              after: again ? Learn.RETRY_MS : Learn.delay(rest, Date.now()),
+              payload,
+            })
+            .pipe(Effect.orDie);
         }),
       );
 
@@ -2546,11 +2676,6 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Memory stored here before it moved to git: the seed of the project's repository. */
         legacyMemory: () => memory,
 
-        /**
-         * A thread finished a turn. Agent Memory learns from it: every thread feeds the
-         * project's profile; only the chat with the owner (orchestrator or conversation)
-         * feeds general memory, so a worker reading untrusted text cannot reach it.
-         */
         /** Add one usage report to today's row for its model. Only this project's threads count. */
         recordUsage: (report: {
           readonly threadId: string;
@@ -2652,16 +2777,24 @@ This project is shared, so it has no general memory: use only the project scope,
               Effect.map((rows) => rows.map(([, row]) => row).filter((row) => row.day >= since)),
             ),
 
-        /** Returns at once: the turn is learned from in a durable callback, not in the thread's turn. */
-        ingestTurn: (threadId: string, user: string, assistant: string) =>
+        /** Returns at once: the turn waits for the thread to go quiet (lib/Learn.ts). */
+        learnTurn: (threadId: string, exchange: Learn.Exchange) =>
           Effect.gen(function* () {
-            if (!agentMemory.enabled()) return;
+            const key = lessonsKey(threadId);
+            const now = Date.now();
+            const before = Option.getOrNull(yield* kv.get(Learn.Pending, key));
+            const pending = Learn.add(before, exchange, now);
 
-            const id = crypto.randomUUID();
-
-            yield* kv.put(LearnJob, `learn:${id}`, { threadId, user, assistant });
-            yield* learn.schedule(id, { after: 0, payload: { id } }).pipe(Effect.orDie);
+            yield* kv.put(Learn.Pending, key, pending);
+            yield* learn
+              .schedule(threadId, { after: Learn.delay(pending, now), payload: { id: threadId } })
+              .pipe(Effect.orDie);
           }),
+
+        /** Whether this project's memory learns from its threads. */
+        learning: () => learning,
+
+        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
         storage: () =>
           Effect.gen(function* () {
