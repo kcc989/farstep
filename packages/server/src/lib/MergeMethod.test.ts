@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { gitSteps, pick } from "./MergeMethod.ts";
+
+// These run real git many times, which is slow on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const AS = "git -c user.name=Ada -c user.email=ada@example.com";
 

@@ -61,6 +61,8 @@ export interface Host {
   readonly parse: (url: string) => { readonly slug: string; readonly number: number } | null;
   readonly pull: (slug: string, number: number) => Answer<Pull>;
   readonly openPulls: (slug: string) => Answer<ReadonlyArray<PullRow>>;
+  /** The open change of a branch of this repository, or null. */
+  readonly find: (slug: string, branch: string) => Answer<PullRow | null>;
   readonly openPull: (
     slug: string,
     draft: {

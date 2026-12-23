@@ -73,12 +73,12 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 - says passed or failed with no output and no screenshot, or
 - comes from a checkout that is at another commit.
 
-**What it is about.** One commit. `proofState(reviews, head, now)` in the contract says what a
+**What it is about.** One commit. `proofState(reviews, { repository, head }, now)` in the contract says what a
 change can show for itself, and only `passed` is proof. A new commit makes it `old`, also when
 only newer work of the base came in.
 
-**What it may do.** It has a shell and the browser, the project's setup script and its
-environment variables. It has no secrets, no push, no merge and no web search, and it can save
+**What it may do.** It has a shell and the browser, the environment variables of the project,
+and its setup script when the change is to the project's first repository. It has no secrets, no push, no merge and no web search, and it can save
 only its own screenshots into the project's files. Software that needs a secret to start
 gives `blocked`.
 

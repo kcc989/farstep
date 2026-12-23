@@ -425,6 +425,26 @@ pub struct ChangeRequest {
     pub patch: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadChange {
+    pub repository: String,
+    pub branch: String,
+    pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    pub commits: Num,
+    pub files: Num,
+    pub insertions: Num,
+    pub deletions: Num,
+    pub state: ChangeRequestState,
+    #[serde(rename = "baseState", default, skip_serializing_if = "Option::is_none")]
+    pub base_state: Option<ChangeRequestBaseState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerReportOutcome {
     #[serde(rename = "done")]
@@ -518,6 +538,8 @@ pub struct ThreadSummary {
     pub pr_head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<ChangeRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<ThreadChange>>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
     #[serde(default)]
@@ -915,6 +937,14 @@ pub struct CodeRepoAccess {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetChangeDiffPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub repository: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeDiff {
     pub patch: String,
     pub truncated: bool,
@@ -941,7 +971,7 @@ pub enum CheckSummaryState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PullRequestCheckState {
+pub enum CheckState {
     #[serde(rename = "pending")]
     Pending,
     #[serde(rename = "success")]
@@ -953,9 +983,9 @@ pub enum PullRequestCheckState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PullRequestCheck {
+pub struct Check {
     pub name: String,
-    pub state: PullRequestCheckState,
+    pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
 }
@@ -965,7 +995,7 @@ pub struct CheckSummary {
     pub repository: String,
     pub sha: String,
     pub state: CheckSummaryState,
-    pub checks: Vec<PullRequestCheck>,
+    pub checks: Vec<Check>,
     #[serde(rename = "pipelineId", default)]
     pub pipeline_id: Option<String>,
     #[serde(rename = "updatedAt")]
@@ -1362,6 +1392,16 @@ pub struct ProbeWorkResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestCheck {
+    pub name: String,
+    pub state: CheckState,
+    #[serde(default)]
+    pub seconds: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub repository: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskAsidePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -1450,6 +1490,8 @@ pub struct SendReviewPayload {
     pub request_id: String,
     pub comments: Vec<ReviewComment>,
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub repository: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4111,8 +4153,6 @@ impl Rpc for GetCodeRepoAccess {
     type Success = CodeRepoAccess;
 }
 
-pub type GetChangeDiffPayload = WatchThreadPayload;
-
 /// The `GetChangeDiff` RPC.
 pub struct GetChangeDiff;
 
@@ -4327,7 +4367,7 @@ impl Rpc for ListRepoFiles {
     type Success = Vec<String>;
 }
 
-pub type GetThreadDiffPayload = WatchThreadPayload;
+pub type GetThreadDiffPayload = GetChangeDiffPayload;
 
 /// The `GetThreadDiff` RPC.
 pub struct GetThreadDiff;

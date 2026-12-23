@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { compactCommand, Entry, SharedEntry, sharedEntriesOf } from "./Thread.ts";
+import { ProjectId, ThreadId } from "./Ids.ts";
+import {
+  changesOf,
+  compactCommand,
+  Entry,
+  SharedEntry,
+  sharedEntriesOf,
+  type ThreadChange,
+  type ThreadSummary,
+  withChanges,
+} from "./Thread.ts";
 import { transcriptFileName, transcriptMarkdown } from "./Export.ts";
 
 describe("shared links", () => {
@@ -43,5 +53,64 @@ describe("export", () => {
     expect(short).not.toContain("bash");
     expect(full).toContain("````\necho ```\n````");
     expect(transcriptFileName("Fix: the build!", "md")).toBe("fix-the-build.md");
+  });
+});
+
+describe("the changes of a thread", () => {
+  const thread: ThreadSummary = {
+    id: ThreadId.make("thr_a"),
+    projectId: ProjectId.make("prj_a"),
+    kind: "worker",
+    title: "T",
+    state: "ReadyForReview",
+    waitingReason: null,
+    reauthUrl: null,
+    branch: "b",
+    prUrl: null,
+    model: null,
+    report: null,
+    updatedAt: 0,
+  };
+
+  const stored: ThreadChange = {
+    repository: "notes",
+    branch: "b",
+    base: "main",
+    head: "a".repeat(40),
+    commits: 1,
+    files: 1,
+    insertions: 1,
+    deletions: 0,
+    state: "open",
+    url: null,
+  };
+
+  const pull: ThreadChange = {
+    ...stored,
+    repository: "group/sub/app",
+    head: "b".repeat(40),
+    url: "https://gitlab.example.com/group/sub/app/-/merge_requests/7",
+  };
+
+  it("read the same from a thread that knew only one", () => {
+    const url = "https://github.com/acme/app/pull/9";
+
+    expect(changesOf(thread)).toEqual([]);
+    expect(changesOf({ ...thread, prUrl: url, prHead: "c" })).toMatchObject([
+      { repository: "acme/app", branch: "b", head: "c", state: "open", url },
+    ]);
+  });
+
+  it("show the first open one to clients that know only one", () => {
+    const first = withChanges(thread, [stored, pull]);
+
+    expect(first).toMatchObject({ prUrl: null, change: { repository: "notes" } });
+    expect(first.change).not.toHaveProperty("url");
+
+    const then = withChanges(first, [{ ...stored, state: "merged" }, pull]);
+
+    expect(then).toMatchObject({ prUrl: pull.url, prHead: pull.head });
+    expect(then).not.toHaveProperty("change");
+    expect(changesOf(then)).toHaveLength(2);
   });
 });

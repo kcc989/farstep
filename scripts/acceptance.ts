@@ -28,7 +28,13 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@farstep/contract/Ids";
-import { Entry, RESUMED_NOTICE, ThreadEvent, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  changesOf,
+  Entry,
+  RESUMED_NOTICE,
+  ThreadEvent,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import { appendFileSync } from "node:fs";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
@@ -879,6 +885,9 @@ const program = Effect.gen(function* () {
                 }),
           }),
         );
+
+        // The probe leaves files in the project, and a bucket with files cannot be destroyed.
+        yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
       }
 
       return;
@@ -1591,7 +1600,7 @@ git push -q origin HEAD:main`,
 
       const mergeHeard = yield* heard(
         project.orchestratorId,
-        "failed after a merge (checks / test)",
+        "failed (checks / test). Automation: ",
       );
 
       const f = yield* work("Fix it", { "fixed.txt": "fixed" });
@@ -1602,7 +1611,34 @@ git push -q origin HEAD:main`,
         "Live at https://acceptance.example.workers.dev",
       );
 
+      // A second repository: a thread that works in both has a change to each, and one that
+      // works in the first has one. The second one's copy is made at its first push.
+      const second = `${name}-two`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name: second });
+
+      const g = yield* work("Change both", {
+        "both.txt": "one",
+        [`../${second}/both.txt`]: "two",
+      });
+
+      const h = yield* work("Change the first", { "alone.txt": "alone" });
+      const two = changesOf((yield* summaryOf(g.threadId)) ?? { prUrl: null });
+      const one = changesOf((yield* summaryOf(h.threadId)) ?? { prUrl: null });
+
+      yield* client.LandThread({ threadId: g.threadId });
+
+      const bothIn = yield* until(summaryOf(g.threadId), (thread) => thread?.state === "Resolved");
+
       const checks = {
+        changeToEach:
+          two.map((change) => change.repository).join() === `${name},${second}` &&
+          two.every((change) => change.commits === 1 && change.state === "open"),
+        noChangeWithoutWork: one.map((change) => change.repository).join() === name,
+        bothMerged:
+          bothIn !== undefined &&
+          changesOf(bothIn).length === 2 &&
+          changesOf(bothIn).every((change) => change.state === "merged"),
         failedChecksReachThread: threadHeard,
         failedMergeReachesChat: landedE && mergeHeard,
         deployReachesChat: landedF && deployHeard,

@@ -30,6 +30,8 @@ import {
   Entry,
   type ThreadShare,
   type ChangeRequest,
+  type ThreadChange,
+  changesOf,
   type ThreadSummary,
   outcomeLabel,
   type WorkerReport,
@@ -182,6 +184,7 @@ import {
   modelLabel,
   modelName,
   money,
+  hostName,
   prNumber,
   providerLogo,
   providerName,
@@ -257,7 +260,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
   ClosedArtifact: {},
-  OpenedReview: {},
+  /** Null: the only change of the thread, or its branch. */
+  OpenedReview: { repository: Schema.NullOr(Schema.String) },
   ClosedReview: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
@@ -1877,7 +1881,7 @@ const checkList = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
 /** Auto-fix switch: the thread fixes failing CI and answers review comments by itself. */
 const autoFixRow = (h: H, summary: ThreadSummary) => {
   const on = autoFixes(summary);
-  const stored = summary.prUrl === null;
+  const stored = changesOf(summary).every((change) => change.url === null);
 
   return h.div.class("pr-autofix").children(
     h.div
@@ -1900,7 +1904,7 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
         "title",
         stored
           ? "Your agent fixes the checks of this change when they fail"
-          : "Fix failing CI and answer review comments on this pull request",
+          : "Fix failing CI and answer review comments on the pull requests",
       )
       .on("click", ThreadPageMessage.ToggledAutoFix({ on: !on }))
       .children(h.span.class("switch-knob")),
@@ -1919,64 +1923,148 @@ const baseNote = (change: ChangeRequest) => {
     : null;
 };
 
+/** The owner's button to merge, and the switch for auto-fix: for all changes of a thread. */
+const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
+  const open = changes.filter((change) => change.state === "open");
+  const [first] = open;
+
+  return h.button
+    .class("button button-primary")
+    .attr(
+      "title",
+      open.length > 1
+        ? `Merge the changes to ${open.map((change) => change.repository).join(" and ")}, in this order`
+        : first?.url === null
+          ? `Merge into ${first.base}`
+          : `Merge when ${hostName(first?.url ?? "")} allows`,
+    )
+    .on("click", ThreadPageMessage.ClickedLand())
+    .children(open.length > 1 ? "Merge all" : "Merge");
+};
+
 /**
- * The change card of a thread whose repository is stored in Farstep: what a
- * pull request card is for GitHub. The owner reads the diff and merges here.
+ * The card of one change: a pull request, or a change to a repository stored in Farstep.
+ * The owner reads the diff here. With several changes, `changeCards` has the merge.
  */
-const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline: boolean) =>
-  h.section.class("pr-card", inline && "pr-card-inline").children(
-    h.div
-      .class("pr-card-head")
-      .children(
-        icon(h, "pullRequest", 14, 2),
-        h.span.children(`Change to ${change.repository}`),
-        h.span.class("spacer"),
-        h.span.children(change.state === "merged" ? "Merged" : prStatus[summary.state]),
-      ),
-    h.div.class("pr-card-title").children(summary.title),
-    h.div.class("pr-card-branch").children(`${change.branch} → ${change.base}`),
-    h.div
-      .class("change-stats")
-      .children(
-        h.span.children(plural(change.commits, "commit")),
-        h.span.children(plural(change.files, "file")),
-        h.span.class("change-add").children(`+${change.insertions}`),
-        h.span.class("change-del").children(`−${change.deletions}`),
-      ),
-    change.state === "open" && baseNote(change) !== null
-      ? h.div
-          .class("change-base", change.baseState === "conflict" && "change-base-conflict")
-          .children(baseNote(change))
-      : null,
-    change.state === "open" ? autoFixRow(h, summary) : null,
-    ReviewFindings(h, {
-      key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
-      props: {
-        projectId: summary.projectId,
-        threadId: summary.id,
-        open: change.state === "open",
-        head: change.head ?? null,
-      },
-    }),
-    h.div
-      .class("pr-card-actions")
-      .children(
-        summary.state === "ReadyForReview" && change.state === "open"
-          ? h.button
-              .class("button button-primary")
-              .attr("title", `Merge into ${change.base} as one commit`)
-              .on("click", ThreadPageMessage.ClickedLand())
-              .children("Merge")
-          : null,
+const changeCard = (
+  h: H,
+  summary: ThreadSummary,
+  change: ThreadChange,
+  checks: ReadonlyArray<PullRequestCheck>,
+  inline: boolean,
+) => {
+  const changes = changesOf(summary);
+  const alone = changes.length === 1;
+  const open = change.state === "open";
+  const note = open ? baseNote(change) : null;
+  const { url } = change;
+
+  return h.section
+    .key(change.repository)
+    .class("pr-card", inline && "pr-card-inline")
+    .children(
+      h.div
+        .class("pr-card-head")
+        .children(
+          icon(h, "pullRequest", 14, 2),
+          h.span
+            .class("pr-card-name")
+            .children(
+              url === null
+                ? `Change to ${change.repository}`
+                : alone
+                  ? `Pull request #${prNumber(url)}`
+                  : `${change.repository} #${prNumber(url)}`,
+            ),
+          h.span.class("spacer"),
+          h.span.children(open ? prStatus[summary.state] : "Merged"),
+        ),
+      alone ? h.div.class("pr-card-title").children(summary.title) : null,
+      h.div
+        .class("pr-card-branch")
+        .children(change.base === "" ? change.branch : `${change.branch} → ${change.base}`),
+      // A pull request from before these numbers were kept has none.
+      change.commits === 0
+        ? null
+        : h.div
+            .class("change-stats")
+            .children(
+              h.span.children(plural(change.commits, "commit")),
+              h.span.children(plural(change.files, "file")),
+              h.span.class("change-add").children(`+${change.insertions}`),
+              h.span.class("change-del").children(`−${change.deletions}`),
+            ),
+      note === null
+        ? null
+        : h.div
+            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
+            .children(note),
+      url === null
+        ? null
+        : checkList(
+            h,
+            checks.filter(({ repository }) => alone || repository === change.repository),
+          ),
+      alone && open ? autoFixRow(h, summary) : null,
+      ReviewFindings(h, {
+        key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+      }),
+      h.div.class("pr-card-actions").children(
+        alone && open && summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
         h.button
           .class("button")
           .attr("type", "button")
           .attr("title", "Read the diff and comment on lines")
           .attr("data-review", "")
-          .on("click", ThreadPageMessage.OpenedReview())
+          .on(
+            "click",
+            ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
+          )
           .children("Review changes"),
       ),
-  );
+      url === null
+        ? null
+        : h.a
+            .class("pr-card-link")
+            .attr("href", url)
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer")
+            .children(`View on ${hostName(url)}`),
+    );
+};
+
+/** The thread's changes: in the rail on wide screens, at the end of the transcript on narrow ones. */
+const changeCards = (
+  h: H,
+  summary: ThreadSummary,
+  checks: ReadonlyArray<PullRequestCheck>,
+  inline: boolean,
+) => {
+  const changes = changesOf(summary);
+  const cards = changes.map((change) => changeCard(h, summary, change, checks, inline));
+
+  if (changes.length < 2 || !hasOpenChange(summary)) return cards;
+
+  return [
+    ...cards,
+    h.section
+      .key("all-changes")
+      .class("pr-card", inline && "pr-card-inline")
+      .children(
+        autoFixRow(h, summary),
+        summary.state === "ReadyForReview"
+          ? h.div.class("pr-card-actions").children(mergeButton(h, changes))
+          : null,
+      ),
+  ];
+};
 
 /** One file of a patch: its path and the hunks, without git's header lines. */
 const patchFiles = (patch: string) =>
@@ -2061,105 +2149,42 @@ const changeSheet = (
       ),
   );
 
-/** The pull request card: in the rail on wide screens, at the end of the transcript on narrow ones. */
-const prCard = (
-  h: H,
-  summary: ThreadSummary,
-  project: Project | null,
-  checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
-) => {
-  if (summary.prUrl === null)
-    return summary.change === undefined ? null : changeCard(h, summary, summary.change, inline);
+/** The thread's changes, always in view over the message box. */
+const changeChips = (h: H, summary: ThreadSummary) => {
+  const changes = changesOf(summary);
 
-  const base = project?.repositories[0]?.defaultBranch ?? "main";
+  return changes.map((change) => {
+    const { repository, url } = change;
+    const alone = changes.length === 1;
+    const status = change.state === "merged" ? "Merged" : prStatus[summary.state];
+    const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
+    const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
 
-  return h.section.class("pr-card", inline && "pr-card-inline").children(
-    h.div
-      .class("pr-card-head")
-      .children(
-        icon(h, "pullRequest", 14, 2),
-        h.span.children(`Pull request #${prNumber(summary.prUrl)}`),
-        h.span.class("spacer"),
-        h.span.children(prStatus[summary.state]),
-      ),
-    h.div.class("pr-card-title").children(summary.title),
-    h.div.class("pr-card-branch").children(`${summary.branch ?? "branch"} → ${base}`),
-    checkList(h, checks),
-    autoFixRow(h, summary),
-    ReviewFindings(h, {
-      key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
-      props: {
-        projectId: summary.projectId,
-        threadId: summary.id,
-        open: summary.prHead !== undefined && summary.state !== "Resolved",
-        head: summary.prHead ?? null,
-      },
-    }),
-    h.div
-      .class("pr-card-actions")
-      .children(
-        summary.state === "ReadyForReview"
-          ? h.button
-              .class("button button-primary")
-              .attr("title", "Merge when GitHub allows")
-              .on("click", ThreadPageMessage.ClickedLand())
-              .children("Merge")
-          : null,
-        h.button
-          .class("button")
+    const look = (name: string) => [
+      icon(h, "pullRequest", 15, 2),
+      h.span.children(`${place}${name}`),
+      status === "Open" ? null : h.span.class("pr-chip-status").children(status),
+    ];
+
+    return url === null
+      ? h.button
+          .key(`chip-${repository}`)
+          .class(tone)
           .attr("type", "button")
-          .attr("title", "Read the diff and comment on lines")
-          .attr("data-review", "")
-          .on("click", ThreadPageMessage.OpenedReview())
-          .children("Review changes"),
-      ),
-    h.a
-      .class("pr-card-link")
-      .attr("href", summary.prUrl)
-      .attr("target", "_blank")
-      .attr("rel", "noreferrer")
-      .children("View on GitHub"),
-  );
-};
-
-/** The thread's pull request, or its change to a stored repository, always in view over the message box. */
-const prChip = (h: H, summary: ThreadSummary) => {
-  const { change, prUrl } = summary;
-
-  if (prUrl === null && change === undefined) return null;
-
-  const status = change?.state === "merged" ? "Merged" : prStatus[summary.state];
-
-  const look = (name: string) => [
-    icon(h, "pullRequest", 15, 2),
-    h.span.children(name),
-    status === "Open" ? null : h.span.class("pr-chip-status").children(status),
-  ];
-
-  const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
-
-  if (prUrl !== null)
-    return h.a
-      .key("pr-chip")
-      .class(tone)
-      .attr("href", prUrl)
-      .attr("target", "_blank")
-      .attr("rel", "noreferrer")
-      .attr("title", "View on GitHub")
-      .attr("aria-label", `Pull request #${prNumber(prUrl)}, ${status.toLowerCase()}`)
-      .children(look(`#${prNumber(prUrl)}`));
-
-  return change === undefined
-    ? null
-    : h.button
-        .key("pr-chip")
-        .class(tone)
-        .attr("type", "button")
-        .attr("title", "Review changes")
-        .attr("aria-label", `Change to ${change.repository}, ${status.toLowerCase()}`)
-        .on("click", ThreadPageMessage.OpenedReview())
-        .children(look(`+${change.insertions} −${change.deletions}`));
+          .attr("title", "Review changes")
+          .attr("aria-label", `Change to ${repository}, ${status.toLowerCase()}`)
+          .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
+          .children(look(`+${change.insertions} −${change.deletions}`))
+      : h.a
+          .key(`chip-${repository}`)
+          .class(tone)
+          .attr("href", url)
+          .attr("target", "_blank")
+          .attr("rel", "noreferrer")
+          .attr("title", `View on ${hostName(url)}`)
+          .attr("aria-label", `Pull request #${prNumber(url)}, ${status.toLowerCase()}`)
+          .children(look(`#${prNumber(url)}`));
+  });
 };
 
 const workerRail = (
@@ -2176,15 +2201,15 @@ const workerRail = (
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
   return h.aside.class("rail").children(
-    prCard(h, summary, project, checks, false),
+    changeCards(h, summary, checks, false),
     // Before there is a pull request, the pushed branch can be reviewed.
-    summary.prUrl === null && summary.change === undefined && summary.branch !== null
+    changesOf(summary).length === 0 && summary.branch !== null
       ? h.button
           .class("button rail-review")
           .attr("type", "button")
           .attr("title", "Read the diff and comment on lines")
           .attr("data-review", "")
-          .on("click", ThreadPageMessage.OpenedReview())
+          .on("click", ThreadPageMessage.OpenedReview({ repository: null }))
           .children("Review changes")
       : null,
     h.section
@@ -2357,12 +2382,11 @@ const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
 
 /** The commits whose checks the Threads panel shows: the tips of the open change requests. */
 const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.flatMap(({ kind, state, change }) =>
-    kind === "worker" &&
-    state !== "Resolved" &&
-    change?.state === "open" &&
-    change.head !== undefined
-      ? [{ repository: change.repository, sha: change.head }]
+  threads.flatMap((thread) =>
+    thread.kind === "worker" && thread.state !== "Resolved"
+      ? changesOf(thread).flatMap(({ head, repository, state, url }) =>
+          url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
+        )
       : [],
   );
 
@@ -2379,24 +2403,36 @@ const changeStatus = (h: H, thread: ThreadSummary, checks: CheckSummary["state"]
 
 /** The line under a thread's title: its open pull request or change request. */
 const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckSummary>) => {
-  const { change, prUrl } = thread;
+  const open = changesOf(thread).filter((change) => change.state === "open");
+  const [first] = open;
 
-  const checks =
-    summaries.find((item) => item.repository === change?.repository && item.sha === change.head)
-      ?.state ?? "none";
+  const states = open.map(
+    (change) =>
+      summaries.find((item) => item.repository === change.repository && item.sha === change.head)
+        ?.state ?? "none",
+  );
+
+  const checks = states.includes("failure")
+    ? "failure"
+    : states.includes("pending")
+      ? "pending"
+      : "none";
 
   const status = changeStatus(h, thread, checks);
+
+  const sum = (field: "insertions" | "deletions") =>
+    open.reduce((total, change) => total + change[field], 0);
 
   return h.span
     .class("rail-thread-change")
     .children(
-      change === undefined
-        ? `Pull request #${prNumber(prUrl ?? "")}`
+      open.length === 1 && first?.url != null
+        ? `Pull request #${prNumber(first.url)}`
         : [
-            "Change request ",
-            h.span.class("change-add").children(`+${change.insertions}`),
+            open.length === 1 ? "Change request " : `${open.length} changes `,
+            h.span.class("change-add").children(`+${sum("insertions")}`),
             " ",
-            h.span.class("change-del").children(`−${change.deletions}`),
+            h.span.class("change-del").children(`−${sum("deletions")}`),
           ],
       status === null ? null : [" · ", status],
     );
@@ -3514,6 +3550,7 @@ export const ThreadPageNoDeps = Html.component({
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
     /** The review pane (the branch's diff) is open beside the chat. */
     review: Schema.Boolean,
+    reviewOf: Schema.NullOr(Schema.String),
     /** The workspace browser is open beside the chat (an open artifact goes first). */
     browser: Schema.Boolean,
     /** The share dialog is open. */
@@ -3649,6 +3686,7 @@ export const ThreadPageNoDeps = Html.component({
     copied: null,
     artifact: null,
     review: false,
+    reviewOf: null,
     browser: false,
     share: false,
     change: false,
@@ -4204,7 +4242,8 @@ export const ThreadPageNoDeps = Html.component({
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
-    OpenedReview: ($) => $.evolve({ review: true, artifact: null, browser: false }),
+    OpenedReview: ($, { repository }) =>
+      $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
     ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
@@ -4467,10 +4506,9 @@ export const ThreadPageNoDeps = Html.component({
                         ...waitingMessages(h, summary?.waiting ?? [], me?.id ?? null),
                         summary === null || orchestrator || conversation
                           ? null
-                          : prCard(
+                          : changeCards(
                               h,
                               summary,
-                              project,
                               AsyncResult.getOrElse(h.queries.checks, () => []),
                               true,
                             ),
@@ -4506,7 +4544,7 @@ export const ThreadPageNoDeps = Html.component({
                           summary?.state === "Working" && tasks.length > 0
                             ? taskList(h, tasks)
                             : null,
-                          summary === null ? null : prChip(h, summary),
+                          summary === null ? null : changeChips(h, summary),
                         ),
                       isAlmostFull(summary?.context)
                         ? h.div
@@ -4698,8 +4736,12 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}`,
-                        props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                        key: `review-${h.props.threadId}-${model.reviewOf ?? ""}`,
+                        props: {
+                          projectId: h.props.projectId,
+                          threadId: h.props.threadId,
+                          repository: model.reviewOf,
+                        },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),

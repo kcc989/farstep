@@ -65,6 +65,7 @@ import {
   type Attachment,
   type Forwarded,
   type Notification,
+  changesOf,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
@@ -232,11 +233,11 @@ const linearReplyFor = (
 
   if (report === null) return { type: "response", body: "Done." };
 
-  const pr = report.prUrl ?? next.prUrl;
+  const pulls = changesOf(next).flatMap((change) => (change.url === null ? [] : [change.url]));
 
   return {
     type: report.outcome === "failed" ? "error" : "response",
-    body: [report.summary, pr === null ? "" : `Pull request: ${pr}`]
+    body: [report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
       .filter((part) => part !== "")
       .join("\n\n"),
   };
@@ -285,6 +286,24 @@ export type ProjectPatch = {
       | "mergeMethod"
   ]?: ProjectInfo[K];
 };
+
+/** How far each of a thread's changes is, to see that one moved. */
+const standOf = (summary: ThreadSummary) =>
+  changesOf(summary)
+    .map((change) => `${change.repository} ${change.state}`)
+    .join();
+
+/** The repositories stored in Farstep that the thread's changes went into. */
+const mergedHere = (summary: ThreadSummary) =>
+  changesOf(summary).flatMap((change) =>
+    change.url === null && change.state === "merged" ? [change.repository] : [],
+  );
+
+/** Whether all changes of the thread are merged; the one at `url` just was. */
+const allMerged = (summary: ThreadSummary, url: string | null) =>
+  changesOf(summary).every(
+    (change) => change.state === "merged" || (url !== null && change.url === url),
+  );
 
 /**
  * One project: standing context (instructions, memory, repositories, one
@@ -1212,6 +1231,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
+          const openPulls = changesOf(next).flatMap((change) =>
+            change.state === "open" && change.url !== null ? [change.url] : [],
+          );
+
           const notification: Notification = {
             id: newId("ntf"),
             kind: next.state,
@@ -1221,9 +1244,7 @@ This project is shared, so it has no general memory: use only the project scope,
             body:
               next.state === "WaitingOnYou"
                 ? (next.waitingReason ?? "Waiting on you")
-                : next.prUrl === null
-                  ? "Ready for review"
-                  : `Ready for review: ${next.prUrl}`,
+                : ["Ready for review", ...openPulls].join(openPulls.length === 1 ? ": " : "\n"),
             at: Date.now(),
           };
 
@@ -1369,6 +1390,9 @@ This project is shared, so it has no general memory: use only the project scope,
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
           const own = target.runs === true ? yield* contextNow("worker") : null;
 
+          // The setup script is for the project's first repository, where a worker runs it.
+          const setUp = own?.repositories[0]?.slug === target.repository.slug ? own : null;
+
           const context: TurnContext = {
             sections: [
               { key: "role", text: ReviewAgents.role(agent) },
@@ -1380,13 +1404,13 @@ This project is shared, so it has no general memory: use only the project scope,
             ],
             model: yield* runsOn(chosen, "code"),
             repositories: [target.repository],
-            setupScript: own?.setupScript ?? "",
+            setupScript: setUp?.setupScript ?? "",
             mcp: [PROJECT_SERVER],
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
             trial: null,
-            cacheInputs: own?.cacheInputs ?? "",
+            cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
             review: target,
           };
@@ -1429,10 +1453,10 @@ This project is shared, so it has no general memory: use only the project scope,
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
         taskOf: (id) => threads.getByName(id).firstUserText(),
-        filesOf: (id) =>
+        filesOf: (id, repository) =>
           threads
             .getByName(id)
-            .diff()
+            .diff(repository)
             .pipe(
               Effect.map(({ diff }) =>
                 diff === null || diff.truncated
@@ -1569,7 +1593,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (!(yield* automations.emit(draft, chain))) return;
 
           if (draft.name === "change.merged" && draft.threadId !== null)
-            yield* Effect.andThen(closeIssueOf(draft.threadId), goals.nudge);
+            yield* Effect.andThen(closeIssueOf(draft.threadId, draft.url), goals.nudge);
         });
 
       /** The automations that led to what a thread's agent does now. */
@@ -1603,9 +1627,14 @@ This project is shared, so it has no general memory: use only the project scope,
             : yield* saveIssue({ ...issue, ...change, updatedAt: Date.now() });
         });
 
-      /** A thread's change merged: the issue it worked on is done. */
-      const closeIssueOf = (threadId: ThreadId) =>
+      /** A change of a thread merged. When all of them are, the issue it worked on is done. */
+      const closeIssueOf = (threadId: ThreadId, url: string | null) =>
         Effect.gen(function* () {
+          const thread = (yield* summaries).find((item) => item.id === threadId);
+
+          // The Git host can tell it before the thread has seen it.
+          if (thread !== undefined && !allMerged(thread, url)) return;
+
           const issue = (yield* issues).find(
             (item) => item.threadId === threadId && item.state === "open",
           );
@@ -1621,17 +1650,17 @@ This project is shared, so it has no general memory: use only the project scope,
       /** A merged change moves its repository on: the other open changes are now behind. */
       const tellBehind = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
-          const repository = next.change?.repository;
+          const before = previous === null ? [] : mergedHere(previous);
+          const moved = mergedHere(next).filter((repository) => !before.includes(repository));
 
-          if (repository === undefined || next.change?.state !== "merged") return;
+          if (moved.length === 0) return;
 
-          if (previous?.change?.state === "merged") return;
-
-          const open = (yield* summaries).filter(
-            (item) =>
-              item.id !== next.id &&
-              item.change?.state === "open" &&
-              item.change.repository === repository,
+          const open = (yield* summaries).flatMap((item) =>
+            item.id === next.id
+              ? []
+              : changesOf(item)
+                  .filter((change) => change.state === "open" && moved.includes(change.repository))
+                  .map((change) => ({ id: item.id, repository: change.repository })),
           );
 
           yield* Effect.forEach(
@@ -1639,7 +1668,7 @@ This project is shared, so it has no general memory: use only the project scope,
             (item) =>
               threads
                 .getByName(item.id)
-                .baseMoved(repository)
+                .baseMoved(item.repository)
                 .pipe(Effect.catchCause((cause) => Effect.logWarning("thread not told", cause))),
             { concurrency: 4, discard: true },
           );
@@ -2379,8 +2408,11 @@ This project is shared, so it has no general memory: use only the project scope,
             if (fork !== null || pipeline.branch !== defaultBranch) {
               const owns = all.find(
                 (item) =>
-                  item.change?.repository === pipeline.repository &&
-                  item.change.branch === pipeline.branch &&
+                  changesOf(item).some(
+                    (change) =>
+                      change.repository === pipeline.repository &&
+                      change.branch === pipeline.branch,
+                  ) &&
                   (fork === null || item.id === fork),
               );
 
@@ -2424,13 +2456,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const thread = draft.name.startsWith("issue.")
               ? undefined
-              : (all.find((item) => item.prUrl === draft.url) ??
+              : (all.find((item) => changesOf(item).some(({ url }) => url === draft.url)) ??
                 // The webhook can come before the thread has its pull request's address.
                 all.find(
                   (item) =>
                     item.kind === "worker" &&
-                    item.prUrl === null &&
-                    item.change === undefined &&
+                    !changesOf(item).some(({ repository }) => repository.toLowerCase() === slug) &&
                     item.branch !== null &&
                     item.branch === draft.facts["branch"] &&
                     draft.facts["from"] !== OUTSIDE,
@@ -2510,13 +2541,16 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* deliverReport(previous, next);
             yield* reviews.authorChanged(previous, next);
 
-            if (next.change?.state === "merged" && previous?.change?.state !== "merged")
-              yield* kv.put(ThreadId, `landed:${next.change.repository.toLowerCase()}`, next.id);
+            const before = previous === null ? [] : mergedHere(previous);
+
+            for (const repository of mergedHere(next))
+              if (!before.includes(repository))
+                yield* kv.put(ThreadId, `landed:${repository.toLowerCase()}`, next.id);
 
             yield* Effect.forEach(Events.ofThread(previous, next), (event) => emit(event));
 
             // Each model call sends the summary: only a new state or change moves a goal on.
-            if (previous?.state !== next.state || previous.change?.state !== next.change?.state)
+            if (previous?.state !== next.state || standOf(previous) !== standOf(next))
               yield* goals.nudge;
           }),
 

@@ -9,7 +9,7 @@ import {
 } from "@farstep/contract/Goal";
 import { GoalId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hasOpenChange, type Issue, withIds } from "@farstep/contract/Issue";
-import { Author, type ThreadSummary } from "@farstep/contract/Thread";
+import { Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { waitingReasonOf } from "./Report.ts";
 
@@ -209,7 +209,7 @@ const phaseOf = (
 
   if (
     thread?.state === "Resolved" &&
-    thread.prUrl !== null &&
+    changesOf(thread).some((change) => change.url !== null) &&
     now - thread.updatedAt < MERGE_NEWS_MS
   )
     return "running";
