@@ -127,7 +127,7 @@ To update later: `npx farstep update`, or in your own checkout
 ## Path B: fork and let GitHub Actions deploy
 
 1. Fork [kcc989/farstep](https://github.com/kcc989/farstep/fork). In the fork, open Actions and turn workflows on.
-2. Settings > Environments > New environment, with the name `production`. Under **Deployment
+2. Settings > Environments > New environment, with the name `prod`. Under **Deployment
    branches and tags**, choose **Selected branches and tags** and add `main`. Put the secrets
    there and not in the repository's own secrets: a workflow on any branch can read those, so an
    agent or a person who can push a branch could take the token. Add:
@@ -212,7 +212,7 @@ ones and deletes the old ones. If your browser sign-in lacks the permission too,
 the browser for a new approval. The browser sign-in may only make tokens, so there the setup tells
 you which one to delete. With GitHub Actions (path B), do this once:
 
-1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN` of the environment `production`. An edit on
+1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN` of the environment `prod`. An edit on
    Cloudflare does not change its value, so the secret stays the same.
 2. Set the repository variables `FARSTEP_DEPLOYS` and `FARSTEP_COST` to `on` or `off`. Without
    them, the deploy leaves the tokens alone.

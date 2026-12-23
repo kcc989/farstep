@@ -3,7 +3,7 @@ title: Deployment settings
 description: Every setting you can give a deployment, and where to put it.
 ---
 
-From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx farstep` writes. Edit the file, then run `npx farstep update`. In a fork, they are secrets and variables of the environment `production`. A change needs a new deploy.
+From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx farstep` writes. Edit the file, then run `npx farstep update`. In a fork, they are secrets and variables of the environment `prod`. A change needs a new deploy.
 
 | Setting                 | Kind     | What it does                                                                                                                          |
 | ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |

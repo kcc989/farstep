@@ -34,7 +34,7 @@ jobs:
   # Three jobs, so that no job has both the agent's code and the right to write here.
   work:
     if: github.event_name == 'workflow_dispatch' || vars.FARSTEP_FIX == 'on'
-    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'test' }}
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     permissions:

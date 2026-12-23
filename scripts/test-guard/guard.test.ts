@@ -271,7 +271,7 @@ describe("the key of a test deployment", () => {
 
     const why = async (token: string) => jobRefusal(token, "42", 500_000, keys);
     const [head, , signature] = (await job()).split(".");
-    const [, forged] = (await job({ repository_id: "42", environment: "production" })).split(".");
+    const [, forged] = (await job({ repository_id: "42", environment: "prod" })).split(".");
 
     expect(await why(await job())).toBeNull();
 

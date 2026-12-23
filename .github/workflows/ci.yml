@@ -65,7 +65,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: production
+    environment: prod
     env:
       FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
       FARSTEP_SITE_DOMAIN: ${{ vars.FARSTEP_SITE_DOMAIN || (github.repository_owner == 'kcc989' && 'farstep.dev' || '') }}
@@ -78,7 +78,7 @@ jobs:
         run: |
           echo "HAS_DEPLOY_TOKEN=$([ -n "$DEPLOY" ] && echo true || echo false)" >> "$GITHUB_ENV"
           echo "HAS_CHECK_TOKEN=$([ -n "$CHECK" ] && echo true || echo false)" >> "$GITHUB_ENV"
-          [ -n "$DEPLOY" ] || echo "::notice::Nothing was deployed. Add the secret CLOUDFLARE_API_TOKEN to the environment production (docs/self-host.md)."
+          [ -n "$DEPLOY" ] || echo "::notice::Nothing was deployed. Add the secret CLOUDFLARE_API_TOKEN to the environment prod (docs/self-host.md)."
       - uses: actions/checkout@v5
         with:
           persist-credentials: false

@@ -23,7 +23,7 @@ first step, time to the reply, and the notices the chat showed.
 
 ## Set it up
 
-Add the secrets to the environment `production` (Settings > Environments), and the variables to the
+Add the secrets to the environment `prod` (Settings > Environments), and the variables to the
 repository (Settings > Secrets and variables > Actions):
 
 | Name                             | Kind     | Value                                                                |

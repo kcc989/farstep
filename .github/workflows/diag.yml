@@ -54,9 +54,9 @@ jobs:
       (github.event_name == 'schedule' && vars.FARSTEP_NAME != '') ||
       (github.event.action == 'labeled' && github.event.label.name == 'diag') ||
       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'diag'))
-    # Main uses the secrets of production. A branch can use only those of test, because its own code
+    # Main uses the secrets of prod. A branch can use only those of test, because its own code
     # gets them. With FARSTEP_TEST_GUARD, a branch has no Cloudflare token (docs/test-deployments.md).
-    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'test' }}
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

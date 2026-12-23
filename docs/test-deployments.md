@@ -13,10 +13,10 @@ bun scripts/test-deploy.ts down test-hv2k9-3fa1
 bun scripts/test-deploy.ts sweep                    # remove those whose hours are over
 ```
 
-In GitHub, a run on `main` uses the secrets of the environment `production`, and a run on a branch
+In GitHub, a run on `main` uses the secrets of the environment `prod`, and a run on a branch
 those of the environment `test`. The code of the branch can read these, so `test` holds only model
 keys with a spend limit, and `FARSTEP_TEST_TOKEN`. Set up both in Settings > Environments, and let
-`production` be used only by the branch `main`.
+`prod` be used only by the branch `main`.
 
 A branch gets no Cloudflare token. Its requests go through [the test guard](#the-test-guard).
 Without the guard, a branch needs the secret `CLOUDFLARE_API_TOKEN` in `test`. Then add yourself
@@ -95,7 +95,7 @@ each other name, binding, image and setting, and all that it does not know.
 To set it up, add the repository variable `FARSTEP_TEST_GUARD` with the address
 `https://<name>-testguard-prod-guard.<subdomain>.workers.dev`: `<name>` is `FARSTEP_NAME` in lower
 case, and `<subdomain>` is the one of your account. The next deploy of `main` publishes the guard
-and gives it the token of `production`.
+and gives it the token of `prod`.
 
 What differs in a run through the guard:
 

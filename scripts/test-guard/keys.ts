@@ -15,7 +15,7 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 const KEY_TIME = 100 * 60_000;
 
 /** A job gets one of these only by the rules that the owner set for it on GitHub. */
-const ENVIRONMENTS = new Set(["test", "production"]);
+const ENVIRONMENTS = new Set(["test", "prod"]);
 
 const Header = Schema.fromJsonString(
   Schema.Struct({ alg: Schema.Literal("RS256"), kid: Schema.String }),
@@ -103,7 +103,7 @@ export const jobRefusal = async (
 
     return ENVIRONMENTS.has(claims.environment ?? "")
       ? null
-      : 'the job has no GitHub environment "test" or "production"';
+      : 'the job has no GitHub environment "test" or "prod"';
   } catch {
     return "GitHub's token cannot be read";
   }
