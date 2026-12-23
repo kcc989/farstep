@@ -17,16 +17,16 @@ Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ a
 
 ## In a chat
 
-| Keys    | What it does                                   |
-| ------- | ---------------------------------------------- |
-| Enter   | Send. While the agent works, the message waits |
-| ⇧Enter  | New line                                       |
-| ↑       | Edit the last message, in an empty box         |
-| /       | Skills and commands                            |
-| @       | Files, threads and connections                 |
-| ⌘.      | Model                                          |
-| ⌘\\     | Review changes                                 |
-| ⌘;      | Side question, which adds nothing to the chat  |
-| ⌘'      | More or less detail of the agent's work        |
-| Tab     | Use the suggested message, in an empty box     |
-| 1, 2, 3 | Answer a permission question                   |
+| Keys    | What it does                                           |
+| ------- | ------------------------------------------------------ |
+| Enter   | Send. An agent at work reads it after its current step |
+| ⇧Enter  | New line                                               |
+| ↑       | Edit the last message, in an empty box                 |
+| /       | Skills and commands                                    |
+| @       | Files, threads and connections                         |
+| ⌘.      | Model                                                  |
+| ⌘\\     | Review changes                                         |
+| ⌘;      | Side question, which adds nothing to the chat          |
+| ⌘'      | More or less detail of the agent's work                |
+| Tab     | Use the suggested message, in an empty box             |
+| 1, 2, 3 | Answer a permission question                           |

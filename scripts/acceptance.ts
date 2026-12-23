@@ -90,6 +90,23 @@ if (process.env["FARSTEP_DEBUG"] === "1") {
   }, plain);
 }
 
+// For some minutes a new workers.dev address is not known everywhere at Cloudflare, and a place
+// that does not know it answers with a page of its own. The server saw nothing then, so the same
+// request can go again.
+const sendOnce = globalThis.fetch;
+
+globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await sendOnce(...args);
+    const isPage = response.headers.get("content-type")?.startsWith("text/html") ?? false;
+
+    if (attempt === 10 || response.status !== 404 || !isPage || !response.url.startsWith(apiUrl))
+      return response;
+
+    await Bun.sleep(1000);
+  }
+}, sendOnce);
+
 const protocol = RpcClient.layerProtocolHttp({
   url: `${apiUrl}/rpc`,
   transformClient: HttpClient.mapRequest((request) =>
@@ -1501,8 +1518,9 @@ git push -q origin HEAD:endless`,
 
       let status = yield* client.GetCloudflare({});
 
+      // An object that is asked every few seconds stays in memory, and then keeps the old code.
       while (status.account?.name !== "Acceptance" && Date.now() - deployedAt < 5 * MINUTE) {
-        yield* Effect.sleep("5 seconds");
+        yield* Effect.sleep("20 seconds");
 
         status = yield* client.GetCloudflare({});
       }

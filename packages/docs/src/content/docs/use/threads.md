@@ -25,7 +25,7 @@ Inside a thread you see each step the agent took. Press ⌘' to show more or les
 
 ## Step in
 
-Write to a thread at any time. You do not need to stop it first. When a thread shows **Needs you**, it has one of these:
+Write to a thread at any time. You do not need to stop it first: the agent reads your message after its current step and goes on with it. When a thread shows **Needs you**, it has one of these:
 
 - **A question.** Answer it in the thread.
 - **A tool to approve.** Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it and say what to do instead. See [Agent controls](/agents/controls/).
