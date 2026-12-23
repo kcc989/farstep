@@ -8,7 +8,7 @@ use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{is_chat, is_pinned, open_search, rename_chat, row_menu, user_menu};
+use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
 
 const ROW_H: f32 = 34.0;
@@ -265,6 +265,6 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
                 .children(place.map(|place| label(place, sans(12.0, 16.0, 400.0), p.side_ink3.c()).truncate())),
         )
         .child(mark)
-        .on_press(|s: &mut State, tx: &mut Tx| user_menu(s, tx, "user-menu"));
+        .on_press(|s: &mut State| s.layer = Some(Layer::User { leaving: None }));
     row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
 }
