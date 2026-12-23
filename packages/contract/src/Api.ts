@@ -805,6 +805,19 @@ const MemoryHistory = Rpc.make("MemoryHistory", {
   error: ApiError,
 });
 
+/** Whether Farstep saves lasting facts from threads that went quiet. On unless turned off. */
+const GetMemoryLearning = Rpc.make("GetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId) },
+  success: Schema.Boolean,
+  error: ApiError,
+});
+
+const SetMemoryLearning = Rpc.make("SetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId), on: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** A file as it was at one commit; null if it did not exist then. */
 const ReadMemoryVersion = Rpc.make("ReadMemoryVersion", {
   payload: { projectId: Schema.NullOr(ProjectId), path: Schema.String, commit: Schema.String },
@@ -1717,6 +1730,8 @@ export class Api extends RpcGroup.make(
   DeleteMemory,
   MemoryHistory,
   ReadMemoryVersion,
+  GetMemoryLearning,
+  SetMemoryLearning,
   ListPendingMemory,
   GetPreferences,
   SavePreferences,

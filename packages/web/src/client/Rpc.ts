@@ -465,6 +465,22 @@ export class MemoryHistory extends UiRpc.QueryService<MemoryHistory>()("farstep/
   staleTime: "10 seconds",
 }) {}
 
+export class GetMemoryLearning extends UiRpc.QueryService<GetMemoryLearning>()(
+  "farstep/GetMemoryLearning",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetMemoryLearning",
+    tags: [MemoryTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SetMemoryLearning extends UiRpc.CommandService<SetMemoryLearning>()(
+  "farstep/SetMemoryLearning",
+  { group: Api, client: ApiClient, tag: "SetMemoryLearning", invalidates: () => [MemoryTag] },
+) {}
+
 export class ReadMemoryVersion extends UiRpc.QueryService<ReadMemoryVersion>()(
   "farstep/ReadMemoryVersion",
   { group: Api, client: ApiClient, tag: "ReadMemoryVersion", staleTime: "1 hour" },

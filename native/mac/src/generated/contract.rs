@@ -1759,6 +1759,13 @@ pub struct ReadMemoryVersionPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetMemoryLearningPayload {
+    #[serde(rename = "projectId", default)]
+    pub project_id: Option<String>,
+    pub on: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingMemory {
     pub id: String,
     pub path: String,
@@ -4118,6 +4125,26 @@ impl Rpc for ReadMemoryVersion {
     const TAG: &'static str = "ReadMemoryVersion";
     type Payload = ReadMemoryVersionPayload;
     type Success = Option<String>;
+}
+
+pub type GetMemoryLearningPayload = ListMemoryPayload;
+
+/// The `GetMemoryLearning` RPC.
+pub struct GetMemoryLearning;
+
+impl Rpc for GetMemoryLearning {
+    const TAG: &'static str = "GetMemoryLearning";
+    type Payload = GetMemoryLearningPayload;
+    type Success = bool;
+}
+
+/// The `SetMemoryLearning` RPC.
+pub struct SetMemoryLearning;
+
+impl Rpc for SetMemoryLearning {
+    const TAG: &'static str = "SetMemoryLearning";
+    type Payload = SetMemoryLearningPayload;
+    type Success = ();
 }
 
 pub type ListPendingMemoryPayload = EmptyPayload;
