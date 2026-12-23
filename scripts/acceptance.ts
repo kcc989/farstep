@@ -526,6 +526,21 @@ const program = Effect.gen(function* () {
         kind: "conversation",
       });
 
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("artifacts needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
       const threadId = project.orchestratorId;
       let seen = 0;
 
