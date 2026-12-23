@@ -25,7 +25,13 @@ import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.t
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
 import { PlanUsage, TeamSpend, UsageRow } from "./Usage.ts";
-import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
+import {
+  Environment,
+  NetworkAccess,
+  NetworkSecret,
+  SetupCache,
+  WorkspaceSize,
+} from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
@@ -37,6 +43,7 @@ import {
   EnvironmentId,
   McpConnectionId,
   ProjectId,
+  AutomationId,
   ScheduledTaskId,
   IssueId,
   ThreadId,
@@ -61,6 +68,13 @@ import {
 } from "./Project.ts";
 import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
+import {
+  Automation,
+  AutomationDraft,
+  AutomationList,
+  AutomationRun,
+  ProjectEvent,
+} from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Issue } from "./Issue.ts";
 import {
@@ -595,17 +609,6 @@ const SetAutoFix = Rpc.make("SetAutoFix", {
   error: ApiError,
 });
 
-/** The sizes a workspace can have; the probe can start one of each to compare them. */
-export const WorkspaceSize = Schema.Literals([
-  "basic",
-  "standard-1",
-  "standard-2",
-  "standard-3",
-  "standard-4",
-]);
-
-export type WorkspaceSize = typeof WorkspaceSize.Type;
-
 const ProbeContainer = Rpc.make("ProbeContainer", {
   payload: {
     projectId: ProjectId,
@@ -810,6 +813,19 @@ const MemoryHistory = Rpc.make("MemoryHistory", {
   error: ApiError,
 });
 
+/** Whether Farstep saves lasting facts from threads that went quiet. On unless turned off. */
+const GetMemoryLearning = Rpc.make("GetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId) },
+  success: Schema.Boolean,
+  error: ApiError,
+});
+
+const SetMemoryLearning = Rpc.make("SetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId), on: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** A file as it was at one commit; null if it did not exist then. */
 const ReadMemoryVersion = Rpc.make("ReadMemoryVersion", {
   payload: { projectId: Schema.NullOr(ProjectId), path: Schema.String, commit: Schema.String },
@@ -827,6 +843,12 @@ const GetPreferences = Rpc.make("GetPreferences", {
 const SavePreferences = Rpc.make("SavePreferences", {
   payload: { preferences: Preferences },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** An app opened on a device in this time zone. Agents use it while the person set none. */
+const NoteTimeZone = Rpc.make("NoteTimeZone", {
+  payload: { timeZone: Schema.String },
   error: ApiError,
 });
 
@@ -948,7 +970,69 @@ const WriteTextFile = Rpc.make("WriteTextFile", {
   error: ApiError,
 });
 
-// Scheduled tasks
+// Automations: agent work that starts at a time or on an event.
+
+const ListAutomations = Rpc.make("ListAutomations", {
+  payload: { projectId: ProjectId },
+  success: AutomationList,
+  error: ApiError,
+});
+
+/** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
+const SaveAutomation = Rpc.make("SaveAutomation", {
+  payload: {
+    projectId: ProjectId,
+    automationId: Schema.NullOr(AutomationId),
+    draft: AutomationDraft,
+  },
+  success: Automation,
+  error: ApiError,
+});
+
+const SetAutomationEnabled = Rpc.make("SetAutomationEnabled", {
+  payload: { projectId: ProjectId, automationId: AutomationId, enabled: Schema.Boolean },
+  success: Automation,
+  error: ApiError,
+});
+
+const DeleteAutomation = Rpc.make("DeleteAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Start one run now, with no event. */
+const RunAutomation = Rpc.make("RunAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Automation,
+  error: ApiError,
+});
+
+/** The last runs of an automation, also those that a limit stopped, newest first. */
+const ListAutomationRuns = Rpc.make("ListAutomationRuns", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Array(AutomationRun),
+  error: ApiError,
+});
+
+/** What happened in the project lately, newest first. */
+const ListProjectEvents = Rpc.make("ListProjectEvents", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ProjectEvent),
+  error: ApiError,
+});
+
+/**
+ * The address where a service posts errors from production. It holds a secret. `reset`: make
+ * a new one; the old one stops working.
+ */
+const GetErrorAddress = Rpc.make("GetErrorAddress", {
+  payload: { projectId: ProjectId, reset: Schema.Boolean },
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+// Scheduled tasks: automations with a schedule, for clients from before automations.
 
 const ListScheduledTasks = Rpc.make("ListScheduledTasks", {
   payload: { projectId: ProjectId },
@@ -1189,7 +1273,8 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     /** The project it is for. A shared project's environment belongs to the organization. */
     projectId: Schema.optional(ProjectId),
     name: Schema.String,
-    image: Schema.String,
+    /** Left out by older apps: a saved environment keeps its size. */
+    size: Schema.optional(WorkspaceSize),
     setupScript: Schema.String,
     envVars: Schema.String,
     network: NetworkAccess,
@@ -1715,9 +1800,12 @@ export class Api extends RpcGroup.make(
   DeleteMemory,
   MemoryHistory,
   ReadMemoryVersion,
+  GetMemoryLearning,
+  SetMemoryLearning,
   ListPendingMemory,
   GetPreferences,
   SavePreferences,
+  NoteTimeZone,
   GetModelSettings,
   SaveModelSettings,
   ListModelEfforts,
@@ -1740,6 +1828,14 @@ export class Api extends RpcGroup.make(
   WriteTextFile,
   PinFile,
   DeleteFile,
+  ListAutomations,
+  SaveAutomation,
+  SetAutomationEnabled,
+  DeleteAutomation,
+  RunAutomation,
+  ListAutomationRuns,
+  ListProjectEvents,
+  GetErrorAddress,
   ListScheduledTasks,
   SaveScheduledTask,
   PauseScheduledTask,

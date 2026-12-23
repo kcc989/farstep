@@ -117,7 +117,8 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
   `FARSTEP_ACCESS_EMAIL` (allow); any service token of the account (non_identity). CORS preflights
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
-  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*` and the MCP Apps
+  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/hooks/*` (error
+  reports; the key in the path is the check, and an agent gets the text as data) and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
 The browser reaches the Api through the web Worker at `/api` (a service

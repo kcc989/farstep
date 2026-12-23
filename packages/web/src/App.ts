@@ -1,3 +1,4 @@
+import { NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
@@ -38,6 +39,7 @@ const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  NotedTimeZone: {},
   CheckedSession: { session: SessionState, notice: Schema.NullOr(Schema.String) },
   LoadedSignIn: { config: AuthConfig },
   ClickedPasskey: {},
@@ -69,6 +71,15 @@ const AppMessage = UiSchema.TaggedEnum({
 const checkSession = StartSession.make().pipe(
   Command.map(({ session, notice }) => AppMessage.CheckedSession({ session, notice })),
 );
+
+const noteTimeZone = () =>
+  NoteTimeZone.make({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.NotedTimeZone(),
+      // The next start of the app tells it again.
+      onFailure: () => AppMessage.NotedTimeZone(),
+    }),
+  );
 
 const loadSignIn = LoadSignIn.make().pipe(
   Command.map((config) => AppMessage.LoadedSignIn({ config })),
@@ -208,8 +219,12 @@ export const App = Html.component({
       CheckedSession: ($, { session, notice }) => {
         const next = $.evolve({ session, notice });
 
-        return session === "needs-token" ? next.run(loadSignIn) : next;
+        if (session === "needs-token") return next.run(loadSignIn);
+
+        // Agents use the zone of the device a person used last, unless they set one.
+        return session === "ready" ? next.run(noteTimeZone()) : next;
       },
+      NotedTimeZone: ($) => $.model,
       LoadedSignIn: ($, { config }) => $.evolve({ signIn: config }),
       ClickedPasskey: ($) =>
         $.evolve({ notice: null }).run(
@@ -244,7 +259,7 @@ export const App = Html.component({
           ? $.evolve({
               notice: `If ${$.model.email.trim()} belongs to someone here, a sign-in link is on its way. It works for 15 minutes.`,
             })
-          : $.evolve({ session: "ready", notice: null });
+          : $.evolve({ session: "ready", notice: null }).run(noteTimeZone());
       },
       ToggledTokenForm: ($) => $.evolve({ tokenForm: (value) => !value }),
       // The browser is on its way to the provider; nothing changes here.
@@ -263,7 +278,7 @@ export const App = Html.component({
             ),
       CheckedToken: ($, { ok }) =>
         ok
-          ? $.evolve({ session: "ready", token: "", tokenError: null })
+          ? $.evolve({ session: "ready", token: "", tokenError: null }).run(noteTimeZone())
           : $.evolve({
               tokenError:
                 $.model.session === "unclaimed"
@@ -527,6 +542,7 @@ export const App = Html.component({
         ProjectPluginsTab: plugins,
         ReviewAgents: () => null,
         Deploys: () => null,
+        Automations: () => null,
         Schedules: () => null,
         SignInOn: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
@@ -700,5 +716,6 @@ export const App = Html.component({
       ProviderSignIn.layer,
       UseToken.layer,
       NotificationFeed.layer,
+      NoteTimeZone.layer,
     ]),
   );

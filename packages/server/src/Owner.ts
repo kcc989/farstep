@@ -8,6 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { ProjectCustomization } from "@farstep/contract/Customization";
 import {
+  commitAuthor,
   DEFAULT_PREFERENCES,
   fromStored,
   Preferences,
@@ -165,6 +166,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           ),
         );
 
+      const preferences = kv
+        .get(StoredPreferences, "preferences")
+        .pipe(Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })));
+
       const teamSpend = Effect.gen(function* () {
         const month = Team.monthOf(Date.now());
         const people = (yield* kv.list(PersonSpend, `spend:${month}:`)).map(([, row]) => row);
@@ -282,14 +287,28 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .pipe(Effect.orDie);
           }),
 
-        preferences: () =>
-          kv
-            .get(StoredPreferences, "preferences")
-            .pipe(
-              Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })),
-            ),
+        preferences: () => preferences,
 
-        savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
+        /** An older app does not know every key: what it leaves out stays. */
+        savePreferences: (value: Preferences) =>
+          Effect.flatMap(preferences, (before) =>
+            kv.put(Preferences, "preferences", { ...before, ...value }),
+          ),
+
+        /** The zone of the device the person used last. */
+        noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** What agents need to know of the person they work for, next to the preferences. */
+        person: () =>
+          Effect.gen(function* () {
+            const saved = yield* preferences;
+            const device = yield* kv.get(Schema.String, "device-zone");
+
+            return {
+              timeZone: saved.timeZone?.trim() || Option.getOrNull(device),
+              commit: commitAuthor(saved),
+            };
+          }),
 
         modelSettings: () =>
           kv
@@ -439,6 +458,22 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
             for (const slug of after)
               yield* addId(`github:deploys:${slug.toLowerCase()}`, projectId);
+          }),
+
+        /** The projects that use a GitHub repository: they hear of its issues and changes. */
+        githubProjects: (slug: string) => ids(`github:projects:${slug.toLowerCase()}`),
+
+        noteGithubProjects: (
+          projectId: string,
+          before: ReadonlyArray<string>,
+          after: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            for (const slug of before)
+              yield* removeId(`github:projects:${slug.toLowerCase()}`, projectId);
+
+            for (const slug of after)
+              yield* addId(`github:projects:${slug.toLowerCase()}`, projectId);
           }),
 
         /* ---------- Linear ---------- */
@@ -768,6 +803,12 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             .pipe(Effect.map((rows) => rows.map(([, note]) => note).slice(-50))),
 
         watchNotifications: () => Stream.fromPubSub(notifications),
+
+        /** Whether general memory learns from what this person writes. On until they turn it off. */
+        learning: () =>
+          kv.get(Schema.Boolean, "learning").pipe(Effect.map(Option.getOrElse(() => true))),
+
+        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
         /** Whether this person takes part in the System One trial. Off until they turn it on. */
         trial: () => trial,

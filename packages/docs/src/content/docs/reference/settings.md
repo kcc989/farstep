@@ -8,7 +8,7 @@ From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx f
 | Setting                 | Kind     | What it does                                                                                                                          |
 | ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `CLOUDFLARE_API_TOKEN`  | Secret   | The [token](/start/deploy/#api-token-permissions) for the deploy. Not needed with the browser sign-in.                                |
-| `CLOUDFLARE_ACCOUNT_ID` | Variable | The account to deploy to                                                                                                              |
+| `CLOUDFLARE_ACCOUNT_ID` | Variable | The account to deploy to. Not needed when the token reaches one account.                                                              |
 | `FARSTEP_CLAIM_CODE`    | Secret   | The code that claims a new deployment                                                                                                 |
 | `FARSTEP_DOMAIN`        | Variable | [Your own hostname](/deploy/domain/) for the app                                                                                      |
 | `FARSTEP_API_DOMAIN`    | Variable | Your own hostname for the server                                                                                                      |

@@ -14,7 +14,7 @@ export const MessageSource = Schema.Literals([
   /** Another thread of the project: a message, or a thread that it started. */
   "thread",
   "schedule",
-  /** An MCP event the project subscribes to. */
+  /** An event: one that an automation listens to, or an MCP event the project subscribes to. */
   "event",
   /** Work on an issue started. */
   "issue",

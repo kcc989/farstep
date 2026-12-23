@@ -15,7 +15,7 @@ Nobody can read a key after you add it. People's own projects never use these ke
 
 ## See the cost
 
-The page shows what shared projects cost this month, by the person who asked for the work. Work that starts by itself, such as a scheduled task, has its own line. [Run history](/deploy/usage/#run-history) shows who started each run.
+The page shows what shared projects cost this month, by the person who asked for the work. Work that starts by itself, such as an automation, has its own line. [Run history](/deploy/usage/#run-history) shows who started each run.
 
 The cost comes from the providers' usage reports. Small calls, such as chat titles and the check if a message is for Farstep, are not included.
 
