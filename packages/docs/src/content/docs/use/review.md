@@ -36,7 +36,9 @@ After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is
 Press **Merge**, or type `/land`.
 
 - **On GitHub**, Farstep merges the pull request when GitHub allows it. If GitHub refuses or it takes longer than two hours, the thread tells you.
-- **In Farstep**, the change goes into the default branch as one commit. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
+- **In Farstep**, the change goes into the default branch. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
+
+**Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
 
 ## Code stored in Farstep
 

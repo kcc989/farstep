@@ -67,7 +67,7 @@ export const isGeneralScope = (id: string) =>
  * work), the Cloudflare account for deploys, the provider model lists and the old claim.
  */
 const INSTANCE_METHOD =
-  /^(cloudflare|saveCloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear(?!Project)|saveLinear|moveLinear|signOutLinear|forgetLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
+  /^(cloudflare|saveCloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|defaultLists|takeDueLists|saveDefaultList|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear(?!Project)|saveLinear|moveLinear|signOutLinear|forgetLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
 
 export const isInstanceMethod = (name: string) => INSTANCE_METHOD.test(name);
 

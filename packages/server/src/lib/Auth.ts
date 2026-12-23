@@ -425,8 +425,11 @@ export const revokeDevice = (sql: SqlLike, userId: string, id: string) =>
 
 const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** How long a code that carries a sign-in to another address works: one redirect. */
+export const CARRY_MS = 2 * 60 * 1000;
+
 /** A new one-time invite code for a person who has not joined; replaces older codes. */
-export const newInvite = async (sql: SqlLike, userId: string) => {
+export const newInvite = async (sql: SqlLike, userId: string, lifeMs = INVITE_MS) => {
   const code = randomToken(24);
 
   sql.exec(`delete from "invite" where "userId" = ?`, userId);
@@ -434,7 +437,7 @@ export const newInvite = async (sql: SqlLike, userId: string) => {
     `insert into "invite" ("hash", "userId", "expiresAt") values (?, ?, ?)`,
     await sha256(code),
     userId,
-    Date.now() + INVITE_MS,
+    Date.now() + lifeMs,
   );
 
   return code;
@@ -510,6 +513,23 @@ export const removeOrigin = (sql: SqlLike, origin: string) =>
     origins(sql)
       .filter((item) => item !== origin)
       .join("\n"),
+  );
+
+/**
+ * Whether sign-in may run on a web address: one an admin used, or the domain
+ * this deployment was set up with (FARSTEP_DOMAIN), which needs no first visit.
+ */
+export const isTrusted = (sql: SqlLike, origin: string, domain: string | null) =>
+  origin === domain || origins(sql).includes(origin);
+
+/** The deployment's web addresses other than the ones in `except`, its own domain first. */
+export const otherAddresses = (
+  sql: SqlLike,
+  domain: string | null,
+  except: ReadonlyArray<string>,
+): ReadonlyArray<string> =>
+  [...new Set([...(domain === null ? [] : [domain]), ...origins(sql)])].filter(
+    (item) => !except.includes(item),
   );
 
 /* ---------- better-auth ---------- */

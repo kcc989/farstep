@@ -28,6 +28,10 @@ export interface SiteInput {
   readonly site: Auth.Site;
   /** True when the origin came from the web Worker's header and must be on the list. */
   readonly forwarded: boolean;
+  /** The web address set at deploy time (FARSTEP_DOMAIN), trusted without a visit by an admin. */
+  readonly domain: string | null;
+  /** The Api's own address, where no web app is. */
+  readonly api: string;
   /** Magic links on (FARSTEP_EMAIL_FROM is set). */
   readonly email: boolean;
 }
@@ -80,7 +84,7 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
 
       /** The site, when sign-in may run there. A forwarded origin must be on the list. */
       const allowed = (input: SiteInput) =>
-        !input.forwarded || Auth.origins(sql).includes(input.site.origin);
+        !input.forwarded || Auth.isTrusted(sql, input.site.origin, input.domain);
 
       const authFor = (input: SiteInput, outbox: Array<Auth.Mail>) =>
         Effect.gen(function* () {
@@ -129,6 +133,8 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
               passkey: allowed(input),
               magicLink: input.email && allowed(input),
               providers: allowed(input) ? list.map((item) => item.provider) : [],
+              addresses: Auth.otherAddresses(sql, input.domain, [input.site.origin, input.api]),
+              carry: input.forwarded && allowed(input),
             };
           }),
 
@@ -230,6 +236,15 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
 
             return { member, code: yield* promise(() => Auth.newInvite(sql, userId)) };
           }),
+
+        /**
+         * A short-lived code that signs this person in on another address of the
+         * deployment. Null when that address is not trusted: the code is a sign-in.
+         */
+        carryCode: (userId: string, to: string, domain: string | null) =>
+          Auth.isTrusted(sql, to, domain) && Auth.member(sql, userId) !== null
+            ? promise(() => Auth.newInvite(sql, userId, Auth.CARRY_MS))
+            : Effect.succeed(null),
 
         setRole: (userId: string, role: Role) => Effect.sync(() => Auth.setRole(sql, userId, role)),
 

@@ -1,6 +1,7 @@
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import type { Project } from "@farstep/contract/Project";
 import { describeCron, scheduleProblem, type ScheduledTask } from "@farstep/contract/Schedule";
+import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -51,6 +52,11 @@ export interface Deps {
     emoji: string,
     on: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Show files in the chat, of the workspace or of the project. A string is why not. */
+  readonly share: (
+    paths: ReadonlyArray<string>,
+    note: string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
 }
 
 const text = { type: "string" };
@@ -58,6 +64,8 @@ const text = { type: "string" };
 export const SETTINGS_TOOL = "settings_update";
 
 export const REACT_TOOL = "react";
+
+export const SHARE_TOOL = "share_files";
 
 /** Tools for every chat, also one that belongs to no project. */
 export const CHAT_TOOLS = [
@@ -119,6 +127,21 @@ export const CHAT_TOOLS = [
     // It asks no one for approval.
     true,
   ),
+  tool(
+    SHARE_TOOL,
+    "Show files to the owner in this chat: images as pictures, other files as downloads. Use it for screenshots of what you built or found, and for files that the owner asked for. The owner cannot open paths in your workspace, so never only name one.",
+    {
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        description: `1 to ${MAX_ATTACHMENTS} files: paths in your workspace, such as /tmp/page.png, or paths of project files.`,
+      },
+      note: { type: "string", description: "One line on what they show. Optional." },
+    },
+    ["paths"],
+    // Only the people of this chat see it, so it asks no one.
+    true,
+  ),
 ];
 
 export const PROJECT_TOOLS = [
@@ -168,6 +191,7 @@ export const Args = Schema.Struct({
   action: Schema.optional(Schema.Literals(["pause", "resume", "delete"])),
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
+  paths: Schema.optional(Schema.Array(Schema.String)),
   instructions: Schema.optional(Schema.String),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
@@ -432,6 +456,22 @@ export const call = (deps: Deps, name: string, args: Args) =>
         const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);
 
         return problem === null ? ok("Done.") : fail(problem);
+      }
+
+      case SHARE_TOOL: {
+        const paths = [...new Set((args.paths ?? []).map((path) => path.trim()))].filter(
+          (path) => path !== "",
+        );
+
+        if (paths.length === 0) return fail("Give paths.");
+
+        if (paths.length > MAX_ATTACHMENTS) return fail(`Give at most ${MAX_ATTACHMENTS} files.`);
+
+        const problem = yield* deps.share(paths, (args.note ?? "").trim());
+
+        return problem === null
+          ? ok("The owner sees them in this chat now.")
+          : fail(`Nothing was shown. ${problem}`);
       }
 
       default: {

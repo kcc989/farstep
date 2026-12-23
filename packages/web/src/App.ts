@@ -11,6 +11,7 @@ import {
   PasskeySignIn,
   ProviderSignIn,
   StartSession,
+  carryUrl,
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
@@ -27,6 +28,7 @@ import { AccountSettingsWindow } from "./components/AccountSettings.ts";
 import { ProjectSettingsWindow } from "./components/SettingsWindow.ts";
 import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
+import { SignInOnPage } from "./components/SignInOn.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { WelcomePage } from "./components/Welcome.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
@@ -391,6 +393,17 @@ export const App = Html.component({
       if (model.session === "needs-token") {
         const offered = model.signIn;
 
+        const addresses = offered?.addresses ?? [];
+
+        // Never leave a person with no way in: say why, and open the token form.
+        const nothing =
+          offered !== null &&
+          !offered.passkey &&
+          !offered.magicLink &&
+          offered.providers.length === 0;
+
+        const tokenForm = model.tokenForm || nothing;
+
         const busy =
           h.isRunning(PasskeySignIn) || h.isRunning(MagicLink) || h.isRunning(ProviderSignIn);
 
@@ -401,6 +414,15 @@ export const App = Html.component({
             model.notice === null
               ? null
               : h.p.class("signin-notice").attr("role", "status").children(model.notice),
+            nothing
+              ? h.p
+                  .class("signin-notice")
+                  .children(
+                    addresses.length === 0
+                      ? "This web address is new to Farstep, so passkeys do not work here yet. Sign in once with a device token."
+                      : "This web address is new to Farstep, so passkeys do not work here yet. Use the address below, or sign in here once with a device token.",
+                  )
+              : null,
             offered === null || offered.passkey
               ? h.button
                   .class("button button-primary signin-wide")
@@ -440,13 +462,27 @@ export const App = Html.component({
                       .children("Email me a sign-in link"),
                   )
               : null,
-            h.button
-              .class("link-button signin-token-toggle")
-              .attr("type", "button")
-              .attr("aria-expanded", model.tokenForm ? "true" : "false")
-              .on("click", AppMessage.ToggledTokenForm())
-              .children("Use a device token instead"),
-            model.tokenForm
+            addresses.map((address) =>
+              h.a
+                .key(address)
+                .class("button signin-wide signin-address")
+                .attr("href", offered?.carry === true ? carryUrl(address) : address)
+                .children(
+                  h.span.children(
+                    offered?.carry === true ? "Use my sign-in from" : "Open Farstep at",
+                  ),
+                  h.span.class("signin-host").children(new URL(address).host),
+                ),
+            ),
+            nothing
+              ? null
+              : h.button
+                  .class("link-button signin-token-toggle")
+                  .attr("type", "button")
+                  .attr("aria-expanded", tokenForm ? "true" : "false")
+                  .on("click", AppMessage.ToggledTokenForm())
+                  .children("Use a device token instead"),
+            tokenForm
               ? h.form
                   .class("form")
                   .on("submit", AppMessage.SubmittedToken(), { preventDefault: true })
@@ -474,6 +510,8 @@ export const App = Html.component({
           ),
         );
       }
+
+      if (AppRoute.guards.SignInOn(model.route)) return SignInOnPage(h, { key: "sign-in-on" });
 
       const focus = focusOf(model.shown);
       const settings = projectSettingsOf(model.route);
@@ -505,6 +543,7 @@ export const App = Html.component({
         ReviewAgents: () => null,
         Deploys: () => null,
         Schedules: () => null,
+        SignInOn: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => null,
         General: () => null,

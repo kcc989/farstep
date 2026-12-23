@@ -1,7 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import type { Provider } from "@farstep/contract/Credential";
-import type { Attachment, WorkerReport } from "@farstep/contract/Thread";
+import type { Attachment } from "@farstep/contract/Thread";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -102,7 +102,7 @@ export interface SessionContext {
 }
 
 /**
- * The one adapter interface: start, send, stream, stop, resume, report.
+ * The one adapter interface: start, send, stream, stop, resume, answer.
  * A session belongs to one thread. Turns run one at a time.
  */
 export interface AgentSession {
@@ -121,8 +121,8 @@ export interface AgentSession {
   readonly stop: Effect.Effect<void, never, RuntimeContext>;
   /** Re-attach after DO eviction or container death; continues the running turn. */
   readonly resume: (input: TurnInput) => Effect.Effect<void, AdapterFailure, RuntimeContext>;
-  /** Typed worker report from the session's final output. */
-  readonly report: Effect.Effect<WorkerReport, AdapterFailure, RuntimeContext>;
+  /** The last text of the turn: the agent's final message. */
+  readonly answer: Effect.Effect<string, AdapterFailure, RuntimeContext>;
 }
 
 export interface Adapter {
