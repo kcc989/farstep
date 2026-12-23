@@ -63,6 +63,7 @@ import {
   McpConnectionId,
   ProjectId,
   ScheduledTaskId,
+  GoalId,
   IssueId,
   ThreadId,
 } from "@farstep/contract/Ids";
@@ -92,6 +93,8 @@ import {
   tabNameOf,
   withTab,
 } from "@farstep/contract/Project";
+import * as Goals from "../packages/server/src/lib/Goals.ts";
+import { cleanGoal, DEFAULT_LIMITS, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
@@ -229,6 +232,7 @@ const environments: Array<Environment> = [
     id: EnvironmentId.make("env_default"),
     name: "Default",
     image: "farstep/workspace",
+    size: "standard-1",
     setupScript: "bun install",
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
@@ -761,6 +765,112 @@ const issues: Array<Issue> = [
     updatedAt: now - 24 * 60 * MINUTE,
   },
 ];
+
+/** The project's goal. `FARSTEP_DEV_GOAL` picks its state: proposed, active, paused or done. */
+const goalId = GoalId.make("goal_import");
+
+const goalIssue = (
+  number: number,
+  title: string,
+  threadId: string | null,
+  extra: Partial<Issue> = {},
+): Issue => ({
+  id: IssueId.make(`iss_goal_${number}`),
+  number,
+  title,
+  body: "",
+  state: "open",
+  threadId: threadId === null ? null : ThreadId.make(threadId),
+  goalId,
+  createdAt: now - 90 * MINUTE,
+  updatedAt: now - 12 * MINUTE,
+  ...extra,
+});
+
+const goalPick = process.env["FARSTEP_DEV_GOAL"] ?? "none";
+
+const sampleGoal = (): Goals.Stored => {
+  const draft = Goals.create(
+    goalId,
+    projectId,
+    {
+      outcome: "People can move their notes into Farstep from any other app, without our help.",
+      criteria: [
+        "A CSV file with 10,000 lines imports without an error.",
+        "A Markdown folder keeps its folders and links.",
+        "A failed line is listed with its reason, and the rest still imports.",
+        "The docs show each import with a picture.",
+      ],
+      limits: DEFAULT_LIMITS,
+    },
+    now - 95 * MINUTE,
+  );
+
+  if (goalPick === "proposed") return draft;
+
+  const criteria = draft.criteria.map((item, index) =>
+    index === 0
+      ? {
+          ...item,
+          result: "passed" as const,
+          evidence: "Imported a file of 10,000 lines in the running app: 10,000 notes, no error.",
+        }
+      : index === 2
+        ? {
+            ...item,
+            result: "failed" as const,
+            evidence: "A line with no title stops the import. The lines after it are missing.",
+          }
+        : item,
+  );
+
+  const active: Goals.Stored = {
+    ...Goals.started(draft),
+    replan: null,
+    criteria,
+    threadIds: ["thr_kill", "thr_csv"],
+    otherUsd: 3.4,
+    workedMs: 74 * MINUTE,
+    best: 1,
+  };
+
+  if (goalPick === "paused")
+    return Goals.paused(active, "It spent $25.03, and its limit is $25.00.");
+
+  return goalPick === "done"
+    ? {
+        ...active,
+        state: "done",
+        criteria: criteria.map((item) => ({
+          ...item,
+          result: "passed" as const,
+          evidence: item.evidence === "" ? "Seen in the running app." : item.evidence,
+        })),
+      }
+    : active;
+};
+
+let goal: Goals.Stored | null = goalPick === "none" ? null : sampleGoal();
+
+if (goal !== null && goal.state !== "proposed")
+  issues.push(
+    goalIssue(4, "Read CSV files in pieces", null, { state: "closed" }),
+    goalIssue(5, "List the lines that failed", "thr_kill", {
+      criteria: [{ id: "c1", text: "Each failed line shows its number and reason." }],
+    }),
+    goalIssue(6, "Import a Markdown folder", "thr_csv"),
+    goalIssue(7, "Write the import docs", null, { blockedBy: [5, 6] }),
+  );
+
+const goalView = () =>
+  goal === null || goal.dismissed
+    ? null
+    : Goals.view(
+        goal,
+        issues,
+        [...threads.values()].map((item) => item.summary),
+        Date.now(),
+      );
 
 const issueOf = (issueId: string) => {
   const issue = issues.find((item) => item.id === issueId);
@@ -3470,8 +3580,9 @@ const handlers = Api.toLayer({
     ),
   SavePreferences: ({ preferences: next }) =>
     Effect.sync(() => {
-      preferences = next;
+      preferences = { ...preferences, ...next };
     }),
+  NoteTimeZone: () => Effect.void,
   ResolvePendingMemory: ({ id: changeId, approve }) =>
     Effect.sync(() => {
       const index = pendingMemory.findIndex((item) => item.id === changeId);
@@ -3614,6 +3725,39 @@ const handlers = Api.toLayer({
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
     }),
+  GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
+  SaveGoal: ({ goalId: given, start, ...draft }) =>
+    Effect.gen(function* () {
+      const clean = cleanGoal(draft);
+      const problem = goalProblem(clean);
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      const saved =
+        given === null || goal === null
+          ? Goals.create(GoalId.make(id("goal")), projectId, clean, Date.now())
+          : Goals.edited(goal, clean);
+
+      goal = start && saved.state !== "active" ? Goals.started(saved) : saved;
+
+      const saw = goalView();
+
+      return saw ?? (yield* new NotFound({ what: "goal", id: goal.id }));
+    }),
+  ActOnGoal: ({ action }) =>
+    Effect.sync(() => {
+      if (goal !== null)
+        goal =
+          action === "pause"
+            ? Goals.paused(goal, null)
+            : action === "resume"
+              ? Goals.started(goal)
+              : action === "dismiss"
+                ? { ...goal, dismissed: true }
+                : { ...goal, state: action === "finish" ? "done" : "stopped", reason: null };
+
+      return goalView();
+    }),
   ListCredentials: (_, { headers }) =>
     Effect.succeed(callerId(headers) === "u1" ? credentials : []),
   ListTeamCredentials: () => Effect.succeed(teamCredentials),
@@ -3681,9 +3825,15 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, ...rest }) =>
+  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, size, ...rest }) =>
     Effect.sync(() => {
-      const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
+      const environment: Environment = {
+        id: key ?? EnvironmentId.make(id("env")),
+        image: "farstep/workspace",
+        size: size ?? "standard-1",
+        ...rest,
+      };
+
       const index = environments.findIndex((item) => item.id === environment.id);
 
       if (index >= 0) environments.splice(index, 1, environment);

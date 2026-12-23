@@ -80,11 +80,15 @@ export const forGitHub = (
 
 /**
  * The git steps that put FETCH_HEAD into the branch `base`, checked out now. They leave
- * exit code 4 when it does not go in cleanly. `message` and `base` are quoted already.
+ * exit code 4 when it does not go in cleanly. `as` is git with the commit author,
+ * and `message` and `base` are quoted already.
  */
-export const gitSteps = (way: MergeWay, base: string, message: string): ReadonlyArray<string> => {
-  const as = "git -c user.name=Farstep -c user.email=farstep@farstep.internal";
-
+export const gitSteps = (
+  way: MergeWay,
+  as: string,
+  base: string,
+  message: string,
+): ReadonlyArray<string> => {
   const squash = [
     "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
     `git diff --cached --quiet || ${as} commit -q -m ${message} 2>&1 || exit 3`,

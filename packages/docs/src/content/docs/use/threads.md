@@ -36,11 +36,13 @@ Threads can also message each other when one depends on another's work. You see 
 
 ## Choose a model for a thread
 
-A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box.
+A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
 
 ## Finish
 
 Press **Resolve** when you are done with a thread. A merge resolves its thread for you. You can reopen a resolved thread and write to it again.
+
+The project chat can also stop, resolve, reopen and rename threads. Tell it, for example, "Stop the dark mode thread" or "Resolve the threads that are done".
 
 **Delete** removes a thread and its transcript for good.
 

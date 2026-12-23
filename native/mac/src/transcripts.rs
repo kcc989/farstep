@@ -1,5 +1,5 @@
 //! The messages of the last chats and threads that were open on this Mac, one file each in
-//! `transcripts` beside the config. One that opens shows them at once; then the server sends the
+//! the deployment's `transcripts` folder. One that opens shows them at once; then the server sends the
 //! whole thread again, and `app::apply` puts in what is new.
 //!
 //! Like the lists of `cache.rs` they belong to one server and token, and go at sign-out.
