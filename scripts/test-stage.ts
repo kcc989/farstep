@@ -1,5 +1,4 @@
 /** The names of test deployments, and what a person can set for one (scripts/test-deploy.ts). */
-import { randomBytes } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -11,7 +10,7 @@ const STAGE = /^test-([0-9a-z]{5})-[0-9a-f]{4}$/;
 export const isTestStage = (stage: string) => STAGE.test(stage);
 
 export const newStage = (hours: number, now = Date.now()) =>
-  `test-${Math.ceil(now / MINUTE + hours * 60).toString(36)}-${randomBytes(2).toString("hex")}`;
+  `test-${Math.ceil(now / MINUTE + hours * 60).toString(36)}-${crypto.randomUUID().slice(0, 4)}`;
 
 /** When a test deployment may be removed; null for any other stage. */
 export const expiryOf = (stage: string) => {
@@ -24,8 +23,9 @@ export const expiryOf = (stage: string) => {
 export const stagesIn = (prefix: string, names: ReadonlyArray<string>) => {
   const stages = names.flatMap((name) =>
     name.startsWith(`${prefix}-`)
-      ? (/^[a-z]+-(test-[0-9a-z]{5}-[0-9a-f]{4})(?:-|$)/.exec(name.slice(prefix.length + 1))?.[1] ??
-        [])
+      ? (/^[a-z]+(?:-containers)?-(test-[0-9a-z]{5}-[0-9a-f]{4})(?:-|$)/.exec(
+          name.slice(prefix.length + 1),
+        )?.[1] ?? [])
       : [],
   );
 

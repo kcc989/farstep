@@ -27,7 +27,9 @@ export default Alchemy.Stack(
   STACK_NAME,
   {
     providers: Cloudflare.providers(),
-    state: Cloudflare.state(),
+    // The shared store has the secrets of every stack in the account, so a test deployment
+    // keeps its state in a folder (scripts/test-deploy.ts).
+    state: process.env["FARSTEP_STATE"] === "local" ? Alchemy.localState() : Cloudflare.state(),
   },
   Effect.gen(function* () {
     const api = yield* Api;

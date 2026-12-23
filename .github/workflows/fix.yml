@@ -15,8 +15,8 @@ on:
         type: string
         default: "deepseek/deepseek-v4.1-flash-1214"
   # After the plays of the night (diag.yml) wrote their issues. Off until the owner sets the
-  # variable FARSTEP_FIX to "on": it deploys code that no person has read, with a deploy token. The
-  # job that runs this code waits until a person approves it (the environment "test").
+  # variable FARSTEP_FIX to "on": it deploys code that no person has read. Set FARSTEP_TEST_GUARD
+  # first, so that this code gets no Cloudflare token (docs/test-deployments.md).
   schedule:
     - cron: "17 8 * * *"
 
@@ -41,6 +41,10 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      # GitHub signs who this job is, for the test guard.
+      id-token: write
+    env:
+      FARSTEP_TEST_GUARD: ${{ github.ref != 'refs/heads/main' && vars.FARSTEP_TEST_GUARD || '' }}
     outputs:
       issue: ${{ steps.pick.outputs.issue }}
     steps:
@@ -58,15 +62,15 @@ jobs:
           ISSUE: ${{ inputs.issue }}
         run: bun scripts/fix.ts pick "$ISSUE"
       - name: Find the Cloudflare account
-        if: steps.pick.outputs.issue != ''
+        if: steps.pick.outputs.issue != '' && env.FARSTEP_TEST_GUARD == ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
       - name: Let the agent work on a test deployment
         if: steps.pick.outputs.issue != ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
           MODEL: ${{ inputs.model || 'deepseek/deepseek-v4.1-flash-1214' }}
@@ -76,7 +80,7 @@ jobs:
       - name: Remove after a stop
         if: cancelled() && env.FARSTEP_TEST_STAGE != ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |
           pkill -KILL -x bun || true
           sleep 2
@@ -91,13 +95,18 @@ jobs:
   judge:
     needs: work
     if: ${{ !cancelled() && needs.work.outputs.issue != '' }}
-    # The changed code can reach what this job is given, so a person approves each run.
+    # The changed code can reach what this job is given. With FARSTEP_TEST_GUARD that is no
+    # Cloudflare token. Without it, let a person approve each run (docs/test-deployments.md).
     environment: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
       issues: read
+      # GitHub signs who this job is, for the test guard.
+      id-token: write
+    env:
+      FARSTEP_TEST_GUARD: ${{ vars.FARSTEP_TEST_GUARD }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -116,15 +125,16 @@ jobs:
       - name: Format, lint, types, tests
         run: bun scripts/fix.ts check
       - name: Find the Cloudflare account
+        if: env.FARSTEP_TEST_GUARD == ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
       - name: Deploy the changed Farstep and play it
         id: play
         continue-on-error: true
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -134,7 +144,7 @@ jobs:
       - name: Remove after a stop
         if: cancelled() && env.FARSTEP_TEST_STAGE != ''
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |
           pkill -KILL -x bun || true
           sleep 2

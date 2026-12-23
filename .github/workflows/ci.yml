@@ -167,6 +167,16 @@ jobs:
         if: steps.deploy.outcome == 'success' && env.HAS_CHECK_TOKEN != 'true'
         run: echo "::notice::The deployment was not checked. Add the FARSTEP_TOKEN secret to check each deploy (docs/deploy-check.md)."
 
+      # The Worker that holds the token for tests (docs/test-deployments.md). Only a copy that tests
+      # branches needs it: the variable is its address.
+      - name: Publish the test guard
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' && vars.FARSTEP_TEST_GUARD != '' }}
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FARSTEP_NAME: ${{ vars.FARSTEP_NAME }}
+        run: bun scripts/test-guard/deploy.ts
+
       # The docs site is a stack of its own (packages/docs/alchemy.run.ts). It goes out only
       # when it has an address: a fork sets the repo variable FARSTEP_DOCS_DOMAIN to publish one.
       # Last, so a failure here never hides the check of the app.

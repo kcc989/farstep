@@ -13,10 +13,14 @@ bun scripts/test-deploy.ts down test-hv2k9-3fa1
 bun scripts/test-deploy.ts sweep                    # remove those whose hours are over
 ```
 
-In GitHub, a run on `main` uses the secrets of the environment `production`. A run on a branch uses
-those of the environment `test`, and waits until a person approves it: the code of the branch gets
-the Cloudflare token. Look at the change before you approve. Set up both in Settings > Environments:
-`production` allows only the branch `main`, and `test` has you as a required reviewer.
+In GitHub, a run on `main` uses the secrets of the environment `production`, and a run on a branch
+those of the environment `test`. The code of the branch can read these, so `test` holds only model
+keys with a spend limit, and `FARSTEP_TEST_TOKEN`. Set up both in Settings > Environments, and let
+`production` be used only by the branch `main`.
+
+A branch gets no Cloudflare token. Its requests go through [the test guard](#the-test-guard).
+Without the guard, a branch needs the secret `CLOUDFLARE_API_TOKEN` in `test`. Then add yourself
+there as a required reviewer, and read the change before you approve a run.
 
 To start one: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
 workflow, with the settings as JSON. Runs do not wait for each other.
@@ -80,15 +84,39 @@ when each task ends; whether the answers are good is for a reader. It runs only 
   the calls that failed or came back empty first: they show what a tool or a prompt lacks.
 - A full run takes about 35 minutes and costs a few cents with the default model.
 
+## The test guard
+
+The guard is a small Worker that holds the Cloudflare token for the tests of branches. A job shows it
+a token that GitHub signs, with the repository and the environment of the job. In return it gets a
+new stage and a key for that stage, which is good for 100 minutes. All Cloudflare requests of the job
+then go to the guard, and it sends on only what a deploy or a removal of that stage needs. It refuses
+each other name, binding, image and setting, and all that it does not know.
+
+To set it up, add the repository variable `FARSTEP_TEST_GUARD` with the address
+`https://<name>-testguard-prod-guard.<subdomain>.workers.dev`: `<name>` is `FARSTEP_NAME` in lower
+case, and `<subdomain>` is the one of your account. The next deploy of `main` publishes the guard
+and gives it the token of `production`.
+
+What differs in a run through the guard:
+
+- It uses the workspace image that is in the account, and cannot make one. To test a change of
+  `packages/server/workspace`, start the run from a machine with a token.
+- The check `preview` does not run, because it makes a Cloudflare token.
+- `FARSTEP_EMAIL_FROM` is refused, and so is a new type of resource or binding. Add it to
+  `scripts/test-guard/rules.ts`, which is a change that a person must read.
+- The AI and browser bindings of Cloudflare belong to the whole account. A test can use them, and so
+  spend money there.
+
 ## Removal
 
 `down` runs `alchemy destroy`, deletes the memory and code repositories (Alchemy does not know
-them), and then looks in the account for Workers, buckets and repositories of the stage. It fails
+them), and then removes by its name each thing in the account that is still there. Through the guard
+it does all by name. It fails
 when something is left. It takes only names that `up` and `run` make, so it cannot remove
 production.
 
 The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
-run in GitHub first removes the ones whose time is over, and so does a schedule every six hours.
+run on `main` first removes the ones whose time is over, and so does a schedule every six hours.
 
 To keep a deployment from GitHub, add the secret `FARSTEP_TEST_TOKEN` to the environment: it becomes the
 owner token. The log of a run is public, so a token made there is never shown.
@@ -96,4 +124,4 @@ owner token. The log of a run is public, so a token made there is never shown.
 Not removed: the previews of projects that deployed from the test deployment, and the logs that
 Cloudflare keeps.
 
-Code: `scripts/test-deploy.ts`, `scripts/test-stage.ts`.
+Code: `scripts/test-deploy.ts`, `scripts/test-stage.ts`, `scripts/test-guard`.
