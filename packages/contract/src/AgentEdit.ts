@@ -15,6 +15,9 @@ export const BUTTONS_TARGET = "buttons";
 /** Before the id of an automation: agents change those with tools of their own. */
 export const AUTOMATION_TARGET = "automation:";
 
+/** Before a host that the network access refused: a yes adds it to the project's environment. */
+export const HOST_TARGET = "host:";
+
 export const AgentEditState = Schema.Literals([
   /** Waits for a person. Nothing has changed. */
   "proposed",
@@ -33,7 +36,7 @@ export const AgentEdit = Schema.Struct({
   threadTitle: Schema.String,
   /** What changes, such as `Skill release-notes`. */
   title: Schema.String,
-  /** A path under `.claude/`, `instructions`, `buttons` or `automation:<id>`. */
+  /** A path under `.claude/`, `instructions`, `buttons`, `automation:<id>` or `host:<name>`. */
   target: Schema.String,
   /** The agent's words: what it saw that asks for this. */
   reason: Schema.String,

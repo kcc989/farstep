@@ -342,6 +342,7 @@ pub struct State {
     pub env_vars: rune::TextEdit,
     pub env_network: NetworkAccess,
     pub env_package_managers: bool,
+    pub env_web_pages: bool,
     /// The package manager hosts are listed.
     pub show_hosts: bool,
     pub host_draft: rune::TextEdit,
@@ -644,6 +645,7 @@ impl Default for State {
             env_vars: rune::TextEdit::default(),
             env_network: NetworkAccess::Limited,
             env_package_managers: true,
+            env_web_pages: true,
             show_hosts: false,
             host_draft: rune::TextEdit::default(),
             env_notice: None,
@@ -1218,6 +1220,7 @@ pub fn fill_forms(s: &mut State) {
         s.env_vars = rune::TextEdit::new(env.and_then(|env| env.env_vars.clone()).unwrap_or_default());
         s.env_network = env.and_then(|env| env.network).unwrap_or(NetworkAccess::Limited);
         s.env_package_managers = env.and_then(|env| env.package_managers).unwrap_or(true);
+        s.env_web_pages = env.and_then(|env| env.web_pages).unwrap_or(true);
         s.host_draft = rune::TextEdit::default();
     }
 }
@@ -1265,6 +1268,7 @@ pub fn save_environment(s: &mut State) {
         env_vars: s.env_vars.text.clone(),
         network: s.env_network,
         package_managers: s.env_package_managers,
+        web_pages: Some(Some(s.env_web_pages)),
         secrets: existing.map(|env| env.secrets).unwrap_or_default(),
         secret_values: Default::default(),
     };

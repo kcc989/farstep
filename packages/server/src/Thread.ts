@@ -120,7 +120,7 @@ import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
-import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
@@ -156,9 +156,10 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
+import * as Pages from "./lib/Pages.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
-import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
+import { isSearchTool } from "@farstep/contract/Web";
 import { ProjectFiles } from "./Storage.ts";
 import { Workspace } from "./Workspace.ts";
 
@@ -331,11 +332,6 @@ const Turn = Schema.Struct({
 });
 
 type Turn = typeof Turn.Type;
-
-const WebHosts = Schema.Array(Schema.String);
-
-/** The newest hosts kept for a chat's page reads. */
-const MAX_WEB_HOSTS = 500;
 
 /** What the probe's workspace asks `customize` for: words, a hook and a button. */
 const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
@@ -1109,43 +1105,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
         );
 
-      /** Web tool calls still running, by call id: their results name hosts the agent may read. */
-      const webCalls = new Set<string>();
+      /** The input of each web search that still runs, by call id. */
+      const searches = new Map<string, string>();
 
-      const rememberHosts = (text: string) =>
+      /** What a search found may be read (see Pages.ts), at once: a fetch often comes next. */
+      const noteSearch = (entry: Entry) =>
         Effect.gen(function* () {
-          const found = text === "" ? [] : linkedHosts(text);
+          if (Entry.guards.ToolCall(entry) && isSearchTool(entry.name))
+            searches.set(entry.callId, entry.input);
 
-          if (found.length === 0) return;
+          if (!Entry.guards.ToolResult(entry)) return;
 
-          const known = Option.getOrElse(
-            yield* kv.get(WebHosts, "web:hosts"),
-            (): ReadonlyArray<string> => [],
-          );
+          const input = searches.get(entry.callId);
 
-          const fresh = found.filter((host) => !known.includes(host));
+          if (input === undefined) return;
 
-          if (fresh.length > 0)
-            yield* kv.put(WebHosts, "web:hosts", [...known, ...fresh].slice(-MAX_WEB_HOSTS));
+          searches.delete(entry.callId);
+          yield* notePages(Pages.foundBy(input, entry.output));
         });
 
-      /**
-       * Hosts the owner's messages, search results and read pages name. Under the Limited
-       * network level the agent may read (GET) these hosts, so a search can open its results.
-       */
-      const noteWebHosts = (entry: Entry) =>
-        Effect.gen(function* () {
-          if (Entry.guards.ToolCall(entry)) {
-            if (isSearchTool(entry.name) || isFetchTool(entry.name)) webCalls.add(entry.callId);
-
-            return;
-          }
-
-          if (Entry.guards.User(entry)) return yield* rememberHosts(entry.text);
-
-          if (Entry.guards.ToolResult(entry) && webCalls.delete(entry.callId))
-            yield* rememberHosts(entry.output);
-        });
+      const notePages = (urls: ReadonlyArray<string>) =>
+        urls.length === 0
+          ? Effect.void
+          : Effect.flatMap(meta, ({ summary }) =>
+              upcallAsk(summary.projectId, UpcallBody.cases.Pages.make({ urls: [...urls] })),
+            ).pipe(Effect.asVoid);
 
       const append = (draft: EntryDraft) =>
         Effect.gen(function* () {
@@ -1157,7 +1141,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           writing = null;
           yield* kv.put(Entry, entryKey(seq), entry);
           yield* saveMeta({ ...current, seq });
-          yield* noteWebHosts(entry);
+          yield* noteSearch(entry);
           yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
 
           return entry;
@@ -1823,25 +1807,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             search: (query) =>
               grantOf(credentialId).pipe(
                 Effect.flatMap((grant) => Web.search(grant, choiceOf(current)?.model ?? "", query)),
-                // Known at once, so a fetch right after the search is not refused.
-                Effect.tap(rememberHosts),
+                // Before the transcript has the result: a program may fetch right after.
+                Effect.tap((output) => notePages(Pages.foundBy(JSON.stringify({ query }), output))),
                 Effect.catch((error) => Effect.succeed(`Web search failed: ${error.message}`)),
               ),
-            fetch: (url) =>
-              loopback(
-                InterceptProps.cases.Egress.make({
-                  projectId: current.summary.projectId,
-                  threadId: current.summary.id,
-                  extraHosts: [],
-                }),
-              ).pipe(
-                Effect.flatMap((proxy) => Web.fetchPage(proxy, url, render)),
-                Effect.catch((error) =>
-                  Effect.succeed(
-                    `Fetch failed: ${error instanceof Web.WebError ? error.message : String(error)}`,
-                  ),
-                ),
-              ),
+            fetch: (url, question) =>
+              upcallAsk(
+                current.summary.projectId,
+                UpcallBody.cases.ReadPage.make({ threadId: current.summary.id, url, question }),
+              ).pipe(Effect.map((answer) => answer ?? "Fetch failed: Farstep could not read it.")),
           },
           runPromise: (effect) => Effect.runPromiseWith(runtime)(effect),
           readFile: (path) =>
@@ -6037,14 +6011,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         browserInput: (event: BrowserInput) =>
           touchOften.pipe(Effect.andThen(BrowserBox.input(box, event))),
 
-        /** May this chat's agent read the host under the Limited network level? See noteWebHosts. */
-        readsHost: (host: string) =>
-          kv.get(WebHosts, "web:hosts").pipe(
-            Effect.map((known) =>
-              isKnownWebHost(
-                Option.getOrElse(known, () => []),
-                host,
-              ),
+        /** Fetch a web page for the web fetch tool. `named`: see Props.ts. */
+        fetchPage: (url: string, named: boolean) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make({
+                projectId: summary.projectId,
+                threadId: summary.id,
+                extraHosts: [],
+                page: named,
+              }),
+            );
+
+            const page = yield* Web.fetchPage(proxy, url, render);
+
+            return { ok: true as const, page };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({
+                ok: false as const,
+                reason: error instanceof Web.WebError ? error.message : String(error),
+              }),
             ),
           ),
 
@@ -6152,21 +6141,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             // A workspace cannot write hooks as a file, and `customize` is the way in.
             const callProject = (id: number, name: string, args: Schema.JsonObject) =>
-              `curl -s --max-time 20 -H 'content-type: application/json' --data ${quote(
+              `curl -s --max-time 90 -H 'content-type: application/json' --data ${quote(
                 JSON.stringify({
                   jsonrpc: "2.0",
                   id,
                   method: "tools/call",
                   params: { name, arguments: args },
                 }),
-              )} http://${Box.MCP_HOST}/${PROJECT_SERVER} >/dev/null || true`;
+              )} http://${Box.MCP_HOST}/${PROJECT_SERVER}`;
 
             const customize = (id: number, target: string, content: string) =>
-              callProject(id, CUSTOMIZE_TOOL, {
+              `${callProject(id, CUSTOMIZE_TOOL, {
                 target,
                 content,
                 reason: "The probe asks for it.",
-              });
+              })} >/dev/null || true`;
 
             const claudeWriteStatus = yield* Box.sh(
               box,
@@ -6174,11 +6163,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 customize(1, ".claude/skills/probe/SKILL.md", PROBE_SKILL),
                 customize(2, ".claude/settings.json", PROBE_HOOKS),
                 customize(3, BUTTONS_TARGET, PROBE_BUTTONS),
-                callProject(4, "automation_create", {
+                `${callProject(4, "automation_create", {
                   title: "Probe",
                   prompt: "Do nothing.",
                   event: "deploy.failed",
-                }),
+                })} >/dev/null || true`,
                 `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X PUT --data '{}' http://${CONTEXT_HOST}/files/.claude/settings.json || true`,
               ].join("\n"),
             ).pipe(
@@ -6208,6 +6197,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const listed = yield* status(listedHost);
             const unlisted = yield* status(unlistedHost);
+
+            // The project's instructions name the host's front page, and nothing names the other.
+            const pageTry = yield* Effect.forEach(["", "?made=up"], (query, index) =>
+              Box.sh(
+                box,
+                `${callProject(5 + index, FETCH_TOOL.name, {
+                  url: `https://${unlistedHost}/${query}`,
+                  question: "What is this site for?",
+                })} || true`,
+              ).pipe(Effect.map((out) => out.stdout.slice(0, 2000))),
+            );
 
             // A turn's output path with a writer that is known to flush: five lines, a second apart.
             const probeTurn = `probe-${startedAt}`;
@@ -6302,6 +6302,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 .filter((line) => line !== ""),
               listedStatus: listed.status,
               unlistedStatus: unlisted.status,
+              pageTry,
               unlistedDeniedByProxy: unlisted.denied,
               streamLagMs: [...arrivals].map((at) => at - firstArrival),
               speed: {

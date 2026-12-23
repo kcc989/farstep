@@ -454,7 +454,7 @@ const readSettings = (deps: Deps) =>
       [
         ...about,
         `Environment: ${environment.name}`,
-        `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}` : ""}`,
+        `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}, web pages of other hosts ${environment.webPages ? "can be read" : "are blocked"}` : ""}`,
         `Variables (names only): ${names.join(", ") || "(none)"}`,
         `Secrets (names and hosts only): ${environment.secrets.map((secret) => `${secret.name} for ${secret.host}`).join(", ") || "(none)"}`,
         `Setup script:\n${environment.setupScript || "(none)"}`,

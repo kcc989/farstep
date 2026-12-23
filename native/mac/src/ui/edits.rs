@@ -113,7 +113,7 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
 pub fn view(s: &State, p: &Palette, project_id: Option<&str>) -> Vec<El> {
     let scope = project_id.unwrap_or(GENERAL_SCOPE);
     let muted = |text: &str| label(text, sans(14.0, 21.0, 400.0), p.ink3.c());
-    let about = "Agents improve their own skills, subagents and commands as they learn how you work. Project instructions, new buttons, hooks, plugins, permissions and changes for every project wait for you. Controls, keys, people and spending limits are only yours to change.";
+    let about = "Agents propose better skills, commands, instructions and buttons as they learn how you work, and hosts that their work needs. Each one waits for you. Controls, keys, people and spending limits are only yours to change.";
     let mut parts = vec![label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()];
     match s.edits.scopes.get(scope) {
         None => parts.push(muted("Loading")),

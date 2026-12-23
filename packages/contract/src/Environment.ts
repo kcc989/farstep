@@ -64,6 +64,8 @@ export const Environment = Schema.Struct({
   packageManagers: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   /** Limited only: hosts beyond the package-manager list. */
   allowedHosts: Schema.Array(Schema.String),
+  /** Limited only: the web fetch tool also reads pages of other hosts that were named to it. */
+  webPages: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   /** Secret values are write-only; clients see names and hosts only. */
   secrets: Schema.Array(NetworkSecret),
 });
