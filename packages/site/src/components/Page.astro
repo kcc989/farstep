@@ -32,7 +32,7 @@ const picture = new URL("/share.png", Astro.site);
     <meta property="og:image" content={picture} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Coding agents on any model, set up your way" />
+    <meta property="og:image:alt" content="Coding agents on Cloudflare, with any model" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -57,7 +57,7 @@ const picture = new URL("/share.png", Astro.site);
       <slot />
     </main>
     <footer class="wrap">
-      <span>Farstep is open source under Apache 2.0.</span>
+      <span>Farstep is open source under Apache 2.0. It is not a Cloudflare product.</span>
       <nav aria-label="Footer">
         <a href={DOCS}>Docs</a>
         <a href={`${DOCS}/deploy/security/`}>Security</a>
