@@ -1269,6 +1269,13 @@ const explainable = (summary: ThreadSummary | null, repository: string | null) =
   };
 };
 
+/** Which change the review pane shows: of several, the first open one until the person picks. */
+const reviewedOf = (summary: ThreadSummary | null, picked: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  return picked ?? (changes.length > 1 ? (mainChangeOf(changes)?.repository ?? null) : null);
+};
+
 const kindOf = (entry: Extract<Entry, { _tag: "Artifact" }>) =>
   entry.format === "markdown" ? "Document" : "Artifact";
 
@@ -4892,11 +4899,11 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}-${model.reviewOf ?? ""}`,
+                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}`,
                         props: {
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
-                          repository: model.reviewOf,
+                          repository: reviewedOf(summary, model.reviewOf),
                           pushed: summary !== null && changesOf(summary).length > 0,
                           ...explainable(summary, model.reviewOf),
                           merge:

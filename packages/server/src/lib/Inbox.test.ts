@@ -108,7 +108,7 @@ it("says what the person decides about a finished change", () => {
   });
 
   expect(items([source("a", [several])])[0]).toMatchObject({
-    opens: "Open the thread",
+    opens: "See the changes",
     merges: "Merge 2 changes",
   });
 });

@@ -43,6 +43,8 @@ const FLOWS = {
   inbox: { scene: "home", shows: "Later · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
+  // The thread is open beside the list already, and changed two repositories.
+  "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
