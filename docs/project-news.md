@@ -20,7 +20,8 @@ message to the agent is not shown in the chat; its answer is.
 
 No news: the same end of a thread again, a thread that a person talks with directly (unless its
 change gets ready), a thread that somebody stopped, a thread that works again, and the threads of an
-open goal, which has a planner of its own (`goals.md`).
+open goal, which has a planner of its own (`goals.md`). One end of theirs is news all the same: a
+finished change that waits for the owner's merge, because only the owner moves it on.
 
 ## Limits
 
