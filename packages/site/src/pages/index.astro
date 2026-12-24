@@ -1,126 +1,1679 @@
 ---
-import Hero from "../components/Hero.astro";
-import Install from "../components/Install.astro";
-import Page from "../components/Page.astro";
-import Shot from "../components/Shot.astro";
+import Icon from "../app/Icon.astro";
+import Mark from "../app/Mark.astro";
+import SampleRows from "../app/SampleRows.astro";
+import Dock from "../app/Dock.astro";
+import Panel from "../app/Panel.astro";
+import Tip from "../app/Tip.astro";
+import Tools from "../app/Tools.astro";
+import View from "../app/View.astro";
+import { diff, models, questions, topics } from "../app/content";
+import Head from "../components/Head.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
 
-const parts = [
-  ["Containers", "Each task works in a container of its own, on its own branch."],
-  ["Workers and Durable Objects", "The app, the server, and the state of each chat and thread."],
-  ["R2 and Artifacts", "Project files, agent memory, and code that you keep on Cloudflare."],
+const description =
+  "Open source coding agents that run in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way.";
+
+const setup = [
+  ["Skills", "Farstep reads the .claude files you have, for every provider.", "/agents/skills/"],
+  ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
+  ["Rules", "Choose what agents may do and what asks you first.", "/agents/controls/"],
+  ["Machine", "Choose the container size and write its setup script.", "/agents/environments/"],
 ] as const;
 
-const yours = [
-  [
-    "Skills and commands",
-    "Farstep reads the .claude files you have, for every provider.",
-    "/agents/skills/",
-  ],
-  ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
-  [
-    "Rules",
-    "Choose what agents may do, what asks you first, and which hosts they reach.",
-    "/agents/controls/",
-  ],
-  [
-    "Habits",
-    "Correct an agent twice, and it can save the rule. You see the change, with Undo.",
-    "/agents/skills/#changes-by-agents",
-  ],
-  [
-    "Machine",
-    "Choose the size of the containers, and write the script that sets them up.",
-    "/agents/environments/",
-  ],
+const tasks = [
+  ["Pay with a saved card", true],
+  ["Search in under a second", true],
+  ["Sign-in on Safari", false],
+  ["Receipt by email", false],
 ] as const;
+
+const results = [
+  { id: "overview", title: "Farstep", kind: "Project" },
+  { id: "storefront", title: "Storefront", kind: "Project" },
+  ...topics.map(({ id, title }) => ({ id, title, kind: "Thread" })),
+  { id: "search", title: "Make search faster", kind: "Thread" },
+  { id: "safari", title: "Fix sign-in on Safari", kind: "Thread" },
+  ...questions.map(({ id, title }) => ({ id, title, kind: "FAQ" })),
+];
+
+const steps = [
+  ["Ran", "rg -n search src"],
+  ["Ran", "bun run db:explain search"],
+  ["Edited", "src/search/schema.sql"],
+  ["Edited", "src/search/SearchBox.ts"],
+  ["Ran", "bun test"],
+] as const;
+
+const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as const;
 ---
 
-<Page
-  title="Farstep: coding agents on Cloudflare, with any model"
-  description="Open source coding agents that run in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way."
-  over
->
-  <Hero />
+<!doctype html>
+<html lang="en">
+  <head>
+    <Head title="Farstep: coding agents on Cloudflare, with any model" description={description} />
+  </head>
+  <body>
+    <div class="shell" id="shell">
+      <header class="topbar">
+        <button
+          class="icon-button"
+          type="button"
+          aria-label="Open menu"
+          aria-expanded="false"
+          data-drawer
+        >
+          <Icon name="menu" />
+        </button>
+        <a class="topbar-brand" href="#overview" data-bar>
+          Farstep
+        </a>
+        <a class="icon-button" href="#install" aria-label="How to install">
+          <Icon name="terminal" />
+        </a>
+      </header>
 
-  <section class="wrap">
-    <h2>All of it runs on Cloudflare</h2>
-    <p class="intro">
-      Farstep has no servers. One command puts your copy in your own Cloudflare account. Your code
-      goes only there, to your Git host and to the model provider you choose.{" "}
-      <a href={`${DOCS}/deploy/security/`}>Security</a>
-    </p>
-    <ul class="list">
-      {parts.map(([name, text]) => (
-        <li>
-          <strong>{name}</strong>
-          <p>{text}</p>
-        </li>
-      ))}
-    </ul>
-  </section>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-inner">
+          <div class="side-brand">
+            <a class="brand-link" href="#overview">
+              <span class="brand-mark" aria-hidden="true">
+                <Mark size={26} />
+              </span>
+              <span class="brand-name">Farstep</span>
+            </a>
+            <button
+              class="icon-button side-collapse"
+              type="button"
+              aria-label="Collapse sidebar"
+              data-collapse
+            >
+              <Icon name="panel" size={17} />
+            </button>
+          </div>
+          <div class="side-nav">
+            <a class="side-row" href="#new" data-group="new">
+              <span class="side-icon">
+                <Icon name="pen" />
+              </span>
+              <span class="side-label">New chat</span>
+            </a>
+            <button class="side-row" type="button" data-search>
+              <span class="side-icon">
+                <Icon name="search" />
+              </span>
+              <span class="side-label">Search</span>
+              <span class="side-hint">Ctrl K</span>
+            </button>
+            <a class="side-row" href="#projects" data-group="projects">
+              <span class="side-icon">
+                <Icon name="projects" />
+              </span>
+              <span class="side-label">Projects</span>
+            </a>
+          </div>
+          <nav class="side-scroll" aria-label="Topics">
+            <div class="side-group">
+              <div class="side-group-label">Pinned</div>
+              <a class="side-row selected" href="#overview" data-group="Farstep">
+                <span class="side-icon project-icon hue-green">
+                  <Mark size={19} />
+                </span>
+                <span class="side-label">Farstep</span>
+              </a>
+              <a class="side-row" href="#storefront" data-group="Storefront">
+                <span class="side-icon project-icon hue-teal">
+                  <Icon name="chart" />
+                </span>
+                <span class="side-label">Storefront</span>
+                <span
+                  class="dot-signal"
+                  role="img"
+                  aria-label="Needs you"
+                  data-unless="answered"
+                ></span>
+              </a>
+            </div>
+            <div class="side-group">
+              <div class="side-group-label">FAQs</div>
+              {questions.map((question) => (
+                <a class="side-row" href={`#${question.id}`} data-group={question.id}>
+                  <span class="side-label">{question.title}</span>
+                </a>
+              ))}
+            </div>
+          </nav>
+          <div class="side-account">
+            <button
+              class="side-account-button"
+              type="button"
+              aria-label="Your menu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              data-picker
+            >
+              <span class="avatar">Y</span>
+              <span class="side-account-name">
+                You<span class="side-account-meta"> · Docs, GitHub, theme</span>
+              </span>
+            </button>
+            <div class="msg-menu user-menu" role="menu" hidden>
+              <a class="msg-menu-item" role="menuitem" href={DOCS}>
+                <Icon name="book" size={16} />
+                <span class="side-label">Docs</span>
+              </a>
+              <a class="msg-menu-item" role="menuitem" href={REPOSITORY}>
+                <Icon name="pullRequest" size={16} />
+                <span class="side-label">GitHub</span>
+                <span class="side-meta">Apache 2.0</span>
+              </a>
+              <button class="msg-menu-item" type="button" role="menuitem" data-theme-switch>
+                <span class="theme-to-dark">
+                  <Icon name="moon" size={16} />
+                </span>
+                <span class="theme-to-light">
+                  <Icon name="sun" size={16} />
+                </span>
+                <span class="side-label theme-to-dark">Dark mode</span>
+                <span class="side-label theme-to-light">Light mode</span>
+              </button>
+              <div class="user-menu-line" role="separator"></div>
+              <p class="user-menu-email">Farstep is not a Cloudflare product.</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <div class="scrim" data-close aria-hidden="true"></div>
 
-  <section class="wrap">
-    <h2>Change the model any time</h2>
-    <p class="intro">
-      Use one model for the chat and another for the code, or pick one for each thread. Add any
-      model on OpenRouter. <a href={`${DOCS}/agents/models/`}>Plans and keys that work</a>
-    </p>
-    <div class="frame wide">
-      <Shot
-        name="models"
-        width={1015}
-        height={760}
-        alt="The Farstep app with the model menu open. It lists Claude, Gemini and GPT models."
-      />
+      <main class="sheet">
+        <button
+          class="icon-button expand-sidebar"
+          type="button"
+          aria-label="Show sidebar"
+          data-collapse
+        >
+          <Icon name="panel" />
+        </button>
+
+        <section
+          class="page new-chat"
+          data-view="new"
+          data-title="New chat"
+          data-kind="page"
+          hidden
+        >
+          <div class="new-chat-mark">
+            <Mark size={44} />
+          </div>
+          <h2 class="new-chat-title">What can I help with?</h2>
+          <div class="new-chat-form">
+            <Dock />
+          </div>
+          <p class="new-chat-alt">
+            Working on code? <a href="#storefront">Open a project</a>
+          </p>
+        </section>
+
+        <section class="page" data-view="projects" data-title="Projects" data-kind="page" hidden>
+          <div class="page-head">
+            <div class="page-head-text">
+              <h2 class="page-title">Projects</h2>
+            </div>
+            <a class="button button-primary" href="#install">
+              New project
+            </a>
+          </div>
+          <div class="cards">
+            <a class="card" href="#overview">
+              <h3>
+                <span class="project-icon hue-green">
+                  <Mark size={18} />
+                </span>
+                Farstep
+              </h3>
+              <p class="muted">What it is and how it works</p>
+            </a>
+            <a class="card" href="#storefront">
+              <h3>
+                <span class="project-icon hue-teal">
+                  <Icon name="chart" />
+                </span>
+                Storefront
+              </h3>
+              <p class="muted">A sample project with work in it</p>
+            </a>
+          </div>
+        </section>
+
+        <View id="overview" title="Farstep" project="Farstep" kind="project">
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">What is Farstep?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <h1 class="lead">Coding agents on Cloudflare, with any model</h1>
+            <div class="prose">
+              <p>
+                Farstep is an open source app for coding agents. Your coding agent can put your own
+                copy in your Cloudflare account. This page is a model of the app, so look around.
+              </p>
+            </div>
+            <div class="thread-rows topic-rows">
+              {topics.map((topic) => (
+                <a class="thread-row" href={`#${topic.id}`}>
+                  <span class="thread-curve" aria-hidden="true" />
+                  <Icon name="thread" size={15} />
+                  <span class="thread-row-title">{topic.title}</span>
+                </a>
+              ))}
+            </div>
+          </div>
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">How do I work with it?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>
+                Write what you want in the project chat. It starts a thread for each task, and each
+                thread has its own container and branch. Try it in{" "}
+                <a href="#storefront">Storefront</a>, a sample project:
+              </p>
+            </div>
+            <div class="thread-rows">
+              <SampleRows />
+            </div>
+          </div>
+          <Fragment slot="rail">
+            <Panel project="Farstep">
+              {topics.map((topic) => (
+                <a class="rail-thread" href={`#${topic.id}`}>
+                  <span class="rail-thread-glyph">
+                    <span class="glyph">
+                      <Icon name="ready" size={15} />
+                    </span>
+                  </span>
+                  <span class="rail-thread-text">
+                    <span class="rail-thread-title">{topic.title}</span>
+                    <span class="rail-thread-change">{topic.note}</span>
+                  </span>
+                </a>
+              ))}
+            </Panel>
+          </Fragment>
+        </View>
+
+        <View id="cloudflare" title="Run it on Cloudflare" project="Farstep" kind="thread">
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Where do the agents run?</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                In your own Cloudflare account. Farstep has no servers. Your code goes only there,
+                to your Git host and to the model provider you choose.{" "}
+                <a href={`${DOCS}/deploy/security/`}>Read about security</a>
+              </p>
+              <ul>
+                <li>
+                  <strong>Containers.</strong> Each task gets one of its own, with your repository
+                  on its own branch.
+                </li>
+                <li>
+                  <strong>Workers and Durable Objects.</strong> They run the app, and keep the state
+                  of each chat and thread.
+                </li>
+                <li>
+                  <strong>R2 and Artifacts.</strong> They hold project files, agent memory, and code
+                  that you keep on Cloudflare.
+                </li>
+              </ul>
+              <p>
+                Projects can also <a href={`${DOCS}/connect/cloudflare/`}>deploy to Cloudflare</a>.
+              </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <aside slot="rail" class="rail">
+            <section class="rail-section">
+              <h2 class="rail-label">Your copy</h2>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Install</span>
+                <span>With your coding agent</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Account</span>
+                <span>Yours</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Plan</span>
+                <span>Workers Paid, $5 a month</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Containers</span>
+                <span>Stop after 15 idle minutes</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Remove it</span>
+                <span>
+                  <code>npx farstep remove</code>
+                </span>
+              </div>
+            </section>
+          </aside>
+        </View>
+
+        <View id="models" title="Use any model" project="Farstep" kind="thread">
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Which models can I use?</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                The ones you have. Connect a plan or a key once, and all your projects can use it.
+                Choose one below, as you do in the app:
+              </p>
+            </div>
+            <div class="choices" role="group" aria-label="Choose a model">
+              {models.map((model, index) => (
+                <button
+                  class="choice"
+                  type="button"
+                  aria-pressed={index === 0 ? "true" : "false"}
+                  data-choose={index}
+                >
+                  <img
+                    src={`/logos/${logos[index]}.svg`}
+                    alt=""
+                    class:list={[index === 2 || index === 4 ? "ink-logo" : ""]}
+                    width="20"
+                    height="20"
+                  />
+                  <span>{model.name}</span>
+                  <small>{model.signIn}</small>
+                </button>
+              ))}
+            </div>
+            <div class="prose">
+              <p>
+                Use one model for the project chat and another for the code, or a different one for
+                each thread. You can change it in the middle of a conversation.
+              </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <aside slot="rail" class="rail">
+            <section class="rail-section" aria-live="polite">
+              <h2 class="rail-label">This thread</h2>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Model</span>
+                <span data-model>{models[0].name}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Sign-in</span>
+                <span data-sign-in>{models[0].signIn}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Runs</span>
+                <span data-runs>{models[0].runs}</span>
+              </div>
+            </section>
+            <a class="rail-more" href={`${DOCS}/agents/models/`}>
+              Plans and keys that work
+            </a>
+          </aside>
+        </View>
+
+        <View id="yours" title="Make it yours" project="Farstep" kind="thread">
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Can I change how it works?</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                Yes. Bring your skills, tools and rules. Agents also learn: correct the same thing
+                twice, and an agent can save it for next time.
+              </p>
+            </div>
+            <div class="agent-edit">
+              <div class="agent-edit-head">
+                <div class="agent-edit-text">
+                  <div class="agent-edit-title">Skill: release-notes</div>
+                  <div class="agent-edit-sub">
+                    <span data-unless="undone">Changed</span>
+                    <span data-if="undone" hidden>
+                      Undone
+                    </span>
+                  </div>
+                </div>
+                <div class="button-row">
+                  <button
+                    class="button button-quiet"
+                    type="button"
+                    data-set="undone"
+                    data-unless="undone"
+                  >
+                    Undo
+                  </button>
+                  <button
+                    class="button button-quiet"
+                    type="button"
+                    data-clear="undone"
+                    data-if="undone"
+                    hidden
+                  >
+                    Apply again
+                  </button>
+                </div>
+              </div>
+              <p class="agent-edit-reason">You asked for shorter release notes two times.</p>
+              <div class="review-rows agent-edit-lines" data-unless="undone">
+                <div class="review-rows-inner">
+                  <div class="review-row review-del">
+                    <span class="review-sign">-</span>
+                    <span class="review-code">Describe each change in a paragraph.</span>
+                  </div>
+                  <div class="review-row review-add">
+                    <span class="review-sign">+</span>
+                    <span class="review-code">Write one line for each change.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="prose">
+              <p>
+                You see each change and can undo it. And <a href={REPOSITORY}>the source</a> is
+                open, so you can change anything.
+              </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <aside slot="rail" class="rail">
+            <section class="rail-section">
+              <h2 class="rail-label">What you can set</h2>
+              <div class="setup">
+                {setup.map(([name, text, path]) => (
+                  <a href={`${DOCS}${path}`}>
+                    <strong>{name}</strong>
+                    <span>{text}</span>
+                  </a>
+                ))}
+              </div>
+            </section>
+          </aside>
+        </View>
+
+        <View id="pages" title="Get a page, not only an answer" project="Farstep" kind="thread">
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Make a page that shows what is left for the release.</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                Here it is. Check an item to try it. In Farstep, the page saves what you enter, and
+                agents in the project can read and change the same list.
+              </p>
+              <p>
+                Ask for a report, a chart, a tracker or a prototype. Farstep opens each page in a
+                browser first, and the agent corrects the errors it finds.
+              </p>
+              <p>
+                <a href={`${DOCS}/use/artifacts/`}>Read about artifacts</a>
+              </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <section slot="rail" class="artifact" aria-label="Release board">
+            <header class="artifact-head">
+              <Icon name="artifact" size={16} />
+              <div class="artifact-title-block">
+                <span class="artifact-title">Release board</span>
+                <span class="artifact-sub">Only you can open it</span>
+              </div>
+              <span class="spacer"></span>
+              <div class="artifact-versions">
+                <Tip
+                  icon="back"
+                  size={15}
+                  label="Older version"
+                  tip="Farstep keeps the last 50 versions of a page."
+                />
+                <span class="artifact-version-label">1 of 1</span>
+                <Tip
+                  icon="forward"
+                  size={15}
+                  label="Newer version"
+                  tip="This is the newest version."
+                />
+              </div>
+              <Tip
+                icon="link"
+                size={16}
+                label="Copy link"
+                tip="Each page has its own link in your deployment."
+              />
+              <Tip
+                icon="pin"
+                size={16}
+                label="Show as a tab"
+                tip="Pin a page to make it a tab beside Threads, Issues and Context."
+              />
+              <Tip icon="download" size={16} label="Download" tip="Download the page as a file." />
+            </header>
+            <div class="sample-page" data-tasks>
+              <p class="sample-page-count">
+                <strong data-left>2</strong> left for the release
+              </p>
+              <div class="sample-page-bar">
+                <span></span>
+              </div>
+              {tasks.map(([name, done]) => (
+                <label>
+                  <input type="checkbox" checked={done} />
+                  <span>{name}</span>
+                </label>
+              ))}
+            </div>
+          </section>
+        </View>
+
+        <View id="storefront" title="Storefront" project="Storefront" kind="project">
+          <span slot="pill" class="pill">
+            Sample project
+          </span>
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">
+              Three things today. Search takes four seconds to load. Some people can't sign in on
+              Safari. And our dependencies are a year old.
+            </div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>
+                I started a thread for each one. They work at the same time, on their own branches.
+              </p>
+            </div>
+            <div class="thread-rows">
+              <SampleRows />
+            </div>
+          </div>
+          <div class="msg msg-agent msg-from-thread">
+            <Tools place="chat" />
+            <a class="from-thread-head" href="#search">
+              <span class="thread-curve thread-curve-up" aria-hidden="true"></span>
+              <Icon name="thread" size={14} />
+              <span>Make search faster</span>
+            </a>
+            <div class="prose">
+              <p data-unless="merged">
+                Search now loads in 0.3 seconds. The change is ready. Open the thread to read it and
+                merge it.
+              </p>
+              <p data-if="merged" hidden>
+                You merged it. Search now loads in 0.3 seconds.
+              </p>
+            </div>
+            <div class="from-thread-meta">
+              <a href="#search">PR #48</a>
+              <span>Tests 126 passed</span>
+            </div>
+          </div>
+          <Fragment slot="rail">
+            <Panel project="Storefront">
+              <a class="rail-thread" href="#safari">
+                <span class="rail-thread-glyph">
+                  <span class="glyph glyph-waiting" data-unless="answered"></span>
+                  <span class="glyph" data-if="answered" hidden>
+                    <span class="working-dots" aria-hidden="true">
+                      <span></span>
+                      <span></span>
+                      <span></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="rail-thread-text">
+                  <span class="rail-thread-title">Fix sign-in on Safari</span>
+                  <span class="rail-thread-change" data-unless="answered">
+                    <span class="signal">Needs you</span>
+                  </span>
+                  <span class="rail-thread-change" data-if="answered" hidden>
+                    Working
+                  </span>
+                </span>
+                <span class="rail-thread-meta">2m</span>
+              </a>
+              <a class="rail-thread" href="#search">
+                <span class="rail-thread-glyph">
+                  <span class="glyph">
+                    <Icon name="ready" size={15} />
+                  </span>
+                </span>
+                <span class="rail-thread-text">
+                  <span class="rail-thread-title">Make search faster</span>
+                  <span class="rail-thread-change">
+                    Pull request #48 ·{" "}
+                    <span class="signal" data-unless="merged">
+                      Ready to merge
+                    </span>
+                    <span data-if="merged" hidden>
+                      Merged
+                    </span>
+                  </span>
+                </span>
+                <span class="rail-thread-meta">3m</span>
+              </a>
+              <div class="rail-thread">
+                <span class="rail-thread-glyph">
+                  <span class="glyph">
+                    <span class="working-dots" aria-hidden="true">
+                      <span></span>
+                      <span></span>
+                      <span></span>
+                    </span>
+                  </span>
+                </span>
+                <span class="rail-thread-text">
+                  <span class="rail-thread-title">Update dependencies</span>
+                  <span class="rail-thread-change">Working</span>
+                </span>
+                <span class="rail-thread-meta">1m</span>
+              </div>
+            </Panel>
+          </Fragment>
+        </View>
+
+        <View id="search" title="Make search faster" project="Storefront" kind="thread">
+          <Fragment slot="pill">
+            <span class="pill" data-unless="merged">
+              <Icon name="ready" size={13} />
+              Ready for review
+            </span>
+            <span class="pill" data-if="merged" hidden>
+              <Icon name="check" size={13} />
+              Merged
+            </span>
+          </Fragment>
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Search takes four seconds to load. Find out why and fix it.</div>
+            </div>
+          </div>
+          <div class="block block-steps">
+            <details class="steps">
+              <summary class="steps-summary">
+                Ran 3 commands, edited 2 files
+                <Icon name="chevronRight" size={13} />
+              </summary>
+              <div class="steps-list">
+                {steps.map(([verb, target]) => (
+                  <div class="step">
+                    <div class="step-row">
+                      <span class="step-verb">{verb}</span>
+                      <span class="step-target">{target}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>Search now loads in 0.3 seconds, down from 4.1.</p>
+              <ul>
+                <li>
+                  Each key press read the whole products table. An index on the name fixes that.
+                </li>
+                <li>The page now waits 150 ms after the last key press before it asks.</li>
+              </ul>
+              <p>All 126 tests pass.</p>
+              <p data-if="merged" hidden>
+                Merged to <code>main</code>. This thread is done.
+              </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <div class="block block-user" data-if="sent" hidden>
+            <div class="msg-user-body">
+              <div class="bubble" data-sent-text></div>
+            </div>
+          </div>
+          <div class="block block-agent" data-if="sent" hidden>
+            <div class="thinking">
+              <span class="working-dots" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </span>
+              Working on your review
+            </div>
+          </div>
+          <span slot="dock" class="pr-chip pr-chip-open">
+            <Icon name="pullRequest" size={15} />
+            <span>#48</span>
+          </span>
+          <Fragment slot="rail">
+            <aside class="rail" data-unless="review">
+              <section class="pr-card">
+                <div class="pr-card-head">
+                  <Icon name="pullRequest" size={15} />
+                  <span class="pr-card-name">Pull request #48</span>
+                  <span class="spacer"></span>
+                  <span data-unless="merged">Open</span>
+                  <span data-if="merged" hidden>
+                    Merged
+                  </span>
+                </div>
+                <div class="pr-card-title">Make search faster</div>
+                <div class="pr-card-branch">farstep/make-search-faster</div>
+                <ul class="pr-checks">
+                  {[
+                    ["Lint and format", "18s"],
+                    ["Type check", "41s"],
+                    ["Tests", "126 passed"],
+                  ].map(([name, note]) => (
+                    <li class="pr-check pr-check-success">
+                      <Icon name="check" size={14} />
+                      <span class="pr-check-name">{name}</span>
+                      <span class="pr-check-note">{note}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div class="pr-autofix">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Preview</span>
+                    <span class="pr-autofix-hint">b7d3e9f runs now.</span>
+                  </div>
+                  <div class="preview-open">
+                    <button
+                      class="button button-small"
+                      type="button"
+                      data-tip="Open a live copy of the change, before you merge it."
+                    >
+                      Open
+                      <Icon name="external" size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div class="pr-autofix">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Auto-fix</span>
+                    <span class="pr-autofix-hint" data-unless="autofix">
+                      Off
+                    </span>
+                    <span class="pr-autofix-hint" data-if="autofix" hidden>
+                      Fixes failed checks and answers comments
+                    </span>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Auto-fix"
+                    data-switch="autofix"
+                  >
+                    <span class="switch-knob"></span>
+                  </button>
+                </div>
+                <div class="review-agents">
+                  <div class="review-agents-foot">
+                    <button
+                      class="button button-quiet button-small"
+                      type="button"
+                      data-tip="A review agent reads the change and lists what is wrong."
+                    >
+                      Run a review
+                    </button>
+                    <button
+                      class="button button-quiet button-small"
+                      type="button"
+                      data-tip="A separate agent runs the change and uses it like a person."
+                    >
+                      Check that it works
+                    </button>
+                  </div>
+                </div>
+                <div class="pr-card-actions">
+                  <button
+                    class="button button-primary"
+                    type="button"
+                    data-set="merged"
+                    data-unless="merged"
+                  >
+                    Merge
+                  </button>
+                  <span class="merge-ready" data-unless="merged">
+                    <button
+                      class="button"
+                      type="button"
+                      data-tip="The change waits for its turn, and merges when its checks pass."
+                    >
+                      Merge when ready
+                    </button>
+                  </span>
+                  <button class="button" type="button" data-set="review">
+                    Review changes
+                  </button>
+                </div>
+              </section>
+              <section class="rail-section">
+                <h2 class="rail-label">Thread</h2>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Started by</span>
+                  <span>Storefront</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Model</span>
+                  <span data-model>{models[0].name}</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Credential</span>
+                  <span data-sign-in>{models[0].signIn}</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Branch</span>
+                  <span>farstep/make-search-faster</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Container</span>
+                  <span>Asleep, resumes on reply</span>
+                </div>
+              </section>
+              <section class="rail-section">
+                <h2 class="rail-label">Spend</h2>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Cost</span>
+                  <span>$1.15</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Tokens</span>
+                  <span>396k in, 7k out</span>
+                </div>
+              </section>
+            </aside>
+            <section class="review" data-if="review" hidden aria-label="Review changes">
+              <header class="review-head">
+                <Icon name="pullRequest" size={16} />
+                <div class="review-title-block">
+                  <h2 class="review-title">Review changes</h2>
+                  <span class="review-sub">
+                    farstep/make-search-faster → main · 2 files
+                    <span class="review-counts">
+                      <span class="review-plus">+3</span>
+                      <span class="review-minus">−1</span>
+                    </span>
+                  </span>
+                </div>
+                <span class="spacer"></span>
+                <Tip icon="reload" label="Read the diff again" tip="Read the newest commit." />
+                <button class="icon-button" type="button" aria-label="Close" data-clear="review">
+                  <Icon name="close" size={17} />
+                </button>
+              </header>
+              <div class="review-scope">
+                <div class="segmented">
+                  <button class="segment selected" type="button" aria-pressed="true">
+                    All changes
+                  </button>
+                  <button
+                    class="segment"
+                    type="button"
+                    data-tip="See only what changed since your last message."
+                  >
+                    Last turn
+                  </button>
+                </div>
+              </div>
+              <div class="review-files">
+                {diff.map((file) => (
+                  <section class="review-file">
+                    <div class="review-file-head">
+                      <Icon name="chevronDown" size={14} />
+                      <span class="review-file-path">{file.file}</span>
+                      <span class="spacer" />
+                      <span class="review-counts">
+                        <span class="review-plus">
+                          +{file.rows.filter(([kind]) => kind === "add").length}
+                        </span>
+                        <span class="review-minus">
+                          −{file.rows.filter(([kind]) => kind === "del").length}
+                        </span>
+                      </span>
+                    </div>
+                    <div class="review-rows">
+                      <div class="review-rows-inner">
+                        {file.rows.map(([kind, line, text]) => (
+                          <button
+                            class:list={[
+                              "review-row",
+                              kind === "add" && "review-add",
+                              kind === "del" && "review-del",
+                            ]}
+                            type="button"
+                            title="Comment on this line"
+                            data-line={`${file.file}:${line}`}
+                          >
+                            <span class="review-num">{kind === "add" ? "" : line}</span>
+                            <span class="review-num">{kind === "del" ? "" : line}</span>
+                            <span class="review-code">
+                              <span class="review-sign">
+                                {kind === "add" ? "+" : kind === "del" ? "-" : ""}
+                              </span>
+                              {text}
+                            </span>
+                            <span class="review-add-mark" aria-hidden="true">
+                              <Icon name="plus" size={12} />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                ))}
+              </div>
+              <footer class="review-foot">
+                <div class="review-foot-row">
+                  <span class="review-hint" data-review-hint>
+                    Click a line to comment on it.
+                  </span>
+                  <span class="spacer"></span>
+                  <button class="button button-primary" type="button" disabled data-send-review>
+                    Send review
+                  </button>
+                </div>
+              </footer>
+              <template data-compose>
+                <div class="review-thread">
+                  <div class="review-compose">
+                    <textarea
+                      class="review-input"
+                      rows="3"
+                      placeholder="Tell the agent what to change on this line"
+                      aria-label="Comment"
+                    ></textarea>
+                    <div class="review-compose-foot">
+                      <span class="spacer"></span>
+                      <button class="button button-small" type="button" data-compose-cancel>
+                        Cancel
+                      </button>
+                      <button
+                        class="button button-small button-primary"
+                        type="button"
+                        data-compose-add
+                      >
+                        Add comment
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </section>
+          </Fragment>
+        </View>
+
+        <View id="safari" title="Fix sign-in on Safari" project="Storefront" kind="thread">
+          <Fragment slot="pill">
+            <span class="pill pill-needs" data-unless="answered">
+              <span class="dot-signal"></span>Waiting on you
+            </span>
+            <span class="pill" data-if="answered" hidden>
+              Working
+            </span>
+          </Fragment>
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Some people can't sign in on Safari.</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                Safari drops our sign-in cookie, because another domain sets it. I can set it from
+                your own domain.
+              </p>
+            </div>
+            <div class="mcp-input">
+              <div class="mcp-input-head">
+                <Icon name="chat" size={15} />
+                <span>Question</span>
+              </div>
+              <p class="mcp-input-message">Keep people signed in for 7 or 30 days?</p>
+              <div class="question-choices" data-unless="answered">
+                <button class="button" type="button" data-set="answered" data-answer="7 days">
+                  7 days
+                </button>
+                <button class="button" type="button" data-set="answered" data-answer="30 days">
+                  30 days
+                </button>
+                <p class="field-hint">Or write your answer in the message box.</p>
+              </div>
+            </div>
+          </div>
+          <div class="block block-user" data-if="answered" hidden>
+            <div class="msg-user-body">
+              <div class="bubble" data-answer-text>
+                30 days
+              </div>
+            </div>
+          </div>
+          <div class="block block-agent" data-if="answered" hidden>
+            <div class="thinking">
+              <span class="working-dots" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </span>
+              Working on it
+            </div>
+          </div>
+          <aside slot="rail" class="rail">
+            <section class="rail-section">
+              <h2 class="rail-label">Thread</h2>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Started by</span>
+                <span>Storefront</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Model</span>
+                <span data-model>{models[0].name}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Credential</span>
+                <span data-sign-in>{models[0].signIn}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Branch</span>
+                <span>farstep/fix-sign-in-on-safari</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Container</span>
+                <span data-unless="answered">Waits for your answer</span>
+                <span data-if="answered" hidden>
+                  Running
+                </span>
+              </div>
+            </section>
+          </aside>
+        </View>
+
+        <View id="cost" title="What does it cost?" kind="chat">
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">What does it cost?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>Farstep is free and open source. You pay two others:</p>
+              <ul>
+                <li>
+                  <strong>Cloudflare:</strong> $5 a month for Workers Paid, plus{" "}
+                  <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>
+                    use above its allowance
+                  </a>
+                  .
+                </li>
+                <li>
+                  <strong>Your models:</strong> the plan or the API key that you connect.
+                </li>
+              </ul>
+              <p>The app shows what each thread spends and what is left on your plans.</p>
+            </div>
+          </div>
+        </View>
+
+        <View id="team" title="Can my team use it?" kind="chat">
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">Can my team use it?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>
+                Yes. Send each person an invite link. Everyone has private projects, chats and
+                sign-ins, and you share the projects you want to share.
+              </p>
+              <p>
+                People in a shared project see the same threads and write to the same agents. It
+                runs on your organization's API keys.{" "}
+                <a href={`${DOCS}/use/sharing/`}>Work with others</a>
+              </p>
+            </div>
+          </div>
+        </View>
+
+        <View id="install" title="How do I install it?" kind="chat">
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">How do I install it?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <ol>
+                <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
+                <li>
+                  Copy the prompt below and paste it into your coding agent. The agent asks you
+                  three short questions and does the install.
+                </li>
+                <li>Approve the sign-in on Cloudflare's own page.</li>
+                <li>Open the link you get, and connect a model.</li>
+              </ol>
+              <p>
+                Do you prefer a terminal? Run <code>npx farstep</code> yourself. Both ways need git
+                and Node 20 or newer, and take about 10 minutes.
+              </p>
+              <p>
+                {"To take it out again, run "}
+                <code>npx farstep remove</code>
+                {". On Windows, "}
+                <a href={`${DOCS}/start/deploy/`}>deploy from a GitHub fork</a>.
+              </p>
+            </div>
+            <details class="steps">
+              <summary class="steps-summary">
+                Read the prompt
+                <Icon name="chevronRight" size={13} />
+              </summary>
+              <pre class="code" tabindex="0">{PROMPT}</pre>
+            </details>
+          </div>
+        </View>
+      </main>
     </div>
-  </section>
-
-  <section class="wrap">
-    <h2>Make it yours</h2>
-    <ul class="list">
-      {yours.map(([name, text, path]) => (
-        <li>
-          <a href={`${DOCS}${path}`}>{name}</a>
-          <p>{text}</p>
-        </li>
-      ))}
-      <li>
-        <a href={REPOSITORY}>Source code</a>
-        <p>All of it is Apache 2.0. Fork it and change anything.</p>
-      </li>
-    </ul>
-  </section>
-
-  <section class="forest install-now" id="install">
-    <div class="wrap columns">
-      <div>
-        <h2>Put it on your Cloudflare account</h2>
-        <Install id="setup" />
-        <p class="needs">
-          On Windows, or without a terminal?{" "}
-          <a href={`${DOCS}/start/deploy/`}>Deploy from a GitHub fork</a>.
-        </p>
-        <details>
-          <summary>Read the prompt for your coding agent</summary>
-          <pre tabindex="0">{PROMPT}</pre>
-        </details>
-      </div>
-      <div>
-        <ol>
-          <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
-          <li>
-            Run the command, and approve the sign-in on Cloudflare's own page. You need git and Node
-            20 or newer.
-          </li>
-          <li>Open the link it prints, and connect a model.</li>
-        </ol>
-        <p class="needs">
-          It takes about 10 minutes. Cloudflare costs $5 a month, plus{" "}
-          <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>use above the plan's allowance</a>
-          . <code>npx farstep remove</code> takes it out again.
-        </p>
+    <div class="search-layer" data-palette hidden>
+      <button
+        class="sheet-scrim"
+        type="button"
+        aria-label="Close search"
+        data-palette-close
+      ></button>
+      <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">
+        <div class="search-field">
+          <Icon name="search" size={16} />
+          <input
+            class="search-input"
+            placeholder="Search threads, pages and projects"
+            aria-label="Search"
+          />
+          <kbd class="search-kbd">esc</kbd>
+        </div>
+        <div class="search-results">
+          {results.map((item) => (
+            <a class="search-row" href={`#${item.id}`}>
+              <span class="search-glyph">
+                <Icon name="chat" size={16} />
+              </span>
+              <span class="search-label">{item.title}</span>
+              <span class="search-meta">{item.kind}</span>
+            </a>
+          ))}
+          <p class="search-empty" hidden>
+            Nothing matches.
+          </p>
+        </div>
       </div>
     </div>
-  </section>
-</Page>
+    <p class="tip" role="status" data-tip-box hidden></p>
+    <p class="status" role="status" data-status></p>
+    <script>
+      import { models } from "../app/content";
+
+      /** The page works like the app: the address says which view is open, and flags say what you did. */
+
+      const all = <E extends HTMLElement>(selector: string, root: ParentNode = document) => [
+        ...root.querySelectorAll<E>(selector),
+      ];
+
+      const shell = document.getElementById("shell");
+      const palette = document.querySelector<HTMLElement>("[data-palette]");
+      const paletteInput = palette?.querySelector("input") ?? null;
+      const tip = document.querySelector<HTMLElement>("[data-tip-box]");
+      const status = document.querySelector("[data-status]");
+      const views = all("[data-view]");
+
+      const openDrawer = (open: boolean) => {
+        shell?.classList.toggle("drawer-open", open);
+
+        for (const item of all("[data-drawer]")) item.setAttribute("aria-expanded", String(open));
+      };
+
+      const closeMenus = () => {
+        for (const picker of all("[data-picker]")) {
+          picker.setAttribute("aria-expanded", "false");
+          picker.nextElementSibling?.setAttribute("hidden", "");
+        }
+      };
+
+      /** Say what a button does in Farstep, over the message box, for a few seconds. */
+      let tipTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const sayTip = (text: string | null) => {
+        if (tip === null) return;
+
+        clearTimeout(tipTimer);
+        tip.hidden = text === null;
+        tip.textContent = text;
+
+        if (text !== null) tipTimer = setTimeout(() => sayTip(null), 6000);
+      };
+
+      const filterPalette = () => {
+        const words = paletteInput?.value.trim().toLowerCase() ?? "";
+        const rows = palette === null ? [] : all(".search-row", palette);
+
+        for (const row of rows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(words);
+
+        const found = rows.filter((row) => !row.hidden);
+
+        for (const row of rows) row.classList.toggle("selected", row === found[0]);
+
+        palette?.querySelector(".search-empty")?.toggleAttribute("hidden", found.length > 0);
+      };
+
+      const openPalette = (open: boolean) => {
+        if (palette === null || palette.hidden === !open) return;
+
+        palette.hidden = !open;
+
+        if (!open || paletteInput === null) return;
+
+        paletteInput.value = "";
+        filterPalette();
+        paletteInput.focus();
+      };
+
+      const showTab = (view: HTMLElement, name: string) => {
+        for (const tab of all("[data-tab]", view)) {
+          const on = tab.dataset["tab"] === name;
+
+          tab.classList.toggle("rail-tab-on", on);
+          tab.setAttribute("aria-selected", String(on));
+        }
+
+        for (const pane of all("[data-pane]", view)) pane.hidden = pane.dataset["pane"] !== name;
+      };
+
+      /** The side panel of a project: open, closed, or in place of the chat. */
+      const setPanel = (view: HTMLElement, action: string) => {
+        if (action === "full") {
+          view.classList.toggle("panel-full");
+
+          return;
+        }
+
+        const open = action === "open";
+
+        view.classList.remove("panel-full");
+        view.classList.toggle("panel-closed", !open);
+
+        for (const part of all(".panel-head, [data-pane]", view))
+          part.classList.toggle("rail-picked", open);
+      };
+
+      const wireReview = (review: HTMLElement) => {
+        const form = review.querySelector<HTMLTemplateElement>("[data-compose]");
+        const send = review.querySelector<HTMLButtonElement>("[data-send-review]");
+        const hint = review.querySelector("[data-review-hint]");
+        const comments: Array<string> = [];
+
+        for (const row of all("[data-line]", review))
+          row.addEventListener("click", () => {
+            const box = form?.content.firstElementChild?.cloneNode(true);
+
+            review.querySelector(".review-compose")?.closest(".review-thread")?.remove();
+
+            if (!(box instanceof HTMLElement)) return;
+
+            row.after(box);
+
+            const input = box.querySelector("textarea");
+
+            input?.focus();
+            box.querySelector("[data-compose-cancel]")?.addEventListener("click", () => {
+              box.remove();
+              row.focus();
+            });
+            box.querySelector("[data-compose-add]")?.addEventListener("click", () => {
+              const text = input?.value.trim() ?? "";
+
+              if (text === "") {
+                input?.focus();
+
+                return;
+              }
+
+              const note = document.createElement("div");
+              const words = document.createElement("div");
+
+              note.className = "review-comment";
+              words.className = "review-comment-text";
+              words.textContent = text;
+              note.append(words);
+              box.replaceChildren(note);
+              row.classList.add("review-row-noted");
+              comments.push(`${row.dataset["line"] ?? ""} ${text}`);
+
+              if (send !== null) send.disabled = false;
+
+              if (hint !== null)
+                hint.textContent =
+                  comments.length === 1 ? "1 comment" : `${comments.length} comments`;
+            });
+          });
+
+        send?.addEventListener("click", () => {
+          for (const item of all("[data-sent-text]")) item.textContent = comments.join("\n");
+
+          setFlag("sent", true);
+          setFlag("review", false);
+          send.disabled = true;
+        });
+      };
+
+      const viewOf = (id: string) => views.find((item) => item.dataset["view"] === id);
+
+      const show = () => {
+        const name = location.hash.slice(1);
+        const view = viewOf(name) ?? viewOf("overview");
+
+        if (view === undefined) return;
+
+        for (const item of views) item.hidden = item !== view;
+
+        // On a phone, a chat has its own bar in place of the one at the top, as in the app.
+        shell?.classList.toggle("route-thread", view.dataset["kind"] !== "page");
+
+        const group = view.querySelector(".crumb")?.textContent?.trim() ?? view.dataset["title"];
+        const id = view.dataset["view"];
+
+        for (const row of all("[data-group]")) {
+          const on = row.dataset["group"] === group || row.dataset["group"] === id;
+
+          row.classList.toggle("selected", on);
+
+          if (on) row.setAttribute("aria-current", "page");
+          else row.removeAttribute("aria-current");
+        }
+
+        // The app opens a chat at its end. Here the reader starts at the top.
+        for (const part of all(".thread-scroll, .thread-body", view)) part.scrollTop = 0;
+        const bar = document.querySelector("[data-bar]");
+
+        if (bar !== null) bar.textContent = view.dataset["title"] ?? "Farstep";
+        closeMenus();
+        openPalette(false);
+        sayTip(null);
+        openDrawer(false);
+      };
+
+      const setFlag = (flag: string, on: boolean) => {
+        for (const item of all(`[data-if="${flag}"]`)) item.hidden = !on;
+
+        for (const item of all(`[data-unless="${flag}"]`)) item.hidden = on;
+      };
+
+      const choose = (index: number) => {
+        const model = models[index];
+
+        if (model === undefined) return;
+
+        for (const item of all("[data-model]")) item.textContent = model.name;
+
+        for (const item of all("[data-sign-in]")) item.textContent = model.signIn;
+
+        for (const item of all("[data-runs]")) item.textContent = model.runs;
+
+        for (const item of all("[data-choose]")) {
+          const on = Number(item.dataset["choose"]) === index;
+
+          item.classList.toggle("selected", on);
+          item.setAttribute(
+            item.role === "menuitemradio" ? "aria-checked" : "aria-pressed",
+            String(on),
+          );
+        }
+      };
+
+      const copy = async (button: HTMLElement) => {
+        const place = button.querySelector("[data-copy-label]") ?? button;
+        const label = button.dataset["label"] ?? place.textContent ?? "";
+
+        const copied = await navigator.clipboard.writeText(button.dataset["copy"] ?? "").then(
+          () => true,
+          () => false,
+        );
+
+        button.dataset["label"] = label;
+        place.textContent = copied ? "Copied" : "Not copied";
+
+        if (status !== null)
+          status.textContent = copied ? "Copied" : "The browser did not allow the copy.";
+        setTimeout(() => (place.textContent = label), 2000);
+      };
+
+      const switchTheme = () => {
+        const { dataset } = document.documentElement;
+
+        const dark =
+          dataset["theme"] === undefined
+            ? matchMedia("(prefers-color-scheme: dark)").matches
+            : dataset["theme"] === "dark";
+
+        const next = dark ? "light" : "dark";
+
+        dataset["theme"] = next;
+
+        try {
+          localStorage.setItem("farstep.theme", next);
+        } catch {
+          // The choice then lasts until the page closes.
+        }
+      };
+
+      document.addEventListener("click", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const button = target?.closest<HTMLElement>("button, [data-close]");
+
+        if (button?.dataset["picker"] !== undefined) {
+          const open = button.getAttribute("aria-expanded") === "true";
+          const panel = button.nextElementSibling;
+
+          closeMenus();
+
+          if (!open && panel instanceof HTMLElement) {
+            button.setAttribute("aria-expanded", "true");
+            panel.hidden = false;
+            panel.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+          }
+
+          return;
+        }
+
+        // Effort goes to its next level and leaves the menu open.
+        if (button?.dataset["effort"] !== undefined) {
+          const levels = button.dataset["effort"].split(",");
+          const now = button.querySelector(".model-menu-value")?.textContent ?? "";
+          const next = levels[(levels.indexOf(now) + 1) % levels.length] ?? "";
+
+          for (const item of all("[data-effort] .model-menu-value")) item.textContent = next;
+
+          return;
+        }
+
+        if (
+          target?.closest(".model-menu-panel, .user-menu") === null ||
+          button?.dataset["choose"] !== undefined
+        )
+          closeMenus();
+
+        if (button?.dataset["tip"] === undefined) sayTip(null);
+
+        if (button === null || button === undefined) return;
+
+        const {
+          answer,
+          choose: index,
+          clear,
+          close,
+          collapse,
+          copy: text,
+          copyTurn,
+          drawer: menu,
+          paletteClose,
+          panel,
+          search,
+          set,
+          switch: toggle,
+          tab,
+          themeSwitch,
+          tip: words,
+        } = button.dataset;
+
+        const view = button.closest<HTMLElement>("[data-view]");
+
+        if (words !== undefined) sayTip(words);
+
+        if (collapse !== undefined) shell?.classList.toggle("collapsed");
+
+        if (search !== undefined) {
+          openDrawer(false);
+          openPalette(true);
+        }
+
+        if (paletteClose !== undefined) openPalette(false);
+
+        if (tab !== undefined && view !== null) showTab(view, tab);
+
+        if (panel !== undefined && view !== null) setPanel(view, panel);
+
+        if (toggle !== undefined) {
+          const on = button.getAttribute("aria-checked") !== "true";
+
+          button.setAttribute("aria-checked", String(on));
+          setFlag(toggle, on);
+        }
+
+        if (copyTurn !== undefined)
+          void navigator.clipboard
+            .writeText(
+              [...(button.closest(".msg, .block")?.querySelectorAll(".bubble, .prose") ?? [])]
+                .map((part) => (part instanceof HTMLElement ? part.innerText : ""))
+                .join("\n\n"),
+            )
+            .then(
+              () => sayTip("Copied"),
+              () => sayTip("The browser did not allow the copy."),
+            );
+
+        if (index !== undefined) choose(Number(index));
+
+        if (text !== undefined) void copy(button);
+
+        if (themeSwitch !== undefined) switchTheme();
+
+        if (menu !== undefined) openDrawer(!shell?.classList.contains("drawer-open"));
+
+        if (close !== undefined) openDrawer(false);
+
+        if (answer !== undefined)
+          for (const item of all("[data-answer-text]")) item.textContent = answer;
+
+        if (set !== undefined) setFlag(set, true);
+
+        if (clear !== undefined) setFlag(clear, false);
+
+        const flag = set ?? clear;
+
+        // The button that was pressed is gone, so the focus goes to the one in its place.
+        if (flag !== undefined && button.offsetParent === null)
+          all("button", button.closest("[data-view]") ?? document)
+            .find((item) => item.dataset["set"] === flag || item.dataset["clear"] === flag)
+            ?.focus();
+      });
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          const open = document.querySelector<HTMLElement>('[data-picker][aria-expanded="true"]');
+
+          closeMenus();
+          openDrawer(false);
+          openPalette(false);
+          sayTip(null);
+          open?.focus();
+        }
+
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          openPalette(palette?.hidden === true);
+        }
+
+        if (palette?.hidden === false && event.target === paletteInput && event.key === "Enter")
+          palette.querySelector<HTMLElement>(".search-row.selected")?.click();
+
+        const row = event.target instanceof HTMLElement ? event.target : null;
+
+        if (row?.role !== "menuitemradio") return;
+
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+
+        const next =
+          event.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+
+        event.preventDefault();
+
+        if (next instanceof HTMLElement) next.focus();
+      });
+
+      for (const board of all("[data-tasks]"))
+        board.addEventListener("change", () => {
+          const boxes = all<HTMLInputElement>("input", board);
+          const done = boxes.filter((box) => box.checked).length;
+          const left = board.querySelector("[data-left]");
+
+          if (left !== null) left.textContent = String(boxes.length - done);
+          board.style.setProperty("--done", `${(100 * done) / boxes.length}%`);
+        });
+
+      for (const review of all(".review")) wireReview(review);
+
+      paletteInput?.addEventListener("input", filterPalette);
+
+      // A press on the view that is already open changes no address, so the palette closes here.
+      palette?.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest(".search-row") !== null)
+          openPalette(false);
+      });
+
+      for (const input of all<HTMLInputElement>("[data-find-thread]"))
+        input.addEventListener("input", () => {
+          for (const row of all(".rail-thread", input.closest("[data-pane]") ?? document))
+            row.hidden = !(row.textContent ?? "")
+              .toLowerCase()
+              .includes(input.value.trim().toLowerCase());
+        });
+
+      addEventListener("hashchange", show);
+
+      show();
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  @import "../../../web/src/styles.css";
+  @import "../app/app.css";
+</style>
