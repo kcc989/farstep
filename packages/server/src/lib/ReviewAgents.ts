@@ -48,6 +48,16 @@ export const Stored = Schema.Struct({
   gaveUp: Schema.Boolean,
   /** Counts the starts, so each one has its own message id. */
   starts: Schema.Number,
+  /** The reviewer could not start, and starts again at this time. */
+  retry: Schema.optionalKey(
+    Schema.Struct({
+      at: Schema.Number,
+      /** Tries that failed. */
+      failed: Schema.Number,
+      /** `Target.previous` of the round that did not start. */
+      previous: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 
 export type Stored = typeof Stored.Type;
@@ -101,6 +111,16 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
  */
 export type Step = "wait" | "keep" | "start" | "ask" | "giveUp";
 
+/**
+ * How long to wait after each start that failed. While a deployment updates, its objects run
+ * different versions for some minutes and calls between them fail, so the tries go past that.
+ */
+export const RETRY_MS: ReadonlyArray<number> = [30_000, 2 * 60_000, 5 * 60_000, 10 * 60_000];
+
+/** The next start of a reviewer that could not start, or null. */
+export const retryOf = (stored: Stored | null) =>
+  stored?.state === "running" && !stored.submitted ? (stored.retry ?? null) : null;
+
 /** What `next` reads of the thread that made the change. */
 type Author = Parameters<typeof waitsWithReport>[0] & Pick<ThreadSummary, "ask">;
 
@@ -120,6 +140,10 @@ export const next = (
   if (!agent.enabled) return "wait";
 
   if (stored === null) return "start";
+
+  const retry = retryOf(stored);
+
+  if (retry !== null) return now >= retry.at ? "start" : "wait";
 
   if (isRunning(stored, now)) return "wait";
 

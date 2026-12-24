@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
 import { checkout, fits, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
@@ -65,6 +65,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const sent: Array<string> = [];
   const asked: Array<string> = [];
   const waits: Array<string> = [];
+  const retries: Array<number> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   const erased: Array<string> = [];
@@ -105,6 +106,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     finished: () => Effect.void,
     erase: (id) => Effect.sync(() => void erased.push(id)),
     later: () => Effect.void,
+    retry: (_review, afterMs) => Effect.sync(() => void retries.push(afterMs)),
   });
 
   /** The author ends a turn with this commit at its tip. */
@@ -172,6 +174,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     sent,
     asked,
     waits,
+    retries,
     touch,
     be,
     erased,
@@ -189,6 +192,45 @@ it("ends a reviewer whose thread is deleted while it starts", async () => {
 
   expect(flow.erased).toEqual(["thr_reviewer1"]);
   expect(await flow.list()).toEqual([]);
+});
+
+it("starts a reviewer again after a start that failed, and gives up in the end", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const flow = await project();
+    const advance = () => run(flow.reviews.advance(author));
+
+    flow.whileSending(Effect.die(new Error('Method "trial" not found on Durable Object')));
+    await flow.push("a".repeat(40), "p1");
+    expect(await flow.list()).toMatchObject([{ state: "running" }]);
+
+    // Too soon: another step of the thread does not start it early.
+    await advance();
+    expect(flow.sent).toHaveLength(1);
+
+    flow.whileSending(Effect.void);
+    vi.advanceTimersByTime(flow.retries[0] ?? 0);
+    await advance();
+    expect(flow.sent).toHaveLength(2);
+    await flow.answer({ summary: "", findings: [] });
+    expect(await flow.list()).toMatchObject([{ state: "done" }]);
+
+    flow.whileSending(Effect.die(new Error("down")));
+    await flow.push("b".repeat(40), "p2");
+
+    for (let index = 0; index < 6; index += 1) {
+      vi.advanceTimersByTime(flow.retries.at(-1) ?? 0);
+      await advance();
+    }
+
+    expect(flow.sent).toHaveLength(7);
+    expect(await flow.list()).toMatchObject([
+      { state: "failed", problem: "The reviewer could not start." },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("sends high findings back and closes them when the fix holds", async () => {

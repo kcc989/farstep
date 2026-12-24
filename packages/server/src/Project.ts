@@ -1919,6 +1919,8 @@ This project is shared, so it has no general memory: use only the project scope,
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
+        retry: ({ id, threadId }, after) =>
+          reviewTick.schedule(`retry:${id}`, { after, payload: { threadId } }).pipe(Effect.orDie),
       });
 
       /** What a reviewer's thread needs for its next turn; null: it reviews no open change. */
