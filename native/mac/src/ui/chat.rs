@@ -3,6 +3,7 @@
 
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
+use super::ask;
 use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::notice::Notice;
@@ -51,6 +52,10 @@ enum Item {
     Threads(Vec<Link>),
     /// The entry it starts at, its text, what else it has, and how many times in a row it came.
     Notice(String, String, Option<AgentEditRef>, Option<Fault>, usize),
+    /// A card that waits for the person, or did: its entry.
+    Ask(Box<Entry>),
+    /// The person's answer to a card.
+    Said(String, String),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
     Tab(String, String, ArtifactTabChange),
 }
@@ -71,9 +76,22 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
         }
         _ => items.push(Item::Threads(vec![link])),
     };
+    // What a thread says has its title over it, so its row just before goes.
+    let drop_row = |items: &mut Vec<Item>, thread_id: &str| {
+        if let Some(Item::Threads(links)) = items.last_mut() {
+            links.retain(|link| link.thread_id != thread_id);
+            if links.is_empty() {
+                items.pop();
+            }
+        }
+    };
     for entry in entries {
         let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
         match entry {
+            entry if ask::asks(entry) => items.push(Item::Ask(Box::new(entry.clone()))),
+            Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
+                items.extend(ask::said(entry).map(|(of, text)| Item::Said(of.to_owned(), text.to_owned())))
+            }
             Entry::User { text, attachments, .. } => {
                 items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default()))
             }
@@ -90,23 +108,29 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
-            Entry::Report { thread_id, report, attachments, .. } => items.push(Item::FromThread {
-                at,
-                thread_id: thread_id.clone(),
-                title: String::new(),
-                text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
-                report: Some(report.clone()),
-                attachments: attachments.clone().unwrap_or_default(),
-            }),
-            Entry::Message { direction, thread_id, title, text, .. } => match direction {
-                EntryMessageDirection::In => items.push(Item::FromThread {
+            Entry::Report { thread_id, report, attachments, .. } => {
+                drop_row(&mut items, thread_id);
+                items.push(Item::FromThread {
                     at,
                     thread_id: thread_id.clone(),
-                    title: title.clone(),
-                    text: text.clone(),
-                    report: None,
-                    attachments: Vec::new(),
-                }),
+                    title: String::new(),
+                    text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
+                    report: Some(report.clone()),
+                    attachments: attachments.clone().unwrap_or_default(),
+                });
+            }
+            Entry::Message { direction, thread_id, title, text, .. } => match direction {
+                EntryMessageDirection::In => {
+                    drop_row(&mut items, thread_id);
+                    items.push(Item::FromThread {
+                        at,
+                        thread_id: thread_id.clone(),
+                        title: title.clone(),
+                        text: text.clone(),
+                        report: None,
+                        attachments: Vec::new(),
+                    });
+                }
                 EntryMessageDirection::Out => {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }
@@ -356,6 +380,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
             message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
+        Item::Ask(entry) => ask::view(s, p, &entries, &entry),
+        Item::Said(of, text) => ask::said_view(s, p, &of, &text),
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
         Item::Notice(id, text, edit, fault, times) => {
             let notice = Notice { text: &text, edit: edit.as_ref(), fault: fault.as_ref(), times };
@@ -387,12 +413,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let content = col().w_full().children(over_composer(s, p, room)).children(buttons).child(composer(
-        s,
-        p,
-        &format!("Message {name}"),
-    ));
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, content))
+    let over = over_composer(s, p, room).into_iter().chain(buttons).collect();
+    let composer = composer(s, p, &format!("Message {name}"));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
 }
 
 /// `.composer-buttons`: the project's own buttons. A press sends the button's message.

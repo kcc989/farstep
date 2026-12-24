@@ -1,0 +1,117 @@
+import type { AskChoice, AskFact } from "@farstep/contract/Ask";
+import * as Effect from "effect/Effect";
+import { Component, Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { icon } from "./Icons.ts";
+
+/** The parts of a card that waits for the person: an agent's question, or a call to allow. */
+
+/** A question that comes in takes the focus, so number keys answer it. Not from half a message. */
+export const FocusQuestion = Mount.make("FocusQuestion", {}, (card: HTMLDivElement) =>
+  // On a chat that opens, the message box takes the focus first.
+  Effect.map(Effect.sleep(50), () => {
+    const at = globalThis.document.activeElement;
+    const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement;
+
+    if (!typing || (at.matches(".composer-input") && at.value.trim() === ""))
+      card.focus({ preventScroll: true });
+
+    return Component.noop;
+  }),
+);
+
+/** Which choice a key picks, from 0. A number in the text field is text. */
+export const pickedBy = (key: string, count: number) => {
+  if (globalThis.document.activeElement instanceof HTMLInputElement) return null;
+
+  const at = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
+
+  return at >= 0 && at < count ? at : null;
+};
+
+/** The person's own words, in place of a choice. */
+interface Own<M> {
+  readonly hint: string;
+  readonly text: string;
+  readonly changed: (text: string) => M;
+  readonly send: M;
+}
+
+export const choiceRows = <M>(
+  h: Html.H<M>,
+  choices: ReadonlyArray<AskChoice>,
+  picked: (index: number) => M,
+  own: Own<M>,
+) =>
+  h.div.class("ask-choices").children(
+    ...choices.map((choice, index) =>
+      h.button
+        .key(`choice-${index}`)
+        .class("ask-choice")
+        .attr("type", "button")
+        .on("click", picked(index))
+        .children(
+          h.span
+            .class("ask-key")
+            .attr("aria-hidden", "true")
+            .children(String(index + 1)),
+          h.span
+            .class("ask-words")
+            .children(
+              h.span
+                .class("ask-label")
+                .children(
+                  choice.label,
+                  choice.recommended === true
+                    ? h.span.class("ask-best").children("Recommended")
+                    : null,
+                ),
+              choice.says === "" ? null : h.span.class("ask-says").children(choice.says),
+            ),
+        ),
+    ),
+    h.div
+      .key("own")
+      .class("ask-choice ask-own")
+      .children(
+        h.span.class("ask-key").children(icon(h, "pen", 13)),
+        h.input
+          .class("ask-field")
+          .attr("placeholder", own.hint)
+          .attr("aria-label", own.hint)
+          .value(own.text)
+          .on("input", ({ value }) => own.changed(value))
+          .on(
+            "keydown",
+            ({ composing, key }) =>
+              !composing && key === "Enter" && own.text.trim() !== "" ? own.send : undefined,
+            { preventDefault: true },
+          ),
+        own.text.trim() === ""
+          ? null
+          : h.button
+              .class("button button-small button-primary")
+              .attr("type", "button")
+              .on("click", own.send)
+              .children("Send"),
+      ),
+  );
+
+const TONE_ICON = { good: "check", bad: "failed", plain: "info" } as const;
+
+export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
+  facts.length === 0
+    ? null
+    : h.ul.class("ask-facts").children(
+        ...facts.map((fact, index) =>
+          h.li
+            .key(String(index))
+            .class("ask-fact", `ask-${fact.tone}`)
+            .children(
+              fact.label === null
+                ? icon(h, TONE_ICON[fact.tone], 15, 2)
+                : h.span.class("ask-name").children(fact.label),
+              h.span.class("ask-value").children(fact.text),
+            ),
+        ),
+      );

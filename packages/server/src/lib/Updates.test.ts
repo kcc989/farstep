@@ -13,6 +13,37 @@ more&lt;/pre&gt;</content></entry>`;
 
 const FEED = `<feed>${entry(NEW, "Say &amp;quot;done&amp;quot; (#12)", "2026-12-24T01:00:00Z")}${entry(OLD, "First", "2026-12-23T01:00:00Z")}</feed>`;
 
+/** A file in a tar archive, as GitHub makes them. */
+const file = (path: string, text: string, folders = "") => {
+  const header = new Uint8Array(512);
+  const body = new TextEncoder().encode(text);
+  const blocks = new Uint8Array(512 + Math.ceil(body.length / 512) * 512);
+
+  header.set(new TextEncoder().encode(path));
+  header.set(new TextEncoder().encode(body.length.toString(8).padStart(11, "0")), 124);
+  header.set(new TextEncoder().encode(folders), 345);
+  header[156] = path === "pax_global_header" ? 103 : 48;
+  blocks.set(header);
+  blocks.set(body, 512);
+
+  return blocks;
+};
+
+const archive = (entries: Readonly<Record<string, string>>) =>
+  new Response(
+    new Blob([
+      file("pax_global_header", "52 comment=\n"),
+      file("references/long.md", "A long path", "farstep-1/.agents/skills"),
+      file("farstep-1/bun.lock", "lock"),
+      ...Object.entries(entries).map(([name, text]) => file(`farstep-1/changelog/${name}`, text)),
+      file("farstep-1/docs/a.md", "New: Not an entry"),
+    ])
+      .stream()
+      .pipeThrough(new CompressionStream("gzip")),
+  );
+
+const HAD = { "2026-12-23-first.md": "New: First\n" };
+
 const installed = {
   repository: "someone/farstep",
   branch: "main",
@@ -23,6 +54,16 @@ const installed = {
 
 /** A Cloudflare and a GitHub that say yes, unless a test changes one of these. */
 const world = {
+  archive: (version: string): Response =>
+    archive(
+      version === OLD
+        ? HAD
+        : {
+            ...HAD,
+            "2026-12-24-menus.md": "Better: Menus look the same\n\nOn a phone\ntoo.\n",
+            "README.md": "# Changelog",
+          },
+    ),
   token: () => Response.json({ access_token: "secret-access" }),
   account: () => Response.json({ success: true, result: [] }),
   status: () => Response.json({ started: true, exitCode: 0, steps: ["Finishing"], tail: "" }),
@@ -33,6 +74,9 @@ let sent: Array<string> = [];
 
 const answer = (method: string, url: URL) => {
   if (url.hostname === "github.com") return new Response(FEED);
+
+  if (url.hostname === "codeload.github.com")
+    return world.archive(url.pathname.split("/").at(-1) ?? "");
 
   if (url.hostname === "raw.githubusercontent.com")
     return Response.json({ base: ["workers:write"], cost: ["cost:read"], deploys: ["d1:write"] });
@@ -136,15 +180,49 @@ afterEach(() => {
 const revoked = () => calls.some((call) => call.endsWith("/oauth2/revoke"));
 const removed = () => calls.filter((call) => call.startsWith("DELETE"));
 
-it("shows what is newer, in the words of the change", async () => {
-  const { changes, version } = await updates().view(false);
+it("shows the entries of the changelog that the running version does not have", async () => {
+  const { changes, recent, version } = await updates().view(false);
 
   expect(version).toBe(OLD);
-  expect(changes.map(({ title }) => title)).toEqual([`Say "done"`]);
+  expect(changes).toEqual([
+    {
+      title: "Menus look the same",
+      text: "On a phone too.",
+      kind: "better",
+      at: Date.parse("2026-12-24"),
+    },
+  ]);
+  expect(recent?.map(({ title }) => title)).toEqual(["First"]);
+
+  // Each version is read one time.
+  await updates().view(false);
+  expect(calls.filter((call) => call.includes("codeload"))).toHaveLength(2);
+
   // A feed that was kept from before the last update.
   expect(
     Updates.newerThan({ version: "c".repeat(40), at: Date.now() }, Updates.commitsIn(FEED)).changes,
   ).toEqual([]);
+});
+
+it("still offers a version in which nobody notices a difference", async () => {
+  world.archive = () => archive(HAD);
+
+  expect((await updates().view(false)).changes).toHaveLength(1);
+});
+
+it("shows the commits when there is no changelog", async () => {
+  world.archive = () => new Response("", { status: 500 });
+
+  expect((await updates().view(false)).changes.map(({ title }) => title)).toEqual([`Say "done"`]);
+});
+
+it("does not offer the update that just went in", async () => {
+  // The object still has the settings of the old version. The Worker has those of the new one.
+  const old = await updates().view(false);
+
+  expect(old.changes).toHaveLength(1);
+  expect(Updates.asRunning(old, { version: NEW })).toMatchObject({ version: NEW, changes: [] });
+  expect(Updates.asRunning(old, installed)).toBe(old);
 });
 
 it("updates after the approval, and hands the access back", async () => {

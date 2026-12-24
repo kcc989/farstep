@@ -3,24 +3,12 @@
 
 use rune::{Key, KeyEvent, Tx};
 
-use crate::app::{Route, State, Voice, answer_approval, cancel_voice, flip_detail, stop_thread, thread_on_show};
+use crate::app::{Route, State, Voice, cancel_voice, flip_detail, stop_thread, thread_on_show};
 use crate::beside::{go, keys_side, on_side};
-use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ThreadState};
+use crate::generated::contract::ThreadState;
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
 use crate::model_menu::{self, Place};
-use crate::ui::thread::{start_deny, start_edit};
-
-/// The oldest question in the thread on show that has no answer yet.
-fn open_approval(s: &State) -> Option<String> {
-    thread_on_show(s)?;
-    let answered = |id: &str| {
-        s.data.entries.iter().any(|entry| matches!(entry, Entry::ApprovalDone { approval_id, .. } if approval_id == id))
-    };
-    s.data.entries.iter().find_map(|entry| match entry {
-        Entry::Approval { approval_id, .. } if !answered(approval_id) => Some(approval_id.clone()),
-        _ => None,
-    })
-}
+use crate::ui::thread::start_edit;
 
 /// Home, for a new chat.
 pub fn new_chat(s: &mut State, tx: &mut Tx) {
@@ -40,7 +28,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.layer.take().is_some()
         || s.chat_name.take().is_some()
-        || s.denying.take().is_some()
+        || s.own_answer.take().is_some_and(|(_, text)| !text.text.is_empty())
         || s.editing.take().is_some()
         || s.renaming.take().is_some()
         || s.share.take().is_some()
@@ -135,21 +123,8 @@ pub fn in_box(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// 1, 2 and 3 answer the open question, when no text field has the focus.
-pub fn rest(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+/// A number picks a row of the card that waits, when no text field has the focus.
+pub fn rest(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
     let Key::Text(text) = &ev.key else { return false };
-    let free = s.denying.is_none() && s.layer.is_none();
-    let Some(id) = open_approval(s).filter(|_| free) else { return false };
-    // A plan, or a tool that is always asked about, has no "allow in this chat".
-    let no_always = s.data.entries.iter().any(|entry| {
-        matches!(entry, Entry::Approval { approval_id, tool, .. } if *approval_id == id && !crate::ui::thread::has_always(tool))
-    });
-    match text.as_str() {
-        "2" if no_always => return false,
-        "1" => answer_approval(s, &id, EntryApprovalDoneDecision::Once),
-        "2" => answer_approval(s, &id, EntryApprovalDoneDecision::Always),
-        "3" => start_deny(s, tx, &id),
-        _ => return false,
-    }
-    true
+    s.layer.is_none() && thread_on_show(s).is_some() && crate::ui::ask::key(s, text)
 }

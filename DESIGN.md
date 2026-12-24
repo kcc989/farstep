@@ -279,6 +279,7 @@ Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft
 - **Control** (`--shadow-control`): buttons, chips, the chosen segment.
 - **Composer** (`--shadow-composer`): the message box.
 - **Card** (`--shadow-card`): a card that stands alone, such as a pull request.
+- **Lift** (`--shadow-lift`): the pull request chip and the arrow, which float on the text of a chat. A soft shadow and almost no line.
 - **Float** (`--e2`): menus and windows, the only things above the page.
 
 ### Named Rules
@@ -326,6 +327,8 @@ A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono
 ### Cards
 
 Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
+
+A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question, and the answer stands under it as the person's message.
 
 ### Fields
 

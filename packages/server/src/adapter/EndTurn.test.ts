@@ -19,7 +19,7 @@ interface Block {
 
 interface Call {
   readonly tool_name?: string;
-  readonly tool_input?: { readonly last?: boolean };
+  readonly tool_input?: { readonly last?: boolean; readonly question?: boolean };
 }
 
 interface Settings {
@@ -68,6 +68,14 @@ it("ends a turn after another call only when the agent says so and has told the 
   expect(ends(lines, call)).toBe(true);
   expect(ends(lines, { ...call, tool_input: {} })).toBe(false);
   expect(ends([said("m1", TEXT), said("m2", REPORT)], call)).toBe(false);
+});
+
+it("ends a turn that only passed on a question, with no words to the owner", () => {
+  const call = { tool_name: "mcp__project__thread_message" };
+  const lines = [said("m1", REPORT)];
+
+  expect(ends(lines, { ...call, tool_input: { last: true, question: true } })).toBe(true);
+  expect(ends(lines, { ...call, tool_input: { question: true } })).toBe(false);
 });
 
 it("leaves the turn to a project that has a Stop hook or plugins", () => {

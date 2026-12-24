@@ -126,7 +126,8 @@ export class TokenVault extends DurableObject<Env> {
   }
 }
 
-const updateText = Schema.encodeSync(Schema.fromJsonString(DeploymentUpdate));
+const UpdateText = Schema.fromJsonString(DeploymentUpdate);
+const updateText = Schema.encodeSync(UpdateText);
 
 /** An update of Farstep itself, which an admin starts in the app (lib/Updates.ts). */
 export class Updater extends DurableObject<Env> {
@@ -169,6 +170,18 @@ export class Updater extends DurableObject<Env> {
     }
   }
 }
+
+const askUpdater = async (request: Request, env: Env) => {
+  const answer = await env.UPDATER.getByName("updater").fetch(request);
+
+  if (!answer.ok) return answer;
+
+  const update = Schema.decodeUnknownSync(UpdateText)(await answer.text());
+
+  return new Response(
+    updateText(Updates.asRunning(update, Updates.installedOf(env.FARSTEP_SETUP))),
+  );
+};
 
 const denied = (reason: string) =>
   new Response(`farstep egress: ${reason}\n`, {
@@ -301,7 +314,7 @@ export default {
       case "/update/look":
       case "/update/start":
       case "/update/cancel":
-        return env.UPDATER.getByName("updater").fetch(request);
+        return askUpdater(request, env);
       case "/forward":
         return forward(request, env, access);
       case "/preview/remove": {

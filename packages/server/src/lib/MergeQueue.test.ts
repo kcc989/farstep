@@ -171,6 +171,25 @@ const project = () => {
 
 const merged = MergeResult.cases.Merged.make({ commit: "c1" });
 
+it("wants a card for a path that always asks, and for a commit that a person took out", async () => {
+  const flow = project();
+  const id = ThreadId.make("thr_a");
+
+  await flow.finish("thr_a", "h1");
+  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+
+  flow.files.set("thr_a", [".github/workflows/ci.yml"]);
+  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(true);
+  flow.files.delete("thr_a");
+
+  await run(flow.queue.queue(id, null, MergeAllowed.cases.Person.make({ by: null })));
+  await run(flow.queue.leave(id));
+  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(true);
+
+  await flow.finish("thr_a", "h2");
+  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+});
+
 it("asks for each merge until a person changes the rule", async () => {
   const flow = project();
 

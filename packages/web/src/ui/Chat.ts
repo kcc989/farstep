@@ -100,6 +100,8 @@ export type ChatItem =
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "McpApp" }>;
     }
+  /** What a person answered on a card. */
+  | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
       readonly id: string;
@@ -125,6 +127,24 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     }
 
     items.push({ kind: "threads", id: link.id, threads: [link] });
+  };
+
+  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
+    if (item.said !== undefined) items.push({ kind: "said", id: item.id, text: item.said });
+  };
+
+  /** What a thread says has its title over it, so its row just before goes. */
+  const pushFromThread = (item: Extract<ChatItem, { kind: "from-thread" }>) => {
+    const last = items.at(-1);
+
+    if (last?.kind === "threads") {
+      const others = last.threads.filter((link) => link.threadId !== item.threadId);
+
+      if (others.length === 0) items.pop();
+      else items[items.length - 1] = { ...last, threads: others };
+    }
+
+    items.push(item);
   };
 
   const answered = new Map<string, string>();
@@ -184,7 +204,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
       },
       Routed: (item) => hang({ id: item.id, threadId: item.threadId, title: item.title }),
       Report: (item) =>
-        items.push({
+        pushFromThread({
           kind: "from-thread",
           id: item.id,
           at: item.at,
@@ -197,7 +217,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
         }),
       Message: (item) =>
         item.direction === "in"
-          ? items.push({
+          ? pushFromThread({
               kind: "from-thread",
               id: item.id,
               at: item.at,
@@ -233,7 +253,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           entry: item,
           done: answered.get(item.inputId) ?? null,
         }),
-      McpInputDone: () => undefined,
+      McpInputDone: pushSaid,
       McpApp: (item) => items.push({ kind: "app", id: item.id, entry: item }),
       Approval: (item) =>
         items.push({
@@ -242,7 +262,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           entry: item,
           done: decided.get(item.approvalId) ?? null,
         }),
-      ApprovalDone: () => undefined,
+      ApprovalDone: pushSaid,
     });
 
   return items;

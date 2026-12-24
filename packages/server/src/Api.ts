@@ -8,6 +8,7 @@ import {
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
+import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
   knownModels,
@@ -184,7 +185,7 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
-import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -231,7 +232,7 @@ import {
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
-import { isReminderLine } from "./lib/SelfWake.ts";
+import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
@@ -2285,8 +2286,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
+        const approve = (tool: string, input: string, about?: AskCard) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2323,6 +2324,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
+          asked: (thread, repository, input) =>
+            Effect.gen(function* () {
+              if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
+
+              return yield* stub.mergeWords(
+                `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`,
+                input,
+                thread.title,
+                (yield* threads.getByName(thread.id).firstUserText()) ?? "",
+              );
+            }),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           queueMerge: (id, repository, allowed) =>
@@ -2528,8 +2540,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
-            message: (to, message) =>
-              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            message: (to, message, question) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`, question),
+            answerChat: (said) => project.answerChat(threadId, said),
             issues: project.issues(),
             goals: {
               goal: project.goal(),
@@ -7376,7 +7389,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const body: SharedThread = {
           title: share.title,
           sharedAt: share.sharedAt,
-          entries: sharedEntriesOf(entries.filter((entry) => !isReminderLine(entry))),
+          entries: sharedEntriesOf(entries.filter((entry) => !isAgentNote(entry))),
         };
 
         return (yield* HttpServerResponse.json(body)).pipe(

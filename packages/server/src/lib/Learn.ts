@@ -302,10 +302,6 @@ export const indexWith = (index: string | null, change: Change) => {
   return `${base.trimEnd()}\n- [${change.path}](${change.path}): ${titleOf(change)}\n`;
 };
 
-/** What the thread shows when lines were saved from it. */
-export const noticeOf = (scope: MemoryScope, lessons: ReadonlyArray<string>) =>
-  `Saved to ${scope === "general" ? "your memory" : "project memory"}: ${lessons.join(" ")}`;
-
 /** A correction that the owner made again, and when they made it first. */
 export interface Repeat {
   readonly rule: string;

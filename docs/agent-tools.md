@@ -12,13 +12,13 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                 |
 | `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                 |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                            |
-| `change_merge`                                                                 | Merge, with the owner's approval unless the merge rule allows it.                                              |
+| `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                              |
 | `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.                                   |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |
 | `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
 | `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                                                   |
 | `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                              |
-| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                                                 |
+| `wake_me`, `ask_owner`                                                         | Reminders, and a question card: each choice can say what it leads to, and one can be recommended.              |
 | `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                  |
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
 | `react`                                                                        | An emoji on the message that the agent answers.                                                                |
@@ -42,7 +42,8 @@ use the caller's own change. The same tools work on both hosts.
   each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
   again, and the merge itself takes only that commit. `change_merge` does not ask when the
-  project's merge rule or a grant allows the change (see [merging](merging.md)).
+  owner's own words in the chat, the project's merge rule or a grant allow the change (see
+  [merging](merging.md)). The card says how the checks and reviews ended.
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.
@@ -92,13 +93,30 @@ agent writes the result one time and there is no model call only to say goodbye.
 the summary to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
 can have `last: true`: it ends the turn when the agent told the owner in the same step what it
-does. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
+does, or when the call passes a question on. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
 the hook `workspace/bin/end-turn` does it, and an older image without that file only takes one more
 model call. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
 An agent whose prompt is from before the tool may still write a `farstep-report` block.
+
+## Questions to a thread
+
+The owner asks in the project chat how a thread's work goes. The project chat does not answer for
+the thread: it calls `thread_message` with `question: true` and writes nothing. The thread gets the
+question between two steps of its running turn, or as a new turn when it is idle, with a line on how
+to answer (`forwardedText` in `lib/Routing.ts`). It calls `chat_answer`, and its turn goes on.
+
+- `Project.answerChat` puts the answer in the project chat as a message from the thread. It starts
+  no turn there. The thread's own chat shows it as a message to the project chat.
+- One question takes one answer. With no open question in the running turn, `chat_answer` fails.
+- A turn that was only answered questions needs no report: the thread goes back to the state and
+  report from before (`onlyAnswered`).
+- `thread_message` refuses a question to a resolved thread, to one that waits for the owner in the
+  middle of a turn, and to a busy one whose provider takes no message then (`Thread.canAnswer`). The
+  project chat then answers from the report and `thread_read`.
+- The agent reads the question only when its present step ends, so a long command delays the answer.
 
 ## Reactions
 
@@ -183,9 +201,13 @@ pictures under its report. Limits: 10 files a call, 30 MB a file. They are not i
 App made before, the owner changes it on GitHub (App settings, Permissions) and accepts it for
 each installation. Without it `ci_start` says so, and the other tools work.
 
-The note of `wake_me` is for the agent only. When a reminder is due, the chat shows what the agent
-answers and not the note. The server also leaves out the notes that older versions put in chats
-(`isReminderLine` in `lib/SelfWake.ts`).
+## What the chat does not show
+
+Text that Farstep and the agent write to each other stays out of the chat: the note of `wake_me`,
+the lines that the learning pass saves to memory, and the late result of a tool or a browser's
+errors on a page. The agent gets it, and people see what the agent then does. The server also leaves
+these lines out of old chats (`lib/AgentNotes.ts`). A new wake calls `enqueue` with `shown` null,
+unless people must know what happened, such as a failed check.
 
 Code: `lib/ProjectMcp.ts` (server, threads, issues), `lib/ChangeTools.ts`, `lib/OwnerTools.ts`,
 `lib/GitHubWork.ts`, `lib/SelfWake.ts` (reminders, CI, questions), and `projectServer` in `Api.ts`.

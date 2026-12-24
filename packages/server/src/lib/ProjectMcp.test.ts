@@ -111,7 +111,7 @@ const ENVIRONMENT: Environment = {
   ],
 };
 
-const setup = (caller: Caller, off = false) => {
+const setup = (caller: Caller, off = false, words: string | null = null) => {
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -175,6 +175,7 @@ const setup = (caller: Caller, off = false) => {
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
+    asked: () => Effect.succeed(words),
     mergeProblem: () => Effect.succeed("The merge rule asks each time."),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
@@ -262,7 +263,13 @@ const setup = (caller: Caller, off = false) => {
       }),
     conversation: (id, before) =>
       Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
-    message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
+    message: (to, _text, question) =>
+      Effect.sync(() => {
+        if (question) acts.push(`ask ${to}`);
+
+        return to === "thr_a" ? null : "no such thread";
+      }),
+    answerChat: (text) => Effect.sync(() => void acts.push(`answer ${text}`)).pipe(Effect.as(null)),
     issues: Effect.sync(() => issues),
     createIssue: (draft, goalId) =>
       Effect.sync(() => {
@@ -318,6 +325,20 @@ it("tells the agent at once when a thread did not start", async () => {
   expect(second.isError).toBe(true);
   expect(second.text).toContain("the limit");
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
+});
+
+it("lets the project chat ask a thread, and only a worker answer there", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  await chat.call("thread_message", { to: "thr_a", question: true });
+  expect(chat.acts).toEqual(["ask thr_a"]);
+  expect((await chat.call("chat_answer", { text: "Fine." })).isError).toBe(true);
+
+  await worker.call("thread_message", { to: "thr_a", text: "Hi", question: true });
+  expect((await worker.call("chat_answer", { text: " " })).isError).toBe(true);
+  await worker.call("chat_answer", { text: "The web part is done." });
+  expect(worker.acts).toEqual(["answer The web part is done."]);
 });
 
 it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {
@@ -481,6 +502,20 @@ it("merges only after the owner approved exactly the commit that has green check
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
   expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+});
+
+it("merges with no card when the owner asked for it in words", async () => {
+  const { approvals, call, landed } = setup(
+    { threadId: "thr_a", kind: "worker" },
+    false,
+    "merge it when it passes",
+  );
+
+  const said = await call("change_merge", { change: "acme/app#9" });
+
+  expect(said.text).toContain("merge it when it passes");
+  expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+  expect(approvals).toEqual([]);
 });
 
 it("asks which change is meant when a thread has several", async () => {

@@ -3,8 +3,9 @@
 
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::ask;
 use super::cards;
-use super::composer::{almost_full, composer};
+use super::composer::composer;
 use super::look::project_icon;
 use super::mcp_input;
 use super::notice::Notice;
@@ -12,28 +13,26 @@ use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
     shared_files, tool_button, user_message, waiting_messages,
 };
-use super::prose::{live_prose, message_prose, prose};
+use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::reviews;
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
-use crate::app::answer_approval;
 use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, star_thread};
-use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
+use crate::app::{entry_at, open_share, resolve_thread, retry, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::changes;
 use crate::generated::color::{Rgba, Shadow};
+use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
     ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadChange,
     ThreadKind, ThreadState, ThreadSummary,
 };
-use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
-use crate::mcp_input::choose;
 use crate::reveal::{shown, steady_id, writing};
 use crate::theme::{mono, sans};
 use crate::web::steps_live;
@@ -76,43 +75,15 @@ enum Block<'a> {
         tool: &'a str,
     },
     Notice(Notice<'a>),
-    /// An agent asked to run a tool, and the answer when there is one.
-    Approval {
-        approval_id: &'a str,
-        tool: &'a str,
-        input: &'a str,
-        /// Why auto mode stopped the call; none when a rule asked.
-        reason: Option<&'a str>,
-        done: Option<EntryApprovalDoneDecision>,
-    },
-    /// The agent's own question to the owner (`ask_owner`), with choices to press.
-    Question {
-        input_id: &'a str,
-        text: &'a str,
-        choices: Vec<String>,
-        done: Option<EntryMcpInputDoneAction>,
-    },
-}
-
-/// The choices of a question: the `enum` of its one field. None: the owner writes the answer.
-fn choices_of(schema: Option<&str>) -> Vec<String> {
-    schema
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .and_then(|form| form.pointer("/properties/answer/enum").cloned())
-        .and_then(|list| serde_json::from_value(list).ok())
-        .unwrap_or_default()
+    /// A card that waits for the person, or did.
+    Ask(&'a Entry),
+    /// The person's answer to a card.
+    Said(&'a str, &'a str),
 }
 
 /// Each block with the id of the entry that starts it, which keys it in the view.
 fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
     let mut blocks: Vec<(&str, Block<'_>)> = Vec::new();
-    let decided: std::collections::HashMap<&str, EntryApprovalDoneDecision> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::ApprovalDone { approval_id, decision, .. } => Some((approval_id.as_str(), *decision)),
-            _ => None,
-        })
-        .collect();
     let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -141,6 +112,10 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             continue;
         }
         match entry {
+            entry if ask::asks(entry) => blocks.push((id, Block::Ask(entry))),
+            Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
+                blocks.extend(ask::said(entry).map(|(of, text)| (id, Block::Said(of, text))))
+            }
             Entry::User { text, attachments, forwarded, .. } => {
                 blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref())))
             }
@@ -167,18 +142,6 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::Artifact { artifact_id, title, version, .. } => {
                 blocks.push((id, Block::Artifact { artifact_id, title, version: version.0 }))
             }
-            Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
-                let Some(request) = requests.first() else { continue };
-                blocks.push((
-                    id,
-                    Block::Question {
-                        input_id,
-                        text: &request.message,
-                        choices: choices_of(request.schema.as_deref()),
-                        done: answered.get(input_id.as_str()).copied(),
-                    },
-                ))
-            }
             Entry::McpInput { input_id, server, tool, requests, .. } => {
                 let done = answered.get(input_id.as_str()).copied();
                 blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
@@ -194,16 +157,6 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                     blocks.push((id, Block::Notice(Notice { text, edit, fault, times: 1 })));
                 }
             }
-            Entry::Approval { approval_id, tool, input, reason, .. } => blocks.push((
-                id,
-                Block::Approval {
-                    approval_id,
-                    tool,
-                    input,
-                    reason: reason.as_deref(),
-                    done: decided.get(approval_id.as_str()).copied(),
-                },
-            )),
             _ => {}
         }
     }
@@ -610,11 +563,11 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     }
     let kinds: Vec<Turn> = (blocks.iter().enumerate())
         .map(|(index, (_, block))| match block {
-            Block::User(..) => Turn::User,
+            Block::User(..) | Block::Said(..) => Turn::User,
             Block::Steps(_) => Turn::Steps,
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
             Block::Agent(..) => match blocks.get(index + 1) {
-                Some((_, Block::User(..))) => Turn::Answer,
+                Some((_, Block::User(..) | Block::Said(..))) => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
             },
@@ -774,14 +727,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == kinds.len() && at_rest),
-            Block::Approval { approval_id, tool, input, reason, done } => {
-                let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
-                approval_card(s, p, approval_id, tool, input, reason, done)
-            }
-            Block::Question { input_id, text, choices, done } => {
-                let done = done.or_else(|| s.inputs.get(input_id)?.sent.then_some(EntryMcpInputDoneAction::Accept));
-                question_card(s, p, input_id, text, &choices, done)
-            }
+            Block::Ask(entry) => ask::view(s, p, &entries, entry),
+            Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
         (id.to_owned(), view.key(id.to_owned()))
     });
@@ -819,25 +766,32 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(if s.data.thread.as_ref().is_some_and(|t| t.pr_url.is_some()) && almost_full(s, p).is_some() {
-            220.0
-        } else {
-            190.0
-        })
+        .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
-    let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
-    let dock = dock(p, split, column.children(over_composer(s, p, false)).child(composer(s, p, placeholder)));
+    let dock = dock(p, split, over_composer(s, p, false), composer(s, p, placeholder));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
-/// `.composer-dock`: the message box over the foot of the transcript, which fades out above it.
-pub fn dock(p: &Palette, split: bool, content: El) -> El {
-    let fade = el().w_full().h(40.0).linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]);
-    let body =
-        col().w_full().px(if split { 20.0 } else { 40.0 }).pb(10.0).items_center().fill(p.sheet.c()).child(content);
-    col().pin(Some(0.0), None, Some(0.0), Some(0.0)).child(fade).child(body)
+/// `.composer-dock`: the message box over the foot of the transcript, which runs down to the box
+/// and fades out just above it. The cards and chips in `over` float on the transcript.
+pub fn dock(p: &Palette, split: bool, over: Vec<El>, composer: El) -> El {
+    let side = if split { 20.0 } else { 40.0 };
+    let line = || col().w_full().px(side).items_center();
+    let column = || col().w_full().max_w(tokens::COMPOSER_WIDTH);
+    let fade = el().h(24.0).linear_gradient(std::f32::consts::PI, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]).pin(
+        Some(0.0),
+        None,
+        Some(0.0),
+        Some(0.0),
+    );
+    col()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .child(line().child(column().children(over)))
+        // Takes no room, and stands behind the cards and chips.
+        .child(el().w_full().h(0.0).paint_order(-1).child(fade))
+        .child(line().pb(10.0).fill(p.sheet.c()).child(column().child(composer)))
 }
 
 /// `.banner`: why the thread waits on you, with Sign in again when a credential expired.
@@ -845,6 +799,10 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref().filter(|thread| thread.state == ThreadState::WaitingOnYou)?;
     // The error at the end of the chat says it already.
     if super::notice::ends_with_fault(&s.data.entries) {
+        return None;
+    }
+    // The card in the chat asks already.
+    if thread.ask.is_some() {
         return None;
     }
     let reason = thread.waiting_reason.clone()?;
@@ -867,236 +825,6 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         ));
     }
     Some(banner.key("waiting-banner"))
-}
-
-/// What a tool call's input shows: a command as is, other JSON pretty, at most 600 characters.
-fn input_preview(input: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(input) {
-        Ok(serde_json::Value::Object(map)) if map.len() == 1 && map.get("command").is_some_and(|c| c.is_string()) => {
-            map["command"].as_str().unwrap_or_default().to_owned()
-        }
-        Ok(value) => serde_json::to_string_pretty(&value).unwrap_or_default().chars().take(600).collect(),
-        Err(_) => input.chars().take(600).collect(),
-    }
-}
-
-/// The plan of a question from before plan mode was removed.
-fn plan_of(input: &str) -> String {
-    let plan = serde_json::from_str::<serde_json::Value>(input).ok();
-    let text = plan.and_then(|value| value.get("plan")?.as_str().map(str::to_owned));
-    text.unwrap_or_else(|| "The plan is in the messages above.".into())
-}
-
-/// One answer with the number key that picks it (`choice`).
-fn choice(p: &Palette, text: &str, number: &str, primary: bool) -> El {
-    let ink = if primary { p.on_ink.c() } else { p.ink3.c() };
-    button(p, text, primary, 36.0).gap(8.0).child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), ink).opacity(0.7))
-}
-
-/// An answer with no border, for one that should not stand out.
-fn quiet_choice(p: &Palette, text: &str, number: &str) -> El {
-    row()
-        .h(36.0)
-        .px(14.0)
-        .gap(8.0)
-        .center()
-        .radius(tokens::RADIUS_BUTTON)
-        .hover_fill(p.sunken.c())
-        .child(label(text, sans(13.0, 16.0, 500.0), p.ink2.c()))
-        .child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()).opacity(0.7))
-}
-
-/// `ApprovalCard`: allow a tool call once, for the chat, or deny it and say what to do instead.
-/// A plan shows as text, and its answers start the work or ask for changes.
-fn approval_card(
-    s: &State,
-    p: &Palette,
-    approval_id: &str,
-    tool: &str,
-    input: &str,
-    reason: Option<&str>,
-    done: Option<EntryApprovalDoneDecision>,
-) -> El {
-    use EntryApprovalDoneDecision::{Always, Deny, Once};
-    let plan = tool == PLAN_KEY;
-    let name = TOOL_LABELS.iter().find(|(key, _)| *key == tool).map_or(tool, |(_, text)| text);
-    let ink = if done.is_some() { p.ink3.c() } else { p.ink.c() };
-    let lock = icon(if plan { &icons::REPORT } else { &icons::LOCK }, 15.0, ink);
-    let heading = match (plan, done) {
-        (true, None) => "The plan".to_owned(),
-        (true, Some(Once)) => "Plan approved".into(),
-        (true, Some(Always)) => "Plan approved, edits accepted".into(),
-        (true, Some(Deny)) => "Plan: changes asked".into(),
-        (false, None) => format!("Allow: {name}?"),
-        (false, Some(Once)) => format!("{name}: allowed once"),
-        (false, Some(Always)) => format!("{name}: allowed in this chat"),
-        (false, Some(Deny)) => format!("{name}: denied"),
-    };
-    if done.is_some() {
-        let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 500.0), ink));
-        return col()
-            .w_full()
-            .max_w(640.0)
-            .py(10.0)
-            .px(14.0)
-            .gap(10.0)
-            .radius(tokens::RADIUS_CARD)
-            .fill(p.sunken.c())
-            .border(1.0, p.line.c())
-            .child(head)
-            .children(plan.then(|| prose(&plan_of(input), p)));
-    }
-    let [once, always, deny, hint] = if plan {
-        ["Approve", "", "Change the plan", "What to change"]
-    } else {
-        // A yes to a call that auto mode stopped is for calls like it, not for the whole tool.
-        let always = if reason.is_some() { "Allow calls like this" } else { "Allow in this chat" };
-        ["Allow once", always, "Deny", "What to do instead (optional)"]
-    };
-    let asked = if plan {
-        col()
-            .key(format!("plan-{approval_id}"))
-            .w_full()
-            .max_h(480.0)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .child(prose(&plan_of(input), p))
-    } else if let Some(text) = super::merging::grant_asked(tool, input) {
-        label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap().w_full()
-    } else {
-        label(input_preview(input), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c())
-            .wrap()
-            .selectable(true)
-            .w_full()
-            .max_h(180.0)
-            .py(10.0)
-            .px(12.0)
-            .radius(tokens::RADIUS_CONTROL)
-            .fill(p.sunken.c())
-    };
-    let error = s.approval_error.as_ref().filter(|(id, _)| id == approval_id);
-    let right = s.right;
-    let mut buttons = row().w_full().pt(4.0).gap(8.0).items_center();
-    buttons = buttons.children(error.map(|(_, text)| label(text, sans(13.0, 19.5, 400.0), p.danger.c())));
-    buttons = match s.denying.as_ref().filter(|(id, _)| id == approval_id) {
-        Some((_, reason)) => buttons
-            .child(
-                text_input(reason, sans(14.0, 21.0, 400.0))
-                    .key(s.at("deny-reason"))
-                    .label(hint)
-                    .placeholder(hint, p.ink3.c())
-                    .color(p.ink.c())
-                    .grow(1.0)
-                    .flex_basis(0.0)
-                    .min_w(0.0)
-                    .h(36.0)
-                    .py(7.0)
-                    .px(12.0)
-                    .radius(tokens::RADIUS_BUTTON)
-                    .fill(p.sunken.c())
-                    .border(1.0, p.line.c())
-                    .on_edit(move |s: &mut State| s.side(right).deny_text())
-                    .on_submit(move |s: &mut State, _| on_side(s, right, submit_deny)),
-            )
-            .child(button(p, "Cancel", false, 36.0).key("deny-cancel").on_press(|s: &mut State| s.denying = None))
-            .child(button(p, if plan { "Send" } else { "Deny" }, true, 36.0).key("deny-send").on_press(submit_deny)),
-        None => {
-            let answer = |decision: EntryApprovalDoneDecision| {
-                let id = approval_id.to_owned();
-                move |s: &mut State| answer_approval(s, &id, decision)
-            };
-            let id = approval_id.to_owned();
-            // Auto mode warns about this call: no button may push the person to a yes.
-            let flagged = reason.is_some() && !plan;
-            let deny_look = if flagged { choice(p, deny, "3", false) } else { quiet_choice(p, deny, "3") };
-            let deny = deny_look
-                .key(format!("deny-{approval_id}"))
-                .on_press(move |s: &mut State, tx: &mut Tx| start_deny(s, tx, &id));
-            let for_chat = has_always(tool).then(|| {
-                let look = if flagged { quiet_choice(p, always, "2") } else { choice(p, always, "2", false) };
-                look.key(format!("always-{approval_id}")).on_press(answer(Always))
-            });
-            buttons
-                .child(el().grow(1.0))
-                .child(deny)
-                .children(for_chat)
-                .child(choice(p, once, "1", !flagged).key(format!("once-{approval_id}")).on_press(answer(Once)))
-        }
-    };
-    let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));
-    elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
-        .child(head)
-        .children(reason.map(|text| label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().w_full()))
-        .child(asked)
-        .child(buttons)
-}
-
-/// The agent's question: one press on a choice answers it, and so does a message.
-fn question_card(
-    s: &State,
-    p: &Palette,
-    input_id: &str,
-    text: &str,
-    choices: &[String],
-    done: Option<EntryMcpInputDoneAction>,
-) -> El {
-    let ink = if done.is_some() { p.ink3.c() } else { p.ink.c() };
-    let heading = match done {
-        None => "A question for you",
-        Some(EntryMcpInputDoneAction::Accept) => "You answered the question",
-        Some(_) => "Question closed",
-    };
-    let weight = if done.is_some() { 500.0 } else { 600.0 };
-    let head = row().gap(10.0).items_center().child(icon(&icons::CHAT, 15.0, ink)).child(label(
-        heading,
-        sans(14.0, 21.0, weight),
-        ink,
-    ));
-    let asked = label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().selectable(true).w_full();
-    if done.is_some() {
-        return col()
-            .w_full()
-            .max_w(640.0)
-            .py(10.0)
-            .px(14.0)
-            .gap(10.0)
-            .radius(tokens::RADIUS_CARD)
-            .fill(p.sunken.c())
-            .border(1.0, p.line.c())
-            .child(head)
-            .child(asked);
-    }
-    let buttons = choices.iter().enumerate().map(|(index, choice)| {
-        let (id, answer) = (input_id.to_owned(), choice.clone());
-        row()
-            .w_full()
-            .min_h(36.0)
-            .py(8.0)
-            .px(14.0)
-            .items_center()
-            .radius(tokens::RADIUS_BUTTON)
-            .border(1.0, p.line.c())
-            .hover_fill(p.sunken.c())
-            .child(label(choice, sans(13.0, 19.5, 500.0), p.ink.c()).wrap().w_full())
-            .key(s.at(&format!("question-{input_id}-{index}")))
-            .on_press(move |s: &mut State| choose(s, &id, &answer))
-    });
-    let error = s.inputs.get(input_id).and_then(|answering| answering.error.as_deref());
-    let hint = error.unwrap_or(if choices.is_empty() {
-        "Write your answer in the message box."
-    } else {
-        "Or write your answer in the message box."
-    });
-    elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
-        .child(head)
-        .child(asked)
-        .child(col().w_full().gap(8.0).children(buttons))
-        .child(label(hint, sans(13.0, 19.5, 400.0), if error.is_some() { p.danger.c() } else { p.ink3.c() }))
-}
-
-/// Asks what to tell the agent before the question is denied.
-pub fn start_deny(s: &mut State, tx: &mut Tx, approval_id: &str) {
-    s.denying = Some((approval_id.to_owned(), rune::TextEdit::default()));
-    tx.focus(s.at("deny-reason"), false);
 }
 
 /// Edits the last owner message in its place; false when there is none.
@@ -1133,40 +861,6 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
         .child(from)
         .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
-
-/// The tool name of a plan in chats from before plan mode was removed (`PLAN_KEY`).
-const PLAN_KEY: &str = "plan";
-
-/// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 4] = [
-    "mcp__project__workflow_push",
-    "mcp__project__change_merge",
-    "mcp__project__settings_update",
-    "mcp__project__merge_grant",
-];
-
-/// Whether a question about `tool` offers "Allow in this chat".
-pub fn has_always(tool: &str) -> bool {
-    tool != PLAN_KEY && !ALWAYS_ASKED.contains(&tool)
-}
-
-/// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 14] = [
-    ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
-    ("mcp__project__change_merge", "Merge this change"),
-    ("mcp__project__merge_grant", "Merge finished changes without asking"),
-    ("mcp__project__settings_update", "Change the project's settings"),
-    ("bash", "Run shell commands"),
-    ("edit", "Edit and write files"),
-    ("read", "Read files"),
-    ("web_search", "Search the web"),
-    ("web_fetch", "Fetch web pages"),
-    ("code_mode", "Run small programs that call the connected tools"),
-    ("github", "Read GitHub (issues, pull requests, code)"),
-    ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
-    ("linear", "Read Linear (issues, projects, comments)"),
-    ("linear_write", "Change Linear (create and update issues, comment)"),
-];
 
 fn check_note(check: &PullRequestCheck) -> String {
     match check.state {

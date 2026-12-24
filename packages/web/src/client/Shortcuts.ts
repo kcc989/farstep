@@ -49,7 +49,7 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: `${MOD};`, does: "Side question, which adds nothing to the chat" },
       { keys: `${MOD}'`, does: "More or less detail of the agent's work" },
       { keys: "Tab", does: "Use the suggested message, in an empty box" },
-      { keys: "1  2  3", does: "Answer a permission question" },
+      { keys: "1  2  3", does: "Pick an answer on a card that asks you" },
     ],
   },
 ];

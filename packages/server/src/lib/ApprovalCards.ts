@@ -1,0 +1,392 @@
+import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
+import { ALWAYS_ASKED_LABELS, WORKFLOW_PUSH } from "@farstep/contract/Controls";
+import { GRANT_TOOL } from "@farstep/contract/Merge";
+import {
+  failedProof,
+  isRunning,
+  openFindings,
+  type Review,
+  reviewLabel,
+} from "@farstep/contract/ReviewAgent";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type { CiState } from "./GitHubCi.ts";
+
+/**
+ * The words on the card that asks the person about one call: what the agent wants, what to know
+ * first, and what each answer leads to. A card never hides a part of the input. What it does not
+ * say makes `covered` false, and the apps then show the exact input too.
+ */
+
+const FACT_LIMIT = 300;
+
+const FACTS_LIMIT = 8;
+
+const TITLE_LIMIT = 200;
+
+const fact = (label: string | null, text: string, tone: AskFact["tone"] = "plain"): AskFact => ({
+  label,
+  text,
+  tone,
+});
+
+const choice = (label: string, says = ""): AskChoice => ({ label, says });
+
+/** `create_issue` and `createIssue` as "create issue". */
+const wordsOf = (name: string) =>
+  name
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replaceAll(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+
+const titled = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+
+const short = (text: string) =>
+  text.length <= TITLE_LIMIT ? text : `${text.slice(0, TITLE_LIMIT)}…`;
+
+const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
+
+const objectOf = (input: string) =>
+  Option.getOrElse(Schema.decodeUnknownOption(JsonObject)(input), () => null);
+
+type Fields = NonNullable<ReturnType<typeof objectOf>>;
+
+const isText = (value: unknown): value is string => Schema.is(Schema.String)(value);
+
+const isPlain = Schema.is(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]));
+
+const isPlainList = Schema.is(
+  Schema.Array(Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+);
+
+/** The fields of an input as facts, and whether that is all of it. */
+const factsOf = (fields: Fields) => {
+  let covered = true;
+
+  const facts = Object.entries(fields).flatMap(([key, value]) => {
+    const text = isPlain(value) ? String(value) : isPlainList(value) ? value.join(", ") : null;
+
+    if (text === null) {
+      covered = false;
+
+      return [];
+    }
+
+    if (text.length > FACT_LIMIT) covered = false;
+
+    return [
+      fact(
+        titled(wordsOf(key)),
+        text === "" ? "(empty)" : text.length > FACT_LIMIT ? `${text.slice(0, FACT_LIMIT)}…` : text,
+      ),
+    ];
+  });
+
+  return { facts: facts.slice(0, FACTS_LIMIT), covered: covered && facts.length <= FACTS_LIMIT };
+};
+
+/** A yes that is good for more than this call. `stopped`: auto mode stopped the call. */
+const forChat = (stopped: boolean, like: string, all: string): AskChoice =>
+  stopped
+    ? choice(
+        `Allow ${like} like this`,
+        "This one runs now, and others like it in this chat run without a question.",
+      )
+    : choice(`Allow ${all} in this chat`, "They run without a question from now on.");
+
+/** The field of a built-in tool that says what it is about, and the question with it. */
+const BUILTIN = new Map<
+  string,
+  {
+    readonly field: string;
+    readonly question: (value: string) => string;
+    readonly yes: string;
+    readonly like: string;
+    readonly all: string;
+  }
+>([
+  [
+    "read",
+    {
+      field: "file_path",
+      question: (path) => `Read ${path}?`,
+      yes: "Read it",
+      like: "reads",
+      all: "all file reads",
+    },
+  ],
+  [
+    "edit",
+    {
+      field: "file_path",
+      question: (path) => `Change ${path}?`,
+      yes: "Change it",
+      like: "changes",
+      all: "all file changes",
+    },
+  ],
+  [
+    "web_search",
+    {
+      field: "query",
+      question: (query) => `Search the web for “${query}”?`,
+      yes: "Search",
+      like: "searches",
+      all: "all web searches",
+    },
+  ],
+  [
+    "web_fetch",
+    {
+      field: "url",
+      question: (url) => `Read the page ${url}?`,
+      yes: "Read it",
+      like: "pages",
+      all: "all web pages",
+    },
+  ],
+]);
+
+const CODE: ReadonlyMap<string, { readonly field: string; readonly what: string }> = new Map([
+  ["bash", { field: "command", what: "command" }],
+  ["code_mode", { field: "code", what: "program" }],
+]);
+
+const without = (fields: Fields, ...keys: ReadonlyArray<string>): Fields =>
+  Object.fromEntries(Object.entries(fields).filter(([key]) => !keys.includes(key)));
+
+interface Asked {
+  readonly tool: string;
+  /** The whole input. */
+  readonly input: string;
+  /** Auto mode stopped the call. */
+  readonly stopped: boolean;
+  /** The page of an MCP App makes the call. */
+  readonly page: boolean;
+}
+
+/** A command or a program: it shows word for word, and what else the call sets shows as facts. */
+const codeCard = ({ input, stopped, tool }: Asked): AskCard | null => {
+  const kind = CODE.get(tool);
+  const fields = objectOf(input);
+  const code = kind === undefined ? null : fields?.[kind.field];
+
+  if (kind === undefined || fields === null || !isText(code)) return null;
+
+  const { description } = fields;
+
+  const rest = factsOf(
+    without(fields, kind.field, ...(isText(description) ? ["description"] : [])),
+  );
+
+  const said = isText(description) && description.trim() !== "" ? [description] : [];
+  const cut = said.some((text) => text.length > FACT_LIMIT);
+
+  return {
+    question: `Run this ${kind.what}?`,
+    link: null,
+    facts: [
+      ...said.map((text) => fact("The agent says", text.slice(0, FACT_LIMIT))),
+      ...rest.facts,
+    ],
+    code,
+    covered: rest.covered && !cut,
+    once: choice("Run it", `Only this ${kind.what}, once.`),
+    always: forChat(stopped, `${kind.what}s`, `all ${kind.what}s`),
+    deny: choice("Don't run it", "The agent goes on another way, or asks you."),
+  };
+};
+
+const builtinCard = ({ input, stopped, tool }: Asked): AskCard | null => {
+  const kind = BUILTIN.get(tool);
+  const fields = objectOf(input);
+
+  if (kind === undefined || fields === null) return null;
+
+  // Agents name the path of a file in two ways.
+  const field = kind.field === "file_path" && !("file_path" in fields) ? "path" : kind.field;
+  const value = fields[field];
+
+  if (!isText(value) || value.length > TITLE_LIMIT) return null;
+
+  return {
+    question: kind.question(value),
+    link: null,
+    ...factsOf(without(fields, field)),
+    code: null,
+    once: choice(kind.yes, "Only this time."),
+    always: forChat(stopped, kind.like, kind.all),
+    deny: choice("Don't allow it", "The agent goes on another way, or asks you."),
+  };
+};
+
+/** The tool of a connector, or any other tool, with the values that it gets. */
+const toolCard = ({ input, page, stopped, tool }: Asked): AskCard => {
+  const [, server = null, name = tool] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+  const fields = objectOf(input);
+  const { covered, facts } = fields === null ? { covered: false, facts: [] } : factsOf(fields);
+  const where = server === null || server === "project" ? "" : ` in ${server}`;
+  const action = `“${wordsOf(name)}”`;
+
+  return {
+    question: page
+      ? `Let the page of ${server ?? "this app"} run ${action}?`
+      : `Let the agent run ${action}${where}?`,
+    link: null,
+    facts,
+    code: null,
+    covered,
+    once: choice("Allow it", "Once, with exactly these values."),
+    always: stopped
+      ? forChat(true, "calls", "calls")
+      : choice(`Always allow ${action} in this chat`, "With any values, without a question."),
+    deny: choice(
+      "Don't allow it",
+      page
+        ? "The page can't do this. The agent goes on."
+        : "The agent goes on another way, or asks you.",
+    ),
+  };
+};
+
+const settingsCard = (fields: Fields): AskCard => ({
+  question: `Change the environment “${short(String(fields["environment"] ?? ""))}”?`,
+  link: null,
+  ...factsOf(without(fields, "environment")),
+  code: null,
+  once: choice(
+    "Save the change",
+    "New workspaces of each project with this environment get it. One that runs keeps its setup.",
+  ),
+  always: null,
+  deny: choice("Leave it as it is"),
+});
+
+const workflowCard = (fields: Fields): AskCard => ({
+  question: "Push changed GitHub workflow files?",
+  link: null,
+  ...factsOf(fields),
+  code: null,
+  once: choice(
+    "Push this commit",
+    "GitHub can run the changed workflow at once, with the repository's secrets.",
+  ),
+  always: null,
+  deny: choice("Don't push it", "The change to these files stays out of GitHub."),
+});
+
+/** The apps add until when, in the person's own time. */
+const grantCard: AskCard = {
+  question: "Merge finished changes without asking you?",
+  link: null,
+  facts: [],
+  code: null,
+  covered: true,
+  once: choice("Allow it until then", "You can end it at any time."),
+  always: null,
+  deny: choice("Keep asking me", "Each merge waits for your yes."),
+};
+
+/** The card for a call, from its input alone. */
+export const cardOf = (asked: Asked): AskCard => {
+  const { input, tool } = asked;
+  const fields = objectOf(input);
+
+  if (tool === `mcp__project__${GRANT_TOOL}`) return grantCard;
+
+  if (tool === "mcp__project__settings_update" && fields !== null) return settingsCard(fields);
+
+  if (tool === WORKFLOW_PUSH && fields !== null) return workflowCard(fields);
+
+  const card = codeCard(asked) ?? builtinCard(asked) ?? toolCard(asked);
+  const label = ALWAYS_ASKED_LABELS.get(tool);
+
+  return label === undefined ? card : { ...card, question: `${label}?`, always: null };
+};
+
+export interface Merge {
+  readonly title: string;
+  /** Its page on the Git host; null for a change stored in Farstep. */
+  readonly link: AskCard["link"];
+  /** The branch that it goes into. */
+  readonly base: string;
+  readonly commit: string;
+  readonly checks: CiState;
+  readonly reviews: ReadonlyArray<Review>;
+  /** The merge queue does it, which waits for checks and reviews. */
+  readonly queued: boolean;
+}
+
+const CHECKS: Readonly<Record<CiState, AskFact>> = {
+  success: fact(null, "Checks passed", "good"),
+  pending: fact(null, "Checks still run"),
+  failure: fact(null, "Checks failed", "bad"),
+  none: fact(null, "This change has no checks"),
+};
+
+/** What one review says about exactly this commit. */
+const reviewFact = (review: Review, commit: string, now: number): AskFact => {
+  const { agentName } = review;
+
+  if (isRunning(review, now)) return fact(null, `${agentName} still runs`);
+
+  if (review.state === "running" || review.state === "failed")
+    return fact(null, `${agentName} did not finish, so it says nothing about this change`, "bad");
+
+  if (review.state === "skipped") return fact(null, `${agentName}: ${reviewLabel(review, now)}`);
+
+  if (review.head !== commit) return fact(null, `${agentName} read an earlier version`);
+
+  const open = openFindings(review).length;
+
+  if (open > 0)
+    return fact(null, `${agentName}: ${open} open ${open === 1 ? "finding" : "findings"}`);
+
+  const passed =
+    failedProof(review).length === 0 &&
+    (review.proof ?? []).every((item) => item.result === "passed");
+
+  return passed
+    ? fact(null, `${agentName} passed`, "good")
+    : fact(null, `${agentName}: ${reviewLabel(review, now)}`);
+};
+
+/** The card for a merge, with what the checks and reviews say now. */
+export const mergeCard = (merge: Merge, now: number): AskCard => {
+  const { base, checks, commit, queued } = merge;
+  const reviews = merge.reviews.map((review) => reviewFact(review, commit, now));
+
+  const waits =
+    queued && (checks === "pending" || merge.reviews.some((review) => isRunning(review, now)));
+
+  // Farstep recommends a merge only when something looked at exactly this commit and found nothing.
+  const recommended =
+    checks === "success" && reviews.length > 0 && reviews.every(({ tone }) => tone === "good");
+
+  const once = waits
+    ? choice(
+        "Merge it when the checks pass",
+        `It goes into ${base} by itself, or the agent hears what failed.`,
+      )
+    : choice(
+        "Merge it",
+        queued && checks !== "none"
+          ? `The checks run once more with the newest ${base}, then it goes in.`
+          : `Commit ${commit.slice(0, 7)} goes into ${base} now.`,
+      );
+
+  return {
+    question: `Merge “${short(merge.title)}” into ${base}?`,
+    link: merge.link,
+    facts: [
+      CHECKS[checks],
+      ...(reviews.length === 0 ? [fact(null, "No review ran")] : reviews.slice(0, FACTS_LIMIT)),
+    ],
+    code: null,
+    covered: true,
+    once: recommended ? { ...once, recommended } : once,
+    always: null,
+    deny: choice("Don't merge it", "The change stays open."),
+  };
+};

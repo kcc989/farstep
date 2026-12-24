@@ -97,9 +97,10 @@ says. The build then installs by itself (`src/update.rs`):
 - when the app quits;
 - when nobody has touched the Mac for 15 minutes and nothing is open that a restart would
   lose. The app opens again behind the other windows, on the same chat;
-- at once, with **Update** at the bottom of the sidebar, which shows while a build is ready.
+- at once, from **Update Farstep** at the bottom of the sidebar. It opens Settings > General > Updates,
+  the one place for the app and the deployment (`src/ui/version.rs`).
 
-Opened from its disk image, the app can't replace itself. The sidebar then shows **Install**: it
+Opened from its disk image, the app can't replace itself. The sidebar then shows **Install Farstep**: it
 puts the app in Applications (never over a newer build), ejects the image and opens the app there.
 
 **Check for Updates…** in the Farstep menu, or the button on Settings > General, looks at once.
@@ -275,8 +276,8 @@ What still differs:
   Models and keeps the last pick in config.json (`newChatModel`).
 - Settings > Models is one ordered list of models (`models.rs`), as on the web, but it is
   sorted with buttons only, not by dragging. Every model picker offers that list.
-- Threads: approval cards (Allow once, Allow in this chat, Deny) and the waiting banner,
-  with Sign in again opening the browser, work as on the web.
+- Chats: the card for an approval or a question (`src/ui/ask.rs`, `--scene approval`, `question`,
+  `merge-ask`, `tool-ask`; flow `ask`) and the waiting banner, with Sign in again opening the browser, work as on the web.
 - Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the
   same sheet as the web (create, copy, update and turn off the link; export Markdown,
   Markdown with tools or JSON through the save dialog). The Api does not know the web app's

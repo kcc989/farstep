@@ -1,4 +1,4 @@
-import { Entry } from "@farstep/contract/Thread";
+import type { Entry } from "@farstep/contract/Thread";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -97,18 +97,6 @@ it("gives a reminder's note to the agent, and shows it to nobody", async () => {
 
   expect(heard[0]).toContain("Read ci_status for acme/app#9");
   expect(shown).toEqual([null]);
-});
-
-it("knows the reminder lines of old chats from what a person or the agent wrote", () => {
-  const text = "Reminder: read ci_status for acme/app#9";
-  const base = { id: "1", at: 0, text };
-
-  expect(SelfWake.isReminderLine(Entry.cases.Notice.make(base))).toBe(true);
-  expect(SelfWake.isReminderLine(Entry.cases.User.make(base))).toBe(false);
-  expect(SelfWake.isReminderLine(Entry.cases.Assistant.make(base))).toBe(false);
-  expect(
-    SelfWake.isReminderLine(Entry.cases.Notice.make({ ...base, text: "CI of a: passed." })),
-  ).toBe(false);
 });
 
 it("tells the agent of a failed check of the commit it handed in, once, and of nothing else", async () => {

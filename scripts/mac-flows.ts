@@ -24,6 +24,7 @@ interface Flow {
 }
 
 const FLOWS = {
+  ask: { scene: "home", shows: "Only the folders" },
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },

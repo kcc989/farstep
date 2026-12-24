@@ -31,7 +31,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
     let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let head = row()
         .w_full()
-        .h(38.0)
+        .h(36.0)
         .px(14.0)
         .gap(9.0)
         .items_center()
@@ -75,21 +75,20 @@ fn jump(s: &State, p: &Palette) -> El {
     let fresh = s.data.entries.len() > s.seen;
     let button = if fresh {
         row()
-            .h(34.0)
+            .h(36.0)
             .pl(11.0)
             .pr(14.0)
             .gap(7.0)
             .items_center()
             .fill(p.notice.c())
-            .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.on_notice.c()))
+            .child(icon(&icons::ARROW_DOWN, 17.0, p.on_notice.c()))
             .child(label("New messages", sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.on_notice.c()))
     } else {
-        el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
+        el().size(36.0, 36.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN, 17.0, p.ink2.c()))
     };
-    let button = elevate(button.radius(tokens::RADIUS_PILL), p.control)
+    elevate(button.radius(tokens::RADIUS_PILL), p.lift)
         .key("jump-latest")
-        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
-    row().w_full().justify_center().mb(8.0).child(button)
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()))
 }
 
 /// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
@@ -104,16 +103,16 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
     let chip = row()
-        .h(38.0)
+        .h(36.0)
         .px(14.0)
         .gap(7.0)
         .items_center()
-        .radius(tokens::RADIUS_CARD)
+        .radius(tokens::RADIUS_PILL)
         .fill(p.raised.c())
         .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
         .child(label(name, style, p.ink.c()))
         .children((status != "Open").then(|| label(status, style, p.ink3.c())));
-    let chip = elevate(chip, p.control).key(s.at("pr-chip"));
+    let chip = elevate(chip, p.lift).key(s.at("pr-chip"));
     Some(match change.url {
         Some(url) => {
             chip.hover_fill(p.sunken.c()).help("View on GitHub").on_press(move |_: &mut State, tx: &mut Tx| {
@@ -129,19 +128,25 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
-/// `.dock-status`: the task the agent does now, and the pull request.
+/// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
+/// stand side by side in the middle; a task list fills the line, and then the arrow is above.
 fn status(s: &State, p: &Palette) -> Option<El> {
     let (tasks, chip) = (task_list(s, p), pr_chip(s, p));
     if tasks.is_none() && chip.is_none() {
         return None;
     }
+    if tasks.is_none() && s.far_up {
+        let line = row().w_full().mb(8.0).gap(8.0).items_center().justify_center();
+        return Some(line.children(chip).child(jump(s, p)));
+    }
     let tasks = tasks.map(|tasks| tasks.grow(1.0).flex_basis(0.0).min_w(0.0));
-    Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_end().children(tasks).children(chip))
+    Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
-    let jump = s.far_up.then(|| jump(s, p));
+    let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
+    let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
         jump,
         super::goals::card(s, p, room),

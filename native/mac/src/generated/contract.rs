@@ -576,6 +576,53 @@ pub enum ThreadAskKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCardLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AskFactTone {
+    #[serde(rename = "plain")]
+    Plain,
+    #[serde(rename = "good")]
+    Good,
+    #[serde(rename = "bad")]
+    Bad,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskFact {
+    #[serde(default)]
+    pub label: Option<String>,
+    pub text: String,
+    pub tone: AskFactTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskChoice {
+    pub label: String,
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCard {
+    pub question: String,
+    #[serde(default)]
+    pub link: Option<AskCardLink>,
+    pub facts: Vec<AskFact>,
+    #[serde(default)]
+    pub code: Option<String>,
+    pub covered: bool,
+    pub once: AskChoice,
+    #[serde(default)]
+    pub always: Option<AskChoice>,
+    pub deny: AskChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadAsk {
     pub kind: ThreadAskKind,
     pub id: String,
@@ -586,6 +633,10 @@ pub struct ThreadAsk {
     #[serde(default)]
     pub reason: Option<String>,
     pub whole: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<AskCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<AskChoice>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -731,6 +782,8 @@ pub struct WatchThreadPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forwarded {
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -816,6 +869,8 @@ pub struct McpInputRequest {
     pub url: Option<String>,
     #[serde(default)]
     pub schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<AskChoice>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -965,6 +1020,8 @@ pub enum Entry {
         #[serde(rename = "inputId")]
         input_id: String,
         action: EntryMcpInputDoneAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
     },
     #[serde(rename = "Approval")]
     Approval {
@@ -976,6 +1033,8 @@ pub enum Entry {
         input: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<AskCard>,
     },
     #[serde(rename = "ApprovalDone")]
     ApprovalDone {
@@ -984,6 +1043,8 @@ pub enum Entry {
         #[serde(rename = "approvalId")]
         approval_id: String,
         decision: EntryApprovalDoneDecision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
     },
     #[serde(rename = "McpApp")]
     McpApp {
@@ -4054,10 +4115,24 @@ pub struct ConnectCloudflareCostPayload {
     pub token: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateKind {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "better")]
+    Better,
+    #[serde(rename = "fixed")]
+    Fixed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateChange {
     pub title: String,
     pub at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub kind: Option<Option<UpdateKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub text: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4095,6 +4170,8 @@ pub struct DeploymentUpdate {
     pub version: Option<String>,
     pub changes: Vec<UpdateChange>,
     pub more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub recent: Option<Option<Vec<UpdateChange>>>,
     #[serde(rename = "checkedAt", default)]
     pub checked_at: Option<Num>,
     #[serde(default)]
