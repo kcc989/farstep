@@ -8,7 +8,8 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import {
   asksOf,
@@ -58,6 +59,7 @@ import {
   type PreviewKey,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { entryOf } from "../packages/server/src/lib/Changelog.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -3197,11 +3199,18 @@ let devCloudflare: CloudflareStatus = {
 
 /* ---------- an update of this Farstep ---------- */
 
-const DEV_CHANGES = [
-  { title: "Say in clear words what failed in a thread, and let the owner try again", hours: 2 },
-  { title: "Show where dropped files go, and open files in the chat", hours: 3 },
-  { title: "Give the default workspace 4 vCPU", hours: 9 },
-].map(({ title, hours }) => ({ title, at: Date.now() - hours * 3_600_000 }));
+/** The changelog of this checkout, the newest first. */
+const DEV_CHANGELOG = readdirSync(join(import.meta.dirname, "../changelog"))
+  .toSorted()
+  .toReversed()
+  .flatMap((name) => {
+    const text = readFileSync(join(import.meta.dirname, "../changelog", name), "utf8");
+    const entry = entryOf(name, text);
+
+    return entry === null ? [] : [entry.change];
+  });
+
+const DEV_CHANGES = DEV_CHANGELOG.slice(0, 9);
 
 const DEV_STEPS = [
   "Starting a container",
@@ -3225,6 +3234,7 @@ const devUpdate = (): DeploymentUpdate => {
     version: devUpdateKind === "elsewhere" ? null : "8cf00724e8123e731956328b7908b61928e93359",
     changes: devUpdated || devUpdateKind === "elsewhere" ? [] : DEV_CHANGES,
     more: false,
+    recent: DEV_CHANGELOG.slice(0, 15),
     checkedAt: at - 120_000,
     problem: null,
     run: null,

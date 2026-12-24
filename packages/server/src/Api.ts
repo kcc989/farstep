@@ -2527,8 +2527,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
-            message: (to, message) =>
-              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            message: (to, message, question) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`, question),
+            answerChat: (said) => project.answerChat(threadId, said),
             issues: project.issues(),
             goals: {
               goal: project.goal(),

@@ -263,7 +263,13 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       }),
     conversation: (id, before) =>
       Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
-    message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
+    message: (to, _text, question) =>
+      Effect.sync(() => {
+        if (question) acts.push(`ask ${to}`);
+
+        return to === "thr_a" ? null : "no such thread";
+      }),
+    answerChat: (text) => Effect.sync(() => void acts.push(`answer ${text}`)).pipe(Effect.as(null)),
     issues: Effect.sync(() => issues),
     createIssue: (draft, goalId) =>
       Effect.sync(() => {
@@ -319,6 +325,20 @@ it("tells the agent at once when a thread did not start", async () => {
   expect(second.isError).toBe(true);
   expect(second.text).toContain("the limit");
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
+});
+
+it("lets the project chat ask a thread, and only a worker answer there", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  await chat.call("thread_message", { to: "thr_a", question: true });
+  expect(chat.acts).toEqual(["ask thr_a"]);
+  expect((await chat.call("chat_answer", { text: "Fine." })).isError).toBe(true);
+
+  await worker.call("thread_message", { to: "thr_a", text: "Hi", question: true });
+  expect((await worker.call("chat_answer", { text: " " })).isError).toBe(true);
+  await worker.call("chat_answer", { text: "The web part is done." });
+  expect(worker.acts).toEqual(["answer The web part is done."]);
 });
 
 it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {

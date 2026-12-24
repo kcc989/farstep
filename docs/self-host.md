@@ -69,9 +69,14 @@ every check, but do not deploy) and `--yes` (ask nothing; `remove` always asks).
 
 ### Update in the app
 
-An admin can also update from the web app or the Mac app, on a phone too. **Settings > General > This
-deployment** says when a new version is out and what is new, and **Update Farstep** shows at the
-foot of the sidebar.
+An admin can also update from the web app or the Mac app, on a phone too. **Settings > General >
+Updates** says when a new version is out and what is new, and **Update Farstep** shows at the
+foot of the sidebar. In the Mac app, the same place updates the app too: first the deployment, then a
+restart of the app.
+
+What is new comes from the files in `changelog/` that the running version does not have. Farstep reads
+them from GitHub's archive of the two versions (`packages/server/src/lib/Changelog.ts`). A fork with no
+changelog shows its commits.
 
 1. Press **Update**, then **Open Cloudflare**. Compare the code, and approve the sign-in there. It is
    the same sign-in as in the install, for the account that Farstep runs in.
@@ -89,6 +94,9 @@ to a version that has the button must still use `npx farstep update`.
 
 After an update in the app, the copy on your machine is older than what runs. `npx farstep update` gets
 the newest code first. `bun run setup` in a checkout stops when its code is older.
+
+The object that keeps the update runs the old code until the apps stop asking it for a moment. So the
+Vault Worker, which is the new one at once, says which version runs (`asRunning`).
 
 The code: `packages/server/src/lib/Updates.ts` (the steps), `packages/server/src/builder/update.sh` and
 `scripts/update/run.sh` (what runs in the container).
@@ -314,7 +322,7 @@ The Mac app works with any deployment. On the web, open Settings > General > Mac
 The app updates itself from the same public feed. While it is open, it looks for a
 new build every half hour. The build goes in when you quit the app, or when the
 Mac has not been used for 15 minutes (the app opens again on the same chat).
-**Update** at the bottom of the sidebar installs it at once.
+**Settings > General > Updates** installs it at once.
 
 ## Remove it
 

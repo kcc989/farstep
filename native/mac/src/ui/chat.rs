@@ -76,6 +76,15 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
         }
         _ => items.push(Item::Threads(vec![link])),
     };
+    // What a thread says has its title over it, so its row just before goes.
+    let drop_row = |items: &mut Vec<Item>, thread_id: &str| {
+        if let Some(Item::Threads(links)) = items.last_mut() {
+            links.retain(|link| link.thread_id != thread_id);
+            if links.is_empty() {
+                items.pop();
+            }
+        }
+    };
     for entry in entries {
         let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
         match entry {
@@ -99,23 +108,29 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
-            Entry::Report { thread_id, report, attachments, .. } => items.push(Item::FromThread {
-                at,
-                thread_id: thread_id.clone(),
-                title: String::new(),
-                text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
-                report: Some(report.clone()),
-                attachments: attachments.clone().unwrap_or_default(),
-            }),
-            Entry::Message { direction, thread_id, title, text, .. } => match direction {
-                EntryMessageDirection::In => items.push(Item::FromThread {
+            Entry::Report { thread_id, report, attachments, .. } => {
+                drop_row(&mut items, thread_id);
+                items.push(Item::FromThread {
                     at,
                     thread_id: thread_id.clone(),
-                    title: title.clone(),
-                    text: text.clone(),
-                    report: None,
-                    attachments: Vec::new(),
-                }),
+                    title: String::new(),
+                    text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
+                    report: Some(report.clone()),
+                    attachments: attachments.clone().unwrap_or_default(),
+                });
+            }
+            Entry::Message { direction, thread_id, title, text, .. } => match direction {
+                EntryMessageDirection::In => {
+                    drop_row(&mut items, thread_id);
+                    items.push(Item::FromThread {
+                        at,
+                        thread_id: thread_id.clone(),
+                        title: title.clone(),
+                        text: text.clone(),
+                        report: None,
+                        attachments: Vec::new(),
+                    });
+                }
                 EntryMessageDirection::Out => {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }

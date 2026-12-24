@@ -245,8 +245,12 @@ export const make = (deps: Deps) => {
         return yield* lookAtChange(thread, item);
 
       // The person talks with this thread itself, and sees its answer there.
-      if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id))))
+      if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id)))) {
+        // A later turn that only answers a question ends with this same report.
+        yield* kv.put(Schema.String, toldKey(thread.id), mark);
+
         return { kind: "drop" };
+      }
 
       const { report } = thread;
 

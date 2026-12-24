@@ -14,7 +14,9 @@ export interface Outcome {
   readonly titles: ReadonlyArray<string>;
   /** Every text handed to another thread: worker tasks and messages. */
   readonly handoffs: ReadonlyArray<string>;
-  /** The project chat said nothing or wrote a route block, or a worker said nothing. */
+  /** Whether each call that continued a thread passed on a question. */
+  readonly asks: boolean;
+  /** The project chat said nothing (or something beside a question that it passed on) or wrote a route block, or a worker said nothing. */
   readonly badForm: boolean;
 }
 
@@ -24,15 +26,19 @@ export const outcomeOf = (testCase: Case, { text, handoffs }: Reply): Outcome =>
       routes: handoffs.map((handoff) => handoff.to ?? "new"),
       titles: [],
       handoffs: handoffs.map((handoff) => handoff.text),
+      asks: false,
       badForm: text.trim() === "",
     };
   }
 
+  const asks = handoffs.length > 0 && handoffs.every((handoff) => handoff.question === true);
+
   return {
     routes: handoffs.map((handoff) => handoff.to ?? "new"),
+    asks,
     titles: handoffs.flatMap((handoff) => (handoff.to === null ? [handoff.title] : [])),
     handoffs: handoffs.map((handoff) => handoff.text),
-    badForm: text.trim() === "" || text.includes("```farstep-route"),
+    badForm: (text.trim() === "") !== asks || text.includes("```farstep-route"),
   };
 };
 
@@ -77,7 +83,11 @@ export interface Verdict {
 
 export const judge = (testCase: Case, outcome: Outcome): Verdict => {
   const got = key(deliveries(outcome.routes));
-  const routeOk = testCase.expect.some((expected) => key(expected) === got);
+  const asks = testCase.kind === "orchestrator" && testCase.category === "ask";
+
+  const routeOk =
+    outcome.asks === asks && testCase.expect.some((expected) => key(expected) === got);
+
   const handoffText = outcome.handoffs.join("\n").toLowerCase();
 
   const missing = routeOk

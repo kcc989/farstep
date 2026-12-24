@@ -133,6 +133,20 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     if (item.said !== undefined) items.push({ kind: "said", id: item.id, text: item.said });
   };
 
+  /** What a thread says has its title over it, so its row just before goes. */
+  const pushFromThread = (item: Extract<ChatItem, { kind: "from-thread" }>) => {
+    const last = items.at(-1);
+
+    if (last?.kind === "threads") {
+      const others = last.threads.filter((link) => link.threadId !== item.threadId);
+
+      if (others.length === 0) items.pop();
+      else items[items.length - 1] = { ...last, threads: others };
+    }
+
+    items.push(item);
+  };
+
   const answered = new Map<string, string>();
 
   const decided = new Map<string, Decision>();
@@ -190,7 +204,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
       },
       Routed: (item) => hang({ id: item.id, threadId: item.threadId, title: item.title }),
       Report: (item) =>
-        items.push({
+        pushFromThread({
           kind: "from-thread",
           id: item.id,
           at: item.at,
@@ -203,7 +217,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
         }),
       Message: (item) =>
         item.direction === "in"
-          ? items.push({
+          ? pushFromThread({
               kind: "from-thread",
               id: item.id,
               at: item.at,

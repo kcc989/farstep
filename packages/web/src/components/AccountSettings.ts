@@ -58,7 +58,7 @@ const index: ReadonlyArray<Entry> = [
   entry("general", "Suggest the next message", "suggestions chats"),
   entry("general", "Notifications", "push alerts this device"),
   entry("general", "Mac app", "download desktop update"),
-  entry("general", "This deployment", "update version new upgrade server"),
+  entry("general", "Updates", "update version new upgrade server deployment changelog"),
   entry("preferences", "About you", "instructions rules role custom"),
   entry("preferences", "How agents answer", "response style tone concise formal"),
   entry("memory", "Memory", "remember forget facts topics"),
@@ -223,7 +223,7 @@ export const AccountSettingsWindow = Html.component({
 
         switch (section) {
           case "general":
-            return [GeneralPage(h, { key: "general" }), UpdateSection(h, { key: "update" })];
+            return [UpdateSection(h, { key: "update" }), GeneralPage(h, { key: "general" })];
           case "preferences":
             return [
               PreferencesPage(h, { key: "preferences" }),

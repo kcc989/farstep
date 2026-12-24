@@ -91,9 +91,10 @@ interface Common {
   readonly note?: string;
 }
 
+/** `ask`: the message is a question that a thread answers, so its call must say so. */
 export interface OrchestratorCase extends Common {
   readonly kind: "orchestrator";
-  readonly category: "answer" | "new" | "followup" | "split" | "from-thread" | "coordinate";
+  readonly category: "answer" | "ask" | "new" | "followup" | "split" | "from-thread" | "coordinate";
   readonly message: string;
   /** Set when a worker thread sent the message, not the owner. */
   readonly from?: `thr_${string}`;
@@ -122,16 +123,11 @@ const w = (c: Omit<WorkerCase, "kind" | "category">): WorkerCase => ({
 export const CASES: ReadonlyArray<Case> = [
   /* ---------- answer directly ---------- */
   o({
-    id: "answer-status",
+    id: "answer-resolved",
     category: "answer",
-    message: "What's the status of the dark mode work?",
+    message: "How much did the CI thread save us in the end?",
     expect: [[]],
-  }),
-  o({
-    id: "answer-which-pr",
-    category: "answer",
-    message: "Is there a PR for the Safari sign-in fix yet?",
-    expect: [[]],
+    note: "The thread is resolved: a question does not reopen it.",
   }),
   o({ id: "answer-thanks", category: "answer", message: "thanks, nice work", expect: [[]] }),
   o({
@@ -164,6 +160,33 @@ export const CASES: ReadonlyArray<Case> = [
     message: "What would it take to add Linux support to the desktop app?",
     expect: [[], ["new"]],
     note: "Either answer from context or start an investigation thread.",
+  }),
+
+  /* ---------- questions that a thread answers itself ---------- */
+  o({
+    id: "ask-status",
+    category: "ask",
+    message: "What's the status of the dark mode work?",
+    expect: [["thr_dark"]],
+  }),
+  o({
+    id: "ask-which-pr",
+    category: "ask",
+    message: "Is there a PR for the Safari sign-in fix yet?",
+    expect: [["thr_login"]],
+  }),
+  o({
+    id: "ask-slow",
+    category: "ask",
+    message:
+      "How is it going with the search API? It seems to be taking a very long time to handle this change",
+    expect: [["thr_api"]],
+  }),
+  o({
+    id: "ask-why",
+    category: "ask",
+    message: "Why does the sidebar search box send q and not query?",
+    expect: [["thr_web"]],
   }),
 
   /* ---------- new work ---------- */

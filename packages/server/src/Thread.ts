@@ -216,6 +216,14 @@ interface LandHooks {
 /** The report that the agent gave in the running turn. */
 const REPORTED = "reported";
 
+/** The questions from the project chat that the agent answered in the running turn. */
+const ANSWERED = "answered";
+
+const Answered = Schema.Struct({
+  requestId: Schema.String,
+  questions: Schema.Array(Schema.String),
+});
+
 /** The workspace setup prints this before the name of a repository that it could not check out. */
 const NOT_READY = "farstep-not-ready:";
 
@@ -683,7 +691,7 @@ const pageOf = (server: string): AutoMode.Said => ({
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
   if (item.forwarded !== undefined)
-    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded.note);
+    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded);
 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
@@ -964,7 +972,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       } | null = null;
 
       /** The agent at work on the turn. `live` can go before the turn ends, as for a new model. */
-      let active: Pick<AgentSession, "stop"> | null = null;
+      let active: Pick<AgentSession, "stop" | "join"> | null = null;
 
       /** Held while the agent is asked to take a waiting message, so nobody takes it back then. */
       const offering = yield* Semaphore.make(1);
@@ -1344,7 +1352,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           for (;;) {
             const page = yield* entriesAfter(after, 500);
 
-            if (page.some(Entry.guards.Assistant)) return true;
+            // A thread that got the message, or gave its answer in another chat, shows it too.
+            if (
+              page.some(
+                (entry) =>
+                  Entry.guards.Assistant(entry) ||
+                  Entry.guards.Routed(entry) ||
+                  (Entry.guards.Message(entry) && entry.direction === "out"),
+              )
+            )
+              return true;
 
             const last = page.at(-1);
 
@@ -2810,6 +2827,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           );
 
+      /** The questions from the project chat that this turn answered. */
+      const answeredIn = (turn: Turn) =>
+        kv
+          .get(Answered, ANSWERED)
+          .pipe(
+            Effect.map((kept) =>
+              Option.isSome(kept) && kept.value.requestId === turn.requestId
+                ? kept.value.questions
+                : [],
+            ),
+          );
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -3305,6 +3334,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           const done = (yield* meta).turn ?? turn;
+
+          // The owner has the answer in the project chat. The report and state from before stand.
+          if (
+            current.summary.kind === "worker" &&
+            !failed &&
+            (yield* reportedIn(done)) === null &&
+            Routing.onlyAnswered([done, ...(done.joined ?? [])], yield* answeredIn(done))
+          )
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
 
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
           // Its result went to the project with `review_submit`, or as a page.
@@ -5435,6 +5473,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
             return null;
+          }),
+
+        /**
+         * Whether a question gets to the agent soon: not in a turn that waits for the owner, or
+         * with a provider that takes no message before its turn ends.
+         */
+        canAnswer: () =>
+          meta.pipe(
+            Effect.map(
+              ({ summary, turn }) =>
+                turn === null ||
+                (summary.state !== "WaitingOnYou" &&
+                  (active === null || active.join !== undefined)),
+            ),
+          ),
+
+        /** The project chat's questions in the running turn with no answer yet, oldest first. */
+        openQuestions: () =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            return turn === null
+              ? []
+              : Routing.questionsIn([turn, ...(turn.joined ?? [])], yield* answeredIn(turn));
+          }),
+
+        /** The project chat shows the answer to these questions. */
+        answered: (questions: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn === null) return;
+
+            yield* kv.put(Answered, ANSWERED, {
+              requestId: turn.requestId,
+              questions: [...(yield* answeredIn(turn)), ...questions],
+            });
           }),
 
         /** The agent's emoji on the message of the running turn. A string is why not. */

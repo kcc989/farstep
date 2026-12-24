@@ -526,6 +526,8 @@ const reactions = Schema.optionalKey(Schema.Array(Reaction));
 export const Forwarded = Schema.Struct({
   /** What the project chat adds for the thread's agent; empty when the message says it all. */
   note: Schema.String,
+  /** A question about the thread's work, which it answers in the project chat (`chat_answer`). */
+  question: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Forwarded = typeof Forwarded.Type;

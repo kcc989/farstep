@@ -1,9 +1,10 @@
-import { DeploymentUpdate, UpdateRun, type UpdateChange } from "@farstep/contract/Update";
+import { DeploymentUpdate, UpdateChange, UpdateRun } from "@farstep/contract/Update";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Builder from "./Builder.ts";
+import * as Changelog from "./Changelog.ts";
 import BUNDLED_SCOPES from "./cloudflare-scopes.json" with { type: "json" };
 import * as Crypto from "./Crypto.ts";
 
@@ -57,6 +58,24 @@ const Feed = Schema.Struct({
 
 type Feed = typeof Feed.Type;
 
+/** What the changelogs of the newest version and of the one that runs say. */
+const Notes = Schema.Struct({
+  /** Both versions, to know when to read them again. */
+  of: Schema.String,
+  /** Null: this repository has no changelog. */
+  changes: Schema.NullOr(Schema.Array(UpdateChange)),
+  recent: Schema.Array(UpdateChange),
+});
+
+type Notes = typeof Notes.Type;
+
+/** A new version in which nobody notices a difference. */
+const INSIDE = "Work inside Farstep. You will not notice a difference.";
+
+/** As many as the storage and the page can hold well. */
+const MOST_CHANGES = 100;
+const MOST_RECENT = 15;
+
 const unescaped = (text: string) =>
   text
     .replaceAll("&lt;", "<")
@@ -101,6 +120,23 @@ export const newerThan = (
     more: index === -1 && newer.length > 0 && newer.length === entries.length,
   };
 };
+
+/**
+ * What the Worker answers for the object that keeps the update. That object goes on with the code and
+ * the version from before the update for as long as the apps ask it often, and would offer the update
+ * that just went in again. The Worker is the new one at once.
+ */
+export const asRunning = (
+  update: DeploymentUpdate,
+  running: Pick<Installed, "version"> | null,
+): DeploymentUpdate =>
+  running === null || update.version === running.version
+    ? update
+    : { ...update, version: running.version, changes: [], more: false, recent: [] };
+
+/** Without a changelog: the first lines of the commits, less those that name only a branch. */
+const inCommits = (changes: ReadonlyArray<UpdateChange>) =>
+  changes.filter(({ title }) => !/^Merge (pull request|branch|remote-tracking) /.test(title));
 
 /* ---------- the run ---------- */
 
@@ -153,6 +189,7 @@ export interface Settings {
 
 const RUN = "run";
 const FEED = "feed";
+const NOTES = "notes";
 
 const MINUTE = 60_000;
 
@@ -314,6 +351,41 @@ export const make = (store: Store, settings: Settings) => {
     return next;
   };
 
+  /** Reads both changelogs one time for each new version. Null: GitHub did not answer. */
+  const notesOf = async (from: Installed, newest: string): Promise<Notes | null> => {
+    const of = `${from.version} ${newest}`;
+    const last = await load(Notes, NOTES);
+
+    if (last?.of === of) return last;
+
+    try {
+      const [mine, theirs] = await Promise.all([
+        Changelog.entriesOf(from.repository, from.version),
+        newest === from.version ? null : Changelog.entriesOf(from.repository, newest),
+      ]);
+
+      const have = new Set(mine.map(({ file }) => file));
+
+      const next: Notes = {
+        of,
+        changes:
+          theirs !== null && theirs.length === 0
+            ? null
+            : (theirs ?? [])
+                .filter(({ file }) => !have.has(file))
+                .slice(0, MOST_CHANGES)
+                .map(({ change }) => change),
+        recent: mine.slice(0, MOST_RECENT).map(({ change }) => change),
+      };
+
+      await store.put(NOTES, Schema.encodeSync(Schema.fromJsonString(Notes))(next));
+
+      return next;
+    } catch {
+      return null;
+    }
+  };
+
   const view = async (refresh: boolean): Promise<DeploymentUpdate> => {
     const run = shown(await load(Stored, RUN));
 
@@ -321,10 +393,28 @@ export const make = (store: Store, settings: Settings) => {
       return { version: null, changes: [], more: false, checkedAt: null, problem: null, run };
 
     const { entries, checkedAt, problem } = await look(installed, refresh);
+    const newer = newerThan(installed, entries);
+    const [newest] = newer.changes;
+
+    // While an update goes on, the apps ask every few seconds and show none of this.
+    const notes =
+      run?.state === "working"
+        ? null
+        : await notesOf(
+            installed,
+            newest === undefined ? installed.version : (entries[0]?.version ?? installed.version),
+          );
+
+    const known = notes?.changes ?? null;
+    const changes = known ?? inCommits(newer.changes);
 
     return {
       version: installed.version,
-      ...newerThan(installed, entries),
+      // An empty list means that this is the newest version.
+      changes:
+        newest === undefined || changes.length > 0 ? changes : [{ title: INSIDE, at: newest.at }],
+      more: known === null && newer.more,
+      recent: notes?.recent ?? [],
       checkedAt,
       problem,
       run,

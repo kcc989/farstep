@@ -782,6 +782,8 @@ pub struct WatchThreadPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forwarded {
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4097,10 +4099,24 @@ pub struct ConnectCloudflareCostPayload {
     pub token: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateKind {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "better")]
+    Better,
+    #[serde(rename = "fixed")]
+    Fixed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateChange {
     pub title: String,
     pub at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub kind: Option<Option<UpdateKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub text: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4138,6 +4154,8 @@ pub struct DeploymentUpdate {
     pub version: Option<String>,
     pub changes: Vec<UpdateChange>,
     pub more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub recent: Option<Option<Vec<UpdateChange>>>,
     #[serde(rename = "checkedAt", default)]
     pub checked_at: Option<Num>,
     #[serde(default)]

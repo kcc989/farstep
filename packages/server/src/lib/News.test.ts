@@ -214,6 +214,12 @@ it("says nothing to a person who talks with the thread, or who stopped it", asyn
   await ended("thr_b", "route", "stopped");
   await look();
   expect(turns).toEqual([]);
+
+  // It answers a question from the project chat, and its old report stands.
+  await turn(reported("thr_a", "Yes, it does."));
+  await ended("thr_a", "route", "completed");
+  await look();
+  expect(turns).toEqual([]);
 });
 
 it("leaves the threads of a goal to the goal, and works on again to the thread", async () => {
