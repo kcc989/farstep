@@ -147,6 +147,15 @@ it("shows what is newer, in the words of the change", async () => {
   ).toEqual([]);
 });
 
+it("does not offer the update that just went in", async () => {
+  // The object still has the settings of the old version. The Worker has those of the new one.
+  const old = await updates().view(false);
+
+  expect(old.changes).toHaveLength(1);
+  expect(Updates.asRunning(old, { version: NEW })).toMatchObject({ version: NEW, changes: [] });
+  expect(Updates.asRunning(old, installed)).toBe(old);
+});
+
 it("updates after the approval, and hands the access back", async () => {
   const { run } = await updates().start();
 
