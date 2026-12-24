@@ -20,14 +20,16 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
 
 # The workspace browser is not in the image: Chromium with its libraries and fonts adds
 # 740 MB, and a new workspace on a host without the image took 8 to 34 s to boot with it,
-# against 6 to 13 s without. `browser` installs it on first use (bin/install-browser).
-COPY browser/ /opt/farstep/browser/
-COPY bin/ /opt/farstep/bin/
-RUN chmod +x /opt/farstep/bin/*
+# against 6 to 13 s without. `browser` installs it on first use (../bin/install-browser).
+#
+# Farstep's own scripts (../bin, ../browser) are not in it either: the server writes them at each
+# start (src/lib/Tools.ts). A new image makes every saved workspace useless, because a save
+# restores only on its own image, and each host downloads it again. So change it rarely.
 
 ENV PATH="/opt/farstep/bin:/root/.local/bin:${PATH}" \
   NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt \
   GIT_TERMINAL_PROMPT=0
 
 WORKDIR /workspace
-ENTRYPOINT ["/opt/farstep/bin/entrypoint"]
+# Stay alive for exec calls. Box.start trusts the egress CA.
+ENTRYPOINT ["sh", "-c", "mkdir -p /workspace /var/farstep; exec sleep infinity"]

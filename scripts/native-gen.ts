@@ -15,7 +15,7 @@
  *   bun scripts/native-gen.ts --check   # fail if a committed file is out of date (CI)
  */
 import { Api } from "@farstep/contract/Api";
-import { CLOUDFLARE_TOKEN_URL } from "@farstep/contract/Cloudflare";
+import { CLOUDFLARE_TOKEN_URL, CLOUDFLARE_USAGE_TOKEN_URL } from "@farstep/contract/Cloudflare";
 import { PACKAGE_MANAGER_HOSTS } from "@farstep/contract/Network";
 import { MCP_SANDBOX_HTML } from "@farstep/contract/McpSandbox";
 import * as Tokens from "@farstep/design/Tokens";
@@ -683,6 +683,9 @@ const networkRs = [
   "",
   "/// Cloudflare's form for a new token, with the name and the permissions filled in.",
   `pub const CLOUDFLARE_TOKEN_URL: &str = ${JSON.stringify(CLOUDFLARE_TOKEN_URL)};`,
+  "",
+  "/// The same for a token that can only read the usage numbers.",
+  `pub const CLOUDFLARE_USAGE_TOKEN_URL: &str = ${JSON.stringify(CLOUDFLARE_USAGE_TOKEN_URL)};`,
   "",
 ].join("\n");
 

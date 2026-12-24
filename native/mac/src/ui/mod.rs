@@ -12,6 +12,7 @@ mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod cost;
 mod document;
 mod edits;
 mod environment;

@@ -2,7 +2,7 @@ name: Workspace image
 
 # Builds the workspace image on GitHub's network, so vendor CLI installs
 # (Claude Code, agy) are proven before a deploy needs them. Runs only when the
-# image's files change, or by hand. Layers are cached between runs.
+# image or Farstep's scripts for it change, or by hand. Layers are cached between runs.
 on:
   push:
     branches: [main]
@@ -32,7 +32,7 @@ jobs:
       - name: Build workspace image
         uses: docker/build-push-action@v6
         with:
-          context: packages/server/workspace
+          context: packages/server/workspace/image
           tags: farstep-workspace
           load: true
           cache-from: type=gha
@@ -41,5 +41,5 @@ jobs:
         run: docker run --rm --entrypoint sh farstep-workspace -c "claude --version && agy --version && agy login --help"
       - name: The workspace browser opens a page
         run: |
-          docker run --rm --entrypoint sh farstep-workspace -c \
+          docker run --rm --entrypoint sh -v "$PWD/packages/server/workspace:/opt/farstep:ro" farstep-workspace -c \
             'browser open "data:text/html,<title>ok</title><button>Go</button>" | grep -q "button \"Go\"" && echo browser ok'

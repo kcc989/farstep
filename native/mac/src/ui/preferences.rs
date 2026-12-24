@@ -74,7 +74,7 @@ fn starter(p: &Palette, text: &'static str) -> El {
 fn about(s: &State, p: &Palette) -> El {
     let field = row()
         .w_full()
-        .h(110.0)
+        .min_h(110.0)
         .py(10.0)
         .px(12.0)
         .radius(tokens::RADIUS_BUTTON)
