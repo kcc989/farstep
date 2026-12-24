@@ -164,7 +164,9 @@ Exception, Mode B only: the subscription credential of the CLI that runs in the 
 "Review changes" on a worker thread opens the diff of its branch beside the chat. The owner
 clicks a line to comment on it; comments wait in the pane (and in the browser's storage)
 until "Send review" gives them to the agent as one message, each with its file, line and
-the line's text. The agent then works on them like on any other message.
+the line's text. The agent then works on them like on any other message. With nothing
+written, the pane has the merge of a change that is ready: Merge on the web, Merge when
+ready in the Mac app, as on the change's card.
 
 There are two diff sources. For a GitHub repository the diff comes from GitHub through
 `Egress`, so the token stays there: with a pull request it is the request's files; before

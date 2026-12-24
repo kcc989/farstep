@@ -1,11 +1,10 @@
 import type { Project } from "@farstep/contract/Project";
-import { ProjectId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { ListProjects, ListThreads } from "../client/Rpc.ts";
+import { ListAllThreads, ListProjects } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { stateLabel } from "../ui/View.ts";
@@ -68,6 +67,9 @@ const matches = (query: string, text: string) =>
 
 const RESULT_LIMIT = 12;
 
+/** Threads leave room for the projects and pages that match too. */
+const THREAD_LIMIT = 8;
+
 const resultsOf = (
   query: string,
   projectId: string | null,
@@ -80,13 +82,33 @@ const resultsOf = (
     (project) => project.id === projectId && project.kind !== "conversation",
   );
 
-  for (const thread of threads.toSorted((a, b) => b.updatedAt - a.updatedAt)) {
-    if (thread.kind !== "worker" || !matches(query, thread.title)) continue;
+  // With no words yet: the threads of the open project. Then those of all, its own first.
+  const found = threads
+    .filter(
+      (thread) =>
+        thread.kind === "worker" &&
+        matches(query, thread.title) &&
+        (query !== "" || thread.projectId === projectId),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.projectId === projectId) - Number(a.projectId === projectId) ||
+        b.updatedAt - a.updatedAt,
+    )
+    .slice(0, THREAD_LIMIT);
+
+  for (const thread of found) {
+    const elsewhere = projects.find(
+      ({ id }) => id === thread.projectId && thread.projectId !== projectId,
+    );
 
     results.push({
       key: thread.id,
       label: thread.title,
-      meta: stateLabel[thread.state],
+      meta:
+        elsewhere === undefined
+          ? stateLabel[thread.state]
+          : `${elsewhere.name} · ${stateLabel[thread.state]}`,
       icon: "chat",
       thread,
       target: Target.cases.Thread.make({ projectId: thread.projectId, threadId: thread.id }),
@@ -186,11 +208,7 @@ export const SearchPalette = Html.component({
   events: Events,
   queries: {
     projects: { query: ListProjects, args: () => ({}) },
-    threads: {
-      query: ListThreads,
-      args: ({ props }) =>
-        props.projectId === null ? undefined : { projectId: ProjectId.make(props.projectId) },
-    },
+    threads: { query: ListAllThreads, args: () => ({}) },
   },
 })
   .make({
@@ -262,7 +280,11 @@ export const SearchPalette = Html.component({
               h.kbd.class("search-kbd").children("esc"),
             ),
             results.length === 0
-              ? h.p.class("search-empty").children("Nothing matches.")
+              ? h.p
+                  .class("search-empty")
+                  .children(
+                    AsyncResult.isInitial(h.queries.threads) ? "Searching" : "Nothing matches.",
+                  )
               : h.div
                   .class("search-results")
                   .attr("role", "listbox")
@@ -273,4 +295,4 @@ export const SearchPalette = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListProjects.layer, ListThreads.layer]));
+  .pipe(Component.provide([ListProjects.layer, ListAllThreads.layer]));

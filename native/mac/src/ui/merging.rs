@@ -202,6 +202,24 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
 
 /* ---------- A thread's change ---------- */
 
+/// "Merge when ready" at the foot of the review pane, for a change that can go in the queue.
+pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let merges = s.data.merges.as_ref()?;
+    let is_ready = thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
+    if !is_ready || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
+        return None;
+    }
+    let id = thread.id.clone();
+    let right = s.right;
+    Some(waits(s, button(p, "Merge when ready", true, 36.0)).key(s.at("review-merge")).on_press(
+        move |s: &mut State| {
+            // The chat and the change's card say how the merge goes, so the pane gives the room back.
+            crate::beside::on_side(s, right, crate::review::close);
+            merging::queue(s, id.clone(), true);
+        },
+    ))
+}
+
 /// "Merge when ready" on the change of a thread at rest, or the way out of the queue.
 pub fn when_ready(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let waiting = s.data.merges.as_ref()?.queue.iter().find(|entry| entry.thread_id == thread.id);

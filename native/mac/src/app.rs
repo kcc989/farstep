@@ -167,6 +167,10 @@ pub struct Data {
     pub threads: Vec<ThreadSummary>,
     /// The checks of the project's open change requests.
     pub change_checks: Vec<CheckSummary>,
+    /// What the review agents found in the project's changes.
+    pub change_reviews: Vec<crate::generated::contract::Review>,
+    /// The threads of every project, read when search opens.
+    pub all_threads: Vec<ThreadSummary>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The project's goal, while its chat is on show.
@@ -771,7 +775,9 @@ pub enum Update {
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>)>),
+    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    /// The threads of every project, for search.
+    AllThreads(Vec<ThreadSummary>),
     /// A new chat was created: open it.
     Open(Route),
     /// What the person said into the microphone, or why it could not be written out.
@@ -1163,7 +1169,8 @@ fn follow_rows(
                 let threads =
                     client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
                 let checks = crate::issues::change_checks(&client, project_id, &threads);
-                Some((threads, checks))
+                let reviews = crate::reviews::of_project(&client, project_id, &threads);
+                Some((threads, checks, reviews))
             });
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
@@ -1920,11 +1927,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
-                if let Some((threads, checks)) = threads {
+                if let Some((threads, checks, reviews)) = threads {
                     s.data.threads = threads;
                     s.data.change_checks = checks;
+                    s.data.change_reviews = reviews;
                 }
             }
+            Update::AllThreads(threads) => s.data.all_threads = threads,
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
@@ -2326,12 +2335,13 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
                 .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
                 .unwrap_or_default();
             let change_checks = chat.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
+            let change_reviews = chat.map(|id| crate::reviews::of_project(client, id, &threads)).unwrap_or_default();
             let checks = thread
                 .filter(|(_, id)| threads.iter().any(|known| known.id == **id && known.pr_url.is_some()))
                 .and_then(|(_, id)| {
                     client.call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: id.clone() }).ok()
                 });
-            (threads, change_checks, checks.unwrap_or_default())
+            (threads, change_checks, change_reviews, checks.unwrap_or_default())
         });
         let merges = beside(scope, || project_id.and_then(|id| crate::merging::list(client, id)));
         let goal = beside(scope, || chat.and_then(|id| crate::goals::read(client, id).ok().flatten()));
@@ -2375,7 +2385,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         // A new Mac with no server to reach has no deployment yet: it signs in first.
         let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
         let (project, controls) = done(project);
-        let (threads, change_checks, checks) = done(threads);
+        let (threads, change_checks, change_reviews, checks) = done(threads);
         let project_memory = done(project_memory).unwrap_or_default();
         let me = done(me);
         Data {
@@ -2388,6 +2398,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             controls,
             threads,
             change_checks,
+            change_reviews,
             checks,
             merges: done(merges),
             goal: done(goal),

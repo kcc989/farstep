@@ -3630,6 +3630,20 @@ const handlers = Api.toLayer({
         thread.summary.projectId === key ? [thread.summary] : [],
       ),
     ),
+  ListAllThreads: (_, { headers }) =>
+    Effect.sync(() => {
+      const open = new Set(
+        projects.flatMap((project) =>
+          seenBy(project, callerId(headers)) && project.kind !== "conversation" ? [project.id] : [],
+        ),
+      );
+
+      return [...threads.values()].flatMap((thread) =>
+        thread.summary.kind === "worker" && open.has(thread.summary.projectId)
+          ? [thread.summary]
+          : [],
+      );
+    }),
   WatchThread: ({ threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);

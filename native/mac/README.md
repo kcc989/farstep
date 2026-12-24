@@ -186,6 +186,9 @@ Review changes opens it. Comments that are not sent stay in `reviews.json`.
 `parity/flows/review-pane.json` is its scripted check against the dev Api; `--scene review` and
 `--scene review-turn` render it.
 
+Search (⌘K, `src/layer.rs`) finds the threads of all projects: it asks for them when it opens.
+`parity/flows/search.json` is its scripted check.
+
 Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.

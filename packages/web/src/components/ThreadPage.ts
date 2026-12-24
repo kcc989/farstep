@@ -1,6 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import type { CheckSummary } from "@farstep/contract/Checks";
+import type { Review } from "@farstep/contract/ReviewAgent";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
@@ -119,6 +120,7 @@ import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
+import { changeStatus } from "../client/ChangeStatus.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
@@ -156,6 +158,7 @@ import {
   ListFiles,
   ListMcpCatalog,
   ListRepoFiles,
+  ListReviews,
   AskAside,
   SuggestNext,
   ListCredentials,
@@ -272,6 +275,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
   ClickedLand: {},
+  MergedFromReview: {},
   ToggledAutoFix: { on: Schema.Boolean },
   PickedModel: { value: Schema.String },
   PickedEffort: { effort: Schema.NullOr(Effort) },
@@ -2151,23 +2155,30 @@ const whenReady = (h: H, summary: ThreadSummary, inline: boolean) =>
     },
   });
 
-/** The owner's button to merge, and the switch for auto-fix: for all changes of a thread. */
-const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
+/** The words of the owner's merge button, for all changes of a thread, and what it does. */
+const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   const open = changes.filter((change) => change.state === "open");
   const [first] = open;
 
-  return h.button
-    .class("button button-primary")
-    .attr(
-      "title",
+  return {
+    label: open.length > 1 ? "Merge all" : "Merge",
+    title:
       open.length > 1
         ? `Merge the changes to ${open.map((change) => change.repository).join(" and ")}, in this order`
         : first?.url === null
           ? `Merge into ${first.base}`
           : `Merge when ${hostName(first?.url ?? "")} allows`,
-    )
+  };
+};
+
+const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
+  const { label, title } = mergeWords(changes);
+
+  return h.button
+    .class("button button-primary")
+    .attr("title", title)
     .on("click", ThreadPageMessage.ClickedLand())
-    .children(open.length > 1 ? "Merge all" : "Merge");
+    .children(label);
 };
 
 /**
@@ -2638,35 +2649,18 @@ const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
       : [],
   );
 
-/** Checks that failed or still run say more than the thread's own state. */
-const changeStatus = (h: H, thread: ThreadSummary, checks: CheckSummary["state"]) => {
-  if (checks === "failure") return h.span.class("danger").children("Checks failed");
-
-  if (checks === "pending") return "Checks running";
-
-  if (thread.state === "ReadyForReview") return h.span.class("signal").children("Ready to merge");
-
-  return thread.state === "Landing" ? "Merging" : null;
-};
-
 /** The line under a thread's title: its open pull request or change request. */
-const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckSummary>) => {
+const railChange = (
+  h: H,
+  thread: ThreadSummary,
+  summaries: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  now: number,
+) => {
   const open = changesOf(thread).filter((change) => change.state === "open");
   const [first] = open;
 
-  const states = open.map(
-    (change) =>
-      summaries.find((item) => item.repository === change.repository && item.sha === change.head)
-        ?.state ?? "none",
-  );
-
-  const checks = states.includes("failure")
-    ? "failure"
-    : states.includes("pending")
-      ? "pending"
-      : "none";
-
-  const status = changeStatus(h, thread, checks);
+  const status = changeStatus(thread, summaries, reviews, now);
 
   const sum = (field: "insertions" | "deletions") =>
     open.reduce((total, change) => total + change[field], 0);
@@ -2682,7 +2676,7 @@ const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckS
             " ",
             h.span.class("change-del").children(`−${sum("deletions")}`),
           ],
-      status === null ? null : [" · ", status],
+      status === null ? null : [" · ", h.span.class(status.tone).children(status.text)],
     );
 };
 
@@ -2691,6 +2685,7 @@ const railThread = (
   h: H,
   thread: ThreadSummary,
   checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
   now: number,
 ) => {
   const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
@@ -2706,12 +2701,18 @@ const railThread = (
     .on("click", opensBeside(thread.id), { preventDefault: true })
     .children(
       h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-      h.span
-        .class("rail-thread-text")
-        .children(
-          h.span.class("rail-thread-title").children(thread.title),
-          hasOpenChange(thread) ? railChange(h, thread, checks) : null,
-        ),
+      h.span.class("rail-thread-text").children(
+        h.span.class("rail-thread-title").children(thread.title),
+        // What the thread wants from the person says more than its change.
+        thread.state === "WaitingOnYou" && thread.waitingReason !== null
+          ? h.span
+              .class("rail-thread-change")
+              .attr("title", thread.waitingReason)
+              .children(thread.waitingReason)
+          : hasOpenChange(thread)
+            ? railChange(h, thread, checks, reviews, now)
+            : null,
+      ),
       thread.starred === true
         ? h.span
             .class("rail-thread-meta")
@@ -2732,6 +2733,7 @@ const threadsPanel = (
   projectId: string,
   threads: ReadonlyArray<ThreadSummary>,
   checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
   search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
   picked: boolean,
   now: number,
@@ -2808,7 +2810,7 @@ const threadsPanel = (
         ? h.p.class("rail-none").children(empty)
         : h.div
             .class("rail-list")
-            .children(rows.map((thread) => railThread(h, thread, checks, now))),
+            .children(rows.map((thread) => railThread(h, thread, checks, reviews, now))),
     );
 };
 
@@ -3743,6 +3745,14 @@ const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
 
 /** Send a message. When that fails, its text and files go back in the composer. */
+const land = (threadId: ThreadId) =>
+  LandThread.make({ threadId }).pipe(
+    Command.match({
+      onSuccess: () => ThreadPageMessage.FinishedAction(),
+      onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
+    }),
+  );
+
 const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
   text: string,
@@ -3896,6 +3906,22 @@ export const ThreadPageNoDeps = Html.component({
           commits.length > 0 &&
           threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator")
           ? { projectId: ProjectId.make(props.projectId), commits }
+          : undefined;
+      },
+    },
+    // What the review agents found, for the changes that the panel could call ready.
+    changeReviews: {
+      query: ListReviews,
+      args: ({ props, model, queries }) => {
+        const threads = AsyncResult.getOrElse(
+          queries.threads,
+          (): ReadonlyArray<ThreadSummary> => [],
+        );
+
+        return model.railTab === "threads" &&
+          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator") &&
+          threads.some((thread) => thread.state === "ReadyForReview" && hasOpenChange(thread))
+          ? { projectId: ProjectId.make(props.projectId), threadId: null }
           : undefined;
       },
     },
@@ -4411,15 +4437,9 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    ClickedLand: ($) =>
-      $.run(
-        LandThread.make({ threadId: $.props.threadId }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
-          }),
-        ),
-      ),
+    ClickedLand: ($) => $.run(land($.props.threadId)),
+    // The chat and the change's card say how the merge goes, so the pane gives the room back.
+    MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
     ToggledAutoFix: ($, { on }) =>
       $.run(
         SetAutoFix.make({ threadId: $.props.threadId, on }).pipe(
@@ -5121,11 +5141,18 @@ export const ThreadPageNoDeps = Html.component({
                           repository: model.reviewOf,
                           pushed: summary !== null && changesOf(summary).length > 0,
                           ...explainable(summary, model.reviewOf),
+                          merge:
+                            summary !== null &&
+                            summary.state === "ReadyForReview" &&
+                            hasOpenChange(summary)
+                              ? mergeWords(changesOf(summary))
+                              : null,
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedReview(),
+                          Merged: () => ThreadPageMessage.MergedFromReview(),
                         },
                       })
                     : model.browser
@@ -5150,6 +5177,7 @@ export const ThreadPageNoDeps = Html.component({
                                       h.props.projectId,
                                       threads,
                                       AsyncResult.getOrElse(h.queries.changeChecks, () => []),
+                                      AsyncResult.getOrElse(h.queries.changeReviews, () => []),
                                       {
                                         query: model.threadQuery,
                                         filter: model.threadFilter,
@@ -5279,6 +5307,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetMe.layer,
     ListPullRequestChecks.layer,
     ListChecks.layer,
+    ListReviews.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

@@ -4545,6 +4545,15 @@ impl Rpc for ListThreads {
     type Success = Vec<ThreadSummary>;
 }
 
+/// The `ListAllThreads` RPC.
+pub struct ListAllThreads;
+
+impl Rpc for ListAllThreads {
+    const TAG: &'static str = "ListAllThreads";
+    type Payload = ();
+    type Success = Vec<ThreadSummary>;
+}
+
 /// The `WatchThread` RPC.
 pub struct WatchThread;
 

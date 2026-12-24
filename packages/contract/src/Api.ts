@@ -229,6 +229,12 @@ const ListThreads = Rpc.make("ListThreads", {
   error: ApiError,
 });
 
+/** The worker threads of every project that the caller can open, for search. */
+const ListAllThreads = Rpc.make("ListAllThreads", {
+  success: Schema.Array(ThreadSummary),
+  error: ApiError,
+});
+
 /** The transcript so far, then live events, until the client stops reading. */
 const WatchThread = Rpc.make("WatchThread", {
   payload: { threadId: ThreadId },
@@ -2069,6 +2075,7 @@ export class Api extends RpcGroup.make(
   ShareProject,
   SetProjectSharing,
   ListThreads,
+  ListAllThreads,
   WatchThread,
   SendMessage,
   TranscribeSpeech,

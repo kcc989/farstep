@@ -4571,38 +4571,41 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return people().settings(base, emailFrom());
     };
 
+    /** The caller's own projects, and the shared ones that they may open. */
+    const openProjects = Effect.gen(function* () {
+      const who = yield* currentCaller;
+
+      const [list, team] = yield* Effect.all(
+        [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
+        { concurrency: 2 },
+      );
+
+      const [mine, theirs] = yield* Effect.all(
+        [list, team].map((items) =>
+          Effect.forEach(items, (item) => projects.getByName(item.id).get(), { concurrency: 8 }),
+        ),
+        { concurrency: 2 },
+      );
+
+      return {
+        // One that was shared a moment ago can still be on its sharer's list.
+        own: (mine ?? []).filter((project) => project.sharing === undefined),
+        shared: (theirs ?? []).filter(
+          ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
+        ),
+      };
+    });
+
     const handlers = ApiGroup.toLayer(
       Guard.guard(
         {
           ListProjects: () =>
             Effect.gen(function* () {
-              const who = yield* currentCaller;
+              const { own, shared } = yield* openProjects;
 
-              const [list, team] = yield* Effect.all(
-                [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
-                { concurrency: 2 },
-              );
+              yield* exec.waitUntil(sweepChatTitles(own));
 
-              const [mine, theirs] = yield* Effect.all(
-                [list, team].map((items) =>
-                  Effect.forEach(items, (item) => projects.getByName(item.id).get(), {
-                    concurrency: 8,
-                  }),
-                ),
-                { concurrency: 2 },
-              );
-
-              // One that was shared a moment ago can still be on its sharer's list.
-              const all = (mine ?? []).filter((project) => project.sharing === undefined);
-
-              yield* exec.waitUntil(sweepChatTitles(all));
-
-              return [
-                ...all,
-                ...(theirs ?? []).filter(
-                  ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
-                ),
-              ].toSorted((a, b) => b.createdAt - a.createdAt);
+              return [...own, ...shared].toSorted((a, b) => b.createdAt - a.createdAt);
             }),
 
           CreateProject: (payload) =>
@@ -4883,6 +4886,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.tap((stub) => exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore))),
               Effect.flatMap((stub) => stub.threads()),
             ),
+
+          ListAllThreads: () =>
+            Effect.gen(function* () {
+              const { own, shared } = yield* openProjects;
+
+              const lists = yield* Effect.forEach(
+                [...own, ...shared].filter(({ kind }) => kind !== "conversation"),
+                (project) => projects.getByName(project.id).threads(),
+                { concurrency: 8 },
+              );
+
+              return lists.flat().filter((thread) => thread.kind === "worker");
+            }).pipe(asApiError),
 
           WatchThread: (payload) =>
             Stream.unwrap(
