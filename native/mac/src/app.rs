@@ -212,8 +212,6 @@ pub struct Data {
     pub reviews: Vec<crate::generated::contract::Review>,
     /// The pages that explain the change of the thread on show.
     pub explanations: Vec<crate::generated::contract::Explanation>,
-    /// Whether large changes get such a page, in the project's settings.
-    pub explain_settings: Option<crate::generated::contract::ExplainSettings>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
     /// What the verifier knows about running each repository of the project.
@@ -516,7 +514,7 @@ pub struct State {
     pub review: Option<Box<crate::review::Pane>>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
-    /// The pages that explain a change.
+    /// The buttons that ask for a page that explains a change.
     pub explain: crate::explain::Card,
 }
 
@@ -2601,7 +2599,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
         data_out.run_notes = crate::reviews::run_notes(client, project_id);
-        data_out.explain_settings = crate::explain::settings(client, project_id);
     }
 
     if let Route::Automations(project_id) = route {

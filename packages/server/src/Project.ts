@@ -5,7 +5,6 @@ import {
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
-import type { ExplainSettings } from "@farstep/contract/Explain";
 import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
@@ -99,9 +98,7 @@ import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
-import * as Explain from "./lib/Explain.ts";
 import * as Explanations from "./lib/Explanations.ts";
-import { ROLE as EXPLAIN_ROLE } from "./lib/ExplainRole.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
@@ -714,6 +711,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const artifactData = ArtifactData.make(kv);
       const comments = Documents.make(kv);
 
+      const explanations = Explanations.make(kv, (guide) =>
+        Effect.andThen(kv.remove(`reviewer:${guide}`), threads.getByName(guide).erase()),
+      );
+
       /**
        * Save a version of a page, with a card in the thread that made it. A tool that the new
        * version does not call loses its "always".
@@ -730,6 +731,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           const { summary } = saved;
           const thread = threads.getByName(threadId);
+
+          yield* explanations.saved(summary, block.html);
 
           yield* artifactTools.prune(summary.id, summary.tools);
 
@@ -1786,10 +1789,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen =
-            target.explains === true
-              ? Explanations.modelFor(model, standard, yield* workingCredentials)
-              : (model ?? standard);
+          const chosen = model ?? standard;
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1897,67 +1897,13 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
       });
 
-      /* ---------- explanations ---------- */
-
-      const explanations = Explanations.make({
-        kv,
-        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
-        repositories: info.pipe(Effect.map((project) => project.repositories)),
-        newThreadId: () => ThreadId.make(newId("thr")),
-        open: (id, title) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-
-            const summary = yield* threads
-              .getByName(id)
-              .init({ id, projectId: project.id, kind: "reviewer", title });
-
-            // With the reviewers' threads: they are in no list, and their runs count.
-            yield* kv.put(ThreadSummary, `reviewer:${id}`, summary);
-
-            return summary;
-          }),
-        send: (guide, model, target, text, requestId) =>
-          reviewContext({ role: EXPLAIN_ROLE, model, target }).pipe(
-            Effect.flatMap((context) =>
-              threads
-                .getByName(guide)
-                .send(text, requestId, context, undefined, [], undefined, "review"),
-            ),
-          ),
-        taskOf: (id) => threads.getByName(id).firstUserText(),
-        diffOf: (id, repository) =>
-          threads
-            .getByName(id)
-            .diff(repository)
-            .pipe(
-              Effect.map(({ diff }) => diff?.files ?? null),
-              Effect.catchCause(() => Effect.succeed(null)),
-            ),
-        inReview: (id, repository) =>
-          reviews.standing(id, repository).pipe(Effect.map(({ running }) => running)),
-        erase: (guide) =>
-          Effect.andThen(kv.remove(`reviewer:${guide}`), threads.getByName(guide).erase()),
-      });
-
-      /** What a thread that reads another one's change needs for its next turn; null: it is none. */
+      /** What a reviewer's thread needs for its next turn; null: it reviews no open change. */
       const readerContextOf = (id: string) =>
-        Effect.gen(function* () {
-          const reviewed = yield* reviews.contextOf(id);
+        reviews
+          .contextOf(id)
+          .pipe(Effect.map((found) => found && readerOf(found.agent, found.target)));
 
-          return reviewed === null
-            ? yield* explanations.contextOf(id)
-            : readerOf(reviewed.agent, reviewed.target);
-        });
-
-      reviewRunner.run = (id) =>
-        Effect.andThen(
-          reviews.advance(id),
-          // A page is a nicety: a fault here must not run the reviews again.
-          explanations
-            .advance(id)
-            .pipe(Effect.catchCause((cause) => Effect.logError("explanation failed", cause))),
-        );
+      reviewRunner.run = (id) => reviews.advance(id);
 
       /* ---------- the merge queue ---------- */
 
@@ -3082,7 +3028,6 @@ This project is shared, so it has no general memory: use only the project scope,
                 (agent) => reviews.saveAgent({ ...agent, model: null }),
                 { discard: true },
               );
-              yield* explanations.saveSettings({ ...(yield* explanations.settings), model: null });
 
               // Repositories made before keep the names they are stored under.
               yield* Effect.forEach(
@@ -3491,11 +3436,7 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer") {
-              yield* explanations.guideChanged(yield* reviews.reviewer(next.id), next);
-
-              return yield* reviews.reviewerChanged(next);
-            }
+            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next);
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -3648,48 +3589,6 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.andThen(reviews.drop(threadId), explanations.drop(threadId)),
 
         explanations: (threadId: ThreadId | null) => explanations.list(threadId),
-
-        explains: (threadId: string) => explanations.explains(threadId),
-
-        explainChange: (threadId: ThreadId, repository: string | null) =>
-          explanations.startNow(threadId, repository),
-
-        explainSettings: () => explanations.settings,
-
-        saveExplainSettings: (settings: ExplainSettings) => explanations.saveSettings(settings),
-
-        /** Save a page that explains code. Its code was checked in the thread's workspace. */
-        saveExplanation: (
-          threadId: string,
-          page: { readonly title: string; readonly head: string; readonly html: string },
-        ) =>
-          Effect.gen(function* () {
-            const guide = yield* explanations.explains(threadId);
-
-            const saved = yield* savePage(threadId, {
-              id: Explain.pageIdOf(guide ? threadId : page.title),
-              title: page.title,
-              html: page.html,
-              tools: [],
-            });
-
-            if ("refused" in saved)
-              return {
-                ok: false,
-                text: `${saved.refused} Show less code, or leave out the parts that matter least.`,
-              };
-
-            const { id, version } = saved.summary;
-
-            yield* explanations.saved(threadId, { artifactId: id, version, head: page.head });
-
-            return {
-              ok: true,
-              text: guide
-                ? "The page is saved. End your turn now."
-                : `The page is saved as ${id}, and the chat shows a card that opens it. Say in one line what it is about; do not repeat it.`,
-            };
-          }),
 
         /**
          * A Linear mention or delegation: a new worker thread, or in a conversation,
@@ -4771,7 +4670,6 @@ This project is shared, so it has no general memory: use only the project scope,
               : {
                   ...view,
                   tools: yield* artifactTools.states(id, view.summary.tools),
-                  explains: yield* explanations.ofPage(id),
                 };
           }),
 

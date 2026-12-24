@@ -35,6 +35,7 @@ import {
   type Environment,
   type NetworkSecret,
 } from "@farstep/contract/Environment";
+import { DEFAULT_EXPLAIN } from "@farstep/contract/Explain";
 import {
   DEFAULT_POLICY,
   hostMatches,
@@ -207,6 +208,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
@@ -2583,14 +2585,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return refused;
               }),
-            explain: (given) =>
-              Effect.gen(function* () {
-                const made = yield* stub.explained(given);
-
-                return made.ok
-                  ? yield* project.saveExplanation(threadId, made.page)
-                  : { ok: false, text: made.problem };
-              }),
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
@@ -2661,7 +2655,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
-            explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
           body,
         );
@@ -5804,31 +5797,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           ExplainChange: (payload) =>
-            Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
-
-              const problem = yield* projects
-                .getByName(summary.projectId)
-                .explainChange(payload.threadId, payload.repository);
-
-              if (problem !== null) return yield* new Invalid({ message: problem });
-            }).pipe(asApiError),
-
-          GetExplainSettings: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.explainSettings()),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap((thread) =>
+                deliver(thread, {
+                  text: Explanations.request(payload.repository),
+                  requestId: `explain-${crypto.randomUUID()}`,
+                  attachments: [],
+                  source: "person",
+                }),
+              ),
+              Effect.asVoid,
               asApiError,
             ),
 
-          SaveExplainSettings: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-              const known = yield* stub.explainSettings();
+          // Until 2026-12-24 a project had settings for these pages, which older apps still read.
+          GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
 
-              yield* onlyOwnThings([payload.settings.model], null, [known.model]);
-
-              return yield* stub.saveExplainSettings(payload.settings);
-            }).pipe(asApiError),
+          SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(

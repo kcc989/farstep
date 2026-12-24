@@ -296,7 +296,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
   /** A thread that explains a change shows its newest page. */
-  ShowedPage: { artifactId: Schema.String, version: Schema.Number },
   ToggledPanel: {},
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
@@ -1237,22 +1236,6 @@ const artifactCard = (
     ? card
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
 };
-
-/** The newest page of a thread that explains a change: it opens by itself beside the chat. */
-const guideCard = (
-  h: H,
-  entry: Extract<Entry, { _tag: "Artifact" }>,
-  open: { readonly artifactId: string; readonly version: number } | null,
-) =>
-  pageCard(h, entry, open)
-    .key(`page-${entry.id}`)
-    .onMount(
-      ArtifactAppeared().pipe(
-        Mount.map(() =>
-          ThreadPageMessage.ShowedPage({ artifactId: entry.artifactId, version: entry.version }),
-        ),
-      ),
-    );
 
 /** Whether the review pane can offer a page for the change, and the commit to compare it with. */
 const explainable = (summary: ThreadSummary | null, repository: string | null) => {
@@ -2211,6 +2194,7 @@ const changeCard = (
           head: change.head ?? null,
           open: open && change.head !== undefined && summary.state !== "Resolved",
         },
+        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
       }),
       ReviewFindings(h, {
         key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
@@ -2897,8 +2881,6 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
-  const lastPage = blocks.findLast((block) => block.kind === "artifact");
-
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
@@ -3033,9 +3015,7 @@ const transcript = (
             },
           });
         case "artifact":
-          return view.summary?.kind === "reviewer" && block === lastPage
-            ? guideCard(h, block.entry, open)
-            : artifactCard(h, block.entry, open, ui.project, false);
+          return artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -3909,9 +3889,6 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    // On a narrow page the panel lies over the chat, so there the card waits for a click.
-    ShowedPage: ($, artifact) =>
-      globalThis.matchMedia("(max-width: 1180px)").matches ? $.model : $.evolve({ artifact }),
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
@@ -4909,6 +4886,7 @@ export const ThreadPageNoDeps = Html.component({
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedReview(),
                           Merged: () => ThreadPageMessage.MergedFromReview(),
+                          OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
                       })
                     : model.browser

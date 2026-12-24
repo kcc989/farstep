@@ -7,10 +7,7 @@ use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
 use crate::app::{Route, State, ago};
 use crate::document;
-use crate::explain;
-use crate::generated::contract::{
-    ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ArtifactView, ProjectIcon,
-};
+use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::page::{self, Asked, Call};
@@ -70,45 +67,8 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
         .border_layout()
         .child(head)
         .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
-        .children(view.and_then(|view| old_bar(s, p, view)))
         .child(body)
         .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
-}
-
-/// The page explains a commit that is not the change's newest one any more (`oldBar`).
-fn old_bar(s: &State, p: &Palette, view: &ArtifactView) -> Option<El> {
-    let about = view.explains.as_ref()?.as_ref().filter(|about| about.old)?;
-    let sub = if about.running { "An agent makes a new page now." } else { "What it says can be wrong now." };
-    let sub = s.explain.notice.as_deref().unwrap_or(sub);
-    let words = col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .child(label("The change has newer commits than this page.", sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
-    let update = (!about.running).then(|| {
-        let (thread_id, repository) = (about.thread_id.clone(), about.repository.clone());
-        let update = button(p, "Update the page", false, 32.0).key("page-update");
-        if s.explain.busy {
-            update.opacity(0.45)
-        } else {
-            update.on_press(move |s: &mut State| explain::ask(s, thread_id.clone(), Some(repository.clone())))
-        }
-    });
-    Some(
-        row()
-            .key("page-old")
-            .w_full()
-            .py(10.0)
-            .pl(16.0)
-            .pr(10.0)
-            .gap(10.0)
-            .items_center()
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-            .border_layout()
-            .child(words)
-            .children(update),
-    )
 }
 
 /// The page's code failed: the thread that made it can correct it (`faultBar`).

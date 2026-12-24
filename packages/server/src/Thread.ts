@@ -134,8 +134,7 @@ import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
-import * as Explain from "./lib/Explain.ts";
-import * as ExplainPage from "./lib/ExplainPage.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as Goals from "./lib/Goals.ts";
@@ -234,6 +233,9 @@ interface LandHooks {
 
 /** The report that the agent gave in the running turn. */
 const REPORTED = "reported";
+
+/** The agent was asked for the page that explains its large change. That happens once. */
+const EXPLAIN_ASKED = "explain:asked";
 
 /** The questions from the project chat that the agent answered in the running turn. */
 const ANSWERED = "answered";
@@ -476,9 +478,6 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** An entry before the thread gives it an id and a time. */
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
-
-/** Why a page that explains code was not made. */
-const notExplained = (problem: string) => ({ ok: false as const, problem });
 
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
@@ -1549,6 +1548,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The repositories in the workspace, first the one that a worker starts in. */
       const placesIn = (current: Meta) => WorkTree.placesOf(current.context?.repositories ?? []);
+
+      /** Whether an open change of this thread is large. A workspace with no answer says no. */
+      const madeLargeChange = (current: Meta) =>
+        Effect.gen(function* () {
+          const merged = changesOf(current.summary).filter((change) => change.state !== "open");
+
+          for (const place of placesIn(current)) {
+            if (merged.some((change) => sameRepo(change.repository, place.repo.slug))) continue;
+
+            const { stdout } = yield* Box.sh(box, Explanations.sizeScript(place));
+
+            if (Explanations.isLargeSize(stdout)) return true;
+          }
+
+          return false;
+        }).pipe(Effect.orElseSucceed(() => false));
 
       const setupOf = (current: Meta): SetupCache.SetupOptions => ({
         environmentId: current.context?.environmentId ?? null,
@@ -5604,7 +5619,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
         keepReport: (given: Report.Submitted) =>
           Effect.gen(function* () {
-            const { summary, turn } = yield* meta;
+            const current = yield* meta;
+            const { summary, turn } = current;
 
             if (turn === null) return "No turn runs.";
 
@@ -5614,7 +5630,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
-            return null;
+            // Only work that is new has a summary: "Merge it" needs no page.
+            if (given.outcome !== "done" || !given.summary?.trim() || summary.kind !== "worker")
+              return null;
+
+            if (Option.isSome(yield* kv.get(Schema.Boolean, EXPLAIN_ASKED))) return null;
+
+            if (!(yield* madeLargeChange(current))) return null;
+
+            yield* kv.put(Schema.Boolean, EXPLAIN_ASKED, true);
+
+            return Explanations.ASK;
           }),
 
         /**
@@ -6760,78 +6786,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(
             Effect.catch((error) =>
               Effect.succeed(proofRefused(`The workspace did not answer: ${String(error)}`)),
-            ),
-          ),
-
-        /** The page that explains code, checked against the workspace's commit; or what is wrong. */
-        explained: (given: Explain.Submission) =>
-          Effect.gen(function* () {
-            const current = yield* meta;
-            const target = current.context?.review;
-            const places = placesIn(current);
-            const wanted = given.repository?.toLowerCase();
-
-            const place =
-              wanted === undefined
-                ? places[0]
-                : places.find((item) => item.repo.slug.toLowerCase() === wanted);
-
-            if (place === undefined)
-              return notExplained(
-                places.length === 0
-                  ? "This thread has no repository."
-                  : `Give one of these repositories: ${places.map((item) => item.repo.slug).join(", ")}.`,
-              );
-
-            // The change that a guide explains is known, so its base is not the agent's to say.
-            const base = target === undefined ? (given.base ?? null) : null;
-
-            if (base !== null && !Explain.isRef(base))
-              return notExplained(`"${base}" does not name a commit.`);
-
-            const mark = `farstep-${crypto.randomUUID()}`;
-
-            const out = yield* Box.sh(
-              box,
-              Explain.readScript(
-                place.dir,
-                base,
-                place.repo.defaultBranch,
-                Explain.sourcesOf(given),
-                mark,
-              ),
-            );
-
-            if (out.exitCode !== 0)
-              return notExplained(
-                `The code could not be read: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
-              );
-
-            // The task and the author's report reach a guide as messages, a worker's task too.
-            const said = (yield* entriesAfter(Math.max(0, current.seq - 500), 500)).flatMap(
-              (entry) => (Entry.guards.User(entry) ? [entry.text] : []),
-            );
-
-            const code = Explain.codeOf(out.stdout, mark, place.repo.slug, said);
-
-            if (target !== undefined && code.head !== target.head)
-              return notExplained(`The checkout is not at ${target.head}.`);
-
-            const checked = Explain.check(given, code);
-
-            return "problems" in checked
-              ? notExplained(Explain.problemsText(checked.problems))
-              : {
-                  ok: true as const,
-                  page: {
-                    title: checked.content.title,
-                    head: code.head,
-                    html: ExplainPage.render(checked.content),
-                  },
-                };
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.succeed(notExplained(`The workspace did not answer: ${String(error)}`)),
             ),
           ),
 

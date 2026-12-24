@@ -6,8 +6,9 @@ import type { DiffFile } from "./Review.ts";
 
 /**
  * Explanations: an interactive page (an artifact) that explains a thread's change: what is
- * different, how the parts work together, and the choices with their costs. A separate thread
- * reads the exact commit and writes it, and answers questions about it after that.
+ * different, how the parts work together, and the choices with their costs. The thread that made
+ * the change writes it. Until 2026-12-24 a separate thread did, and a project had settings for it:
+ * the parts of the contract that say so are for older apps and deployments.
  */
 
 /** Whether a large change gets a page by itself, and which model writes it. */
@@ -26,7 +27,7 @@ export const Explanation = Schema.Struct({
   /** The thread that made the change. */
   threadId: ThreadId,
   repository: Schema.String,
-  /** The thread that wrote the page. Questions about the page go there. */
+  /** The thread that wrote the page: `threadId`, or for an old page one of its own. */
   guideId: ThreadId,
   /** The commit that the page is about, or that the running work reads. */
   head: Schema.String,
@@ -42,12 +43,6 @@ export const Explanation = Schema.Struct({
 
 export type Explanation = typeof Explanation.Type;
 
-/** Work that runs longer than this was lost, so the owner can start it again. */
-export const EXPLAIN_LOST_MS = 30 * 60_000;
-
-export const isExplaining = (item: Pick<Explanation, "state" | "startedAt">, now: number) =>
-  item.state === "running" && now - item.startedAt < EXPLAIN_LOST_MS;
-
 /** Whether a page is about another commit than the newest one. An unknown commit says nothing. */
 export const isOldPage = (item: Pick<Explanation, "page">, head: string | null) =>
   item.page !== null && head !== null && item.page.head !== head;
@@ -61,7 +56,7 @@ export const LARGE_FILES = 4;
 const NOT_COUNTED =
   /(?:^|\/)(?:[^/]*[.-]lock(?:\.\w+)?|package-lock\.json|go\.sum|dist|vendor|node_modules|generated|__generated__|__snapshots__|__tests__|tests?)(?:\/|$)|\.(?:min\.\w+|snap|svg|map)$|[._](?:test|spec|generated|gen)\.\w+$/;
 
-export const counts = (path: string) => !NOT_COUNTED.test(path);
+const counts = (path: string) => !NOT_COUNTED.test(path);
 
 /** Whether a change is large enough to get a page by itself. */
 export const isLarge = (

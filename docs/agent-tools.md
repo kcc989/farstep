@@ -145,9 +145,8 @@ change only. In other threads `change_read` shows the findings, and
 
 ## Explain a change
 
-`explain_page` makes the page that explains a change or a part of the code
-([explanations.md](explanations.md)). It is the only tool of the thread that explains a large
-change; workers and the project chat have it for when a person asks.
+`page_guide` with `about` set to `change` says how to make the page that explains a change or a part
+of the code ([explanations.md](explanations.md)). The page is saved with `page_write`, as any other.
 
 ## Limits
 
