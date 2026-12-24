@@ -4718,52 +4718,62 @@ pub struct Notification {
     pub at: Num,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetShadowPayload {
-    pub on: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TrialPart {
+    #[serde(rename = "routes")]
+    Routes,
+    #[serde(rename = "results")]
+    Results,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ListShadowPayloadKind {
-    #[serde(rename = "extract")]
-    Extract,
-    #[serde(rename = "decide")]
-    Decide,
+pub enum TrialMode {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "trial")]
+    Trial,
+    #[serde(rename = "on")]
+    On,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ListShadowPayload {
-    pub kind: ListShadowPayloadKind,
-    pub limit: Num,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ShadowRecord {
-    pub kind: ListShadowPayloadKind,
+pub struct TrialCase {
+    pub key: String,
     pub at: Num,
-    pub input: String,
-    pub baseline: serde_json::Value,
-    #[serde(rename = "systemOne", default)]
-    pub system_one: Option<serde_json::Value>,
-    #[serde(rename = "systemOneError", default)]
-    pub system_one_error: Option<String>,
-    #[serde(rename = "systemOneMs")]
-    pub system_one_ms: Num,
-    pub adopted: bool,
-    #[serde(default)]
-    pub label: Option<serde_json::Value>,
+    pub text: String,
+    pub now: String,
+    pub small: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ShadowEntry {
-    pub key: String,
-    pub record: ShadowRecord,
+pub struct Trial {
+    pub part: TrialPart,
+    pub mode: TrialMode,
+    pub passed: bool,
+    pub says: String,
+    pub open: Vec<TrialCase>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LabelShadowPayload {
+pub struct SetTrialPayload {
+    pub part: TrialPart,
+    pub mode: TrialMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TrialRight {
+    #[serde(rename = "now")]
+    Now,
+    #[serde(rename = "small")]
+    Small,
+    #[serde(rename = "neither")]
+    Neither,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JudgeTrialPayload {
     pub key: String,
-    pub label: serde_json::Value,
+    pub right: TrialRight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -6943,40 +6953,31 @@ impl Rpc for ListNotifications {
     type Success = Vec<Notification>;
 }
 
-/// The `GetShadow` RPC.
-pub struct GetShadow;
+/// The `ListTrials` RPC.
+pub struct ListTrials;
 
-impl Rpc for GetShadow {
-    const TAG: &'static str = "GetShadow";
+impl Rpc for ListTrials {
+    const TAG: &'static str = "ListTrials";
     type Payload = ();
-    type Success = bool;
+    type Success = Vec<Trial>;
 }
 
-/// The `SetShadow` RPC.
-pub struct SetShadow;
+/// The `SetTrial` RPC.
+pub struct SetTrial;
 
-impl Rpc for SetShadow {
-    const TAG: &'static str = "SetShadow";
-    type Payload = SetShadowPayload;
-    type Success = ();
+impl Rpc for SetTrial {
+    const TAG: &'static str = "SetTrial";
+    type Payload = SetTrialPayload;
+    type Success = Vec<Trial>;
 }
 
-/// The `ListShadow` RPC.
-pub struct ListShadow;
+/// The `JudgeTrial` RPC.
+pub struct JudgeTrial;
 
-impl Rpc for ListShadow {
-    const TAG: &'static str = "ListShadow";
-    type Payload = ListShadowPayload;
-    type Success = Vec<ShadowEntry>;
-}
-
-/// The `LabelShadow` RPC.
-pub struct LabelShadow;
-
-impl Rpc for LabelShadow {
-    const TAG: &'static str = "LabelShadow";
-    type Payload = LabelShadowPayload;
-    type Success = ();
+impl Rpc for JudgeTrial {
+    const TAG: &'static str = "JudgeTrial";
+    type Payload = JudgeTrialPayload;
+    type Success = Vec<Trial>;
 }
 
 /// The `GetMe` RPC.

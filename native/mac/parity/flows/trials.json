@@ -1,0 +1,7 @@
+[
+  { "t": 1.5, "type": "scroll", "x": 800, "y": 600, "dy": -4000 },
+  { "t": 2.5, "type": "tap", "key": "trial-small" },
+  { "t": 3.5, "type": "tap", "key": "trial-now" },
+  { "t": 4.5, "type": "tap", "key": "segment-On" },
+  { "t": 6.0, "type": "mark", "name": "end" }
+]

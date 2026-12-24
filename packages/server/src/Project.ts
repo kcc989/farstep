@@ -129,6 +129,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
+import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -148,6 +149,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import * as Trial from "./lib/Trial.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
@@ -234,8 +236,24 @@ const PROJECT_START_LIMIT = 10;
 
 /** The threads that the project chat started or continued for one message, in order. */
 const TurnRoutes = Schema.Array(
-  Schema.Struct({ requestId: Schema.String, decision: Routing.RouteDecision }),
+  Schema.Struct({
+    requestId: Schema.String,
+    decision: Routing.RouteDecision,
+    at: Schema.optionalKey(Schema.Number),
+    question: Schema.optionalKey(Schema.Boolean),
+  }),
 );
+
+/** What System One said about a message, from before the project chat did anything with it. */
+const SmallRoute = Schema.Struct({
+  /** Null: it was not sure. */
+  route: Schema.NullOr(SystemOne.Route),
+  /** The title of a new thread. */
+  title: Schema.NullOr(Schema.String),
+  at: Schema.Number,
+  ms: Schema.Number,
+  titles: Schema.Record(Schema.String, Schema.String),
+});
 
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
@@ -1275,7 +1293,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 : owner.environment(project.environmentId),
               memoryPrompt,
               owner.preferences(),
-              owner.trial(),
+              owner.trialModes(),
               artifactPrompt,
               linearAuth,
               reportsPrompt,
@@ -1303,7 +1321,7 @@ This project is shared, so it has no general memory: use only the project scope,
             timeZone: person?.timeZone ?? null,
             commit: person?.commit ?? DEFAULT_COMMIT,
             size: environment?.size ?? DEFAULT_SIZE,
-            trial: trial ? spaceName : null,
+            trial: trial.routes === "off" && trial.results === "off" ? null : spaceName,
             space: spaceName,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -2692,7 +2710,10 @@ This project is shared, so it has no general memory: use only the project scope,
                 `one message may start or continue ${Routing.ROUTE_LIMIT} threads, which is the limit. Tell the owner what is left`,
               );
 
-            yield* kv.put(TurnRoutes, key, [...routes, { requestId, decision }]);
+            yield* kv.put(TurnRoutes, key, [
+              ...routes,
+              { requestId, decision, at: Date.now(), question },
+            ]);
           }
 
           if (target !== undefined) {
@@ -2746,6 +2767,27 @@ This project is shared, so it has no general memory: use only the project scope,
             model: chosen.setup.named,
           };
         });
+
+      /** The title of a thread that no agent names: a small model's, or the first line. */
+      const threadTitle = (message: string) =>
+        Effect.gen(function* () {
+          const prompt = {
+            system: ChatTitle.TITLE_SYSTEM,
+            user: ChatTitle.titlePrompt(message),
+            maxTokens: 64,
+          };
+
+          const ids = yield* owner.credentialIds();
+
+          return (
+            (yield* SmallModel.ask(credentials, ids, null, prompt, ChatTitle.cleanTitle)) ??
+            (yield* SmallModel.askWorkersAi(ai, prompt, ChatTitle.cleanTitle))
+          );
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.map((title) => title ?? titleOf(message)),
+        );
 
       /** The times under `key` within the last hour. */
       const lastHour = (key: string, now: number) =>
@@ -3775,42 +3817,110 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
-         * The project chat finished with a message. With the System One trial on, compare its
-         * first route with System One's, which picks one action per message. It changes nothing.
+         * A person wrote to the project chat. System One looks where the message goes, among the
+         * threads that there are before the chat does anything. With `on` it goes there, as if
+         * the chat had sent it. Null: the project chat decides.
          */
-        shadowRoute: (from: string, turnRequestId: string, message: string) =>
+        routeAlone: (
+          from: string,
+          turnRequestId: string,
+          message: string,
+          before: ReadonlyArray<SystemOne.Said>,
+          on: boolean,
+        ) =>
           Effect.gen(function* () {
             const project = yield* info;
 
-            if (from !== project.orchestratorId || project.kind === "conversation") return;
+            if (from !== project.orchestratorId || project.kind === "conversation") return null;
 
-            const key = `routes:${turnRequestId}`;
-            const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
+            const key = `small:${turnRequestId}`;
+            const kept = Option.getOrNull(yield* kv.get(SmallRoute, key));
 
-            yield* kv.remove(key);
+            const look = Effect.gen(function* () {
+              const at = Date.now();
+              const workers = (yield* summaries).filter(({ kind }) => kind === "worker");
 
-            if (!(yield* owner.trial())) return;
+              const route = yield* SystemOne.route(
+                SystemOne.runOn(ai),
+                message,
+                workers.map(({ id, title, state, report }) => ({
+                  id,
+                  title,
+                  state,
+                  summary: report?.summary.slice(0, 300) ?? "",
+                })),
+                before,
+              );
 
-            // System One chooses among the threads there were before this message.
-            const started = yield* Effect.forEach(routes, (route) =>
-              kv
-                .get(ThreadId, `starting:${route.requestId}`)
-                .pipe(Effect.map(Option.getOrUndefined)),
+              const found = {
+                route,
+                at,
+                ms: Date.now() - at,
+                title: on && route?.action === "new" ? yield* threadTitle(message) : null,
+                titles: Object.fromEntries(workers.map(({ id, title }) => [id, title])),
+              };
+
+              yield* kv.put(SmallRoute, key, found);
+
+              return found;
+            });
+
+            // Asked again after a crash, it gives the same answer: the message goes there once.
+            const { route, title } = kept ?? (yield* look);
+
+            if (!on || route === null) return null;
+
+            const sent = yield* routeFromChat(
+              {
+                action: route.action === "new" ? "new" : "followup",
+                threadId: route.threadId,
+                title,
+                task: null,
+                confidence: null,
+              },
+              "",
+              {},
+              route.action === "ask",
             );
 
-            const briefs = (yield* summaries)
-              .filter((summary) => summary.kind === "worker" && !started.includes(summary.id))
-              .map((summary) => ({
-                id: summary.id,
-                title: summary.title,
-                state: summary.state,
-                summary: summary.report?.summary.slice(0, 300) ?? "",
-              }));
+            return sent.ok ? `“${sent.title}” (${sent.id})` : null;
+          }),
 
-            const first = routes[0]?.decision ?? Routing.ANSWER;
-            const shadow = yield* SystemOne.shadowRoute(ai, message, briefs, first);
+        /** The project chat finished with a message: compare where it went with System One's answer. */
+        compareRoutes: (from: string, turnRequestId: string, message: string, failed: boolean) =>
+          Effect.gen(function* () {
+            if (from !== (yield* info).orchestratorId) return;
 
-            yield* owner.recordShadow(shadow).pipe(Effect.ignore);
+            const [taken, look] = [`routes:${turnRequestId}`, `small:${turnRequestId}`];
+            const routes = Option.getOrElse(yield* kv.get(TurnRoutes, taken), () => []);
+            const small = Option.getOrNull(yield* kv.get(SmallRoute, look));
+
+            yield* kv.remove(taken);
+            yield* kv.remove(look);
+
+            if (small === null || failed) return;
+
+            const titles = new Map(Object.entries(small.titles));
+
+            yield* owner
+              .recordTrial(
+                Trial.example({
+                  part: "routes",
+                  at: small.at,
+                  text: message,
+                  now: Trial.wordsOfTaken(
+                    routes.map(({ decision, question }) => ({
+                      threadId: decision.threadId,
+                      question: question === true,
+                    })),
+                    titles,
+                  ),
+                  small: small.route === null ? null : Trial.wordsOfSmall(small.route, titles),
+                  smallMs: small.ms,
+                  nowMs: (routes[0]?.at ?? Date.now()) - small.at,
+                }),
+              )
+              .pipe(Effect.ignore);
           }),
 
         /**

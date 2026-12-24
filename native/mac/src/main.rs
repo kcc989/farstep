@@ -60,6 +60,7 @@ mod theme;
 mod thread_menu;
 mod thread_window;
 mod transcripts;
+mod trials;
 mod ui;
 mod update;
 mod version;

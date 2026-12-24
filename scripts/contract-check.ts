@@ -14,6 +14,12 @@
  */
 const FILE = "native/mac/contract/openrpc.json";
 
+/**
+ * Calls that may go, because no version of an app ever made them: only the command line in this
+ * repository did. For any other call, look first with `git log -S<name> -- native/mac/src`.
+ */
+const NEVER_CALLED = new Set(["GetShadow", "SetShadow", "ListShadow", "LabelShadow"]);
+
 export interface Node {
   readonly type?: string;
   readonly enum?: ReadonlyArray<unknown>;
@@ -154,7 +160,8 @@ export const breaks = (before: Contract, after: Contract): ReadonlyArray<string>
     const now = after.methods.find((method) => method.name === old.name);
 
     if (now === undefined) {
-      found.add(`${old.name} is gone. An older app still calls it.`);
+      if (!NEVER_CALLED.has(old.name))
+        found.add(`${old.name} is gone. An older app still calls it.`);
 
       continue;
     }
