@@ -336,7 +336,7 @@ const simpleIsSafe = ({ words, writes }: Simple): boolean => {
 
 /** Files that change what later commands, agents or people's machines run. */
 const PROTECTED =
-  /(^|\/)(\.git|\.claude|\.husky|\.vscode|\.idea|\.devcontainer|\.ssh|\.aws|\.config)(\/|$)|(^|\/)(\.mcp\.json|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.cjs|bunfig\.toml|\.envrc|\.gitconfig|\.gitmodules|\.netrc|\.pypirc|\.bashrc|\.bash_profile|\.profile|\.zshrc)$/i;
+  /(^|\/)(\.git|\.claude|\.gemini|\.agents|\.husky|\.vscode|\.idea|\.devcontainer|\.ssh|\.aws|\.config)(\/|$)|(^|\/)(\.mcp\.json|(CLAUDE|CLAUDE\.local|AGENTS|GEMINI)\.md|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.cjs|bunfig\.toml|\.envrc|\.gitconfig|\.gitmodules|\.netrc|\.pypirc|\.bashrc|\.bash_profile|\.profile|\.zshrc)$/i;
 
 /** The path without `.` and `..`. A relative path starts in the workspace. */
 const absolute = (path: string) => {

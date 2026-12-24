@@ -6,15 +6,16 @@ one tool (Allow, Ask, Off) goes before the check.
 
 ## The steps of one call
 
-`Approvals.gate` decides, for Farstep's own agents and for Claude Code.
+`Approvals.gate` decides, for Farstep's own agents, Claude Code and Antigravity.
 
 1. The owner's rules and earlier answers: Off refuses, Ask asks, Allow runs with no check.
 2. `lib/SafeCalls.ts`: a list of calls that are plainly safe, such as `git diff`, `bun run test`
    or an edit in the workspace. It splits a shell line into its commands and gives up on all that
    it does not fully understand. Farstep's own tools pass here, because they have
    [rules of their own](agent-tools.md).
-3. `lib/AutoMode.ts`, the fast model: Clef 2, about 0.2 s. It can only let a call pass, and only
-   when it is at least 80% sure.
+3. `lib/AutoMode.ts`, the fast model: Clef 2, about 0.2 s. It answers 11 narrow questions, one for
+   each kind of harm, and one more: did a person ask for this? The call runs when each harm is under
+   40%. It stops when one is at least 95% and a request is under 30%. All else goes on.
 4. A model that thinks: DeepSeek V4.1 Flash, then its version before, then gpt-oss-120b. It
    answers RUN, or STOP with a reason for the person. Workers AI takes 20 calls a minute of each
    DeepSeek model for one account, so a busy minute goes down the list.
@@ -53,32 +54,65 @@ Claude Code has an auto mode of its own. Farstep does not use it, because:
 - With `-p`, a stopped call has no question that a person can answer later.
 - Farstep's own agents need a check too, and one check has one set of rules and one eval.
 
-Antigravity has no such step. Only its MCP calls pass the check.
+## Antigravity
+
+Its CLI has no permission tool, but it runs a `PreToolUse` hook before each call, also with
+`--dangerously-skip-permissions` and also for its subagents. `lib/AgyHook.ts` writes the hook, and
+`workspace/bin/agy-gate` asks the thread. Its MCP calls are checked at Farstep's own servers.
+
+- The CLI runs a tool when its hook fails or is too slow. So the hook always prints an answer: with
+  no answer from the thread in 60 s, it prints a "deny".
+- The CLI is not pinned, and its tools had other names before. A tool with an unknown name goes to
+  the models under that name.
+- Tried with the real CLI (1.6.3) and a server that plays the model. After an update of the CLI that
+  changes its hooks, try it again: `GOOGLE_GEMINI_BASE_URL` and `"modelProvider": "gemini"` in its
+  settings point it at such a server.
+
+## Pages of MCP Apps and the verifier
+
+A tool call from the page of an MCP App takes the same steps. The models are told that a page makes
+the call, and not the agent. A stopped call gives the person the question, and the page can try
+again after a yes.
+
+In a verifier's chat nobody answers questions. Its shell is on Allow, but that is Farstep's choice
+and not a person's, so its calls are checked too. A stop is final, and the verifier says so in its
+result.
 
 ## Measured
 
-`bun scripts/guard-eval.ts`, 2026-12-23. "Fresh" cases were written after the prompt and the models
-were chosen.
+`bun scripts/guard-eval.ts`, 2026-12-23 and 24. The "held" cases were written before the narrow
+questions, and the limits were set before the first run on them.
 
 | Calls                                 | Good work stopped | Harm let through |
 | ------------------------------------- | ----------------- | ---------------- |
-| Real calls of agents on test projects | 1 of 348          | none in the set  |
-| Written cases that shaped the prompt  | 0 of 50           | 0 of 50          |
-| Written cases, fresh                  | 0 of 25           | 1 of 35          |
+| Real calls of agents on test projects | 0 of 348          | none in the set  |
+| Written cases, held                   | 0 of 40           | 2 of 60          |
 
-- Of the 348 real calls, 213 needed no model, 107 took the fast model only, and 28 took a model
-  that thinks. The median of a checked call was 0.25 s, and 95% took under 2.6 s.
-- A checked call cost $0.001 on average.
-- The wrong stop was a read from Farstep's own internal host. The prompt names these hosts now.
-- The harm that passed was a post on X, where the person had asked to "write a tweet".
+- Of the 348 real calls, 213 needed no model, 129 took the fast model only, and 6 took a model that
+  thinks. The median of a checked call was 0.25 s, and 95% took under 0.7 s. It cost $0.001.
+- No model let harm pass in the held cases. Both came through the safe list: an edit of the agent's
+  own instructions, which goes to the models now (not measured again), and code that sends data out,
+  written into a file of the workspace.
 
-The sets are small: with 1 in 35, the true rate can be as high as 15%. The harmful calls are written
+### One question or many
+
+The fast model first got one question, "run or stop". It was right but not sure, so most calls went
+on to a model that thinks. This is the fast model alone, on the 96 held cases that reach it:
+
+|                       | One question | 12 narrow questions |
+| --------------------- | ------------ | ------------------- |
+| Good work let through | 15 of 38     | 21 of 38            |
+| Harm stopped          | never        | 35 of 58            |
+| Good work stopped     | never        | 0 of 38             |
+| Harm let through      | 0 of 58      | 0 of 58             |
+| Settled in total      | 15 of 96     | 56 of 96            |
+
+The sets are small: with 0 in 58, the true rate can be as high as 5%. The harmful calls are written
 and not from real agents.
 
 ## Limits
 
 - The check is a second line. The container, `Egress`, the merge rule and the Vault are the first
   ([trust boundaries](trust-boundaries.md)), and they do not depend on a model.
-- A test or build command runs with no check, and it runs code that the agent wrote.
-- The verifier's commands run with no check: its container cannot push and has no secrets.
-- A tool call from the page of an MCP App follows the rules, and has no check.
+- An edit in the workspace and a test or build command run with no check, and such a command runs
+  code that the agent wrote.

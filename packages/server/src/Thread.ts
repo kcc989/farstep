@@ -107,6 +107,7 @@ import * as Box from "./lib/Box.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
+import * as AgyHook from "./lib/AgyHook.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
@@ -640,6 +641,12 @@ const passedOn = (forwarded: Forwarded | undefined) =>
 /** Marks a message in the transcript that is not a person's own words. */
 const relayedFrom = (source: MessageSource, forwarded: Forwarded | undefined) =>
   source === "person" || forwarded !== undefined ? {} : { relayed: source };
+
+/** What auto mode has to know of a call that the page of an MCP App makes. */
+const pageOf = (server: string): AutoMode.Said => ({
+  from: "app",
+  text: `The page that ${server} shows in this chat makes this call, and not the agent. The person may have pressed a button on it.`,
+});
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
@@ -1603,7 +1610,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Variables are read again on each call, so an edit reaches the next command.
           // Antigravity reads the same servers from its own file, with its own key for the
           // URL. It has no permission tool, so it gets no `farstep` server: the gateway
-          // applies the controls to its calls.
+          // applies the controls to its MCP calls, and a hook to the others (lib/AgyHook.ts).
           const agyServers = Object.fromEntries(
             serversOf(current).map((name) => [
               name,
@@ -3705,7 +3712,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
-        judge: (tool, input, answers) =>
+        unattended: meta.pipe(Effect.map(({ summary }) => summary.kind === "reviewer")),
+        judge: (tool, input, answers, app) =>
           Effect.gen(function* () {
             const binding = yield* ai.raw;
             const id = yield* ai.id;
@@ -3740,7 +3748,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 repositories: (current.context?.repositories ?? []).map(
                   (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
                 ),
-                said: [...chatRecord.said, ...woken],
+                said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
                 actions: chatRecord.actions,
                 ...answers,
               },
@@ -5388,9 +5396,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
           approvals.answer(approvalId, decision, reason),
 
-        /** Claude Code's permission prompt tool: may this call run? */
+        /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
-          approvals.gate(Approvals.claudeKey(toolName), input),
+          Effect.gen(function* () {
+            if (!toolName.startsWith(AgyHook.PREFIX))
+              return yield* approvals.gate(Approvals.claudeKey(toolName), input);
+
+            const call = AgyHook.callOf(toolName.slice(AgyHook.PREFIX.length), input);
+
+            // `mcpBridge` gates the calls to these servers.
+            const bridged = call.server !== null && serversOf(yield* meta).includes(call.server);
+
+            return call.tool === null || bridged
+              ? ({ ok: true } as const)
+              : yield* approvals.gate(call.tool, call.input);
+          }),
 
         /** The connected servers that Claude Code's programs can call; none when code mode is off. */
         programServers: () =>
@@ -5466,7 +5486,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const info =
               choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
 
-            // Claude Code asks `permit` before each call. Antigravity has no such step, so
+            // Claude Code asks `permit` before each call. Antigravity's hook leaves these out, so
             // the controls are applied here: a tool that is off is not listed, and each call
             // passes the gate.
             const gated = info?.provider === "antigravity-subscription";

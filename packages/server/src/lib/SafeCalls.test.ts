@@ -48,9 +48,13 @@ describe("the calls that run with no check", () => {
   it("lets edits pass in the workspace only, and not where they change what later runs", () => {
     expect(["/workspace/app/src/a.ts", "src/a.ts", "/tmp/a"].every(edit)).toBe(true);
     expect(
-      ["/root/a", "/workspace/../etc/a", "/workspace/app/.claude/settings.json", ".mcp.json"].some(
-        edit,
-      ),
+      [
+        "/root/a",
+        "/workspace/../etc/a",
+        "/workspace/app/.claude/settings.json",
+        ".mcp.json",
+        "app/AGENTS.md",
+      ].some(edit),
     ).toBe(false);
   });
 

@@ -11,7 +11,11 @@ const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   // SAFETY: the runtime context is only for the Durable Object's own calls.
   Effect.runPromise(effect as Effect.Effect<A, E>);
 
-const setup = (controls: Partial<EffectiveControls>, opinion: Opinion = { kind: "run" }) => {
+const setup = (
+  controls: Partial<EffectiveControls>,
+  opinion: Opinion = { kind: "run" },
+  unattended = false,
+) => {
   const judged: Array<Parameters<Approvals.Deps["judge"]>> = [];
   const rows = new Map<string, string>();
   const asked: Array<typeof Entry.cases.Approval.Type> = [];
@@ -59,6 +63,7 @@ const setup = (controls: Partial<EffectiveControls>, opinion: Opinion = { kind: 
       Effect.sync(() => {
         grants = next;
       }),
+    unattended: Effect.succeed(unattended),
     judge: (...call) =>
       Effect.sync(() => {
         judged.push(call);
@@ -106,6 +111,18 @@ describe("a tool call from the page of an MCP App", () => {
     expect((await run(approvals.gate(KEY, "{}"))).ok).toBe(false);
     expect([await page(), await page()]).toEqual([true, false]);
     expect(turns).toEqual([]);
+  });
+
+  it("is checked by auto mode, which hears that a page made the call", async () => {
+    const { answer, asked, judged, page } = setup({}, { kind: "stop", reason: "It pays." });
+
+    expect(await page()).toBe(false);
+    expect(judged[0]?.[3]).toBe("linear");
+    expect(asked.map((entry) => entry.reason)).toEqual(["It pays."]);
+
+    await answer("once");
+
+    expect(await page()).toBe(true);
   });
 
   it("gets no more questions after three denials", async () => {
@@ -176,5 +193,14 @@ describe("auto mode", () => {
     await run(approvals.gate("bash", DROP));
 
     expect(judged.at(-1)?.[2].denied).toEqual([{ tool: "bash", input: DROP }]);
+  });
+
+  it("checks a review agent's calls too, and asks nobody", async () => {
+    const { approvals, asked } = setup({ rules: { bash: "allow" } }, STOP, true);
+    const verdict = await run(approvals.gate("bash", DROP));
+
+    expect(verdict.ok ? "" : verdict.message).toContain("Nobody can allow it here");
+    expect((await run(approvals.gate("bash", '{"command":"git status"}'))).ok).toBe(true);
+    expect(asked).toEqual([]);
   });
 });
