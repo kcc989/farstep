@@ -1,4 +1,10 @@
-import { behindText, type DeploymentUpdate, type UpdateRun } from "@farstep/contract/Update";
+import {
+  behindText,
+  changeGroups,
+  type DeploymentUpdate,
+  type UpdateChange,
+  type UpdateRun,
+} from "@farstep/contract/Update";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -36,16 +42,29 @@ const checkedText = (at: number | null) => {
   return checked === "now" ? "Checked just now." : `Checked ${checked} ago.`;
 };
 
-const changesList = (h: H, update: DeploymentUpdate) =>
+const changesList = (h: H, title: string, changes: ReadonlyArray<UpdateChange>) =>
   h.details
     .key("changes")
     .class("update-changes")
     .children(
-      h.summary.children("What is new"),
-      h.ul.children(
-        update.changes.map((change) =>
-          h.li.key(`${change.at}-${change.title}`).children(change.title),
-        ),
+      h.summary.children(title),
+      changeGroups(changes).map((group) =>
+        h.section
+          .key(group.heading)
+          .class("update-group")
+          .children(
+            group.heading === "" ? null : h.h4.children(group.heading),
+            h.ul.children(
+              group.changes.map((change) =>
+                h.li
+                  .key(`${change.at}-${change.title}`)
+                  .children(
+                    h.span.class("update-title").children(change.title),
+                    change.text === undefined ? null : h.p.children(change.text),
+                  ),
+              ),
+            ),
+          ),
       ),
     );
 
@@ -105,12 +124,13 @@ const runView = (h: H, run: UpdateRun, busy: boolean) => {
         }),
         stepList(h, run),
       ];
+    // Without a problem, the section shows what is next.
     case "done":
       return [
         settingsRow(
           h,
           { key: "done", label: "Farstep is updated", sub: run.problem },
-          button(h, "Reload", Message.ClickedReload(), { primary: true }),
+          button(h, "Close", Message.ClickedCancel(), { busy }),
         ),
       ];
     case "failed":
@@ -135,7 +155,7 @@ const runView = (h: H, run: UpdateRun, busy: boolean) => {
   }
 };
 
-/** Settings > General > This deployment. */
+/** Settings > General > Updates. */
 export const UpdateSection = Html.component({
   name: "UpdateSection",
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
@@ -185,6 +205,19 @@ export const UpdateSection = Html.component({
       const looking = h.isRunning(LookForUpdate);
 
       const idle = () => {
+        if (update.run?.state === "done" && Session.isOutdated.now)
+          return [
+            settingsRow(
+              h,
+              {
+                key: "reload",
+                label: "One more step",
+                sub: "The deployment is updated. Reload this page to finish.",
+              },
+              button(h, "Reload", Message.ClickedReload(), { primary: true }),
+            ),
+          ];
+
         if (update.version === null)
           return [
             settingsRow(h, {
@@ -195,7 +228,7 @@ export const UpdateSection = Html.component({
           ];
 
         const newer = update.changes.length > 0;
-        const { problem } = update;
+        const { problem, recent = [] } = update;
 
         return [
           settingsRow(
@@ -216,14 +249,20 @@ export const UpdateSection = Html.component({
                   busy: looking,
                 }),
           ),
-          newer ? changesList(h, update) : null,
+          newer
+            ? changesList(h, "What is new", update.changes)
+            : recent.length === 0
+              ? null
+              : changesList(h, "Recent changes", recent),
         ];
       };
 
       return settingsSection(
         h,
-        "This deployment",
-        ...(update.run === null ? idle() : runView(h, update.run, busy)),
+        "Updates",
+        ...(update.run === null || (update.run.state === "done" && update.run.problem === null)
+          ? idle()
+          : runView(h, update.run, busy)),
         model.error === null
           ? null
           : h.p.key("error").class("st-note bad").attr("role", "alert").children(model.error),

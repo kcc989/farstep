@@ -5,7 +5,7 @@ description: Move your deployment to the newest version, or delete it.
 
 ## Update
 
-**In the app:** when a new version is out, **Update Farstep** shows at the foot of the sidebar for admins.
+**In the app:** when a new version is out, **Update Farstep** shows at the foot of the sidebar for admins. **Settings > General > Updates** says what is new.
 
 1. Open **Settings > General** and press **Update**.
 2. Press **Open Cloudflare**, compare the code and approve the sign-in. Pick the account that Farstep runs in.
@@ -25,7 +25,7 @@ It uses the answers from the install. In a checkout of your own, run `git pull &
 
 **From a fork:** press **Sync fork** on GitHub. The push to `main` deploys the new version.
 
-Your data stays. The [Mac app](/reference/apps/) updates itself.
+Your data stays. The [Mac app](/reference/apps/) updates itself when you quit it or leave your Mac. To do it at once, use the same **Update** button. It updates the deployment first, and then asks for a restart of the app.
 
 ## When the app and the deployment do not match
 
