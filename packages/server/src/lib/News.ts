@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
 import type { After } from "./MergeQueue.ts";
+import { NO_CHECKS_MS } from "./MergeTicket.ts";
 
 /**
  * How the project chat hears of its threads. When a thread finishes, stops or needs something,
@@ -22,9 +23,6 @@ const MINUTE_MS = 60_000;
 
 /** Threads that end together make one turn. */
 const GATHER_MS = 10_000;
-
-/** A commit with no checks this long after its thread finished has none. */
-const NO_CHECKS_MS = 2 * MINUTE_MS;
 
 /** A failed check wakes the thread itself. It is news only when nobody repairs it. */
 const REPAIR_MS = 5 * MINUTE_MS;

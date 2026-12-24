@@ -1,7 +1,7 @@
 //! Plugins (`Plugins.ts`): everything that adds to what agents can do, of the person or as one
 //! project uses it. A normal page, not a section of Settings.
 
-use rune::{El, PopupMenu, Tx, col, el, row};
+use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
 use super::general::select_box;
@@ -14,6 +14,7 @@ use crate::generated::contract::{McpConnection, McpConnectionStatus, McpGatewayS
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::plugins::{self, Part};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// The scope picker's row for the person's own page.
@@ -34,10 +35,15 @@ fn scope(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
         let shown = |project: &&Project| project.kind != Some(Some(ProjectKind::Conversation)) || project.id == chosen;
         let mut items = vec![(ALL.to_owned(), "All projects".to_owned())];
         items.extend(s.data.projects.iter().filter(shown).map(|project| (project.id.clone(), project.name.clone())));
-        tx.popup_menu(PopupMenu::picker(items, &chosen), "plugins-scope", move |s: &mut State, picked, _| {
-            let Some(picked) = picked else { return };
-            go(s, Route::Plugins((picked != ALL).then(|| picked.to_owned()), part));
-        });
+        crate::select::open(
+            s,
+            tx,
+            "plugins-scope",
+            Options::new(items, chosen.as_str()),
+            move |s: &mut State, picked| {
+                go(s, Route::Plugins((picked != ALL).then(|| picked.to_owned()), part));
+            },
+        );
     }))
 }
 

@@ -180,6 +180,7 @@ import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Principles from "./lib/Principles.ts";
+import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import * as Routines from "./lib/Routines.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
@@ -223,6 +224,7 @@ import {
   UpcallBody,
 } from "./lib/Props.ts";
 import Merges from "./Merges.ts";
+import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
@@ -686,6 +688,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const pipelines = yield* Pipeline;
     // Only `Thread` uses it, but an object that is not named here is missing at run time.
     yield* Merges;
+    const readies = yield* Ready;
     const ai = yield* SystemOne.AiBinding;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
@@ -1111,6 +1114,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
         { concurrency: 4 },
       ).pipe(Effect.map((all) => all.filter((paths) => paths !== null)));
+
+    /**
+     * The principles files of a project's first repository, the one where Farstep drafts them.
+     * Null: there is none, or it cannot be read now.
+     */
+    const principlesIn = (project: Pick<ProjectInfo, "id" | "orchestratorId" | "repositories">) =>
+      pathsIn({ ...project, repositories: project.repositories.slice(0, 1) }).pipe(
+        Effect.map(([paths]) => (paths === undefined ? null : Principles.presentIn(paths))),
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("principles files not read", cause), null),
+        ),
+      );
 
     /** The previews of these repositories end: the project goes, or it stops to use them. */
     const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
@@ -4763,6 +4778,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
 
+              yield* readies.getByName(payload.projectId).forget();
               yield* stub.erase();
             }).pipe(asApiError),
 
@@ -5173,19 +5189,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             Effect.gen(function* () {
-              const { stub, summary } = yield* threadOf(payload.threadId);
-              const project = yield* projectOf(summary.projectId);
+              const { summary } = yield* threadOf(payload.threadId);
+              const stub = yield* projectOf(summary.projectId);
+              const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
 
-              yield* project.mergePressed(summary.id, (yield* teamAuthor) ?? null);
-
-              return yield* stub.land((yield* project.get()).mergeMethod ?? "auto");
-            }).pipe(
-              Effect.flatMap((ok) =>
-                ok
-                  ? Effect.void
-                  : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
-              ),
-            ),
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }),
 
           GetMerges: (payload) =>
             projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.merges())),
@@ -6475,6 +6484,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const stub = yield* projectOf(payload.projectId);
               const { ask, threadId } = yield* stub.principles();
 
+              // The settings ask what is there. Only the project chat makes the offer.
+              if (payload.files === true)
+                return { offer: false, threadId, present: yield* principlesIn(yield* stub.get()) };
+
               if (!ask) return { offer: false, threadId };
 
               // Read only when it is time, and not again once the files are found.
@@ -6499,7 +6512,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return { offer: false, threadId: null };
               }
 
-              const threadId = yield* stub.draftPrinciples(yield* teamAuthor);
+              const present = (yield* principlesIn(yield* stub.get())) ?? [];
+
+              if (present.length === PRINCIPLES_FILES.length)
+                return yield* new Invalid({ message: "The repository has all of the files." });
+
+              const threadId = yield* stub.draftPrinciples(present, yield* teamAuthor);
 
               if (threadId === null)
                 return yield* new Invalid({ message: "Add a repository to the project first." });
@@ -6769,6 +6787,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 cursor = listed.truncated ? listed.cursor : undefined;
               } while (cursor !== undefined);
+
+              // The ready workspaces of its projects have what the old setup made.
+              yield* Effect.forEach(
+                yield* owner().projects(),
+                ({ id }) =>
+                  Effect.gen(function* () {
+                    const { environmentId } = yield* projects.getByName(id).get();
+
+                    if (environmentId === payload.environmentId)
+                      yield* readies.getByName(id).forget();
+                  }),
+                { concurrency: 4, discard: true },
+              );
             }),
 
           ListMcpConnections: () => owner().mcpConnections(),

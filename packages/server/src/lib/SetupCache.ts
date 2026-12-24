@@ -40,7 +40,7 @@ export const parsePath = (pathname: string) => {
   return { environmentId: match[1] ?? "", key: match[2] ?? "", part };
 };
 
-const LOCKFILES = [
+export const LOCKFILES = [
   "package-lock.json",
   "npm-shrinkwrap.json",
   "bun.lock",

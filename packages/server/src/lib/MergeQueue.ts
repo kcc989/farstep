@@ -46,6 +46,8 @@ export const Ticket = Schema.Struct({
   /** The commit that may merge, with nothing but newer work of the base added. */
   head: Schema.String,
   needsChecks: Schema.Boolean,
+  /** A person knows what is wrong with it and wants it in: no update and no wait for checks. */
+  asIs: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Ticket = typeof Ticket.Type;
@@ -112,6 +114,12 @@ export interface Deps {
     thread: ThreadId,
     reason: string,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  /** The checks of a commit of a change. Null: they could not be read. */
+  readonly checks: (
+    thread: ThreadId,
+    repository: string,
+    commit: string,
+  ) => Effect.Effect<After | null, never, RuntimeContext>;
   readonly checksAfter: (record: MergeRecord) => Effect.Effect<After | null, never, RuntimeContext>;
   /** Start a thread with this task. The same `requestId` is the same thread. */
   readonly startThread: (
@@ -132,13 +140,19 @@ const Item = Schema.Struct({
   startedAt: Schema.Number,
   /** Times the thread was asked to repair it. */
   rounds: Schema.Number,
+  asIs: Schema.optionalKey(Schema.Boolean),
 });
 
 type Item = typeof Item.Type;
 
+const Held = Schema.Struct({
+  ...HeldMerge.fields,
+  /** The try to merge failed, and its thread says why. */
+  refused: Schema.optionalKey(Schema.Boolean),
+});
+
 const RULES = "merge-rules";
 const GRANT = "merge-grant";
-const PRESSED = "merge-pressed:";
 
 /** The open changes of a thread, as the queue sees them. */
 export const openChanges = (thread: ThreadSummary): ReadonlyArray<OpenChange> =>
@@ -189,6 +203,7 @@ const publicOf = ({
   ticket: _ticket,
   startedAt: _startedAt,
   rounds: _rounds,
+  asIs: _asIs,
   ...item
 }: Item): QueuedMerge => item;
 
@@ -213,7 +228,7 @@ export const make = (deps: Deps) => {
 
   const itemAt = (id: string) => kv.get(Item, itemKey(id)).pipe(Effect.map(Option.getOrNull));
   const save = (item: Item) => kv.put(Item, itemKey(item.id), item);
-  const held = kv.list(HeldMerge, "merge-held:").pipe(Effect.map((rows) => rows.map(([, h]) => h)));
+  const held = kv.list(Held, "merge-held:").pipe(Effect.map((rows) => rows.map(([, h]) => h)));
 
   const records = kv
     .list(MergeRecord, "merge-record:")
@@ -231,20 +246,21 @@ export const make = (deps: Deps) => {
     item: Pick<Item, "id" | "threadId" | "repository">,
     head: string,
     reason: string,
-    forReview = false,
+    { forReview = false, refused = false } = {},
   ) =>
     Effect.gen(function* () {
       yield* kv.remove(itemKey(item.id));
-      yield* kv.put(HeldMerge, heldKey(item.id), {
+      yield* kv.put(Held, heldKey(item.id), {
         threadId: item.threadId,
         repository: item.repository,
         head,
         reason,
         forReview,
+        refused,
       });
     });
 
-  const add = (thread: ThreadSummary, change: OpenChange, allowed: MergeAllowed) =>
+  const add = (thread: ThreadSummary, change: OpenChange, allowed: MergeAllowed, asIs = false) =>
     Effect.gen(function* () {
       const id = idOf(thread.id, change.repository);
       const before = yield* itemAt(id);
@@ -262,6 +278,7 @@ export const make = (deps: Deps) => {
         ticket: before?.ticket ?? null,
         startedAt: before?.startedAt ?? 0,
         rounds: before?.rounds ?? 0,
+        asIs,
       });
     });
 
@@ -354,10 +371,10 @@ export const make = (deps: Deps) => {
 
       const said = yield* deps.reviews(item.threadId, item.repository);
 
-      if (said.running) return yield* note("Waits for its review");
+      if (said.running && item.asIs !== true) return yield* note("Waits for its review");
 
-      if (said.problem !== null) {
-        yield* hold(item, change.head, said.problem, true);
+      if (said.problem !== null && item.asIs !== true) {
+        yield* hold(item, change.head, said.problem, { forReview: true });
 
         return false;
       }
@@ -368,7 +385,7 @@ export const make = (deps: Deps) => {
         const files = yield* deps.filesOf(item.threadId, item.repository);
         const now = yield* itemAt(item.id);
 
-        // The files took a call: a person can have taken it out, or pressed "Merge when ready".
+        // The files took a call: a person can have taken it out, or pressed Merge.
         if (now === null || !byItself(now.allowed)) return false;
 
         const verdict = Rule.decide(
@@ -379,7 +396,9 @@ export const make = (deps: Deps) => {
         );
 
         if (verdict.allowed === null) {
-          yield* hold(item, change.head, verdict.reason, verdict.reason === Rule.NO_PROOF);
+          yield* hold(item, change.head, verdict.reason, {
+            forReview: verdict.reason === Rule.NO_PROOF,
+          });
 
           return false;
         }
@@ -398,13 +417,14 @@ export const make = (deps: Deps) => {
         needsChecks:
           MergeAllowed.guards.Rule(allowed) &&
           mergeRuleOf(yield* rules, item.repository).needsChecks,
+        asIs: item.asIs === true,
       };
 
       const started: Item = {
         ...item,
         allowed,
         state: "merging",
-        note: "Brings it up to date and runs its checks",
+        note: item.asIs === true ? "Merges it now" : "Brings it up to date and runs its checks",
         ticket: ticket.id,
         startedAt: deps.now(),
       };
@@ -515,6 +535,8 @@ export const make = (deps: Deps) => {
           note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
           ticket: null,
           rounds: item.rounds + 1,
+          // Nobody saw the repaired change yet: that one has to pass.
+          asIs: false,
         });
 
       yield* deps.ask(
@@ -659,13 +681,38 @@ export const make = (deps: Deps) => {
         yield* deps.later(0);
       }),
 
-    /** A person pressed Merge: the thread merges now, not in the queue. */
-    pressed: (threadId: ThreadId, by: Author | null) =>
+    /**
+     * A person pressed Merge where they see the change's checks and reviews. What is wrong with it
+     * by then does not stop the merge: failed checks, an open finding, or a host that refused.
+     * Else it waits like all others. A string is why there is nothing to merge.
+     */
+    press: (threadId: ThreadId, by: Author | null) =>
       Effect.gen(function* () {
-        for (const item of yield* items)
-          if (item.threadId === threadId) yield* kv.remove(itemKey(item.id));
+        const thread = yield* deps.thread(threadId);
 
-        yield* kv.put(Schema.NullOr(Author), `${PRESSED}${threadId}`, by);
+        const changes =
+          thread === null || thread.state === "Resolved" ? [] : deps.changesOf(thread);
+
+        if (thread === null || changes.length === 0) return "That thread has nothing to merge.";
+
+        for (const change of changes) {
+          const { repository, head } = change;
+          const kept = yield* kv.get(Held, heldKey(idOf(threadId, repository)));
+
+          const isKnownBad =
+            (Option.isSome(kept) && kept.value.head === head && kept.value.refused === true) ||
+            (yield* deps.reviews(threadId, repository)).problem !== null ||
+            (yield* deps.checks(threadId, repository, head))?.state === "failure";
+
+          // Work that still goes on is not what the person saw.
+          const asIs = isKnownBad && thread.state !== "Working";
+
+          yield* add(thread, change, MergeAllowed.cases.Person.make({ by }), asIs);
+        }
+
+        yield* deps.later(0);
+
+        return null;
       }),
 
     /** The last question before the merge. A string is why it must not go on. */
@@ -697,11 +744,11 @@ export const make = (deps: Deps) => {
         return "Nothing allows this merge any more.";
       }),
 
-    /** A try to merge ended. `ticket` is null for a merge that a person started. */
+    /** A try to merge ended. */
     ended: (
       threadId: ThreadId,
       repository: string,
-      ticket: string | null,
+      ticket: string,
       /** The commit at the tip of the change now. */
       head: string,
       result: MergeResult,
@@ -709,17 +756,13 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         const id = idOf(threadId, repository);
         const found = yield* itemAt(id);
-        const item = ticket !== null && found?.ticket === ticket ? found : null;
+        const item = found?.ticket === ticket ? found : null;
 
         if (MergeResult.guards.Merged(result)) {
           // The same end can be told twice.
-          const recordId = `${id}:${result.commit ?? ticket ?? head}`;
+          const recordId = `${id}:${result.commit ?? ticket}`;
 
           if (Option.isNone(yield* kv.get(MergeRecord, recordKey(recordId)))) {
-            const by = Option.getOrNull(
-              yield* kv.get(Schema.NullOr(Author), `${PRESSED}${threadId}`),
-            );
-
             const thread = yield* deps.thread(threadId);
 
             yield* saveRecord({
@@ -728,7 +771,7 @@ export const make = (deps: Deps) => {
               title: thread?.title ?? item?.title ?? repository,
               repository,
               commit: result.commit,
-              allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by }),
+              allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by: null }),
               at: deps.now(),
               after: result.commit === null ? "unknown" : "pending",
               problem: null,
@@ -742,7 +785,6 @@ export const make = (deps: Deps) => {
 
           yield* kv.remove(itemKey(id));
           yield* kv.remove(heldKey(id));
-          yield* kv.remove(`${PRESSED}${threadId}`);
           yield* deps.later(0);
 
           return;
@@ -773,7 +815,7 @@ export const make = (deps: Deps) => {
           Busy: () =>
             save({ ...item, state: "waiting", note: "Waits for its thread", ticket: null }),
           Stopped: () => kv.remove(itemKey(id)),
-          Refused: ({ reason }) => hold(item, head, reason),
+          Refused: ({ reason }) => hold(item, head, reason, { refused: true }),
         });
         yield* deps.later(0);
       }),
@@ -885,14 +927,18 @@ export const make = (deps: Deps) => {
       for (const repository of new Set(all.map((item) => item.repository))) {
         const here = (yield* items).filter((item) => item.repository === repository);
 
-        if (here.some((item) => item.state === "merging")) continue;
+        const isBusy = here.some((item) => item.state === "merging");
 
         const broken = (yield* records).find(
           (record) => record.repository === repository && isBroken(record),
         );
 
         // One that cannot start now holds nobody up.
-        for (const item of here) if (item.state === "waiting" && (yield* next(item, broken))) break;
+        for (const item of here) {
+          if (item.state !== "waiting" || (isBusy && item.asIs !== true)) continue;
+
+          if (yield* next(item, broken)) break;
+        }
       }
 
       const more =

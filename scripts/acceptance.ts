@@ -10,6 +10,7 @@
  *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
+ *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
@@ -2089,8 +2090,8 @@ process.exit(1);
 
     case "copies": {
       // Threads on their own copies of a stored repository, in real workspaces with the agent left
-      // out (ProbeWork): clone, push, checks on a copy, merge, newer work taken in, a merge while
-      // checks run, and a merge that conflicts.
+      // out (ProbeWork): clone, push, checks on a copy, merge, newer work taken in, a merge that
+      // waits for its checks, and a merge that conflicts.
       const project = yield* newProject(`acceptance-copies-${Date.now()}`);
       const name = `copies-${Date.now().toString(36)}`;
       const at = { projectId: project.id, repository: name };
@@ -2172,7 +2173,7 @@ process.exit(1);
 
       const again = yield* work("Add b", { "b.txt": "b, second turn" }, b.threadId);
 
-      const slow = ciFile('if [ "$FARSTEP_BRANCH" = main ]; then echo main; else sleep 240; fi');
+      const slow = ciFile('if [ "$FARSTEP_BRANCH" = main ]; then echo main; else sleep 45; fi');
 
       const [c, d] = yield* Effect.all(
         [
@@ -2185,7 +2186,7 @@ process.exit(1);
       yield* until(pipelineOn(c.change?.branch), (item) => item?.state === "running");
 
       const landedC = yield* land(c.threadId);
-      const cut = yield* pipelineOn(c.change?.branch);
+      const waited = yield* pipelineOn(c.change?.branch);
 
       yield* client.LandThread({ threadId: d.threadId });
 
@@ -2198,7 +2199,7 @@ process.exit(1);
 
       const sentBack = (yield* transcript(d.threadId)).some(
         (entry) =>
-          Entry.guards.Notice(entry) && entry.text.includes("The agent fixes the conflicts"),
+          Entry.guards.Notice(entry) && entry.text.includes("The change conflicts with newer work"),
       );
 
       const landedB = yield* land(b.threadId);
@@ -2319,7 +2320,7 @@ process.exit(1);
         merged: landedA && landedB && landedC,
         othersToldBehind: behind?.change?.baseState === "behind",
         tookInNewerWork: again.files.includes("a.txt") && again.change?.baseState === "current",
-        checksEndedAtMerge: cut?.state === "cancelled",
+        waitedForChecks: waited?.state === "success",
         conflictSentBack: conflict?.change?.baseState === "conflict" && sentBack,
         onlyMainInRepository: held[0] === "origin/main",
         mainHasAll: held[1] === ".farstep/ci.ts,README.md,a.txt,b.txt" && held[2] === "c",
@@ -2327,7 +2328,60 @@ process.exit(1);
 
       const pass = Object.values(checks).every(Boolean);
 
-      console.log(JSON.stringify({ held, checked, cut, queued, ...checks, pass }));
+      console.log(JSON.stringify({ held, checked, waited, queued, ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "ready": {
+      // New threads start from the project's ready workspace, with the packages in place. The agent
+      // is left out (ProbeWork). A thread cannot tell what git ignores, so each one turns that
+      // off for the commands of the packages: they are then files of its change.
+      const project = yield* newProject(`acceptance-ready-${Date.now()}`);
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `ready-${Date.now().toString(36)}`,
+        importUrl: "https://github.com/kcc989/farstep",
+      });
+
+      const seen = "/*\n!/node_modules\n/node_modules/*\n!/node_modules/.bin\n";
+
+      const start = (title: string) =>
+        client
+          .ProbeWork({
+            projectId: project.id,
+            threadId: null,
+            title,
+            files: { ".gitignore": seen },
+          })
+          .pipe(
+            Effect.map(({ readyMs, change, defaultBranchOpen }) => ({
+              readyMs,
+              files: change?.files ?? 0,
+              defaultBranchOpen,
+            })),
+            Effect.tap((done) =>
+              Effect.sync(() => console.log(JSON.stringify({ title, ...done }))),
+            ),
+          );
+
+      // The first one starts without it, and asks for one.
+      const first = yield* start("First");
+      let next = first;
+
+      for (let index = 1; index <= 6 && next.files <= 1; index += 1) {
+        yield* Effect.sleep("60 seconds");
+        next = yield* start(`Next ${index}`);
+      }
+
+      const pass = first.files === 1 && next.files > 1 && !next.defaultBranchOpen;
+
+      console.log(JSON.stringify({ firstMs: first.readyMs, readyMs: next.readyMs, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 

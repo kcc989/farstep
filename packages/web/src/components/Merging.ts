@@ -7,11 +7,12 @@ import {
   mergeRuleOf,
   mergeRuleProblem,
 } from "@farstep/contract/Merge";
+import { ThreadState } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetMerges, GrantMerges, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
+import { GetMerges, GrantMerges, LandThread, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, toggle } from "../ui/Settings.ts";
@@ -344,22 +345,23 @@ export const MergeSettings = Html.component({
   })
   .pipe(Component.provide([GetMerges.layer, SaveMergeRule.layer, GrantMerges.layer]));
 
-const ReadyMessage = UiSchema.TaggedEnum({
+const MergeMessage = UiSchema.TaggedEnum({
   Clicked: { on: Schema.Boolean },
   Saved: { error: Schema.NullOr(Schema.String) },
 });
 
-/** Beside Merge on a change: put it in the queue, or take it out. */
-export const MergeWhenReady = Html.component({
-  name: "MergeWhenReady",
+/** Merge on a change: it goes in the queue, and the same button takes it out. */
+export const MergeButton = Html.component({
+  name: "MergeButton",
   props: Schema.Struct({
     projectId: Schema.String,
     threadId: Schema.String,
-    /** The thread rests, and its change is open. */
-    ready: Schema.Boolean,
+    state: ThreadState,
+    label: Schema.String,
+    title: Schema.String,
   }),
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
-  message: ReadyMessage,
+  message: MergeMessage,
   queries: {
     merges: {
       query: GetMerges,
@@ -370,40 +372,49 @@ export const MergeWhenReady = Html.component({
   .make({
     init: () => ({ error: null }),
     update: {
-      Clicked: ($, { on }) =>
-        $.evolve({ error: null }).run(
-          QueueMerge.make({ threadId: ThreadId.make($.props.threadId), on }).pipe(
-            Command.match({
-              onSuccess: () => ReadyMessage.Saved({ error: null }),
-              onFailure: (error: Error) => ReadyMessage.Saved({ error: mergeFailure(error) }),
-            }),
-          ),
-        ),
+      Clicked: ($, { on }) => {
+        const threadId = ThreadId.make($.props.threadId);
+
+        const answered = {
+          onSuccess: () => MergeMessage.Saved({ error: null }),
+          onFailure: (error: Error) => MergeMessage.Saved({ error: mergeFailure(error) }),
+        };
+
+        return $.evolve({ error: null }).run(
+          on
+            ? LandThread.make({ threadId }).pipe(Command.match(answered))
+            : QueueMerge.make({ threadId, on }).pipe(Command.match(answered)),
+        );
+      },
       Saved: ($, { error }) => $.evolve({ error }),
     },
     view: (h, model) => {
-      const { queue } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
-      const item = queue.find(({ threadId }) => threadId === h.props.threadId);
+      const { label, state, threadId, title } = h.props;
+      const { held, queue } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
+      const item = queue.find((queued) => queued.threadId === threadId);
 
-      if (item === undefined && !h.props.ready) return h.span.class("merge-none");
+      // After a merge that did not work, the thread waits for the person, who can try it again.
+      const isReady =
+        state === "ReadyForReview" ||
+        (state === "WaitingOnYou" && held.some((kept) => kept.threadId === threadId));
+
+      if (item === undefined && !isReady) return h.span.class("merge-none");
 
       return h.span.class("merge-ready").children(
+        item === undefined
+          ? null
+          : h.span.class("change-base").attr("role", "status").children(item.note),
         h.button
-          .class("button")
+          .class("button", item === undefined && "button-primary")
           .attr("type", "button")
-          .attr(
-            "title",
-            item === undefined
-              ? "It waits for its place, is brought up to date, and merges when its checks pass"
-              : item.note,
-          )
-          .disabled(h.isRunning(QueueMerge))
-          .on("click", ReadyMessage.Clicked({ on: item === undefined }))
-          .children(item === undefined ? "Merge when ready" : "Take out of the queue"),
+          .attr("title", item === undefined ? title : "It stays open, and you can merge it later")
+          .disabled(h.isRunning(QueueMerge) || h.isRunning(LandThread))
+          .on("click", MergeMessage.Clicked({ on: item === undefined }))
+          .children(item === undefined ? label : "Take out of the queue"),
         model.error === null
           ? null
           : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
       );
     },
   })
-  .pipe(Component.provide([GetMerges.layer, QueueMerge.layer]));
+  .pipe(Component.provide([GetMerges.layer, LandThread.layer, QueueMerge.layer]));
