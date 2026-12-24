@@ -298,7 +298,12 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
     let key = format!("panel-{}", thread.id);
     let change = Some(thread)
         .filter(|thread| changes::has_open(thread))
-        .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now));
+        .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now))
+        .map(|change| match entry {
+            // The person said yes already: "Ready to merge" would ask for it once more.
+            Some(_) if change.ready => InboxChange { status: String::new(), tone: None, ready: false, ..change },
+            _ => change,
+        });
     // The list of pages has the newest first.
     let page = s.context.pages.iter().find(|page| page.thread_id == thread.id);
     let hidden = thread.attachments_hidden == Some(true);

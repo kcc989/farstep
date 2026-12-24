@@ -167,7 +167,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
-import type { After, Ticket } from "./lib/MergeQueue.ts";
+import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Prompt from "./lib/Prompt.ts";
@@ -6724,8 +6724,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
-        approveCall: (tool: string, input: string, about?: AskCard) =>
-          approvals.approve(tool, input, true, about),
+        approveCall: (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
+          approvals.approve(tool, input, true, about, merge),
+
+        /** The change that a card asks to merge, or null. */
+        mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
+
+        /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
+        mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
+          approvals.merging(threadId, repository, wake),
 
         /**
          * The words with which a person asked in this chat for the merge that `input` names, or

@@ -1253,7 +1253,13 @@ export class AnswerAutoNotice extends UiRpc.CommandService<AnswerAutoNotice>()(
 
 export class AnswerApproval extends UiRpc.CommandService<AnswerApproval>()(
   "farstep/AnswerApproval",
-  { group: Api, client: ApiClient, tag: "AnswerApproval", invalidates: () => [ThreadsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerApproval",
+    // A yes to a merge puts the change in the queue.
+    invalidates: () => [ThreadsTag, MergesTag],
+  },
 ) {}
 
 /* The GitHub App. */
