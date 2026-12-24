@@ -1,11 +1,11 @@
-import { CheckSummary } from "@farstep/contract/Checks";
-import { Review } from "@farstep/contract/ReviewAgent";
-import { ThreadSummary } from "@farstep/contract/Thread";
+import { CheckSummary } from "./Checks.ts";
+import { Review } from "./ReviewAgent.ts";
+import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
 import { changeStatus } from "./ChangeStatus.ts";
 
-const threadWith = (url: string | null) =>
+const threadWith = (url: string | null, checks: ThreadChange["checks"] | null = null) =>
   Schema.decodeUnknownSync(ThreadSummary)({
     id: "t",
     projectId: "p",
@@ -21,6 +21,7 @@ const threadWith = (url: string | null) =>
     updatedAt: 1,
     changes: [
       {
+        ...(checks && { checks }),
         repository: "notes",
         branch: "b",
         base: "main",
@@ -89,8 +90,14 @@ it("says ready to merge only when the checks passed and no serious problem is op
   expect(says(stored, checks("none"), [], 2)).toBe("Ready for review");
 });
 
-it("does not promise a merge for a pull request, whose checks it does not know", () => {
-  const pull = threadWith("https://github.com/acme/notes/pull/3");
+it("reads the checks of a pull request from the change, and only those of its commit", () => {
+  const url = "https://github.com/acme/notes/pull/3";
 
-  expect(says(pull, [], [], 2)).toBe("Ready for review");
+  const pull = (sha: string, state: "success" | "failure") =>
+    threadWith(url, { sha, state, at: 1 });
+
+  expect(says(threadWith(url), [], [], 2)).toBe("Ready for review");
+  expect(says(pull("abc", "success"), [], [], 2)).toBe("Ready to merge");
+  expect(says(pull("abc", "failure"), [], [], 2)).toBe("Checks failed");
+  expect(says(pull("old", "success"), [], [], 2)).toBe("Ready for review");
 });

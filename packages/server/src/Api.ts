@@ -144,7 +144,7 @@ import { VERSION_HEADER } from "@farstep/contract/Version";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import Credential from "./Credential.ts";
+import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
@@ -158,6 +158,7 @@ import * as Vault from "./lib/Vault.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
@@ -4613,6 +4614,92 @@ export default class Api extends Cloudflare.Worker<Api>()(
       };
     });
 
+    /** What needs the caller now, of every project that they may open. */
+    const inboxNow = Effect.gen(function* () {
+      const { own, shared } = yield* openProjects;
+      const general = Spaces.generalScope(yield* Spaces.space);
+
+      const [put, edits, found] = yield* Effect.all(
+        [
+          owner().inboxLater(),
+          projects.getByName(general).agentEdits(),
+          Effect.forEach(
+            [...own, ...shared],
+            (project) =>
+              Effect.gen(function* () {
+                const stub = projects.getByName(project.id);
+                const { working, ...part } = yield* stub.inbox();
+
+                // The list does not wait for the Git hosts: the next one has the news.
+                if (part.threads.some((thread) => thread.prUrl !== null))
+                  yield* exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore));
+
+                const commits = part.threads.flatMap((thread) =>
+                  thread.state !== "ReadyForReview"
+                    ? []
+                    : changesOf(thread).flatMap(({ head, repository, state, url }) =>
+                        url === null && state === "open" && head !== undefined
+                          ? [{ repository, sha: head }]
+                          : [],
+                      ),
+                );
+
+                const source: Inbox.Source = {
+                  ...part,
+                  projectId: project.id,
+                  name: project.name,
+                  checks: commits.length === 0 ? [] : yield* checksOf(project.id, commits),
+                };
+
+                return { source, working };
+              }),
+            { concurrency: 8 },
+          ),
+        ],
+        { concurrency: 3 },
+      );
+
+      const sources: ReadonlyArray<Inbox.Source> = [
+        ...found.map(({ source }) => source),
+        {
+          projectId: ProjectId.make(GENERAL_SCOPE),
+          name: "",
+          threads: [],
+          merges: { held: [], queue: [], records: [] },
+          edits,
+          reviews: [],
+          checks: [],
+        },
+      ];
+
+      const lost = new Set(
+        sources.flatMap(({ threads: list }) => list.flatMap(({ reauthUrl }) => reauthUrl ?? [])),
+      );
+
+      const names = yield* Effect.forEach(lost, (url) => {
+        const [, id] = /#credential-(.+)$/.exec(url) ?? [];
+
+        return id === undefined
+          ? Effect.succeed([])
+          : credentials
+              .getByName(id)
+              .info()
+              .pipe(
+                Effect.map((info) =>
+                  info === null ? [] : [[url, PROVIDER_CLI[info.provider]] as const],
+                ),
+              );
+      });
+
+      const busy = found.filter(({ working }) => working > 0);
+
+      return {
+        items: Inbox.itemsOf(sources, new Map(names.flat()), put, Date.now()),
+        working: busy.reduce((total, { working }) => total + working, 0),
+        workingProjects: busy.length,
+      };
+    });
+
     const handlers = ApiGroup.toLayer(
       Guard.guard(
         {
@@ -4916,6 +5003,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return lists.flat().filter((thread) => thread.kind === "worker");
             }).pipe(asApiError),
+
+          GetInbox: () => inboxNow.pipe(asApiError),
+
+          SetInboxLater: ({ id, version, later }) =>
+            owner().setInboxLater(Inbox.laterFrom(id, version, Date.now()), later),
 
           WatchThread: (payload) =>
             Stream.unwrap(

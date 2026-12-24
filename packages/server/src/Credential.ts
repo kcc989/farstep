@@ -74,7 +74,7 @@ const CliRun = Schema.Struct({
   answered: Schema.Boolean,
 });
 
-const PROVIDER_CLI: Record<Provider, string> = {
+export const PROVIDER_CLI: Record<Provider, string> = {
   "claude-subscription": "Claude",
   "codex-subscription": "ChatGPT",
   "antigravity-subscription": "Antigravity",

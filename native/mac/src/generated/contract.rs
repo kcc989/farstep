@@ -449,6 +449,25 @@ pub struct ChangeRequest {
     pub patch: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadChangeChecksState {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadChangeChecks {
+    pub sha: String,
+    pub state: ThreadChangeChecksState,
+    pub at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadChange {
     pub repository: String,
@@ -469,6 +488,8 @@ pub struct ThreadChange {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<ThreadChangeChecks>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -544,6 +565,29 @@ pub struct WaitingMessage {
     pub author: Option<Author>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadAskKind {
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "input")]
+    Input,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadAsk {
+    pub kind: ThreadAskKind,
+    pub id: String,
+    pub text: String,
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub whole: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
@@ -582,6 +626,100 @@ pub struct ThreadSummary {
     pub starred: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<Vec<WaitingMessage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<ThreadAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxGroup {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "suggested")]
+    Suggested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxKind {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "signin")]
+    Signin,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "broken")]
+    Broken,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "edit")]
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxChangeTone {
+    #[serde(rename = "danger")]
+    Danger,
+    #[serde(rename = "signal")]
+    Signal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxChange {
+    #[serde(default)]
+    pub url: Option<String>,
+    pub count: Num,
+    pub insertions: Num,
+    pub deletions: Num,
+    pub status: String,
+    #[serde(default)]
+    pub tone: Option<InboxChangeTone>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub id: String,
+    pub version: String,
+    pub group: InboxGroup,
+    pub kind: InboxKind,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub ask: Option<ThreadAsk>,
+    #[serde(default)]
+    pub change: Option<InboxChange>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub r#ref: Option<String>,
+    pub threads: Num,
+    pub later: bool,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Inbox {
+    pub items: Vec<InboxItem>,
+    pub working: Num,
+    #[serde(rename = "workingProjects")]
+    pub working_projects: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetInboxLaterPayload {
+    pub id: String,
+    pub version: String,
+    pub later: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1184,18 +1322,6 @@ pub struct GetChecksPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum CheckSummaryState {
-    #[serde(rename = "none")]
-    None,
-    #[serde(rename = "pending")]
-    Pending,
-    #[serde(rename = "success")]
-    Success,
-    #[serde(rename = "failure")]
-    Failure,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CheckState {
     #[serde(rename = "pending")]
     Pending,
@@ -1219,7 +1345,7 @@ pub struct Check {
 pub struct CheckSummary {
     pub repository: String,
     pub sha: String,
-    pub state: CheckSummaryState,
+    pub state: ThreadChangeChecksState,
     pub checks: Vec<Check>,
     #[serde(rename = "pipelineId", default)]
     pub pipeline_id: Option<String>,
@@ -4552,6 +4678,24 @@ impl Rpc for ListAllThreads {
     const TAG: &'static str = "ListAllThreads";
     type Payload = ();
     type Success = Vec<ThreadSummary>;
+}
+
+/// The `GetInbox` RPC.
+pub struct GetInbox;
+
+impl Rpc for GetInbox {
+    const TAG: &'static str = "GetInbox";
+    type Payload = ();
+    type Success = Inbox;
+}
+
+/// The `SetInboxLater` RPC.
+pub struct SetInboxLater;
+
+impl Rpc for SetInboxLater {
+    const TAG: &'static str = "SetInboxLater";
+    type Payload = SetInboxLaterPayload;
+    type Success = ();
 }
 
 /// The `WatchThread` RPC.

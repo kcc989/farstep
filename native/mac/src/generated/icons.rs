@@ -1096,6 +1096,22 @@ pub const MENU_W24: Icon = Icon::svg(
     "menu_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16M4 12h16M4 17h10\"/></svg>",
 );
+pub const INBOX: Icon = Icon::svg(
+    "inbox",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 13.5 6.4 6a2 2 0 0 1 1.9-1.4h7.4a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/><path d=\"M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20\"/></svg>",
+);
+pub const INBOX_W2: Icon = Icon::svg(
+    "inbox_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 13.5 6.4 6a2 2 0 0 1 1.9-1.4h7.4a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/><path d=\"M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20\"/></svg>",
+);
+pub const INBOX_W22: Icon = Icon::svg(
+    "inbox_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 13.5 6.4 6a2 2 0 0 1 1.9-1.4h7.4a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/><path d=\"M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20\"/></svg>",
+);
+pub const INBOX_W24: Icon = Icon::svg(
+    "inbox_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 13.5 6.4 6a2 2 0 0 1 1.9-1.4h7.4a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/><path d=\"M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20\"/></svg>",
+);
 pub const KEY: Icon = Icon::svg(
     "key",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"m11 12 9-9M17 6l3 3\"/></svg>",

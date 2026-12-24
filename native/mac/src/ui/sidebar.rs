@@ -204,17 +204,37 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
+/// What needs the person, of all projects: the one blue mark in the navigation (`.side-count`).
+/// An older deployment has no inbox, and then no row.
+fn inbox_row(s: &State, p: &Palette) -> Option<El> {
+    s.inbox.now.as_ref()?;
+    let count = match crate::inbox::count(s) {
+        0 => None,
+        count => Some(
+            row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.notice.c()).child(label(
+                count.to_string(),
+                sans(tokens::TYPE_MICRO, 18.0, 600.0),
+                p.on_notice.c(),
+            )),
+        ),
+    };
+    let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
+    Some(link(line, Route::Inbox).key("side-inbox"))
+}
+
 fn navigation(s: &State, p: &Palette) -> Vec<El> {
-    vec![
-        link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
-        search_row(p),
-        link(nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None), Route::Projects),
-        link(
-            nav_row(p, &icons::PLUG, "Plugins", matches!(s.route, Route::Plugins(None, _)), None),
-            Route::Plugins(None, crate::plugins::Part::Connections),
-        )
-        .key("side-plugins"),
+    let projects = nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None);
+    let plugins = nav_row(p, &icons::PLUG, "Plugins", matches!(s.route, Route::Plugins(None, _)), None);
+    [
+        Some(link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home)),
+        Some(search_row(p)),
+        inbox_row(s, p),
+        Some(link(projects, Route::Projects)),
+        Some(link(plugins, Route::Plugins(None, crate::plugins::Part::Connections)).key("side-plugins")),
     ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {

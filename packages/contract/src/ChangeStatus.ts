@@ -1,11 +1,12 @@
-import type { CheckSummary } from "@farstep/contract/Checks";
-import { isRunning, openProblems, type Review } from "@farstep/contract/ReviewAgent";
-import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import type { CheckSummary } from "./Checks.ts";
+import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
+import type { InboxChange } from "./Inbox.ts";
+import { changesOf, type ThreadSummary } from "./Thread.ts";
 
 /**
- * What the Threads panel says after a thread's open change. The Mac app has the same rules
+ * What the Threads panel and the inbox say after a thread's open change. The Mac app has the same rules
  * (`status_of` in native/mac/src/changes.rs). "Ready to merge" is a promise: it needs checks that
- * passed. The checks of a pull request are on its Git host, and this list does not ask for them.
+ * passed. The checks of a pull request come with the change itself, as last read from its Git host.
  */
 export const changeStatus = (
   thread: ThreadSummary,
@@ -17,6 +18,7 @@ export const changeStatus = (
 
   const states = open.map(
     (change) =>
+      (change.checks?.sha === change.head ? change.checks?.state : undefined) ??
       checks.find((item) => item.repository === change.repository && item.sha === change.head)
         ?.state,
   );
@@ -45,5 +47,33 @@ export const changeStatus = (
   return {
     text: states.every((state) => state === "success") ? "Ready to merge" : "Ready for review",
     tone: "signal",
+  };
+};
+
+/** The open changes of a thread in one line, or null when it has none. */
+export const openChangeOf = (
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  now: number,
+): InboxChange | null => {
+  const open = changesOf(thread).filter((change) => change.state === "open");
+  const [first] = open;
+
+  if (first === undefined) return null;
+
+  const status = changeStatus(thread, checks, reviews, now);
+
+  const sum = (field: "insertions" | "deletions") =>
+    open.reduce((total, change) => total + change[field], 0);
+
+  return {
+    url: open.length === 1 ? first.url : null,
+    count: open.length,
+    insertions: sum("insertions"),
+    deletions: sum("deletions"),
+    status: status?.text ?? "",
+    tone: status?.tone ?? null,
+    ready: status?.tone === "signal",
   };
 };

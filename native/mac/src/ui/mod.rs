@@ -18,6 +18,7 @@ mod flat;
 mod general;
 mod goals;
 mod home;
+mod inbox;
 mod integrations;
 mod issues;
 mod layer;
@@ -49,6 +50,7 @@ mod steps;
 mod tasks;
 mod team;
 pub(crate) mod thread;
+mod threads;
 mod tools;
 mod usage;
 mod user_menu;
@@ -85,6 +87,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let room = window >= crate::beside::ROOM;
     let second = second.filter(|_| room);
     let split = second.is_some();
+    // The inbox marks the item whose thread stands beside it.
+    let open =
+        second.and_then(|second| if let Route::Thread(_, id) = &second.route { Some(id.as_str()) } else { None });
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
@@ -125,7 +130,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, window, page_room, title_at))
+                        .child(side(page, &p, split, window, page_room, title_at, open))
                         .children(second.map(|second| beside(second, &p, sizes::beside(s, space))))
                         .children(second.map(|_| {
                             let width = sizes::beside(s, space);
@@ -151,13 +156,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(model_menu::view(s, &p))
 }
 
-/// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32) -> El {
+/// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
+/// over it puts it in use. `open` is the thread beside it.
+fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, open: Option<&str>) -> El {
     let right = s.right;
     let sheet = match &s.route {
         _ if s.data.denied => account::gate(s, p),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
+        Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at),
         Route::Usage => usage::view(s, p),
@@ -207,7 +214,7 @@ fn beside(s: &State, p: &Palette, width: f32) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, crate::beside::ROOM, width, 54.0)
+    side(s, p, true, crate::beside::ROOM, width, 54.0, None)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .grow(0.0)

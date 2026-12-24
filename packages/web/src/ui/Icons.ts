@@ -154,6 +154,11 @@ export const iconPaths = {
   rewind: ["M3 12a9 9 0 1 0 3-6.7", "M3 4v5h5"],
   share: ["M12 15V3M7 8l5-5 5 5", "M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"],
   menu: ["M4 7h16M4 12h16M4 17h10"],
+  /** A tray: what needs the person. */
+  inbox: [
+    "M4 13.5 6.4 6a2 2 0 0 1 1.9-1.4h7.4a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z",
+    "M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20",
+  ],
   key: [ring(8, 15, 4), "m11 12 9-9M17 6l3 3"],
   clock: [ring(12, 12, 9), "M12 7v5l3 2"],
   /** Work that starts by itself. */

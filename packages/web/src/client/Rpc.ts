@@ -24,6 +24,8 @@ export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
 const MergesTag = Query.Tag("merges");
 
+const InboxTag = Query.Tag("inbox");
+
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
  * A `persist` query shows its last answer after a reload, while it is asked again (Kept.ts).
@@ -68,6 +70,24 @@ export class ListAllThreads extends UiRpc.QueryService<ListAllThreads>()("farste
   tag: "ListAllThreads",
   tags: [ThreadsTag],
   staleTime: "10 seconds",
+}) {}
+
+/** What needs the person, of all projects: the page, and the number in the sidebar. */
+export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetInbox",
+  tags: [InboxTag, ThreadsTag, MergesTag],
+  staleTime: "5 seconds",
+  persist: true,
+  refetchInterval: "20 seconds",
+}) {}
+
+export class SetInboxLater extends UiRpc.CommandService<SetInboxLater>()("farstep/SetInboxLater", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetInboxLater",
+  invalidates: () => [InboxTag],
 }) {}
 
 export class WatchThread extends UiRpc.StreamService<WatchThread>()("farstep/WatchThread", {
@@ -1051,7 +1071,7 @@ export class DecideAgentEdit extends UiRpc.CommandService<DecideAgentEdit>()(
     client: ApiClient,
     tag: "DecideAgentEdit",
     // It can change a file or the project's instructions.
-    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag],
+    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag, InboxTag],
   },
 ) {}
 

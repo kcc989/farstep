@@ -34,6 +34,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as DefaultModels from "./lib/DefaultModels.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -857,6 +858,21 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             }
 
             yield* PubSub.publish(notifications, notification);
+          }),
+
+        /** What this person put away in the inbox. */
+        inboxLater: () =>
+          kv.list(Inbox.Later, "later:").pipe(Effect.map((rows) => rows.map(([, item]) => item))),
+
+        setInboxLater: (item: Inbox.Later, on: boolean) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+
+            for (const [key, { until }] of yield* kv.list(Inbox.Later, "later:"))
+              if (until < now) yield* kv.remove(key);
+
+            if (on) yield* kv.put(Inbox.Later, `later:${item.id}`, item);
+            else yield* kv.remove(`later:${item.id}`);
           }),
 
         recentNotifications: () =>
