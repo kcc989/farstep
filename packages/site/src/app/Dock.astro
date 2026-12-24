@@ -1,0 +1,123 @@
+---
+import { COMMAND, PROMPT } from "../install";
+import Icon from "./Icon.astro";
+import Tip from "./Tip.astro";
+import { efforts, models } from "./content";
+
+/** The message box. Its message is the one that installs Farstep, for the reader's own coding agent. */
+---
+
+<div class="composer">
+  <div class="composer-row">
+    <div class="plus-menu">
+      <Tip
+        class="icon-button composer-attach"
+        icon="plus"
+        label="Add files, skills or tools"
+        tip="Add files, skills or tools to a message."
+      />
+    </div>
+    <span class="composer-input install-message">Install Farstep on my Cloudflare account</span>
+    <span class="voice-input">
+      <Tip
+        class="dictate-button"
+        icon="mic"
+        size={16}
+        label="Voice input"
+        tip="Speak, and Farstep writes your words in the box."
+      />
+    </span>
+    <button
+      class="button button-primary install-copy"
+      type="button"
+      data-copy={PROMPT}
+      aria-label="Copy the install prompt"
+    >
+      <span data-copy-label>Copy prompt</span>
+    </button>
+  </div>
+</div>
+<div class="composer-foot">
+  <span class="install-hint">
+    Paste into your coding agent, or run
+    <button
+      class="install-command"
+      type="button"
+      data-copy={COMMAND}
+      aria-label={`Copy the command ${COMMAND}`}
+    >
+      <code data-copy-label>{COMMAND}</code>
+      <Icon name="copy" size={13} />
+    </button>
+  </span>
+  <span class="spacer"></span>
+  <div class="model-menu">
+    <button
+      class="model-picker"
+      type="button"
+      aria-label="Model"
+      aria-haspopup="menu"
+      aria-expanded="false"
+      data-picker
+    >
+      <span class="model-picker-model" data-model>
+        {models[0].name}
+      </span>
+    </button>
+    <div class="model-menu-panel" role="menu" aria-label="Model" tabindex="-1" hidden>
+      <div class="model-menu-list">
+        {models.map((model, index) => (
+          <button
+            class:list={["model-menu-row", index === 0 && "selected"]}
+            type="button"
+            role="menuitemradio"
+            aria-checked={index === 0 ? "true" : "false"}
+            data-choose={index}
+          >
+            <span class="model-menu-name">{model.name}</span>
+            <span class="model-menu-check">
+              <Icon name="check" size={15} />
+            </span>
+            <kbd class="model-menu-key">{index + 1}</kbd>
+          </button>
+        ))}
+      </div>
+      <div class="model-menu-divider" role="separator"></div>
+      <button class="model-menu-row" type="button" data-effort={efforts.join(",")}>
+        <span class="model-menu-name">Effort</span>
+        <span class="model-menu-chevron">
+          <span class="model-menu-value">{efforts[0]}</span>
+          <Icon name="chevronRight" size={14} />
+        </span>
+      </button>
+      <div class="model-menu-divider" role="separator"></div>
+      <p class="model-menu-note">You make this list from your own plans and keys.</p>
+    </div>
+  </div>
+  <button
+    class="foot-button foot-usage"
+    type="button"
+    aria-label="Usage"
+    title="Usage"
+    data-tip="See what is left on each of your plans."
+  >
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 18 18"
+      fill="none"
+      stroke-width="2.2"
+      aria-hidden="true"
+    >
+      <circle cx="9" cy="9" r="7" stroke="var(--track)"></circle>
+      <circle
+        cx="9"
+        cy="9"
+        r="7"
+        stroke="currentColor"
+        stroke-dasharray="9.24 43.98"
+        transform="rotate(-90 9 9)"
+      ></circle>
+    </svg>
+  </button>
+</div>

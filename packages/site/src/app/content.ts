@@ -60,3 +60,5 @@ export const diff = [
     ],
   },
 ] as const;
+
+export const efforts = ["Default", "Low", "Medium", "High", "Extra high", "Max"] as const;

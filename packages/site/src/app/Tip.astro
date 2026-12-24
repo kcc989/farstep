@@ -1,0 +1,19 @@
+---
+import type { iconPaths } from "../../../web/src/ui/Icons.ts";
+import Icon from "./Icon.astro";
+
+/** A button of the app that has nothing to do on this page: a press says what it does in Farstep. */
+interface Props {
+  icon: keyof typeof iconPaths;
+  label: string;
+  tip: string;
+  size?: number;
+  class?: string;
+}
+
+const { icon, label, tip, size = 17, class: name = "icon-button" } = Astro.props;
+---
+
+<button class={name} type="button" aria-label={label} title={label} data-tip={tip}>
+  <Icon name={icon} size={size} />
+</button>

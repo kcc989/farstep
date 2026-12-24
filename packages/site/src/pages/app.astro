@@ -3,6 +3,10 @@ import { cssVariables, font } from "@farstep/design/Tokens";
 import Icon from "../app/Icon.astro";
 import Mark from "../app/Mark.astro";
 import SampleRows from "../app/SampleRows.astro";
+import Dock from "../app/Dock.astro";
+import Panel from "../app/Panel.astro";
+import Tip from "../app/Tip.astro";
+import Tools from "../app/Tools.astro";
 import View from "../app/View.astro";
 import { diff, models, questions, topics } from "../app/content";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
@@ -22,6 +26,23 @@ const tasks = [
   ["Search in under a second", true],
   ["Sign-in on Safari", false],
   ["Receipt by email", false],
+] as const;
+
+const results = [
+  { id: "overview", title: "Farstep", kind: "Project" },
+  { id: "storefront", title: "Storefront", kind: "Project" },
+  ...topics.map(({ id, title }) => ({ id, title, kind: "Thread" })),
+  { id: "search", title: "Make search faster", kind: "Thread" },
+  { id: "safari", title: "Fix sign-in on Safari", kind: "Thread" },
+  ...questions.map(({ id, title }) => ({ id, title, kind: "FAQ" })),
+];
+
+const steps = [
+  ["Ran", "rg -n search src"],
+  ["Ran", "bun run db:explain search"],
+  ["Edited", "src/search/schema.sql"],
+  ["Edited", "src/search/SearchBox.ts"],
+  ["Ran", "bun test"],
 ] as const;
 
 const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as const;
@@ -78,19 +99,34 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               </span>
               <span class="brand-name">Farstep</span>
             </a>
+            <button
+              class="icon-button side-collapse"
+              type="button"
+              aria-label="Collapse sidebar"
+              data-collapse
+            >
+              <Icon name="panel" size={17} />
+            </button>
           </div>
           <div class="side-nav">
-            <a class="side-row" href={DOCS}>
+            <a class="side-row" href="#new" data-group="new">
               <span class="side-icon">
-                <Icon name="book" />
+                <Icon name="pen" />
               </span>
-              <span class="side-label">Docs</span>
+              <span class="side-label">New chat</span>
             </a>
-            <a class="side-row" href={REPOSITORY}>
+            <button class="side-row" type="button" data-search>
               <span class="side-icon">
-                <Icon name="pullRequest" />
+                <Icon name="search" />
               </span>
-              <span class="side-label">GitHub</span>
+              <span class="side-label">Search</span>
+              <span class="side-hint">Ctrl K</span>
+            </button>
+            <a class="side-row" href="#projects" data-group="projects">
+              <span class="side-icon">
+                <Icon name="projects" />
+              </span>
+              <span class="side-label">Projects</span>
             </a>
           </div>
           <nav class="side-scroll" aria-label="Topics">
@@ -124,34 +160,115 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               ))}
             </div>
           </nav>
-          <div class="side-end">
-            <button class="side-row" type="button" data-theme-switch>
-              <span class="side-icon theme-to-dark">
-                <Icon name="moon" />
+          <div class="side-account">
+            <button
+              class="side-account-button"
+              type="button"
+              aria-label="Your menu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              data-picker
+            >
+              <span class="avatar">Y</span>
+              <span class="side-account-name">
+                You<span class="side-account-meta"> · Docs, GitHub, theme</span>
               </span>
-              <span class="side-icon theme-to-light">
-                <Icon name="sun" />
-              </span>
-              <span class="side-label theme-to-dark">Dark mode</span>
-              <span class="side-label theme-to-light">Light mode</span>
             </button>
-            <p class="side-note">Open source, Apache 2.0. Not a Cloudflare product.</p>
+            <div class="msg-menu user-menu" role="menu" hidden>
+              <a class="msg-menu-item" role="menuitem" href={DOCS}>
+                <Icon name="book" size={16} />
+                <span class="side-label">Docs</span>
+              </a>
+              <a class="msg-menu-item" role="menuitem" href={REPOSITORY}>
+                <Icon name="pullRequest" size={16} />
+                <span class="side-label">GitHub</span>
+                <span class="side-meta">Apache 2.0</span>
+              </a>
+              <button class="msg-menu-item" type="button" role="menuitem" data-theme-switch>
+                <span class="theme-to-dark">
+                  <Icon name="moon" size={16} />
+                </span>
+                <span class="theme-to-light">
+                  <Icon name="sun" size={16} />
+                </span>
+                <span class="side-label theme-to-dark">Dark mode</span>
+                <span class="side-label theme-to-light">Light mode</span>
+              </button>
+              <div class="user-menu-line" role="separator"></div>
+              <p class="user-menu-email">Farstep is not a Cloudflare product.</p>
+            </div>
           </div>
         </div>
       </aside>
       <div class="scrim" data-close aria-hidden="true"></div>
 
       <main class="sheet">
-        <View id="overview" title="Farstep" project="Farstep" kind="project">
-          <Fragment slot="head">
-            <div class="panel-head">
-              <span class="panel-name">Threads</span>
+        <button
+          class="icon-button expand-sidebar"
+          type="button"
+          aria-label="Show sidebar"
+          data-collapse
+        >
+          <Icon name="panel" />
+        </button>
+
+        <section
+          class="page new-chat"
+          data-view="new"
+          data-title="New chat"
+          data-kind="page"
+          hidden
+        >
+          <div class="new-chat-mark">
+            <Mark size={44} />
+          </div>
+          <h2 class="new-chat-title">What can I help with?</h2>
+          <div class="new-chat-form">
+            <Dock />
+          </div>
+          <p class="new-chat-alt">
+            Working on code? <a href="#storefront">Open a project</a>
+          </p>
+        </section>
+
+        <section class="page" data-view="projects" data-title="Projects" data-kind="page" hidden>
+          <div class="page-head">
+            <div class="page-head-text">
+              <h2 class="page-title">Projects</h2>
             </div>
-          </Fragment>
+            <a class="button button-primary" href="#install">
+              New project
+            </a>
+          </div>
+          <div class="cards">
+            <a class="card" href="#overview">
+              <h3>
+                <span class="project-icon hue-green">
+                  <Mark size={18} />
+                </span>
+                Farstep
+              </h3>
+              <p class="muted">What it is and how it works</p>
+            </a>
+            <a class="card" href="#storefront">
+              <h3>
+                <span class="project-icon hue-teal">
+                  <Icon name="chart" />
+                </span>
+                Storefront
+              </h3>
+              <p class="muted">A sample project with work in it</p>
+            </a>
+          </div>
+        </section>
+
+        <View id="overview" title="Farstep" project="Farstep" kind="project">
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">What is Farstep?</div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <h1 class="lead">Coding agents on Cloudflare, with any model</h1>
             <div class="prose">
               <p>
@@ -170,9 +287,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">How do I work with it?</div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <div class="prose">
               <p>
                 Write what you want in the project chat. It starts a thread for each task, and each
@@ -184,8 +303,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <SampleRows />
             </div>
           </div>
-          <aside slot="rail" class="rail rail-threads" aria-label="Threads">
-            <div class="rail-list">
+          <Fragment slot="rail">
+            <Panel project="Farstep">
               {topics.map((topic) => (
                 <a class="rail-thread" href={`#${topic.id}`}>
                   <span class="rail-thread-glyph">
@@ -199,8 +318,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   </span>
                 </a>
               ))}
-            </div>
-          </aside>
+            </Panel>
+          </Fragment>
         </View>
 
         <View id="cloudflare" title="Run it on Cloudflare" project="Farstep" kind="thread">
@@ -233,6 +352,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 Projects can also <a href={`${DOCS}/connect/cloudflare/`}>deploy to Cloudflare</a>.
               </p>
             </div>
+            <Tools place="thread" />
           </div>
           <aside slot="rail" class="rail">
             <section class="rail-section">
@@ -302,6 +422,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 each thread. You can change it in the middle of a conversation.
               </p>
             </div>
+            <Tools place="thread" />
           </div>
           <aside slot="rail" class="rail">
             <section class="rail-section" aria-live="polite">
@@ -389,6 +510,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 open, so you can change anything.
               </p>
             </div>
+            <Tools place="thread" />
           </div>
           <aside slot="rail" class="rail">
             <section class="rail-section">
@@ -425,48 +547,75 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 <a href={`${DOCS}/use/artifacts/`}>Read about artifacts</a>
               </p>
             </div>
+            <Tools place="thread" />
           </div>
-          <aside slot="rail" class="rail sample-rail">
+          <section slot="rail" class="artifact" aria-label="Release board">
+            <header class="artifact-head">
+              <Icon name="artifact" size={16} />
+              <div class="artifact-title-block">
+                <span class="artifact-title">Release board</span>
+                <span class="artifact-sub">Only you can open it</span>
+              </div>
+              <span class="spacer"></span>
+              <div class="artifact-versions">
+                <Tip
+                  icon="back"
+                  size={15}
+                  label="Older version"
+                  tip="Farstep keeps the last 50 versions of a page."
+                />
+                <span class="artifact-version-label">1 of 1</span>
+                <Tip
+                  icon="forward"
+                  size={15}
+                  label="Newer version"
+                  tip="This is the newest version."
+                />
+              </div>
+              <Tip
+                icon="link"
+                size={16}
+                label="Copy link"
+                tip="Each page has its own link in your deployment."
+              />
+              <Tip
+                icon="pin"
+                size={16}
+                label="Show as a tab"
+                tip="Pin a page to make it a tab beside Threads, Issues and Context."
+              />
+              <Tip icon="download" size={16} label="Download" tip="Download the page as a file." />
+            </header>
             <div class="sample-page" data-tasks>
-              <div class="sample-page-head">
-                <Icon name="report" size={16} />
-                <span>Release board</span>
-                <span class="muted small">Version 1</span>
+              <p class="sample-page-count">
+                <strong data-left>2</strong> left for the release
+              </p>
+              <div class="sample-page-bar">
+                <span></span>
               </div>
-              <div class="sample-page-body">
-                <p class="sample-page-count">
-                  <strong data-left>2</strong> left
-                </p>
-                <div class="sample-page-bar">
-                  <span></span>
-                </div>
-                {tasks.map(([name, done]) => (
-                  <label>
-                    <input type="checkbox" checked={done} />
-                    <span>{name}</span>
-                  </label>
-                ))}
-              </div>
+              {tasks.map(([name, done]) => (
+                <label>
+                  <input type="checkbox" checked={done} />
+                  <span>{name}</span>
+                </label>
+              ))}
             </div>
-          </aside>
+          </section>
         </View>
 
         <View id="storefront" title="Storefront" project="Storefront" kind="project">
           <span slot="pill" class="pill">
             Sample project
           </span>
-          <Fragment slot="head">
-            <div class="panel-head">
-              <span class="panel-name">Threads</span>
-            </div>
-          </Fragment>
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">
               Three things today. Search takes four seconds to load. Some people can't sign in on
               Safari. And our dependencies are a year old.
             </div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <div class="prose">
               <p>
                 I started a thread for each one. They work at the same time, on their own branches.
@@ -477,6 +626,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <div class="msg msg-agent msg-from-thread">
+            <Tools place="chat" />
             <a class="from-thread-head" href="#search">
               <span class="thread-curve thread-curve-up" aria-hidden="true"></span>
               <Icon name="thread" size={14} />
@@ -491,9 +641,13 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 You merged it. Search now loads in 0.3 seconds.
               </p>
             </div>
+            <div class="from-thread-meta">
+              <a href="#search">PR #48</a>
+              <span>Tests 126 passed</span>
+            </div>
           </div>
-          <aside slot="rail" class="rail rail-threads" aria-label="Threads">
-            <div class="rail-list">
+          <Fragment slot="rail">
+            <Panel project="Storefront">
               <a class="rail-thread" href="#safari">
                 <span class="rail-thread-glyph">
                   <span class="glyph glyph-waiting" data-unless="answered"></span>
@@ -514,6 +668,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     Working
                   </span>
                 </span>
+                <span class="rail-thread-meta">2m</span>
               </a>
               <a class="rail-thread" href="#search">
                 <span class="rail-thread-glyph">
@@ -533,6 +688,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     </span>
                   </span>
                 </span>
+                <span class="rail-thread-meta">3m</span>
               </a>
               <div class="rail-thread">
                 <span class="rail-thread-glyph">
@@ -548,9 +704,10 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   <span class="rail-thread-title">Update dependencies</span>
                   <span class="rail-thread-change">Working</span>
                 </span>
+                <span class="rail-thread-meta">1m</span>
               </div>
-            </div>
-          </aside>
+            </Panel>
+          </Fragment>
         </View>
 
         <View id="search" title="Make search faster" project="Storefront" kind="thread">
@@ -575,23 +732,16 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 Ran 3 commands, edited 2 files
                 <Icon name="chevronRight" size={13} />
               </summary>
-              <ul class="step-lines">
-                <li>
-                  Ran <code>rg -n search src</code>
-                </li>
-                <li>
-                  Ran <code>bun run db:explain search</code>
-                </li>
-                <li>
-                  Edited <code>src/search/schema.sql</code>
-                </li>
-                <li>
-                  Edited <code>src/search/SearchBox.ts</code>
-                </li>
-                <li>
-                  Ran <code>bun test</code>
-                </li>
-              </ul>
+              <div class="steps-list">
+                {steps.map(([verb, target]) => (
+                  <div class="step">
+                    <div class="step-row">
+                      <span class="step-verb">{verb}</span>
+                      <span class="step-target">{target}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </details>
           </div>
           <div class="block block-agent">
@@ -608,7 +758,27 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 Merged to <code>main</code>. This thread is done.
               </p>
             </div>
+            <Tools place="thread" />
           </div>
+          <div class="block block-user" data-if="sent" hidden>
+            <div class="msg-user-body">
+              <div class="bubble" data-sent-text></div>
+            </div>
+          </div>
+          <div class="block block-agent" data-if="sent" hidden>
+            <div class="thinking">
+              <span class="working-dots" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </span>
+              Working on your review
+            </div>
+          </div>
+          <span slot="dock" class="pr-chip pr-chip-open">
+            <Icon name="pullRequest" size={15} />
+            <span>#48</span>
+          </span>
           <Fragment slot="rail">
             <aside class="rail" data-unless="review">
               <section class="pr-card">
@@ -636,6 +806,61 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     </li>
                   ))}
                 </ul>
+                <div class="pr-autofix">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Preview</span>
+                    <span class="pr-autofix-hint">b7d3e9f runs now.</span>
+                  </div>
+                  <div class="preview-open">
+                    <button
+                      class="button button-small"
+                      type="button"
+                      data-tip="Open a live copy of the change, before you merge it."
+                    >
+                      Open
+                      <Icon name="external" size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div class="pr-autofix">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Auto-fix</span>
+                    <span class="pr-autofix-hint" data-unless="autofix">
+                      Off
+                    </span>
+                    <span class="pr-autofix-hint" data-if="autofix" hidden>
+                      Fixes failed checks and answers comments
+                    </span>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Auto-fix"
+                    data-switch="autofix"
+                  >
+                    <span class="switch-knob"></span>
+                  </button>
+                </div>
+                <div class="review-agents">
+                  <div class="review-agents-foot">
+                    <button
+                      class="button button-quiet button-small"
+                      type="button"
+                      data-tip="A review agent reads the change and lists what is wrong."
+                    >
+                      Run a review
+                    </button>
+                    <button
+                      class="button button-quiet button-small"
+                      type="button"
+                      data-tip="A separate agent runs the change and uses it like a person."
+                    >
+                      Check that it works
+                    </button>
+                  </div>
+                </div>
                 <div class="pr-card-actions">
                   <button
                     class="button button-primary"
@@ -645,23 +870,62 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   >
                     Merge
                   </button>
+                  <span class="merge-ready" data-unless="merged">
+                    <button
+                      class="button"
+                      type="button"
+                      data-tip="The change waits for its turn, and merges when its checks pass."
+                    >
+                      Merge when ready
+                    </button>
+                  </span>
                   <button class="button" type="button" data-set="review">
                     Review changes
                   </button>
                 </div>
               </section>
-              <p class="rail-help">
-                Agents can review the change too, and fix a failed check. See{" "}
-                <a href={`${DOCS}/use/review/`}>Review and merge</a>.
-              </p>
+              <section class="rail-section">
+                <h2 class="rail-label">Thread</h2>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Started by</span>
+                  <span>Storefront</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Model</span>
+                  <span data-model>{models[0].name}</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Credential</span>
+                  <span data-sign-in>{models[0].signIn}</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Branch</span>
+                  <span>farstep/make-search-faster</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Container</span>
+                  <span>Asleep, resumes on reply</span>
+                </div>
+              </section>
+              <section class="rail-section">
+                <h2 class="rail-label">Spend</h2>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Cost</span>
+                  <span>$1.15</span>
+                </div>
+                <div class="rail-fact">
+                  <span class="rail-fact-key">Tokens</span>
+                  <span>396k in, 7k out</span>
+                </div>
+              </section>
             </aside>
             <section class="review" data-if="review" hidden aria-label="Review changes">
               <header class="review-head">
                 <Icon name="pullRequest" size={16} />
                 <div class="review-title-block">
-                  <span class="review-title">Review changes</span>
+                  <h2 class="review-title">Review changes</h2>
                   <span class="review-sub">
-                    2 files{" "}
+                    farstep/make-search-faster → main · 2 files
                     <span class="review-counts">
                       <span class="review-plus">+3</span>
                       <span class="review-minus">−1</span>
@@ -669,41 +933,108 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   </span>
                 </div>
                 <span class="spacer"></span>
+                <Tip icon="reload" label="Read the diff again" tip="Read the newest commit." />
                 <button class="icon-button" type="button" aria-label="Close" data-clear="review">
                   <Icon name="close" size={17} />
                 </button>
               </header>
+              <div class="review-scope">
+                <div class="segmented">
+                  <button class="segment selected" type="button" aria-pressed="true">
+                    All changes
+                  </button>
+                  <button
+                    class="segment"
+                    type="button"
+                    data-tip="See only what changed since your last message."
+                  >
+                    Last turn
+                  </button>
+                </div>
+              </div>
               <div class="review-files">
                 {diff.map((file) => (
                   <section class="review-file">
                     <div class="review-file-head">
+                      <Icon name="chevronDown" size={14} />
                       <span class="review-file-path">{file.file}</span>
+                      <span class="spacer" />
+                      <span class="review-counts">
+                        <span class="review-plus">
+                          +{file.rows.filter(([kind]) => kind === "add").length}
+                        </span>
+                        <span class="review-minus">
+                          −{file.rows.filter(([kind]) => kind === "del").length}
+                        </span>
+                      </span>
                     </div>
                     <div class="review-rows">
                       <div class="review-rows-inner">
                         {file.rows.map(([kind, line, text]) => (
-                          <div
+                          <button
                             class:list={[
                               "review-row",
                               kind === "add" && "review-add",
                               kind === "del" && "review-del",
                             ]}
+                            type="button"
+                            title="Comment on this line"
+                            data-line={`${file.file}:${line}`}
                           >
-                            <span class="review-num">{line}</span>
+                            <span class="review-num">{kind === "add" ? "" : line}</span>
+                            <span class="review-num">{kind === "del" ? "" : line}</span>
                             <span class="review-code">
                               <span class="review-sign">
                                 {kind === "add" ? "+" : kind === "del" ? "-" : ""}
                               </span>
                               {text}
                             </span>
-                          </div>
+                            <span class="review-add-mark" aria-hidden="true">
+                              <Icon name="plus" size={12} />
+                            </span>
+                          </button>
                         ))}
                       </div>
                     </div>
                   </section>
                 ))}
-                <p class="rail-help">In the app, click a line to send the agent a comment.</p>
               </div>
+              <footer class="review-foot">
+                <div class="review-foot-row">
+                  <span class="review-hint" data-review-hint>
+                    Click a line to comment on it.
+                  </span>
+                  <span class="spacer"></span>
+                  <button class="button button-primary" type="button" disabled data-send-review>
+                    Send review
+                  </button>
+                </div>
+              </footer>
+              <template data-compose>
+                <div class="review-thread">
+                  <div class="review-compose">
+                    <textarea
+                      class="review-input"
+                      rows="3"
+                      placeholder="Tell the agent what to change on this line"
+                      aria-label="Comment"
+                    ></textarea>
+                    <div class="review-compose-foot">
+                      <span class="spacer"></span>
+                      <button class="button button-small" type="button" data-compose-cancel>
+                        Cancel
+                      </button>
+                      <button
+                        class="button button-small button-primary"
+                        type="button"
+                        data-compose-add
+                      >
+                        Add comment
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </section>
           </Fragment>
         </View>
@@ -728,17 +1059,22 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 Safari drops our sign-in cookie, because another domain sets it. I can set it from
                 your own domain.
               </p>
-              <p>
-                <strong>Keep people signed in for 7 or 30 days?</strong>
-              </p>
             </div>
-            <div class="button-row answers" data-unless="answered">
-              <button class="button" type="button" data-set="answered" data-answer="7 days">
-                7 days
-              </button>
-              <button class="button" type="button" data-set="answered" data-answer="30 days">
-                30 days
-              </button>
+            <div class="mcp-input">
+              <div class="mcp-input-head">
+                <Icon name="chat" size={15} />
+                <span>Question</span>
+              </div>
+              <p class="mcp-input-message">Keep people signed in for 7 or 30 days?</p>
+              <div class="question-choices" data-unless="answered">
+                <button class="button" type="button" data-set="answered" data-answer="7 days">
+                  7 days
+                </button>
+                <button class="button" type="button" data-set="answered" data-answer="30 days">
+                  30 days
+                </button>
+                <p class="field-hint">Or write your answer in the message box.</p>
+              </div>
             </div>
           </div>
           <div class="block block-user" data-if="answered" hidden>
@@ -759,18 +1095,42 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <aside slot="rail" class="rail">
-            <p class="rail-help" data-unless="answered">
-              An agent asks when a choice is yours. The other threads go on with their work, and
-              this one waits.
-            </p>
+            <section class="rail-section">
+              <h2 class="rail-label">Thread</h2>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Started by</span>
+                <span>Storefront</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Model</span>
+                <span data-model>{models[0].name}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Credential</span>
+                <span data-sign-in>{models[0].signIn}</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Branch</span>
+                <span>farstep/fix-sign-in-on-safari</span>
+              </div>
+              <div class="rail-fact">
+                <span class="rail-fact-key">Container</span>
+                <span data-unless="answered">Waits for your answer</span>
+                <span data-if="answered" hidden>
+                  Running
+                </span>
+              </div>
+            </section>
           </aside>
         </View>
 
         <View id="cost" title="What does it cost?" kind="chat">
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">What does it cost?</div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <div class="prose">
               <p>Farstep is free and open source. You pay two others:</p>
               <ul>
@@ -792,9 +1152,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
         <View id="team" title="Can my team use it?" kind="chat">
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">Can my team use it?</div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <div class="prose">
               <p>
                 Yes. Send each person an invite link. Everyone has private projects, chats and
@@ -811,9 +1173,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
         <View id="install" title="How do I install it?" kind="chat">
           <div class="msg msg-user">
+            <Tools place="chat" />
             <div class="bubble">How do I install it?</div>
           </div>
           <div class="msg msg-agent">
+            <Tools place="chat" />
             <div class="prose">
               <ol>
                 <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
@@ -846,6 +1210,40 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         </View>
       </main>
     </div>
+    <div class="search-layer" data-palette hidden>
+      <button
+        class="sheet-scrim"
+        type="button"
+        aria-label="Close search"
+        data-palette-close
+      ></button>
+      <div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">
+        <div class="search-field">
+          <Icon name="search" size={16} />
+          <input
+            class="search-input"
+            placeholder="Search threads, pages and projects"
+            aria-label="Search"
+          />
+          <kbd class="search-kbd">esc</kbd>
+        </div>
+        <div class="search-results">
+          {results.map((item) => (
+            <a class="search-row" href={`#${item.id}`}>
+              <span class="search-glyph">
+                <Icon name="chat" size={16} />
+              </span>
+              <span class="search-label">{item.title}</span>
+              <span class="search-meta">{item.kind}</span>
+            </a>
+          ))}
+          <p class="search-empty" hidden>
+            Nothing matches.
+          </p>
+        </div>
+      </div>
+    </div>
+    <p class="tip" role="status" data-tip-box hidden></p>
     <p class="status" role="status" data-status></p>
     <script>
       import { models } from "../app/content";
@@ -857,13 +1255,16 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
       ];
 
       const shell = document.getElementById("shell");
-      const drawer = document.querySelector<HTMLElement>("[data-drawer]");
+      const palette = document.querySelector<HTMLElement>("[data-palette]");
+      const paletteInput = palette?.querySelector("input") ?? null;
+      const tip = document.querySelector<HTMLElement>("[data-tip-box]");
       const status = document.querySelector("[data-status]");
       const views = all("[data-view]");
 
       const openDrawer = (open: boolean) => {
         shell?.classList.toggle("drawer-open", open);
-        drawer?.setAttribute("aria-expanded", String(open));
+
+        for (const item of all("[data-drawer]")) item.setAttribute("aria-expanded", String(open));
       };
 
       const closeMenus = () => {
@@ -873,16 +1274,143 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         }
       };
 
+      /** Say what a button does in Farstep, over the message box, for a few seconds. */
+      let tipTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const sayTip = (text: string | null) => {
+        if (tip === null) return;
+
+        clearTimeout(tipTimer);
+        tip.hidden = text === null;
+        tip.textContent = text;
+
+        if (text !== null) tipTimer = setTimeout(() => sayTip(null), 6000);
+      };
+
+      const filterPalette = () => {
+        const words = paletteInput?.value.trim().toLowerCase() ?? "";
+        const rows = palette === null ? [] : all(".search-row", palette);
+
+        for (const row of rows) row.hidden = !(row.textContent ?? "").toLowerCase().includes(words);
+
+        const found = rows.filter((row) => !row.hidden);
+
+        for (const row of rows) row.classList.toggle("selected", row === found[0]);
+
+        palette?.querySelector(".search-empty")?.toggleAttribute("hidden", found.length > 0);
+      };
+
+      const openPalette = (open: boolean) => {
+        if (palette === null || palette.hidden === !open) return;
+
+        palette.hidden = !open;
+
+        if (!open || paletteInput === null) return;
+
+        paletteInput.value = "";
+        filterPalette();
+        paletteInput.focus();
+      };
+
+      const showTab = (view: HTMLElement, name: string) => {
+        for (const tab of all("[data-tab]", view)) {
+          const on = tab.dataset["tab"] === name;
+
+          tab.classList.toggle("rail-tab-on", on);
+          tab.setAttribute("aria-selected", String(on));
+        }
+
+        for (const pane of all("[data-pane]", view)) pane.hidden = pane.dataset["pane"] !== name;
+      };
+
+      /** The side panel of a project: open, closed, or in place of the chat. */
+      const setPanel = (view: HTMLElement, action: string) => {
+        if (action === "full") {
+          view.classList.toggle("panel-full");
+
+          return;
+        }
+
+        const open = action === "open";
+
+        view.classList.remove("panel-full");
+        view.classList.toggle("panel-closed", !open);
+
+        for (const part of all(".panel-head, [data-pane]", view))
+          part.classList.toggle("rail-picked", open);
+      };
+
+      const wireReview = (review: HTMLElement) => {
+        const form = review.querySelector<HTMLTemplateElement>("[data-compose]");
+        const send = review.querySelector<HTMLButtonElement>("[data-send-review]");
+        const hint = review.querySelector("[data-review-hint]");
+        const comments: Array<string> = [];
+
+        for (const row of all("[data-line]", review))
+          row.addEventListener("click", () => {
+            const box = form?.content.firstElementChild?.cloneNode(true);
+
+            review.querySelector(".review-compose")?.closest(".review-thread")?.remove();
+
+            if (!(box instanceof HTMLElement)) return;
+
+            row.after(box);
+
+            const input = box.querySelector("textarea");
+
+            input?.focus();
+            box.querySelector("[data-compose-cancel]")?.addEventListener("click", () => {
+              box.remove();
+              row.focus();
+            });
+            box.querySelector("[data-compose-add]")?.addEventListener("click", () => {
+              const text = input?.value.trim() ?? "";
+
+              if (text === "") {
+                input?.focus();
+
+                return;
+              }
+
+              const note = document.createElement("div");
+              const words = document.createElement("div");
+
+              note.className = "review-comment";
+              words.className = "review-comment-text";
+              words.textContent = text;
+              note.append(words);
+              box.replaceChildren(note);
+              row.classList.add("review-row-noted");
+              comments.push(`${row.dataset["line"] ?? ""} ${text}`);
+
+              if (send !== null) send.disabled = false;
+
+              if (hint !== null)
+                hint.textContent =
+                  comments.length === 1 ? "1 comment" : `${comments.length} comments`;
+            });
+          });
+
+        send?.addEventListener("click", () => {
+          for (const item of all("[data-sent-text]")) item.textContent = comments.join("\n");
+
+          setFlag("sent", true);
+          setFlag("review", false);
+          send.disabled = true;
+        });
+      };
+
       const show = () => {
         const name = location.hash.slice(1);
-        const view = views.find((item) => item.dataset["view"] === name) ?? views[0];
+        const find = (id: string) => views.find((item) => item.dataset["view"] === id);
+        const view = find(name) ?? find("overview");
 
         if (view === undefined) return;
 
         for (const item of views) item.hidden = item !== view;
 
-        // On a phone, a thread has its own bar with a way back, as in the app.
-        shell?.classList.toggle("route-thread", view.dataset["kind"] === "thread");
+        // On a phone, a chat has its own bar in place of the one at the top, as in the app.
+        shell?.classList.toggle("route-thread", view.dataset["kind"] !== "page");
 
         const group = view.querySelector(".crumb")?.textContent?.trim() ?? view.dataset["title"];
         const id = view.dataset["view"];
@@ -900,10 +1428,10 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         for (const part of all(".thread-scroll, .thread-body", view)) part.scrollTop = 0;
         const bar = document.querySelector("[data-bar]");
 
-        if (bar !== null)
-          bar.textContent =
-            id === "storefront" ? "Storefront (sample)" : (view.dataset["title"] ?? "Farstep");
+        if (bar !== null) bar.textContent = view.dataset["title"] ?? "Farstep";
         closeMenus();
+        openPalette(false);
+        sayTip(null);
         openDrawer(false);
       };
 
@@ -990,11 +1518,24 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           return;
         }
 
+        // Effort goes to its next level and leaves the menu open.
+        if (button?.dataset["effort"] !== undefined) {
+          const levels = button.dataset["effort"].split(",");
+          const now = button.querySelector(".model-menu-value")?.textContent ?? "";
+          const next = levels[(levels.indexOf(now) + 1) % levels.length] ?? "";
+
+          for (const item of all("[data-effort] .model-menu-value")) item.textContent = next;
+
+          return;
+        }
+
         if (
-          target?.closest(".model-menu-panel") === null ||
+          target?.closest(".model-menu-panel, .user-menu") === null ||
           button?.dataset["choose"] !== undefined
         )
           closeMenus();
+
+        if (button?.dataset["tip"] === undefined) sayTip(null);
 
         if (button === null || button === undefined) return;
 
@@ -1003,11 +1544,55 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           choose: index,
           clear,
           close,
+          collapse,
           copy: text,
+          copyTurn,
           drawer: menu,
+          paletteClose,
+          panel,
+          search,
           set,
+          switch: toggle,
+          tab,
           themeSwitch,
+          tip: words,
         } = button.dataset;
+
+        const view = button.closest<HTMLElement>("[data-view]");
+
+        if (words !== undefined) sayTip(words);
+
+        if (collapse !== undefined) shell?.classList.toggle("collapsed");
+
+        if (search !== undefined) {
+          openDrawer(false);
+          openPalette(true);
+        }
+
+        if (paletteClose !== undefined) openPalette(false);
+
+        if (tab !== undefined && view !== null) showTab(view, tab);
+
+        if (panel !== undefined && view !== null) setPanel(view, panel);
+
+        if (toggle !== undefined) {
+          const on = button.getAttribute("aria-checked") !== "true";
+
+          button.setAttribute("aria-checked", String(on));
+          setFlag(toggle, on);
+        }
+
+        if (copyTurn !== undefined)
+          void navigator.clipboard
+            .writeText(
+              [...(button.closest(".msg, .block")?.querySelectorAll(".bubble, .prose") ?? [])]
+                .map((part) => (part instanceof HTMLElement ? part.innerText : ""))
+                .join("\n\n"),
+            )
+            .then(
+              () => sayTip("Copied"),
+              () => sayTip("The browser did not allow the copy."),
+            );
 
         if (index !== undefined) choose(Number(index));
 
@@ -1041,8 +1626,18 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
           closeMenus();
           openDrawer(false);
+          openPalette(false);
+          sayTip(null);
           open?.focus();
         }
+
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+          event.preventDefault();
+          openPalette(palette?.hidden === true);
+        }
+
+        if (palette?.hidden === false && event.target === paletteInput && event.key === "Enter")
+          palette.querySelector<HTMLElement>(".search-row.selected")?.click();
 
         const row = event.target instanceof HTMLElement ? event.target : null;
 
@@ -1066,6 +1661,24 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
           if (left !== null) left.textContent = String(boxes.length - done);
           board.style.setProperty("--done", `${(100 * done) / boxes.length}%`);
+        });
+
+      for (const review of all(".review")) wireReview(review);
+
+      paletteInput?.addEventListener("input", filterPalette);
+
+      // A press on the view that is already open changes no address, so the palette closes here.
+      palette?.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest(".search-row") !== null)
+          openPalette(false);
+      });
+
+      for (const input of all<HTMLInputElement>("[data-find-thread]"))
+        input.addEventListener("input", () => {
+          for (const row of all(".rail-thread", input.closest("[data-pane]") ?? document))
+            row.hidden = !(row.textContent ?? "")
+              .toLowerCase()
+              .includes(input.value.trim().toLowerCase());
         });
 
       addEventListener("hashchange", show);
