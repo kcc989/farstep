@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readUse, sizeFor } from "./Box.ts";
+import { instanceFor, readUse, sizeFor } from "./Box.ts";
 
 describe("readUse", () => {
   it("sees a quiet workspace whose files are all saved", () => {
@@ -24,5 +24,12 @@ describe("sizeFor", () => {
   it("keeps a disk that holds the save when the project chose a smaller one", () => {
     expect(sizeFor("basic", 6e9)).toBe("standard-2");
     expect(sizeFor("standard-1", 19e9)).toBe("standard-4");
+  });
+});
+
+describe("instanceFor", () => {
+  it("gives the default size more CPU than Cloudflare's, and leaves the others as they are", () => {
+    expect(instanceFor("standard-1")).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 8000 });
+    expect(instanceFor("standard-4")).toBe("standard-4");
   });
 });

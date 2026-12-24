@@ -3,14 +3,16 @@ import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
+import { hasRare, isRare } from "./RareTools.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
 /**
  * Tool search: the definitions of many connected tools stay out of the context until the
  * agent looks for them. Claude Code does this itself; Mode A threads use Pi's `tool_search`.
+ * Farstep's own rare tools wait for a search too (`RareTools.ts`).
  */
 
-/** Farstep's own servers. Their tools are always loaded, so a quick question needs no search. */
+/** Farstep's own servers. Most of their tools are always loaded, so a quick question needs no search. */
 const CORE: ReadonlySet<string> = new Set([
   MEMORY_SERVER,
   CARDS_SERVER,
@@ -19,7 +21,11 @@ const CORE: ReadonlySet<string> = new Set([
   ARTIFACTS_SERVER,
 ]);
 
-export const alwaysLoaded = (server: string) => CORE.has(server);
+/** Whether a server is Farstep's own, and not a connected one. */
+export const isOwn = (server: string) => CORE.has(server);
+
+/** Whether Claude Code loads all tools of a server at the start. */
+export const alwaysLoaded = (server: string) => isOwn(server) && !hasRare(server);
 
 /** Connected tools may take this share of the context window before they are deferred. */
 const WINDOW_SHARE = 0.1;
@@ -42,34 +48,41 @@ const tokensOf = (tool: McpTool) =>
     JSON.stringify(tool.inputSchema ?? {}).length) /
   4;
 
-/** The connected servers whose tools wait for a search: all of them, or none when they are small. */
-export const deferredServers = (
+/**
+ * The tools that wait for a search: Farstep's rare ones, and those of the connected servers, all
+ * of them or none when they are small.
+ */
+export const deferredTools = (
   groups: ReadonlyArray<ServerTools>,
   window: number | null,
-): ReadonlySet<string> => {
-  const connected = groups.filter((group) => !alwaysLoaded(group.server) && group.tools.length > 0);
-
-  const tokens = connected
-    .flatMap((group) => group.tools)
+): ReadonlyArray<ServerTools> => {
+  const tokens = groups
+    .flatMap((group) => (isOwn(group.server) ? [] : group.tools))
     .reduce((sum, tool) => sum + tokensOf(tool), 0);
 
-  return tokens > Math.min((window ?? UNKNOWN_WINDOW) * WINDOW_SHARE, MOST_TOKENS)
-    ? new Set(connected.map((group) => group.server))
-    : new Set();
+  const large = tokens > Math.min((window ?? UNKNOWN_WINDOW) * WINDOW_SHARE, MOST_TOKENS);
+
+  return groups.flatMap(({ server, tools }) => {
+    const waiting = isOwn(server)
+      ? tools.filter((tool) => isRare(server, tool.name))
+      : large
+        ? tools
+        : [];
+
+    return waiting.length === 0 ? [] : [{ server, tools: waiting }];
+  });
 };
 
 /** Names listed for one server; the search finds the others. */
 const NAMES_SHOWN = 40;
 
 /** What the agent reads about the tools it can load: servers and tool names, no definitions. */
-export const deferredPrompt = (groups: ReadonlyArray<ServerTools>, deferred: ReadonlySet<string>) =>
-  groups
-    .flatMap(({ server, tools }) => {
-      if (!deferred.has(server)) return [];
-
+export const deferredPrompt = (deferred: ReadonlyArray<ServerTools>) =>
+  deferred
+    .map(({ server, tools }) => {
       const names = tools.slice(0, NAMES_SHOWN).map((tool) => tool.name);
       const more = tools.length - names.length;
 
-      return [`- ${server}: ${names.join(", ")}${more > 0 ? `, and ${more} more` : ""}`];
+      return `- ${server}: ${names.join(", ")}${more > 0 ? `, and ${more} more` : ""}`;
     })
     .join("\n");

@@ -86,10 +86,17 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
-Context: the project chat starts each turn in a new model context with its prompt and the recent
-conversation (`lib/Recent.ts`), like the Claude Code Projects coordinator, so it never fills its
-window. Other threads keep their history and compact: Mode A at a budget from the model's window
-(`lib/ContextBudget.ts`), Claude Code by itself; Antigravity cannot compact.
+Context: every chat and thread keeps its history, tool results too, and compacts when it is
+long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
+The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot compact, so
+there the project chat starts each turn in a new context with the recent conversation
+(`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
+conversation (`--resume` with the new `--model`); a change to another kind of account carries the
+conversation as text.
+
+Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
+`lib/ShellText.ts` writes each long text of a command once, and through files when the script
+would still be too long; `chat-turn --stdin` takes a prompt of any length.
 
 ### Code in the project chat
 
@@ -206,15 +213,17 @@ are supported.
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
-and time. Farstep's own servers (`memory`, `cards`, `files`, `project`) are always loaded; the tools of
-connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
+and time. Most tools of Farstep's own servers are always loaded. The ones that few messages
+need, such as automations and settings, wait until the agent looks for them (the list is in
+`lib/RareTools.ts`), and the tools of connected servers can wait too (`lib/ToolSearch.ts`).
 
-- Mode A: when the connected servers' definitions take more than 10% of the context window, or
-  more than 10,000 tokens, the agent gets their names and Pi's `tool_search`. A tool that it
-  loads stays loaded for the rest of the conversation. Below that size, all are loaded.
-- Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
-  Farstep's servers, so a quick question needs no search step.
-- Antigravity: gets the connected servers' tools with no search.
+- Mode A: the agent gets the names of the tools that wait and Pi's `tool_search`. A tool that it
+  loads stays loaded for the rest of the conversation. Connected servers wait when their
+  definitions take more than 10% of the context window, or more than 10,000 tokens. Below that
+  size, all of theirs are loaded.
+- Claude Code has its own tool search, on by default. A server of Farstep with no rare tools has
+  `alwaysLoad` in `mcp.json`; one with rare tools marks each of its others with `_meta`.
+- Antigravity: gets all tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.
 
@@ -222,8 +231,8 @@ connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
 
 The agent can write a small JavaScript program that calls tools, for work such as the same
 call over many items or a sum over long results. Only what the program returns enters the
-conversation (`lib/CodeMode.ts`). A chat gets it when it has a connected server; a chat
-without one keeps its short tool list.
+conversation (`lib/CodeMode.ts`). A project chat and its threads get it, and a plain
+chat that has a connected server.
 
 - The program runs in QuickJS, in a Durable Object of a Worker of its own (`Programs.ts`),
   with no network, secret or data binding. It is not in the Api Worker because a program that
@@ -233,8 +242,8 @@ without one keeps its short tool list.
   asks the owner at most one question; the agent runs it again after the answer.
 - Mode A uses Pi's `codemode`. A program that a restart interrupts goes on without making its
   finished calls again.
-- Claude Code gets `run_program` on the built-in `farstep` server, for connected tools only.
-  Its own tools (Bash, Edit) are not in the program.
+- Claude Code gets `run_program` on the built-in `farstep` server, for every MCP tool but
+  the cards. Its own tools (Bash, Edit) are not in the program.
 - Antigravity: does not get the `farstep` server, so no code mode.
 - The controls key is `code_mode`: off removes the tool, and ask puts each program to the
   owner first.

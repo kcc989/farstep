@@ -2,7 +2,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { CiSandbox } from "./ci/worker.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import { SANDBOX_IMAGE } from "./lib/DeployConfig.ts";
-import { DEFAULT_SIZE } from "@farstep/contract/Environment";
 import { PipelineWorkspaces } from "./Storage.ts";
 
 /**
@@ -24,7 +23,9 @@ export const CiWorker = Cloudflare.Worker("Ci", {
     SANDBOX: Cloudflare.Container<CiSandbox>("CiSandbox", {
       className: "CiSandbox",
       image: SANDBOX_IMAGE,
-      instanceType: DEFAULT_SIZE,
+      // Not the size of a workspace: a container that Cloudflare schedules itself needs
+      // 3 GB of memory for each vCPU.
+      instanceType: "standard-1",
     }),
   },
 });

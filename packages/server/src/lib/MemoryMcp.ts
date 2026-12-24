@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Git from "./Git.ts";
 import * as Memory from "./Memory.ts";
+import * as RareTools from "./RareTools.ts";
 import type * as MemoryRepo from "./MemoryRepo.ts";
 
 /**
@@ -450,7 +451,11 @@ const answer = (deps: Deps, request: Request) =>
     if (request.method === "ping") return { jsonrpc: "2.0", id, result: {} } satisfies Response;
 
     if (request.method === "tools/list")
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } } satisfies Response;
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: { tools: RareTools.marked(Memory.MEMORY_SERVER, TOOLS) },
+      } satisfies Response;
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, {

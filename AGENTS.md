@@ -1,0 +1,42 @@
+# Working on Farstep
+
+Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust app.
+
+## Layout
+
+- `packages/contract`: schemas and RPCs shared by the server and all clients. Change it first.
+- `packages/server`: the Workers and Durable Objects (`Api.ts`, `Project.ts`, `Thread.ts`).
+  `src/adapter` runs the agents: `Pi.ts` in the Durable Object, `Cli.ts` in a container.
+  `workspace/` is the container image.
+- `packages/web`: the web app. `native/mac`: the Mac app in Rust, which shows the same things.
+- `packages/design`: tokens and styles for both. `packages/docs`: the docs for users.
+- `docs/`: how each part works and why. Read the page of the part you change, and keep it right.
+
+## Checks
+
+- `bun install` once, then `bun run check`: format, lint, types, stack and tests. It takes about
+  a minute, and CI runs the same.
+- While you work, run one test file: `bunx vitest run packages/server/src/lib/ToolSearch.test.ts`.
+- `bun run fix` corrects format and most lint errors.
+- Write a test for a rule or for a bug that you corrected. Do not write tests that repeat the code.
+
+## See your change
+
+- Web and API with sample data, no account needed: run
+  `FARSTEP_DEV_TOKEN=devtoken bun scripts/dev-api.ts`, then
+  `VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite`.
+- The Mac app runs on Linux with no display. In `native/mac`: `cargo run -- --scene chat --snap
+  out.png --size 1280x820` draws a screen to a picture. `bun scripts/mac-flows.ts` plays all
+  scripted flows after `cargo build`. Linux needs the package `libasound2-dev`. See
+  `native/mac/README.md`.
+- A change of what people see goes in both the web app and the Mac app, with a picture of each.
+- A real deployment for a test: `docs/test-deployments.md`.
+
+## Rules
+
+- A change of the contract must still read what older versions stored: new fields are optional.
+- Containers can run an older image than the server, so a change of `workspace/bin` keeps the old
+  call working.
+- The repository is public. No secrets, and no weakness that is not corrected yet, in code,
+  commits, issues or pull requests.
+- Comments say why, in short and simple English.

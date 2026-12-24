@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Run one turn on a vendor CLI process that stays open between turns.
 // Usage: chat-turn <turn-id> <prompt> <resume-id> <command...>
+//        chat-turn --stdin <turn-id> <resume-id> <command...>
 //        chat-turn --join <turn-id> <message-id> <prompt>
 //        chat-turn --end
 // <resume-id> is the conversation a new process continues ("" for a new one). It is given
 // apart from the command, because it changes after the first turn and the process does not.
+// `--stdin` reads the prompt from stdin: Linux takes at most 128 KiB in one argument.
 // `--join` gives the running turn another message; the CLI reads it after its current step.
 // A message is given once, also when it is asked again. It prints "taken", or fails when the turn is over or has another process: the caller keeps it.
 // `--end` ends the open process, for a turn that must run in a process of its own.
@@ -172,7 +174,8 @@ const serve = (first, command) => {
   };
 
   // The first turn comes with the start: a line written before the FIFO is open is lost.
-  take(first);
+  take(read(first));
+  fs.rmSync(first, { force: true });
   // Read and write, so the FIFO never reports an end when a writer closes it.
   lines(fs.createReadStream(FIFO, { flags: "r+" }), take);
 };
@@ -220,7 +223,8 @@ const main = () => {
 
   if (args[0] === "--join" && args.length === 4) return join(args[1], args[2], args[3]);
 
-  const [id, prompt, resume, ...command] = args;
+  const [id, prompt, resume, ...command] =
+    args[0] === "--stdin" ? [args[1], fs.readFileSync(0, "utf8"), ...args.slice(2)] : args;
   if (id === undefined || prompt === undefined || resume === undefined || command.length === 0) {
     console.error("usage: chat-turn <turn-id> <prompt> <resume-id> <command...>");
     process.exit(2);
@@ -251,7 +255,8 @@ const main = () => {
     fs.rmSync(FIFO, { force: true });
     execFileSync("mkfifo", [FIFO]);
     // Its own session, so `stop-turn` can end the CLI and everything it started.
-    const server = spawn(process.execPath, [__filename, "--serve", ask, ...command, ...(resume === "" ? [] : ["--resume", resume])], {
+    fs.writeFileSync(`${DIR}/first`, ask);
+    const server = spawn(process.execPath, [__filename, "--serve", `${DIR}/first`, ...command, ...(resume === "" ? [] : ["--resume", resume])], {
       detached: true,
       stdio: "ignore",
     });

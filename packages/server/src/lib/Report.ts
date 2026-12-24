@@ -42,7 +42,7 @@ export const TOOL = {
       summary: {
         type: "string",
         description:
-          "What this thread did and the result so far, in a few sentences: it replaces your last report, and the project chat reads only this one. When a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner. Put file paths, names in code and commands in single backticks.",
+          "What the owner reads about this thread in the project chat, so write it for a person who has not seen your work: two to four short, plain sentences. Start with the result: what works now, or the answer to the question. Then only what the owner must know or decide, such as a limit or a check that did not run. Leave out your steps, lists of files, names in code and test counts, unless the owner asked for them; the pull request and the tests have their own fields. It replaces your last report, so when a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
       },
       prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },

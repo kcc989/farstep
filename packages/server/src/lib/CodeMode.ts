@@ -15,9 +15,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
 import { mcpToolKey } from "@farstep/contract/Controls";
+import { CARDS_SERVER } from "@farstep/contract/Card";
+import type { ThreadKind } from "./ContextBudget.ts";
 import type { McpTool } from "./McpThread.ts";
 import { type ToolArguments, toolName } from "./Mcp.ts";
-import { alwaysLoaded, type ServerTools } from "./ToolSearch.ts";
+import { isOwn, type ServerTools } from "./ToolSearch.ts";
 
 /**
  * Code mode: the agent writes a small JavaScript program that calls tools, and only the
@@ -60,11 +62,11 @@ export const makeSandbox = Effect.map(
 );
 
 /**
- * Whether a chat gets code mode: only with connected tools. Farstep's own few tools need no
- * program, and a chat without connections keeps its short tool list.
+ * Whether a chat gets code mode: in a project, where programs join threads, issues, changes and
+ * checks, and in any chat with connected tools. A plain chat without them keeps its short list.
  */
-export const usefulWith = (servers: ReadonlyArray<string>) =>
-  servers.some((server) => !alwaysLoaded(server));
+export const usefulWith = (servers: ReadonlyArray<string>, kind: ThreadKind) =>
+  kind === "orchestrator" || kind === "worker" || servers.some((server) => !isOwn(server));
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.MutableJson));
 
@@ -83,9 +85,9 @@ const TIMEOUT_MS = 120_000;
 
 /** The `run_program` tool's description for Claude Code. */
 export const describe = (servers: ReadonlyArray<string>) =>
-  `Run a JavaScript program that calls this project's connected tools and gives you only what it returns. Use it when a task needs several calls of these tools, or when their results are long and you need a part, a count or a join. For one short call, call the tool itself.
+  `Run a JavaScript program that calls this project's tools and the connected ones, and gives you only what it returns. Use it when a task needs several calls of these tools, or when their results are long and you need a part, a count or a join. For one short call, call the tool itself.
 \`code\` is the body of an async function. Call tools as \`await tools.<server>__<tool>(args)\`, and several at once with Promise.all. A call resolves to the tool's JSON, already parsed, or to its text, and rejects when it fails or is not allowed. End with \`return\`; \`console.log()\` also comes back.
-Servers: ${servers.filter((server) => !alwaysLoaded(server)).join(", ")}. Before the first use, \`return await api("<server>")\` shows a server's tools and their types, and \`api({ query: "what you want to do" })\` searches all of them.
+Servers: ${servers.filter((server) => server !== CARDS_SERVER).join(", ")}. Before the first use, \`return await api("<server>")\` shows a server's tools and their types, and \`api({ query: "what you want to do" })\` searches all of them.
 It is plain JavaScript with no files, shell, fetch or timers.`;
 
 /** A program's result as text for the model. A failed one lists the calls that already ran. */
