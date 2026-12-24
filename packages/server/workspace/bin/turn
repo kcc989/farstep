@@ -8,7 +8,8 @@ log="/var/farstep/turn-$id.jsonl"
 err="/var/farstep/turn-$id.err"
 done_file="/var/farstep/turn-$id.exit"
 pid_file="/var/farstep/turn-$id.pid"
-rm -f "$done_file" "$pid_file"
+# An old log of this turn, run again in the same container, would look like a hung turn.
+rm -f "$done_file" "$pid_file" "$log"
 # The background job must not keep this command's output open: the caller waits for the output to
 # close, so it would wait for the whole turn and see every step only at the end.
 # stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.
