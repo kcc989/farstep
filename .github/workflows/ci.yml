@@ -2,10 +2,24 @@ name: CI
 
 # A GitHub job bills at least a whole minute, so format, lint, types, stack check and tests share
 # one job. The deploy is a job of its own: only it has secrets, and it runs only on main.
+#
+# A change of only Markdown starts no run. Two kinds of Markdown are the exception, because the
+# sites are built from them: the pages in packages/docs, and README.md (packages/site/src/install.ts).
+# So "check" must not become a required check on GitHub: it would wait forever on such a change.
 on:
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!**/*.md"
+      - packages/docs/**
+      - README.md
   pull_request:
+    paths:
+      - "**"
+      - "!**/*.md"
+      - packages/docs/**
+      - README.md
   # A fork deploys by hand too: Actions > CI > Run workflow (docs/self-host.md).
   workflow_dispatch:
     inputs:
