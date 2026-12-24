@@ -24,6 +24,14 @@ pnpm install
 
 Farstep caches what the script installs for two days, if the script ends within five minutes. New containers then start with everything in place and skip the script. A change to the script or to a lockfile builds the cache again. Press **Rebuild** to do it yourself.
 
+## Ready workspace
+
+Farstep also prepares a workspace for each project, with the code on the default branch and the result of the setup script. A new thread starts from it and fetches only what is new. The first thread of a project starts without it.
+
+With no setup script, Farstep installs what your lockfiles say, for npm, pnpm, Yarn, Bun, Cargo and uv. To turn that off, use a setup script that does nothing, such as `true`.
+
+Farstep makes a new one once a day while you start threads, and when a lockfile, the setup script or the repositories change. That uses a container for a few minutes.
+
 ## Environment variables
 
 Write one `NAME=value` on each line. Farstep sets them in every command that the agent runs, but not in the setup script.

@@ -10,6 +10,7 @@
  *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
+ *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
@@ -2328,6 +2329,59 @@ process.exit(1);
       const pass = Object.values(checks).every(Boolean);
 
       console.log(JSON.stringify({ held, checked, waited, queued, ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "ready": {
+      // New threads start from the project's ready workspace, with the packages in place. The agent
+      // is left out (ProbeWork). A thread cannot tell what git ignores, so each one turns that
+      // off for the commands of the packages: they are then files of its change.
+      const project = yield* newProject(`acceptance-ready-${Date.now()}`);
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `ready-${Date.now().toString(36)}`,
+        importUrl: "https://github.com/kcc989/farstep",
+      });
+
+      const seen = "/*\n!/node_modules\n/node_modules/*\n!/node_modules/.bin\n";
+
+      const start = (title: string) =>
+        client
+          .ProbeWork({
+            projectId: project.id,
+            threadId: null,
+            title,
+            files: { ".gitignore": seen },
+          })
+          .pipe(
+            Effect.map(({ readyMs, change, defaultBranchOpen }) => ({
+              readyMs,
+              files: change?.files ?? 0,
+              defaultBranchOpen,
+            })),
+            Effect.tap((done) =>
+              Effect.sync(() => console.log(JSON.stringify({ title, ...done }))),
+            ),
+          );
+
+      // The first one starts without it, and asks for one.
+      const first = yield* start("First");
+      let next = first;
+
+      for (let index = 1; index <= 6 && next.files <= 1; index += 1) {
+        yield* Effect.sleep("60 seconds");
+        next = yield* start(`Next ${index}`);
+      }
+
+      const pass = first.files === 1 && next.files > 1 && !next.defaultBranchOpen;
+
+      console.log(JSON.stringify({ firstMs: first.readyMs, readyMs: next.readyMs, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 

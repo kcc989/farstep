@@ -39,6 +39,8 @@ export const EXEC_ENV = {
   CURL_CA_BUNDLE: EGRESS_CA,
   GIT_SSL_CAINFO: EGRESS_CA,
   GIT_TERMINAL_PROMPT: "0",
+  // Cargo's own git code drops the answers of the egress proxy. The git command takes them.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true",
 } satisfies Readonly<Record<string, string>>;
 
 /** A request that an object makes itself has no `host` header, and would arrive as `localhost`. */

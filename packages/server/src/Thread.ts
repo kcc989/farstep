@@ -106,6 +106,7 @@ import {
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
 import Merges from "./Merges.ts";
+import Ready from "./Ready.ts";
 import Owner from "./Owner.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
@@ -163,6 +164,7 @@ import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
+import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, Ticket } from "./lib/MergeQueue.ts";
@@ -906,6 +908,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
     const box = yield* Workspace;
     const credentials = yield* Credential;
     const merges = yield* Merges;
+    const readies = yield* Ready;
     const sandboxOf = yield* CodeMode.makeSandbox;
     const ai = yield* SystemOne.AiBinding;
     const owners = yield* Owner;
@@ -1515,7 +1518,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The repositories in the workspace, first the one that a worker starts in. */
       const placesIn = (current: Meta) => WorkTree.placesOf(current.context?.repositories ?? []);
 
-      const prepareWorkspace = (current: Meta) => {
+      const setupOf = (current: Meta): SetupCache.SetupOptions => ({
+        environmentId: current.context?.environmentId ?? null,
+        script: current.context?.setupScript ?? "",
+        inputs: current.context?.cacheInputs ?? "",
+      });
+
+      /** The ready workspace that a worker can start from; null for the other kinds of threads. */
+      const readySpec = (current: Meta): ReadyWorkspace.Spec | null =>
+        current.summary.kind !== "worker" ||
+        current.summary.branch === null ||
+        current.context === null ||
+        current.context.repositories.length === 0
+          ? null
+          : {
+              projectId: current.summary.projectId,
+              space: current.context.space ?? null,
+              repositories: current.context.repositories,
+              size: current.context.size ?? DEFAULT_SIZE,
+              setup: setupOf(current),
+            };
+
+      /** `ready`: it started from the project's ready workspace, so only what is new is missing. */
+      const prepareWorkspace = (current: Meta, ready: boolean) => {
         const places = placesIn(current);
         const [first, ...others] = places;
         const branch = current.summary.branch;
@@ -1536,11 +1561,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       "set -e",
                       `cd /workspace/${quote(first.dir)}`,
                       NO_STEP,
-                      ...SetupCache.setupLines({
-                        environmentId: current.context?.environmentId ?? null,
-                        script: current.context?.setupScript ?? "",
-                        inputs: current.context?.cacheInputs ?? "",
-                      }),
+                      ...SetupCache.setupLines(setupOf(current)),
                     ]
                   : []),
                 `touch ${READY_FILE}`,
@@ -1574,11 +1595,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
               `echo "$PWD" > /var/farstep/cwd`,
               NO_STEP,
-              ...SetupCache.setupLines({
-                environmentId: current.context?.environmentId ?? null,
-                script: current.context?.setupScript ?? "",
-                inputs: current.context?.cacheInputs ?? "",
-              }),
+              ...(ready
+                ? ReadyWorkspace.catchUp(places, setupOf(current))
+                : SetupCache.setupLines(setupOf(current))),
               `touch ${READY_FILE}`,
             ].join("\n"),
             env,
@@ -1802,7 +1821,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // The speed probe measures starts from the image, unless it asks for a restore.
           const saved = probeSize === undefined || probeRestore ? yield* savedSnapshot : null;
-          const image = saved === null ? "" : yield* box.image;
+          const image = yield* box.image;
+          const own = saved !== null && saved.image === image ? saved : null;
+          const spec = own === null && probeSize === undefined ? readySpec(current) : null;
+
+          // Nothing of a ready workspace is needed to go on: without one the thread clones.
+          const ready =
+            spec === null || (yield* box.running)
+              ? null
+              : yield* readies
+                  .getByName(spec.projectId)
+                  .take(spec)
+                  .pipe(
+                    Effect.map((found) => (found?.image === image ? found : null)),
+                    Effect.timeout("3 seconds"),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("ready workspace not read", cause).pipe(Effect.as(null)),
+                    ),
+                  );
+
+          const disk = own ?? ready;
 
           const { started, restored, times } = yield* Box.startTimed(
             box,
@@ -1821,20 +1859,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, saved?.bytes ?? 0),
-            saved !== null && saved.image === image ? saved.id : undefined,
+            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, disk?.bytes ?? 0),
+            disk?.id,
           );
 
           const preparing = Date.now();
 
           // A snapshot that did not restore will not restore later either.
-          if (started && saved !== null && !restored)
+          if (started && saved !== null && !(restored && own !== null))
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
+
+          const fromReady = restored && ready !== null;
+
+          if (started && ready !== null && !restored)
+            yield* readies
+              .getByName(current.summary.projectId)
+              .drop(ready.id)
+              .pipe(Effect.catchCause((cause) => Effect.logWarning("ready not dropped", cause)));
 
           // A restored workspace has its repositories as the agent left them: a second
           // checkout would move its branch. Only what a stopped process left is cleared.
           const kept =
             restored &&
+            own !== null &&
             (yield* Box.sh(
               box,
               `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid && ${Box.MARK_SAVED}`,
@@ -1849,7 +1896,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* egress(current.summary.projectId, current.summary.id, provider, true),
             );
 
-            const made = yield* prepareWorkspace(current).pipe(
+            const made = yield* prepareWorkspace(current, fromReady).pipe(
               Effect.ensuring(
                 egress(current.summary.projectId, current.summary.id, provider).pipe(
                   Effect.flatMap((plain) => Box.armEgress(box, plain)),
@@ -1886,6 +1933,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ),
               );
             }
+
+            if (fromReady && spec !== null && made.stdout.includes(ReadyWorkspace.CHANGED)) {
+              // With no setup script. After the step, so the installs cannot save the setup cache.
+              if (made.exitCode === 0 && spec.setup.script.trim() === "")
+                yield* Box.sh(box, ReadyWorkspace.install(placesIn(current)), {}, PREPARE_LIMIT);
+
+              yield* readies
+                .getByName(spec.projectId)
+                .renew(spec)
+                .pipe(Effect.catchCause((cause) => Effect.logWarning("ready not renewed", cause)));
+            }
           }
 
           lastStart = { ...times, prepareMs: Date.now() - preparing };
@@ -1896,7 +1954,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* touch;
 
           yield* Effect.logInfo(
-            `thread ${current.summary.id}: workspace ${kept ? "restored" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
+            `thread ${current.summary.id}: workspace ${kept ? "restored" : fromReady ? "started ready" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
           );
 
           return started;

@@ -38,7 +38,8 @@ export const placesOf = (repos: ReadonlyArray<Repository>): ReadonlyArray<Place>
     first: index === 0,
   }));
 
-const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
+/** Quoted for the shell. */
+export const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
 
 /** The remote a workspace clones: the Git host, or the proxy's for a repository stored in Farstep. */
 export const remoteOf = (repo: Repository) => {
@@ -56,6 +57,28 @@ export const defaultOf = (saved: string) =>
 /** Clone a repository to read, unless it is there. */
 export const clone = (place: Place) =>
   `{ [ -d ${pathOf(place)}/.git ] || git clone -q ${quote(remoteOf(place.repo))} ${pathOf(place)}; }`;
+
+/**
+ * Clone a repository with its default branch checked out, for the ready workspace. A stored one
+ * gets the remote names of `checkout`, which goes on from here in a thread.
+ */
+export const cloneDefault = (place: Place) =>
+  isStored(place.repo)
+    ? [
+        `git clone -q -o base ${quote(remoteOf(place.repo))} ${pathOf(place)}`,
+        `cd ${pathOf(place)}`,
+        `git checkout -q -B ${quote(place.repo.defaultBranch)} ${quote(`base/${place.repo.defaultBranch}`)}`,
+      ].join(" && ")
+    : [
+        clone(place),
+        `cd ${pathOf(place)}`,
+        `D=$(${defaultOf(place.repo.defaultBranch)})`,
+        'git checkout -q -B "$D" "origin/$D"',
+      ].join(" && ");
+
+/** Move the local default branch of a clone that is not new, as a new clone would have it. */
+export const freshDefault = (place: Place) =>
+  `( cd ${pathOf(place)} && R=origin; git remote get-url base >/dev/null 2>&1 && R=base; D=$(git symbolic-ref -q --short "refs/remotes/$R/HEAD" | sed "s|^$R/||"); [ -z "$D" ] || git branch -q -f "$D" "$R/$D" ) >/dev/null 2>&1 || true`;
 
 export interface Worker {
   readonly threadId: string;
@@ -103,7 +126,10 @@ export const checkout = (place: Place, worker: Worker, copied: boolean) => {
    * the default branch.
    */
   const choices = [
-    ...(copied ? [[on("origin", branch), start(`origin/${branch}`)]] : []),
+    // A clone that came with a ready workspace does not know the copy yet.
+    ...(copied
+      ? [[`${on("origin", branch)} && git fetch -q origin`, start(`origin/${branch}`)]]
+      : []),
     [on("base", branch), start(`base/${branch}`)],
     ...(base === null || worker.baseThread === null
       ? []
