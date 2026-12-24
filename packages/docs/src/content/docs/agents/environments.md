@@ -9,7 +9,7 @@ With no setup, a container has Debian, Node 22, npm, Python 3, git, the GitHub C
 
 ## Workspace size
 
-Each container has 1/2 vCPU, 4 GB of memory and 8 GB of disk by default. Choose a larger **Workspace size** if builds are slow or run out of memory or disk. Larger containers cost more: see [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/).
+Each container has 4 vCPU, 4 GB of memory and 8 GB of disk by default. Choose a **Workspace size** with more memory or disk if builds run out of them. Larger containers cost more: see [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/).
 
 A container that runs keeps its size until it stops, 15 minutes after its last use. If you choose a smaller size, a thread whose saved files do not fit keeps a larger one.
 
