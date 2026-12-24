@@ -26,6 +26,11 @@ signed-in provider, watched live. See [deploy-check.md](deploy-check.md).
 | Contract test via a second client                                  | `bun packages/cli/src/main.ts send <threadId> …` then watch the same thread in the web app                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Pass on `scripts/dev-api.ts`; not yet on the deployment                    |
 | Cold start < 2 min, resume < 30 s                                  | `bun scripts/acceptance.ts timing <owner/repo>`: cold start on the server clock (routed → first worker output), resume on the client clock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Not run: needs sign-ins                                                    |
 
+## Checks with no deployment
+
+`bun scripts/offline-eval.ts` plays scripted agent work through the server's code and compares two
+revisions. See [offline-eval.md](offline-eval.md).
+
 ## Local client checks
 
 `scripts/dev-api.ts` serves the same contract from memory with sample data:

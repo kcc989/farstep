@@ -126,6 +126,8 @@ import { allAfter } from "./lib/Replay.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import type { Review } from "@farstep/contract/ReviewAgent";
+import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
@@ -163,6 +165,7 @@ import {
 } from "./lib/Props.ts";
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
+import * as Checkpoints from "./lib/Checkpoints.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -176,6 +179,7 @@ import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
+import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
@@ -185,6 +189,8 @@ import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import {
   beforeMessage,
+  aroundMessage,
+  CARRY_LIMIT,
   carried,
   conversationLines,
   RECENT_ENTRIES,
@@ -547,12 +553,14 @@ const READ_PAGES = 10;
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
   why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
+  /** A worker's checkpoint goes with it, in the same allowance (lib/Checkpoints.ts). */
+  kind: ThreadKind,
 ) => {
-  const body = carried(entries);
+  const body = carried(entries, kind === "worker" ? Checkpoints.CONVERSATION_LIMIT : CARRY_LIMIT);
 
   if (body === "") return "";
 
-  return `<earlier-conversation>\n${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
+  return `${Checkpoints.CARRY_OPEN}${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
 };
 
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
@@ -1019,6 +1027,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
+      // What the tool calls of the run are compared with. Never stored: it holds what they read.
+      let watched: Repeats.State | null = null;
 
       /**
        * What this object last set up in the running container: the egress it armed and
@@ -1350,10 +1360,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           .pipe(Effect.map((rows) => rows.map(([, entry]) => entry)));
 
       /** Every entry from id 1 to `upTo`, in order. */
-      const entriesUpTo = (upTo: number) =>
+      const entriesUpTo = (upTo: number) => entriesBetween(0, upTo);
+
+      const entriesBetween = (from: number, upTo: number) =>
         Effect.gen(function* () {
           const out: Array<Entry> = [];
-          let after = 0;
+          let after = from;
 
           while (after < upTo) {
             const page = yield* entriesAfter(after, 500);
@@ -1371,16 +1383,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return out;
         });
 
+      const checkpoints = Checkpoints.make({
+        kv,
+        now: meta.pipe(
+          Effect.map(({ generation = 0, seq, summary }) => ({
+            threadId: summary.id,
+            generation,
+            seq,
+          })),
+        ),
+        entries: (after, upTo) => entriesBetween(after, upTo),
+        files: Effect.suspend(() => filesNow),
+      });
+
       /** The conversation before the message `text` of the turn that starts, as text for a new session. */
       const saidBefore = (text: string, why: "restarted") =>
         Effect.gen(function* () {
-          const said = yield* entriesUpTo((yield* meta).seq);
+          const { seq, summary } = yield* meta;
+          const { before } = aroundMessage(yield* entriesUpTo(seq), text);
+          const carry = carryOf(before, why, summary.kind);
 
-          const own = said.findLastIndex(
-            (entry) => Entry.guards.User(entry) && entry.text === text,
-          );
-
-          return carryOf(own < 0 ? said : said.slice(0, own), why);
+          return summary.kind === "worker" ? yield* checkpoints.into(carry, text) : carry;
         });
 
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
@@ -2297,6 +2320,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               lastEntryId: current.seq,
             }),
           );
+          watched = Repeats.begin(turn.requestId);
         });
 
       const changeRun = (change: (draft: Runs.Draft) => Runs.Draft | null) =>
@@ -2319,6 +2343,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* kv.remove("run");
 
+          const ended = Runs.counted(draft.value, watched);
+
+          watched = null;
+
           const current = yield* meta;
           const spend = current.summary.spend ?? NO_SPEND;
           const thread = yield* setSummary({ spend: { ...spend, runs: spend.runs + 1 } });
@@ -2326,7 +2354,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* upcall(
             thread.projectId,
             UpcallBody.cases.Run.make({
-              run: Runs.finish(draft.value, {
+              run: Runs.finish(ended, {
                 thread,
                 endedAt: Date.now(),
                 lastEntryId: current.seq,
@@ -2551,7 +2579,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         return AgentEvent.guards.Making(event)
           ? recordDelta("", event.title)
           : Effect.andThen(
-              changeRun((draft) => Runs.note(draft, event)),
+              changeRun((draft) => {
+                const next = Runs.follow(draft, watched, event);
+
+                watched = next.watched;
+
+                return next.draft;
+              }),
               recordEvent(event),
             );
       };
@@ -2899,6 +2933,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!taken) return;
 
+          if (watched !== null) watched = Repeats.newInput(watched);
+
           // A report from before this message says nothing about it.
           yield* kv.remove(REPORTED);
 
@@ -3108,6 +3144,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Semaphore.withPermit(filesLock),
         );
 
+      /** The files as they are now, or null when the workspace does not run or does not answer. */
+      const filesNow = Effect.gen(function* () {
+        const current = yield* meta;
+        const { branch } = current.summary;
+
+        if (branch === null || !(yield* box.running)) return null;
+
+        const found: Array<WorkTree.Files> = [];
+
+        for (const place of placesIn(current)) {
+          const { exitCode, output } = yield* shIn(WorkTree.files(place, branch));
+          const files = WorkTree.filesOf(place.repo.slug, output);
+
+          if (exitCode !== 0) return null;
+
+          if (files !== null) found.push(files);
+        }
+
+        return found;
+      }).pipe(Semaphore.withPermit(filesLock), Effect.orDie);
+
       /**
        * The files from before the owner message `from`. Null when they are not known, as for a
        * message that joined a turn in the middle of its work.
@@ -3283,19 +3340,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
-      const runTurn = (turn: Turn) =>
+      const runTurn = (taken: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const shell = shellIn(current, turn);
+          const shell = shellIn(current, taken);
 
-          if (shell !== null) return yield* runShell(turn, shell);
+          if (shell !== null) return yield* runShell(taken, shell);
 
           // Read before the session, which starts the workspace again. A turn also comes again
           // after an error or a deploy, with the workspace still up.
           const boxStopped =
-            turn.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
+            taken.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
 
           const { session, provider, promptKey } = yield* sessionFor(current);
+
+          // After the session, which starts the workspace of a CLI: the checkpoint says if the last
+          // checks still count. It starts none itself, so it never holds a turn for a setup.
+          const turn =
+            taken.attempt === 0 &&
+            current.summary.kind === "worker" &&
+            Checkpoints.lacksCheckpoint(taken.prefix)
+              ? {
+                  ...taken,
+                  prefix: yield* checkpoints.into(taken.prefix, taken.text),
+                }
+              : taken;
 
           active = session;
 
@@ -3364,7 +3433,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* setRunning(false);
             }
 
-            yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
+            yield* changeRun((draft) => {
+              const next = Runs.resumed(draft, watched);
+
+              watched = next.watched;
+
+              return next.draft;
+            });
             yield* session.resume(input);
             yield* setRunning(true);
 
@@ -3441,6 +3516,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
 
           yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
+
+          // Before the work is pushed: that can merge the newest base, which no check here has seen.
+          if (current.summary.kind === "worker" && (yield* stands(turn)))
+            yield* checkpoints.refresh(turn.attempt === 0 ? startSeq : null);
 
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
@@ -3737,16 +3816,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
                 // The message of this turn is in the transcript already; the model gets it as the prompt.
                 // One that waited is not in there yet.
-                const own =
+                const around =
                   next.waiting === true
-                    ? -1
-                    : said.findLastIndex(
-                        (entry) => Entry.guards.User(entry) && entry.text === next.text,
-                      );
+                    ? { before: said, after: [] }
+                    : aroundMessage(said, next.text);
 
                 turn = {
                   ...turn,
-                  prefix: carryOf(own < 0 ? said : said.slice(0, own), "switched"),
+                  prefix: carryOf(
+                    [...around.before, ...around.after],
+                    "switched",
+                    current.summary.kind,
+                  ),
                 };
               }
             }
@@ -5646,7 +5727,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               sessionId: null,
               sessionKey: null,
               generation: (current.generation ?? 0) + 1,
-              carry: carryOf(said, "switched"),
+              carry: carryOf(said, "switched", current.summary.kind),
               grants: { always: [], once: [] },
             });
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
@@ -6081,7 +6162,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** End the running turn. What waits in the queue goes on after it. */
-        stop: (by: string | null) => endTurn((current) => current.queue, true, by),
+        /** Gives the messages that wait here: the thread goes on with them. */
+        stop: (by: string | null) =>
+          Effect.gen(function* () {
+            const { queue } = yield* meta;
+
+            yield* endTurn((current) => current.queue, true, by);
+
+            return queue.map(({ text }) => text);
+          }),
 
         /**
          * Start the workspace ahead of a message. A thread that never ran a turn has no
@@ -6239,7 +6328,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...current,
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
-              carry: carryOf(kept, "rewound"),
+              carry: carryOf(kept, "rewound", current.summary.kind),
               ran: [],
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
@@ -6260,7 +6349,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const now = yield* meta;
 
               if (now.carry !== undefined)
-                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles") });
+                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles", now.summary.kind) });
             }
 
             yield* noted(
@@ -6300,7 +6389,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...current,
               seq,
               generation: 1,
-              carry: carryOf(copied, "forked"),
+              carry: carryOf(copied, "forked", current.summary.kind),
               baseBranch,
               baseThread,
             });
@@ -6398,6 +6487,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
             ),
           ),
+
+        /**
+         * Put a review's result on its pull request, as this thread's agent: its controls count.
+         * Gives the comment's id, or null when there is none.
+         */
+        commentReview: (review: Review, url: string, before: number | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const found = pullAt(hostsFor("agent", current), url);
+
+            // With "ask", a card for each comment would be worse than no comment.
+            if (found === null || githubAccess(controlsOf(current)).write !== "allow")
+              return before;
+
+            return yield* ReviewComment.post(
+              found.host,
+              found.slug,
+              found.number,
+              review,
+              before,
+            ).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("review comment not written", error.message).pipe(
+                  Effect.as(before),
+                ),
+              ),
+            );
+          }),
 
         /** Merge a change that no thread made. The owner approved it at this commit. */
         mergePull: (repository: string, number: number, head: string, method: MergeMethodSetting) =>
@@ -6771,8 +6888,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
 
         /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
-        mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
-          approvals.merging(threadId, repository, wake),
+        mergeAnswered: (
+          threadId: ThreadId,
+          repository: string | null,
+          wake: boolean,
+          forGoal = false,
+        ) => approvals.merging(threadId, repository, wake, forGoal),
 
         /**
          * What was said here about the merge that `input` names. Null: a person wrote something

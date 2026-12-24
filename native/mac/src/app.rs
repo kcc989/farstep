@@ -2515,6 +2515,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope?.to_owned() }).ok()
         });
         let reviews = beside(scope, || thread.and_then(|(project, id)| crate::reviews::list(client, project, id)));
+        // Whether the card of the change can offer a review.
+        let review_agents = beside(scope, || thread.map(|(project, _)| crate::reviews::agents(client, project)));
         let explanations = beside(scope, || thread.and_then(|(project, id)| crate::explain::list(client, project, id)));
         // Every screen: the sidebar counts the ones to renew.
         let credentials = beside(scope, || client.call::<ListCredentials>(&()));
@@ -2557,6 +2559,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             me,
             customization: done(customization),
             reviews: done(reviews).unwrap_or_default(),
+            review_agents: done(review_agents).unwrap_or_default(),
             explanations: done(explanations).unwrap_or_default(),
             credentials: done(credentials).unwrap_or_default(),
             model_settings: done(model_settings),

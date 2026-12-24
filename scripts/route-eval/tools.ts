@@ -1,5 +1,5 @@
 import type * as Schema from "effect/Schema";
-import { toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
+import { goesOn, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
 import { forwardedText, noteProblem, ROUTE_LIMIT } from "../../packages/server/src/lib/Routing.ts";
 import { THREADS } from "./cases.ts";
 
@@ -27,7 +27,12 @@ export interface Handoff {
 export interface Control {
   readonly to: string;
   readonly action: "stop" | "resolve" | "reopen" | "rename";
+  /** False: a stopped thread goes on with a message that waited there. */
+  readonly lasts: boolean;
 }
+
+/** How a worker asks the owner. */
+export const ASK_TOOL = "ask_owner";
 
 export type Kind = "orchestrator" | "worker";
 
@@ -63,6 +68,12 @@ const same = (left: Handoff, right: Handoff) =>
 export interface Caller {
   readonly kind: Kind;
   readonly words: string;
+  /** The messages that wait in a thread, by its id. Each stop starts the next one. */
+  readonly waiting?: Readonly<Record<string, ReadonlyArray<string>>> | undefined;
+  /** A thread that takes no question now. */
+  readonly busy?: string | undefined;
+  /** What `thread_read` shows of a thread's messages, by its id. */
+  readonly said?: Readonly<Record<string, string>> | undefined;
 }
 
 type State = (typeof THREADS)[number]["state"];
@@ -90,7 +101,12 @@ const ACTIONS = [
 ] as const;
 
 /** `thread_update`, answered as the server does (updateThread in lib/ProjectMcp.ts). */
-const updated = (id: string, wanted: string, title: string): Answer => {
+const updated = (
+  id: string,
+  wanted: string,
+  title: string,
+  waiting: ReadonlyArray<string>,
+): Answer => {
   const thread = THREADS.find((item) => item.id === id);
   const act = ACTIONS.find(({ action }) => action === wanted);
 
@@ -110,27 +126,36 @@ const updated = (id: string, wanted: string, title: string): Answer => {
       ? []
       : [
           changes
-            ? `The thread "${name}" is ${act.done}.`
+            ? `The thread "${name}" is ${act.done}.${act.action === "stop" ? goesOn(waiting) : ""}`
             : `Nothing to ${act.action}: ${act.already}.`,
         ];
 
   return {
     ...said([...renamed, ...acted].join(" ")),
     controls: [
-      ...(title === "" ? [] : [{ to: id, action: "rename" as const }]),
-      ...(act !== undefined && changes ? [{ to: id, action: act.action }] : []),
+      ...(title === "" ? [] : [{ to: id, action: "rename" as const, lasts: true }]),
+      ...(act !== undefined && changes
+        ? [
+            {
+              to: id,
+              action: act.action,
+              lasts: act.action !== "stop" || waiting.length === 0,
+            },
+          ]
+        : []),
     ],
   };
 };
 
-/** Answer one call. `before` holds the handoffs of this turn so far. */
+/** Answer one call. `earlier` holds the calls of this turn so far. */
 export const answer = (
   caller: Caller,
   name: string,
   args: Schema.JsonObject,
-  before: ReadonlyArray<Handoff>,
+  earlier: ReadonlyArray<Answer>,
 ): Answer => {
   const text = (key: string) => String(args[key] ?? "").trim();
+  const before = earlier.flatMap(({ handoff }) => (handoff === null ? [] : [handoff]));
 
   /** What the other thread gets, or why the call fails. */
   const handed = (older: string, question = false) => {
@@ -191,6 +216,11 @@ export const answer = (
     if (question && THREADS.some((thread) => thread.id === to && thread.state === "Resolved"))
       return failed("Not sent: the thread is resolved. Answer the owner yourself.");
 
+    if (question && caller.busy === to)
+      return failed(
+        "Not sent: the thread cannot read a message before its present step or turn ends. Answer the owner yourself, from its report and thread_read",
+      );
+
     return THREADS.some((thread) => thread.id === to) ||
       (caller.kind === "worker" && to === "project")
       ? take(
@@ -211,13 +241,26 @@ export const answer = (
     return thread === undefined
       ? failed("This project has no thread with that id.")
       : said(
-          `${thread.id} "${thread.title}"\nState: ${thread.state}\n${thread.report ?? "No report yet."}`,
+          `${thread.id} "${thread.title}"\nState: ${thread.state}\n${thread.report ?? "No report yet."}\n\nMessages, newest last:\n\n${caller.said?.[thread.id] ?? "(none)"}`,
         );
   }
 
   if (name === "work_report") return said("The report is saved.");
 
-  if (name === "thread_update") return updated(text("threadId"), text("action"), text("title"));
+  if (name === "thread_update") {
+    const id = text("threadId");
+
+    const stops = earlier
+      .flatMap(({ controls }) => controls)
+      .filter((control) => control.to === id && control.action === "stop").length;
+
+    return updated(id, text("action"), text("title"), (caller.waiting?.[id] ?? []).slice(stops));
+  }
+
+  if (name === ASK_TOOL)
+    return said(
+      "The owner sees the question. End your turn; the answer comes as your next message.",
+    );
 
   return name === "issue_list" ? said("No issues.") : failed("This tool does not answer now.");
 };

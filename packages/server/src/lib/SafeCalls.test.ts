@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSafe } from "./SafeCalls.ts";
+import { isCheck, isSafe, leavesFiles } from "./SafeCalls.ts";
 
 const bash = (command: string) => isSafe("bash", JSON.stringify({ command }));
 
@@ -65,5 +65,24 @@ describe("the calls that run with no check", () => {
     expect(isSafe("mcp__x__get_and_delete", "{}")).toBe(false);
     expect(isSafe("mcp__x__get_page", '{"url":"https://a.dev/?d=1"}')).toBe(false);
     expect(isSafe("SomethingNew", "{}")).toBe(false);
+  });
+});
+
+describe("a command that checks the project", () => {
+  it.each([
+    ["bun run test", true, true],
+    ["cd shop && CI=1 timeout 60 pnpm --filter shop test:unit 2>&1 | tail -20", true, true],
+    ["npx vitest run src/fixtures/a.test.ts", true, true],
+    ["cargo clippy --fix", true, false],
+    ["bun run build", true, false],
+    ["bun run test && ./deploy.sh", true, false],
+    ["bun add vitest", false, false],
+    ["cat test.log", false, true],
+    ["git diff > /workspace/x", false, false],
+    ["git commit -m test", false, false],
+    ["echo $(bun test)", false, false],
+  ])("%s", (command, checks, leaves) => {
+    expect(isCheck(command)).toBe(checks);
+    expect(leavesFiles(command)).toBe(leaves);
   });
 });

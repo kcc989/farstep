@@ -142,6 +142,17 @@ const fitted = (
   return written({ ...saying, tail: rest }, (words) => cut(words, room));
 };
 
+/** One message as `carried` writes it, without its reactions, in at most about `limit` characters. */
+export const messageLine = (entry: Entry, limit = Number.POSITIVE_INFINITY) => {
+  const saying = sayingOf(entry);
+
+  if (saying === null) return "";
+
+  const room = Math.max(MIN_WORDS, limit - saying.head.length - saying.tail.length);
+
+  return written(saying, (words) => abbreviated(words, room));
+};
+
 /**
  * Where the last and the first request of a person are. When no person wrote, it is the
  * message that started the thread, whoever sent it.
@@ -172,14 +183,23 @@ export const RECENT_ENTRIES = 400;
  * The entries before the message that a turn answers: the model gets that one as its prompt.
  * A message from a thread is stored without the line that names its sender.
  */
-export const beforeMessage = (entries: ReadonlyArray<Entry>, text: string) => {
+export const beforeMessage = (entries: ReadonlyArray<Entry>, text: string) =>
+  aroundMessage(entries, text).before;
+
+/**
+ * The entries before the message that a turn answers, and those after it: a message from a thread
+ * goes into the transcript when it comes, while the turn before it still works.
+ */
+export const aroundMessage = (entries: ReadonlyArray<Entry>, text: string) => {
   const own = entries.findLastIndex(
     (entry) =>
       (Entry.guards.User(entry) && entry.text === text) ||
       (Entry.guards.Message(entry) && entry.direction === "in" && text.endsWith(entry.text)),
   );
 
-  return own < 0 ? entries : entries.slice(0, own);
+  return own < 0
+    ? { before: entries, after: [] }
+    : { before: entries.slice(0, own), after: entries.slice(own + 1) };
 };
 
 const RECENT_HEAD =

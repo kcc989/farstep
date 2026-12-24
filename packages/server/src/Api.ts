@@ -2345,6 +2345,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ];
         });
 
+        const reviewAgents = project
+          .reviewAgents()
+          .pipe(Effect.map((list) => list.filter((agent) => agent.enabled)));
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
@@ -2393,11 +2397,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
+          reviewAgents,
+          requestReview: (id) => project.requestReview(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
               Effect.flatMap((found) => found.stub.checks(repository, [sha])),
@@ -2594,7 +2601,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (action === "stop") return target.stop("the project chat");
 
-              return action === "resolve" ? target.resolve() : target.reopen();
+              return (action === "resolve" ? target.resolve() : target.reopen()).pipe(
+                Effect.as([]),
+              );
             },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
@@ -2647,6 +2656,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
             cli: props.threadId !== undefined,
+            reviews:
+              (self.kind === "worker" || self.kind === "orchestrator") &&
+              (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
             explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
@@ -6000,10 +6012,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
               const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+              const forGoal = decision === "always" ? { by: (yield* teamAuthor) ?? null } : null;
 
               // The queue takes the change now, so every list shows it. That answers the card too.
               if (asked !== null)
-                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+                yield* (yield* projectOf(summary.projectId)).approveMerge(
+                  asked,
+                  summary.id,
+                  forGoal,
+                );
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.

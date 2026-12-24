@@ -88,14 +88,19 @@ export const Goal = Schema.Struct({
   work: Schema.Array(GoalWork),
   spentUsd: Schema.Number,
   workedMs: Schema.Number,
+  /** Its finished changes merge without a question: a person allowed that for this goal. */
+  merges: Schema.optionalKey(Schema.Boolean),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
 
 export type Goal = typeof Goal.Type;
 
-/** What a person does with a goal. "finish": they say it is met. "dismiss": put it away. */
-export const GoalAction = Schema.Literals(["pause", "resume", "stop", "finish", "dismiss"]);
+/**
+ * What a person does with a goal. "finish": they say it is met. "dismiss": put it away.
+ * "ask": it asks before each merge again.
+ */
+export const GoalAction = Schema.Literals(["pause", "resume", "stop", "finish", "dismiss", "ask"]);
 
 export type GoalAction = typeof GoalAction.Type;
 

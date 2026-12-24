@@ -1,5 +1,5 @@
 import type { Case, Part } from "./cases.ts";
-import type { Control, Handoff } from "./tools.ts";
+import { ASK_TOOL, type Control, type Handoff } from "./tools.ts";
 import type { Reply } from "./turn.ts";
 import { REPORT_TOOL } from "../../packages/server/src/lib/Report.ts";
 
@@ -16,9 +16,27 @@ export interface Outcome {
   readonly asks: boolean;
   /** The project chat said nothing (or something beside a question that it passed on) or wrote a route block, or a worker gave no report. */
   readonly badForm: boolean;
+  /** The last report of a worker, with what it wrote beside its calls. */
+  readonly report: string;
+  /** What it did with a thread's answer. Null: it got none. */
+  readonly afterAnswer: {
+    /** Threads that it wrote to again. */
+    readonly wroteTo: ReadonlyArray<string>;
+    readonly askedOwner: boolean;
+  } | null;
 }
 
-export const outcomeOf = (testCase: Case, { calls, text }: Reply): Outcome => {
+const reportOf = ({ calls, text }: Reply) =>
+  [
+    text,
+    ...calls.flatMap(({ args, name }) => (name === REPORT_TOOL ? [JSON.stringify(args)] : [])),
+  ].join("\n");
+
+const askedOwner = ({ calls }: Reply) => calls.some(({ name }) => name === ASK_TOOL);
+
+/** `second`: the worker's turn after a thread answered it. */
+export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = null): Outcome => {
+  const { calls, text } = first;
   const handoffs = calls.flatMap(({ handoff }) => (handoff === null ? [] : [handoff]));
   const worker = testCase.kind === "worker";
 
@@ -34,8 +52,20 @@ export const outcomeOf = (testCase: Case, { calls, text }: Reply): Outcome => {
     controls: calls.flatMap(({ controls }) => controls),
     asks,
     badForm: worker
-      ? !calls.some(({ name }) => name === REPORT_TOOL)
+      ? // A turn that waits for an answer may end with no report.
+        !(second ?? first).calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
+        handoffs.length === 0
       : (text.trim() === "") !== asks || text.includes("```farstep-route"),
+    report: reportOf(second ?? first),
+    afterAnswer:
+      second === null
+        ? null
+        : {
+            wroteTo: second.calls.flatMap(({ handoff }) =>
+              handoff === null ? [] : [handoff.to ?? "new"],
+            ),
+            askedOwner: askedOwner(second),
+          },
   };
 };
 
@@ -77,20 +107,35 @@ const CLAUSE_END =
 
 /** The words of a note that give a part to somebody else, once "this thread" is taken out. */
 const GIVES_AWAY =
-  /\b(?:not|never|no|except|without|skip|ignore|leave|others?|another|separately|elsewhere|threads?)\b|n['’]t\b/i;
+  /\b(?:not|never|no|except|without|skip|ignore|leave|others?|another|separately|elsewhere|threads?|match|matching)\b|n['’]t\b/i;
 
 const OWN = /\b(?:this|your) thread\b/gi;
 
+/** A thread's title (three words or more) in a note, with the commas around it: `Another thread, "Add the export", has it`. */
+const TITLE = /,?\s*["“][^"”\s]+(?:\s[^"”\s]+){2,}["”],?/g;
+
+/** A sentence that says what its reader does. What it names counts, and the rest is only remarks. */
+const YOURS = /\byour part\b|\byours\b|\byou (?:do|own|take|have|build)\b|\bthis thread\b/i;
+
 /** The parts that a note gives to its thread, and those that it gives away. */
 const partsIn = (note: string, parts: ReadonlyArray<Part>) => {
-  const clauses = note.split(CLAUSE_END);
+  const sentences = note.replaceAll(TITLE, " another thread ").split(/[.;!?](?:\s+|$)|\n/);
+  const clauses = sentences.flatMap((sentence) => sentence.split(CLAUSE_END));
   const away = clauses.filter((clause) => GIVES_AWAY.test(clause.replaceAll(OWN, "")));
   const own = clauses.filter((clause) => !away.includes(clause));
 
   const named = (among: ReadonlyArray<string>) =>
     parts.filter(({ says }) => among.some((clause) => says.test(clause)));
 
-  const given = named(own);
+  const yours = named(
+    sentences.flatMap((sentence) =>
+      YOURS.test(sentence)
+        ? sentence.split(CLAUSE_END).filter((clause) => own.includes(clause))
+        : [],
+    ),
+  );
+
+  const given = yours.length > 0 ? yours : named(own);
 
   return { given, away: named(away).filter((part) => !given.includes(part)) };
 };
@@ -166,8 +211,28 @@ export interface Verdict {
   readonly repeated: ReadonlyArray<string>;
   /** Threads that it stopped or resolved, which the case does not ask for. */
   readonly ended: ReadonlyArray<string>;
+  /** What a worker did wrong with what it learned from another thread. */
+  readonly coordination: ReadonlyArray<string>;
   readonly titleProblems: ReadonlyArray<string>;
 }
+
+/** The message is only half of it: the worker must use what it gets, and end the talk there. */
+const coordinationOf = (testCase: Case, { afterAnswer, report }: Outcome) => {
+  if (testCase.kind !== "worker") return [];
+
+  const { answer } = testCase;
+  const wants = answer?.wants ?? { uses: testCase.uses ?? [] };
+
+  if (answer !== undefined && afterAnswer === null) return ["got no answer"];
+
+  if (wants === "ask-owner")
+    return afterAnswer?.askedOwner === true ? [] : ["did not ask the owner"];
+
+  return [
+    ...(afterAnswer?.wroteTo ?? []).map((to) => `wrote to ${to} after the answer`),
+    ...wants.uses.flatMap((word) => (word.test(report) ? [] : [`does not use ${word.source}`])),
+  ];
+};
 
 export const judge = (testCase: Case, outcome: Outcome): Verdict => {
   const chat = testCase.kind === "orchestrator" ? testCase : null;
@@ -176,7 +241,10 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
   const isAsked = ({ action, to }: Control) =>
     chat?.stops === true && action === "stop" && chat.expect.flat().some((route) => route === to);
 
-  const stopped = outcome.controls.filter(isAsked).map(({ to }) => to);
+  const stopped = outcome.controls.flatMap((control) =>
+    isAsked(control) && control.lasts ? [control.to] : [],
+  );
+
   const got = key(deliveries([...outcome.routes, ...stopped]));
 
   const routeOk =
@@ -199,15 +267,23 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
       : [],
   );
 
+  const coordination = coordinationOf(testCase, outcome);
+
   const threads = outcome.routes.filter((route) => route !== "new");
 
   return {
     routeOk,
-    handoffOk: routeOk && missing.length === 0 && assignment?.ok !== false && ended.length === 0,
+    handoffOk:
+      routeOk &&
+      missing.length === 0 &&
+      assignment?.ok !== false &&
+      ended.length === 0 &&
+      coordination.length === 0,
     missing,
     assignment,
     repeated: [...new Set(threads.filter((route, index) => threads.indexOf(route) !== index))],
     ended,
+    coordination,
     titleProblems: outcome.titles.flatMap((title) =>
       titleProblems(title).map((problem) => `"${title}": ${problem}`),
     ),
@@ -219,7 +295,7 @@ const listed = (label: string, names: ReadonlyArray<string>) =>
 
 /** Why a run failed, in one line. A failed split shows its notes, for a person to read. */
 export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) => {
-  const { assignment, ended, missing, routeOk } = verdict;
+  const { assignment, coordination, ended, missing, routeOk } = verdict;
   const want = testCase.expect.map((routes) => `[${routes.join(",")}]`).join(" or ");
 
   const notes = outcome.handoffs.map(
@@ -230,6 +306,7 @@ export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) =>
     ...(routeOk ? [] : [`routed [${outcome.routes.join(",")}], want ${want}`]),
     ...listed("handoff misses", missing),
     ...listed("ended", ended),
+    ...coordination,
     ...(assignment === null
       ? []
       : [

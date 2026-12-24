@@ -161,6 +161,8 @@ export interface Caller {
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
   /** This worker checks the project's goal. */
   readonly checks?: boolean;
+  /** A review agent is on. With none, there is no tool that starts a review. */
+  readonly reviews?: boolean;
   /** A CLI agent, which has no web fetch tool of Farstep's but this server's. */
   readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
@@ -223,11 +225,11 @@ export interface Deps {
     task: string,
     wanted: Wanted,
   ) => Effect.Effect<Started, never, RuntimeContext>;
-  /** Stop, resolve or reopen a worker thread. */
+  /** Stop, resolve or reopen a worker thread. Gives the messages that a stopped one goes on with. */
   readonly act: (
     threadId: string,
     action: ThreadAction,
-  ) => Effect.Effect<void, never, RuntimeContext>;
+  ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
   readonly rename: (threadId: string, title: string) => Effect.Effect<void, never, RuntimeContext>;
   /** What was written in a thread before entry `before`, the newest part of it. */
   readonly conversation: (
@@ -467,10 +469,12 @@ export const FETCH_TOOL = {
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
-/** Tools that change nothing, and the agent's own report and answers: never asked about. */
+/** Tools that change nothing, a review, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
   nameOf(Report.REPORT_TOOL),
+  // The project turned its review agents on: a run of them needs no other yes.
+  nameOf(ChangeTools.REVIEW_TOOL),
   nameOf(ANSWER_TOOL.name),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
@@ -493,15 +497,18 @@ export const toolsFor = (caller: Caller) => {
 
   if (caller.kind === "chat") return [...web, ...CHAT_TOOLS];
 
+  const tools =
+    caller.reviews === true ? TOOLS : TOOLS.filter((tool) => tool.name !== ChangeTools.REVIEW_TOOL);
+
   return caller.kind === "worker"
     ? [
         ...web,
         Report.TOOL,
         ANSWER_TOOL,
-        ...TOOLS,
+        ...tools,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
-    : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
+    : [...web, ...tools, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
@@ -640,6 +647,12 @@ const DONE: Record<ThreadAction, string> = {
   reopen: "open again",
 };
 
+/** A stop ends the running turn only. A message that waits starts the next one at once. */
+export const goesOn = (waiting: ReadonlyArray<string>) =>
+  waiting.length === 0
+    ? ""
+    : ` But it goes on now with what waited there: ${waiting.map((text) => `"${text.trim().replaceAll(/\s+/g, " ").slice(0, 200)}"`).join(", ")}. For a pause, stop it again.`;
+
 const updateThread = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const id = (args.threadId ?? "").trim();
@@ -659,7 +672,7 @@ const updateThread = (deps: Deps, args: Args) =>
 
     if (title !== undefined) yield* deps.rename(thread.id, title);
 
-    if (action !== undefined && same === null) yield* deps.act(thread.id, action);
+    const waiting = action !== undefined && same === null ? yield* deps.act(thread.id, action) : [];
 
     return ok(
       [
@@ -668,7 +681,7 @@ const updateThread = (deps: Deps, args: Args) =>
           ? []
           : [
               same === null
-                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.`
+                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.${goesOn(waiting)}`
                 : `Nothing to ${action}: ${same}.`,
             ]),
       ].join(" "),

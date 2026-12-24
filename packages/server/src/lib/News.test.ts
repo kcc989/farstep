@@ -77,6 +77,7 @@ const project = () => {
     reviewing: false,
     queued: false,
     held: "",
+    found: "",
     goal: false,
   };
 
@@ -102,6 +103,7 @@ const project = () => {
     lookedAfter: () => Effect.sync(() => world.goal),
     checks: () => Effect.sync(() => world.checks),
     reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
+    foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),
     merging: () =>
       Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
     authorOf: () => Effect.sync(() => undefined),
@@ -201,10 +203,31 @@ it("says nothing about a change in the merge queue until it merged", async () =>
   await look();
   expect(turns).toEqual([]);
 
-  await run(news.merged(ThreadId.make("thr_a")));
+  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
   await look();
   expect(turns).toHaveLength(1);
   expect(turns[0]).toContain("Its change merged.");
+});
+
+it("tells of a merge by hand too, and of each merge once", async () => {
+  const { news, turns, turn, look, ended } = project();
+  const merged = (merge: string) => run(news.merged(ThreadId.make("thr_a"), merge));
+
+  // The owner talks with the thread, and merged on the Git host: what comes after it still must.
+  await turn(reported("thr_a", "It is merged."));
+  await ended("thr_a", "person", "completed");
+  await merged("notes@a1");
+  await look();
+  expect(turns).toHaveLength(1);
+
+  // The queue, the thread and the Git host can each tell it, also much later.
+  await merged("notes@a1");
+  await look();
+  expect(turns).toHaveLength(1);
+
+  await merged("docs@b2");
+  await look();
+  expect(turns).toHaveLength(2);
 });
 
 it("says nothing to a person who talks with the thread, or who stopped it", async () => {
@@ -247,7 +270,7 @@ it("tells of a goal's change that waits for the owner, and not of one that merge
   await look();
   expect(turns).toHaveLength(1);
 
-  await run(news.merged(ThreadId.make("thr_a")));
+  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
   await look();
   expect(turns).toHaveLength(1);
 });
@@ -295,4 +318,18 @@ it("tells at once why a merge stopped that the owner said yes to", async () => {
   world.queued = true;
   await look();
   expect(turns).toHaveLength(1);
+});
+
+it("tells the project chat what a review found after the merge", async () => {
+  const { news, turns, world, change, look } = project();
+
+  await change(finished("thr_a"));
+  await look();
+  turns.length = 0;
+
+  world.found = "The verifier saw this fail: Start a thread";
+  await run(news.found(ThreadId.make("thr_a")));
+  await look();
+  expect(turns[0]).toContain("Start a thread");
+  expect(turns[0]).toContain("merged already");
 });

@@ -1141,6 +1141,8 @@ const afterAction = (before: Goals.Stored, action: GoalAction): Goals.Stored => 
       return { ...before, state: "done", reason: null };
     case "dismiss":
       return { ...before, dismissed: true };
+    case "ask":
+      return { ...before, merges: undefined };
   }
 };
 
@@ -1868,8 +1870,10 @@ addAsking(
             endedAt: now - 7 * MINUTE,
           },
         ],
+        reviewable: true,
         queued: true,
         changed: null,
+        forGoal: goalPick === "active",
       },
       now,
     ),
@@ -2501,8 +2505,10 @@ const MERGE_CARD = {
       commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
       checks: "success",
       reviews: [],
+      reviewable: true,
       queued: true,
       changed: null,
+      forGoal: false,
     },
     now,
   ),
@@ -4614,6 +4620,10 @@ const handlers = Api.toLayer({
           said: reason?.trim() || (card?.[decision]?.label ?? decision),
         }),
       );
+
+      if (threadId === "thr_land" && decision === "always" && goal !== null)
+        goal = { ...goal, merges: { by: null, at: Date.now() } };
+
       yield* setState(threadId, "Working");
     }),
   ListReviews: ({ threadId }) =>
