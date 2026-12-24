@@ -108,7 +108,7 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 31] = [
+const INDEX: [Entry; 32] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
@@ -134,6 +134,7 @@ const INDEX: [Entry; 31] = [
     ("Connection details", "server address url token cloudflare access this device", Route::Account),
     ("What is left on each plan", "limits subscription balance credits", Route::Usage),
     ("Tokens and cost", "spend price money days projects models", Route::Usage),
+    ("Cloudflare cost", "bill spend", Route::Usage),
     ("People", "members invite admin", Route::Team),
     ("Organization keys", "shared projects api key", Route::Team),
     ("Monthly limit", "budget cost spend shared projects", Route::Team),
