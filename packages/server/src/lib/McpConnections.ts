@@ -8,11 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Crypto from "./Crypto.ts";
 import type * as Kv from "./Kv.ts";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Legacy from "./McpLegacy.ts";
-import * as Modern from "./McpModern.ts";
+import * as Client from "./McpClient.ts";
 import * as McpAuth from "./McpAuth.ts";
 
 /**
@@ -56,40 +52,23 @@ const newId = (prefix: string) =>
 
 const authOf = (connection: McpConnection) => connection.auth ?? "token";
 
-/** A client to a server with this token. */
-export const serverWith = (url: string, token: string | null) =>
-  HttpClient.HttpClient.pipe(
-    Effect.provide(FetchHttpClient.layer),
-    Effect.map((client): Modern.Server => ({
-      url,
-      client:
-        token === null || token === ""
-          ? client
-          : client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token))),
-    })),
-  );
+/** A server, and the token to sign each request to it with. */
+export const serverWith = (url: string, token: string | null): Client.Server => ({
+  url,
+  fetch: (input, init) => fetch(input, init),
+  headers: token === null || token === "" ? {} : { authorization: `Bearer ${token}` },
+});
 
-/** A server's tool names and instructions, by whichever protocol it speaks. */
+/** A server's tool names and instructions. */
 const inspect = (url: string, token: string | null) =>
-  Effect.gen(function* () {
-    const server = yield* serverWith(url, token);
-    const modern = yield* Modern.discover(server);
-
-    if (modern !== null) {
-      const tools = yield* Modern.listTools(server);
-
-      return { tools: tools.map((tool) => tool.name), instructions: modern.instructions };
-    }
-
-    return yield* Legacy.withSession(server, (session) =>
-      Legacy.listTools(session).pipe(
-        Effect.map((tools) => ({
-          tools: tools.map((tool) => tool.name),
-          instructions: session.instructions,
-        })),
-      ),
-    );
-  });
+  Client.using(serverWith(url, token), (connection) =>
+    Client.listTools(connection).pipe(
+      Effect.map((tools) => ({
+        tools: tools.map((tool) => tool.name),
+        instructions: connection.client.instructions ?? null,
+      })),
+    ),
+  );
 
 /** The kinds of keys that hold what is secret or private of one connection. */
 const KEPT = ["mcptoken", "mcpoauth", "mcpclient", "mcpscope", "mcpabout"] as const;

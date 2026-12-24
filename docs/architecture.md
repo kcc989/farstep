@@ -316,9 +316,10 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
-Farstep speaks revision 2026-07-28 (`lib/McpModern.ts`) and the older ones with a handshake,
-2024-11-05 to 2025-11-25 (`lib/McpLegacy.ts`). The Tasks, Apps, Events and Skills extensions
-are supported.
+Pi's client, `@earendil-works/pi-mcp`, speaks the protocol: revision 2026-07-28 and the older
+ones with a handshake, 2024-11-05 to 2025-11-25. `lib/McpClient.ts` tries the new revision first,
+because only that one lets a call wait for the owner without an open connection. It also adds the
+Tasks, Apps, Events and Skills extensions.
 
 - The CLIs do not support all of this, so a CLI never talks to a connected server itself. The
   gateway gives it a plain older server (`lib/McpBridge.ts`), and the `Thread` DO makes the
@@ -330,7 +331,8 @@ are supported.
   chat. Farstep checks the size and digest of each file, and asks again if the skill changes.
 - Sign-in (`lib/McpAuth.ts`) uses the owner's own OAuth client if there is one, then the
   client metadata document at `/mcp/client.json`, then dynamic registration. An owner's client
-  can also sign in as an app (client credentials with a secret).
+  can also sign in as an app (client credentials with a secret). `pi-mcp` has a sign-in too, but it refuses servers with
+  incomplete metadata that work here, and it cannot sign in as an app.
 - Not supported: the old HTTP+SSE transport of 2024-11-05, the experimental tasks of
   2025-11-25, and enterprise-managed authorization. A server's model requests need an API key
   or Codex credential on the thread.
