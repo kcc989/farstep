@@ -125,6 +125,7 @@ import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
@@ -162,6 +163,11 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** The worker that waits for a thread, and what it heard of it last (lib/HandBack.ts). */
+const Awaited = Schema.Struct({ by: ThreadId, told: Schema.NullOr(Schema.String) });
+
+const awaitedKey = (threadId: string) => `awaited:${threadId}`;
 
 /** In a failure that the merge queue deals with, so that no second agent starts on it. */
 const TAKEN_BACK =
@@ -1563,6 +1569,41 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: shown,
             }),
           );
+        });
+
+      /** Give a thread's result to the worker that waits for it. False when none does. */
+      const handBack = (next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const key = awaitedKey(next.id);
+          const link = Option.getOrNull(yield* kv.get(Awaited, key));
+
+          if (link === null) return false;
+
+          const stopped = next.state === "Idle" && (yield* threads.getByName(next.id).atRest());
+          const found = HandBack.handBackOf(next, stopped);
+
+          if (found === null || found.mark === link.told) return false;
+
+          const heard = yield* threads.getByName(link.by).handedBack(
+            next.id,
+            `hand-back:${next.id}:${next.updatedAt}`,
+            HandBack.handBackText(next, found),
+            Entry.cases.Message.make({
+              id: "",
+              at: 0,
+              direction: "in",
+              threadId: next.id,
+              title: next.title,
+              text: found.text,
+            }),
+            found.final,
+            yield* contextOfThread(link.by, yield* authorOf(link.by)),
+          );
+
+          if (found.final || !heard) yield* kv.remove(key);
+          else yield* kv.put(Awaited, key, { ...link, told: found.mark });
+
+          return heard;
         });
 
       /* ---------- test keys for previews ---------- */
@@ -3256,6 +3297,10 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* merges.forget(threadId);
             yield* news.threadGone(threadId);
 
+            if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
+
+            yield* kv.remove(awaitedKey(threadId));
+
             if (gone !== undefined) yield* goals.threadGone(gone);
           }),
 
@@ -3287,7 +3332,11 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
-            yield* news.threadChanged(previous, next);
+
+            // The thread that waited goes on from a result that needs nobody else.
+            if (!(yield* handBack(next)) || next.state !== "Idle")
+              yield* news.threadChanged(previous, next);
+
             yield* reviews.authorChanged(previous, next);
             yield* merges.threadChanged(next);
 
@@ -3756,7 +3805,9 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* automations.chainOf(sender.id),
             );
 
-            yield* threads.getByName(sender.id).note(
+            const starter = threads.getByName(sender.id);
+
+            yield* starter.note(
               Entry.cases.Routed.make({
                 id: "",
                 at: 0,
@@ -3767,7 +3818,28 @@ This project is shared, so it has no general memory: use only the project scope,
               requestId,
             );
 
-            return { ok: true as const, id: summary.id, title: summary.title };
+            if (wanted.wait !== true)
+              return { ok: true as const, id: summary.id, title: summary.title };
+
+            const noWait = yield* starter.awaitThread(summary.id);
+
+            if (noWait === null) {
+              yield* kv.put(Awaited, awaitedKey(summary.id), { by: sender.id, told: null });
+              // The same start again can find a thread that ended already.
+              yield* handBack(
+                Option.getOrElse(
+                  yield* kv.get(ThreadSummary, `thread:${summary.id}`),
+                  () => summary,
+                ),
+              );
+            }
+
+            return {
+              ok: true as const,
+              id: summary.id,
+              title: summary.title,
+              ...(noWait === null ? undefined : { noWait }),
+            };
           }),
 
         /**

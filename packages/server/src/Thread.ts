@@ -3320,10 +3320,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A turn that ends with nothing to show must not look like a chat that never answered.
           const silent = !compacting && !said && !(yield* repliedAfter(startSeq));
 
+          const waitsForThread =
+            current.summary.kind === "worker" &&
+            !failed &&
+            !compacting &&
+            (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
+            (yield* selfWake.awaited).length > 0;
+
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted) yield* showFault(Fault.NO_REPLY);
+          if (silent && !reacted && !waitsForThread) yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
@@ -3331,6 +3338,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
           if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
             return yield* settleBack(current.summary.report, changesOf(current.summary));
+          }
+
+          // The result of the thread that it waits for starts its next turn. Until then the work
+          // goes on, so the state stays Working and nobody is asked for anything.
+          if (waitsForThread) {
+            const { changes, problems } = yield* ship(current, null, null);
+
+            yield* Effect.forEach(problems, noted, { discard: true });
+            yield* setChanges(changes);
+
+            return;
           }
 
           const done = (yield* meta).turn ?? turn;
@@ -3800,6 +3818,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* keepWriting;
           yield* dropSeen;
 
+          // A stopped thread must not start again by itself.
+          if (said) yield* Effect.forEach(yield* selfWake.awaited, selfWake.forget);
+
           if (said)
             yield* append(
               Entry.cases.Notice.make({
@@ -3901,7 +3922,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         source: MessageSource,
         requestId: string,
         text: string,
-        shown: Entry | null,
+        shown: EntryDraft | null,
       ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -5861,6 +5882,40 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               text,
               notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
             );
+          }),
+
+        /** Wait for the result of a thread that this one's agent starts. A string is why not. */
+        awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
+
+        /** Whether nothing runs here and nothing is left to run. */
+        atRest: () =>
+          meta.pipe(Effect.map(({ queue, turn }) => turn === null && queue.length === 0)),
+
+        /**
+         * A thread that this one waits for has a result: run a turn on it. False when this one
+         * waits no more, because a person stopped or resolved it.
+         */
+        handedBack: (
+          threadId: string,
+          requestId: string,
+          text: string,
+          shown: EntryDraft,
+          final: boolean,
+          context: TurnContext,
+        ) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.summary.state === "Resolved") return false;
+
+            if (!(yield* selfWake.awaited).includes(threadId)) return false;
+
+            yield* saveMeta({ ...current, context });
+            yield* enqueue("thread", requestId, text, shown);
+
+            if (final) yield* selfWake.forget(threadId);
+
+            return true;
           }),
 
         /** The pipeline of this thread's change ended. With auto-fix on, a failure gets a turn. */

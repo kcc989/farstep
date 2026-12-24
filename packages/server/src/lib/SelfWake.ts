@@ -7,8 +7,8 @@ import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
 
 /**
- * How a thread's agent waits without a running turn: reminders, the end of CI, and
- * questions to the owner. Each comes back as the thread's next message.
+ * How a thread's agent waits without a running turn: reminders, the end of CI, the result of
+ * a thread that it started, and questions to the owner. Each comes back as the thread's next message.
  *
  * A thread that wakes itself could go on forever, so it may do so WAKES_LIMIT times;
  * a message from the owner sets the count back.
@@ -74,6 +74,7 @@ export interface Deps {
 }
 
 const QUESTION = "ask:";
+const AWAITED = "await:";
 
 /** Whether an McpInput entry is a question of Farstep's own. */
 export const isQuestion = (inputId: string) => inputId.startsWith(QUESTION);
@@ -173,6 +174,30 @@ export const make = (deps: Deps) => {
       yield* kv.put(Watch, key, { change, since: deps.now(), quiet: true });
       yield* deps.startCi;
     }).pipe(Effect.orDie);
+
+  /** Wait for the result of a thread that this one starts. A string is why it cannot. */
+  const awaitThread = (threadId: string) =>
+    Effect.gen(function* () {
+      const key = `${AWAITED}${threadId}`;
+
+      if (Option.isSome(yield* kv.get(Schema.String, key))) return null;
+
+      const full = yield* count;
+
+      if (full !== null) return full;
+
+      yield* kv.put(Schema.String, key, threadId);
+
+      return null;
+    }).pipe(Effect.orDie);
+
+  /** The threads whose results this one waits for. */
+  const awaited = kv.list(Schema.String, AWAITED).pipe(
+    Effect.map((rows) => rows.map(([, id]) => id)),
+    Effect.orDie,
+  );
+
+  const forget = (threadId: string) => kv.remove(`${AWAITED}${threadId}`).pipe(Effect.orDie);
 
   /** Look at each change this thread waits for; the ones that ended wake it. */
   const lookAtCi = Effect.gen(function* () {
@@ -294,5 +319,18 @@ export const make = (deps: Deps) => {
     for (const item of yield* questions) yield* deps.append(yield* close(item.inputId, "cancel"));
   }).pipe(Effect.orDie);
 
-  return { remind, ring, watch, follow, lookAtCi, ask, answer, ownerWrote, questions };
+  return {
+    remind,
+    ring,
+    watch,
+    follow,
+    lookAtCi,
+    awaitThread,
+    awaited,
+    forget,
+    ask,
+    answer,
+    ownerWrote,
+    questions,
+  };
 };

@@ -402,6 +402,17 @@ it("passes on the model and effort only for the project chat", async () => {
   expect(worker.started).toEqual(["Fix login"]);
 });
 
+it("tells a worker that its thread's result comes back, only when it waits for it", async () => {
+  const task = { title: "Fix login", task: "Do it." };
+  const waits = setup({ threadId: "thr_a", kind: "worker" });
+  const leaves = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await waits.call("thread_start", { ...task, wait: true })).text).toContain(
+    "comes to you as your next message",
+  );
+  expect((await leaves.call("thread_start", task)).text).toContain("reports to the project chat");
+});
+
 it("reads what was written in another thread, in pieces", async () => {
   const { call } = setup({ threadId: "thr_a", kind: "worker" });
   const first = await call("thread_read", { threadId: "thr_pr" });

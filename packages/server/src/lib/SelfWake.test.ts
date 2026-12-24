@@ -87,6 +87,20 @@ it("stops a thread that wakes itself again and again, until the owner writes", a
   expect(await run(wake.remind(5, "Look again"))).toBeNull();
 });
 
+it("counts a wait for another thread as a wake, once for each thread", async () => {
+  const { wake } = setup();
+
+  for (let n = 0; n < 20; n++) {
+    expect(await run(wake.awaitThread(`thr_${n}`))).toBeNull();
+    expect(await run(wake.awaitThread(`thr_${n}`))).toBeNull();
+  }
+
+  expect(await run(wake.awaitThread("thr_more"))).toContain("limit");
+
+  await run(wake.forget("thr_0"));
+  expect(await run(wake.awaited)).toHaveLength(19);
+});
+
 it("gives a reminder's note to the agent, and shows it to nobody", async () => {
   const { heard, shown, stored, wake } = setup();
 
