@@ -54,7 +54,7 @@ mod usage;
 mod user_menu;
 mod window;
 
-use rune::{Cx, El, Tx, col, row};
+use rune::{Cursor, Cx, El, Tx, col, row};
 
 pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
@@ -67,6 +67,9 @@ use crate::sizes::{self, Part};
 use crate::theme;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // As on the web, where links and buttons show the pointing hand: every element with a
+    // press, such as a thread row in the chat, shows it unless it sets its own cursor.
+    cx.press_cursor(Cursor::Pointer);
     let dark = match s.appearance {
         crate::app::Appearance::System => cx.system_dark(),
         crate::app::Appearance::Light => false,
