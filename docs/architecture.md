@@ -113,7 +113,9 @@ The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot 
 there the project chat starts each turn in a new context with the recent conversation
 (`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
-conversation as text.
+conversation as text. When that text is too long, it has the first and the last request, the last
+answer, the last result and then the newest messages (`carried` in `lib/Recent.ts`). It says where
+something is left out, and the agent reads that with `thread_read`.
 
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script

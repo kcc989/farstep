@@ -175,7 +175,13 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
-import { beforeMessage, conversationLines, RECENT_ENTRIES, recentOf } from "./lib/Recent.ts";
+import {
+  beforeMessage,
+  carried,
+  conversationLines,
+  RECENT_ENTRIES,
+  recentOf,
+} from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PullNews from "./lib/PullNews.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -540,27 +546,18 @@ const forkable = (entry: Entry) =>
   !Entry.guards.Approval(entry) &&
   !Entry.guards.ApprovalDone(entry);
 
-const CARRY_LIMIT = 60_000;
-
 /** Entries in one storage read, and the most reads, when another agent reads this thread. */
 const READ_PAGE = 200;
 const READ_PAGES = 10;
 
-/**
- * The earlier conversation as text for a new provider session, after a rewind or a fork.
- * Keeps the newest part when it is too long.
- */
+/** The earlier conversation as text for a new provider session, such as after a rewind or a fork. */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
   why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
 ) => {
-  const lines = conversationLines(entries);
+  const body = carried(entries);
 
-  if (lines.length === 0) return "";
-
-  let body = lines.join("\n\n");
-
-  if (body.length > CARRY_LIMIT) body = `(Older turns left out.)\n\n${body.slice(-CARRY_LIMIT)}`;
+  if (body === "") return "";
 
   return `<earlier-conversation>\n${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
 };
