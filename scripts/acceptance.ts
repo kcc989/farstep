@@ -2743,17 +2743,12 @@ process.exit(1);
           }
         });
 
-      const set = (part: "routes" | "results", value: "off" | "trial" | "on") =>
-        client.SetTrial({ part, mode: value }).pipe(
-          Effect.catch((error) => {
-            console.log(`${part} ${value}: refused, ${error.message}`);
-
-            return client.ListTrials();
-          }),
-        );
-
       const mode = (value: "off" | "trial" | "on") =>
-        set("routes", value).pipe(Effect.andThen(set("results", value)));
+        Effect.gen(function* () {
+          yield* client.SetTrial({ part: "routes", mode: value });
+
+          return yield* client.SetTrial({ part: "results", mode: value });
+        });
 
       const early = yield* mode("on");
 
@@ -2768,44 +2763,13 @@ process.exit(1);
       yield* say("The tides text must also say why spring tides are higher.");
       yield* Effect.sleep("10 seconds");
 
-      const judge = Effect.gen(function* () {
-        for (const { open } of yield* trials)
-          for (const { key, text, now, small } of open) {
-            yield* show("differs", { text, now, small });
-            yield* client.JudgeTrial({ key, right: "small" });
-          }
+      for (const { open } of yield* trials)
+        for (const { key, text, now, small } of open) {
+          yield* show("differs", { text, now, small });
+          yield* client.JudgeTrial({ key, right: "small" });
+        }
 
-        const after = yield* trials;
-
-        yield* show("after the trial", after);
-
-        return after;
-      });
-
-      const more = [
-        "Add a file wind.md that explains in three lines where wind comes from.",
-        "The bees text must also say how many eyes a bee has.",
-        "Add a file salt.md with three lines about why the sea is salty.",
-        "The wind text must also name two famous winds.",
-      ];
-
-      for (let round = 0; round < 2; round += 1) {
-        const after = yield* judge;
-
-        for (const { part, passed } of after)
-          if (!passed) {
-            yield* set(part, "off");
-            yield* set(part, "trial");
-          }
-
-        if (after.every(({ passed }) => passed)) break;
-
-        yield* say(more[round * 2] ?? "");
-        yield* say(more[round * 2 + 1] ?? "");
-        yield* Effect.sleep("10 seconds");
-      }
-
-      yield* judge;
+      yield* show("after the trial", yield* trials);
       yield* show(
         "turned on",
         (yield* mode("on")).map((trial) => trial.mode),
