@@ -203,6 +203,8 @@ pub struct Data {
     pub explain_settings: Option<crate::generated::contract::ExplainSettings>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
+    /// What the verifier knows about running each repository of the project.
+    pub run_notes: Vec<crate::generated::contract::RunNotes>,
     /// General memory files, on the Memory screen.
     pub general_memory: Vec<MemoryFile>,
     /// Every commit of the memory on show (general, or the project's), newest first.
@@ -2300,6 +2302,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
+        data_out.run_notes = crate::reviews::run_notes(client, project_id);
         data_out.explain_settings = crate::explain::settings(client, project_id);
     }
 

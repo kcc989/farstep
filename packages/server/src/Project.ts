@@ -3278,6 +3278,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
         saveReviewAgent: (agent: ReviewAgent) => reviews.saveAgent(agent),
 
+        runNotes: () => reviews.runNotes,
+
+        saveRunNotes: (repository: string, text: string) => reviews.saveRunNotes(repository, text),
+
         deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
 
         /** Remove the reviews of one thread, or all, with their reviewer threads. */

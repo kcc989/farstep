@@ -1968,6 +1968,24 @@ pub struct DeleteReviewAgentPayload {
     pub agent_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunNotes {
+    pub repository: String,
+    pub text: String,
+    #[serde(rename = "byOwner")]
+    pub by_owner: bool,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveRunNotesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ExplanationState {
     #[serde(rename = "running")]
@@ -4989,6 +5007,26 @@ impl Rpc for DeleteReviewAgent {
     const TAG: &'static str = "DeleteReviewAgent";
     type Payload = DeleteReviewAgentPayload;
     type Success = Vec<ReviewAgent>;
+}
+
+pub type ListRunNotesPayload = GetProjectPayload;
+
+/// The `ListRunNotes` RPC.
+pub struct ListRunNotes;
+
+impl Rpc for ListRunNotes {
+    const TAG: &'static str = "ListRunNotes";
+    type Payload = ListRunNotesPayload;
+    type Success = Vec<RunNotes>;
+}
+
+/// The `SaveRunNotes` RPC.
+pub struct SaveRunNotes;
+
+impl Rpc for SaveRunNotes {
+    const TAG: &'static str = "SaveRunNotes";
+    type Payload = SaveRunNotesPayload;
+    type Success = Vec<RunNotes>;
 }
 
 pub type ListExplanationsPayload = ListReviewsPayload;

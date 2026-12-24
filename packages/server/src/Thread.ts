@@ -591,6 +591,9 @@ const proofRefused = (problem: string) => ({ ok: false as const, problem });
 /** What the verifier's result must cover, read from git at the start of its turn. */
 const SCENARIOS_KEY = "scenarios";
 
+/** What the verifier's change touches, read at the same time. */
+const FACTS_KEY = "change-facts";
+
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
   // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
@@ -955,6 +958,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The turn whose branch already took in the newer work of its repository. */
       let followed: string | null = null;
+
+      /** Only for a reviewer: the turn whose commit the workspace shows. */
+      let shownFor: string | null = null;
 
       /** The size the speed probe asked for; a thread's own workspace has the default size. */
       let probeSize: WorkspaceSize | undefined;
@@ -1506,7 +1512,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const target = current.context?.review;
           const turn = current.turn?.requestId ?? null;
 
-          if (target === undefined || (!started && turn === followed)) return;
+          if (target === undefined || (!started && turn === shownFor)) return;
 
           const out = yield* asStep((env) =>
             Box.sh(
@@ -1531,19 +1537,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const scenarios = Acceptance.scenariosOf(out.stdout);
 
             yield* kv.put(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY, scenarios);
+            yield* kv.put(Acceptance.Facts, FACTS_KEY, Acceptance.factsOf(out.stdout));
             yield* Box.sh(
               box,
               `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
             );
           }
 
-          followed = turn;
+          shownFor = turn;
         });
 
       /** Once for each turn, before the agent's first look at the files. */
       const followForTurn = Effect.gen(function* () {
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
+
+        // A reviewer looks at one exact commit: `showReviewed`.
+        if (current.context?.review !== undefined) return;
 
         // The project chat answers from the code as it is now. It has no work of its own there.
         if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
@@ -6226,7 +6236,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (Option.isNone(saved))
               return proofRefused("The acceptance checks were not read yet.");
 
-            const problem = Acceptance.submissionProblem(saved.value, given);
+            const facts = Option.getOrElse(
+              yield* kv.get(Acceptance.Facts, FACTS_KEY),
+              (): Acceptance.Facts => ({ skill: true, files: [] }),
+            );
+
+            const problem = Acceptance.submissionProblem(saved.value, given, facts.files);
 
             if (problem !== null) return proofRefused(problem);
 
@@ -6237,7 +6252,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             return at.stdout.trim() === target.head
-              ? { ok: true as const, scenarios: saved.value }
+              ? {
+                  ok: true as const,
+                  scenarios: saved.value,
+                  repository: target.repository.slug,
+                  /** The project does not say yet how to run it. */
+                  newSkill: !facts.skill,
+                }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
                 );

@@ -31,6 +31,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@farstep/contract/Ids";
+import { isRunning, reviewLabel } from "@farstep/contract/ReviewAgent";
 import {
   changesOf,
   Entry,
@@ -836,6 +837,7 @@ const program = Effect.gen(function* () {
           }
 
           const threads = client.ListThreads({ projectId: project.id });
+          const reviews = client.ListReviews({ projectId: project.id, threadId: null });
 
           for (const message of task.messages) {
             yield* send(project.orchestratorId, message);
@@ -846,7 +848,13 @@ const program = Effect.gen(function* () {
 
             while (quiet < 6 && Date.now() < until) {
               yield* Effect.sleep("5 seconds");
-              quiet = (yield* threads).some(({ state }) => state === "Working") ? 0 : quiet + 1;
+
+              // The verifier looks at each change by itself, and its answer can wake the thread.
+              const busy =
+                (yield* threads).some(({ state }) => state === "Working") ||
+                (yield* reviews).some((review) => isRunning(review, Date.now()));
+
+              quiet = busy ? 0 : quiet + 1;
             }
           }
 
@@ -868,6 +876,26 @@ const program = Effect.gen(function* () {
             console.log(
               `${task.id}: ${thread.kind} "${thread.title}" ${thread.state}, ${thread.spend?.outputTokens ?? 0} tokens out, $${(thread.spend?.costUsd ?? 0).toFixed(4)}`,
             );
+          }
+
+          for (const review of yield* reviews) {
+            const thread = yield* client.WatchThread({ threadId: review.reviewerId }).pipe(
+              Stream.filter(ThreadEvent.guards.Summary),
+              Stream.map((event) => event.thread),
+              Stream.runHead,
+              Effect.flatMap(Effect.fromOption),
+            );
+
+            const text = transcriptText(thread, yield* transcript(thread.id));
+
+            writeFileSync(`${folder}/${review.agentId}.md`, text);
+            console.log(`::group::${task.id}/${review.agentId}\n${text}\n::endgroup::`);
+            console.log(
+              `${task.id}: ${review.agentName}: ${reviewLabel(review, Date.now())}, $${(thread.spend?.costUsd ?? 0).toFixed(4)}\n${review.summary}`,
+            );
+
+            for (const item of review.proof ?? [])
+              console.log(`  ${item.result}: ${item.title}\n    ${item.notes}`);
           }
         }).pipe(
           Effect.catch((error) =>
