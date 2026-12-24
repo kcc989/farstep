@@ -43,9 +43,10 @@ const Pending = Schema.Struct({
   threadId: ThreadId,
   /**
    * ended: the thread's turn ended. merged: the merge queue merged its change. stopped: the
-   * queue left a change to a person who said yes to it already.
+   * queue left a change to a person who said yes to it already. found: a review found a problem
+   * after its change merged.
    */
-  kind: Schema.Literals(["ended", "merged", "stopped"]),
+  kind: Schema.Literals(["ended", "merged", "stopped", "found"]),
   /** Unix milliseconds. */
   since: Schema.Number,
   /** When its checks were first seen as failed. */
@@ -82,6 +83,8 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** What reviews found in the thread's changes that are merged; null for nothing. */
+  readonly foundInMerged: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Where a thread's change is on its way into the default branch. */
   readonly merging: (
     thread: ThreadId,
@@ -237,6 +240,17 @@ export const make = (deps: Deps) => {
       if (item.kind === "merged")
         return planned ? { kind: "drop" } : about(thread, ["Its change merged."]);
 
+      if (item.kind === "found") {
+        const found = yield* deps.foundInMerged(thread.id);
+
+        return found === null
+          ? { kind: "drop" }
+          : about(thread, [
+              `Its change is merged already, and then its review found this:\n${cut(found)}`,
+              "The owner does not know it yet. Tell them what is wrong in plain words, and offer to start a thread that fixes it.",
+            ]);
+      }
+
       if (item.kind === "stopped") {
         const { held, queued } = yield* deps.merging(thread.id);
 
@@ -316,6 +330,13 @@ export const make = (deps: Deps) => {
     stopped: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "stopped", since: deps.now(), failedAt: null });
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /** A review ended with a problem in a change that is merged. */
+    found: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        yield* save({ threadId, kind: "found", since: deps.now(), failedAt: null });
         yield* deps.later(GATHER_MS);
       }),
 
@@ -407,6 +428,7 @@ export const make = (deps: Deps) => {
           pendingKey("ended", id),
           pendingKey("merged", id),
           pendingKey("stopped", id),
+          pendingKey("found", id),
           toldKey(id),
           attendedKey(id),
         ],

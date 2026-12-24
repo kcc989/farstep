@@ -64,6 +64,12 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   "review-agents": { scene: "review-agents", shows: "Review agents" },
   reviews: { scene: "finding-open", shows: "Farstep" },
+  // The chip of a review that runs opens the reviewer's thread.
+  "running-review": {
+    scene: "chat",
+    shows: "The review is saved: one high finding",
+    size: "1440x1000",
+  },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },

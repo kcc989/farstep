@@ -13,7 +13,7 @@ export interface Facts {
 
 /** Why a change without proof waits. A review that ends can answer it. */
 export const NO_PROOF =
-  'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change.';
+  'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change. If the button is not there, turn on the Verifier in Project settings, Review agents.';
 
 export type Verdict =
   | { readonly allowed: MergeAllowed; readonly reason?: undefined }

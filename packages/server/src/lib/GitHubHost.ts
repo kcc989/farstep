@@ -66,6 +66,10 @@ const LineComment = Schema.Struct({
   line: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
+const Made = Schema.Struct({ id: Schema.Number });
+
+const Visible = Schema.Struct({ private: Schema.Boolean });
+
 const Page = Schema.Struct({ html_url: Schema.String });
 
 const Mutation = Schema.fromJsonString(
@@ -237,6 +241,17 @@ export const make = (
       GitHubWork.ask(call, Page, "POST", `${root(slug)}/issues/${number}/comments`, {
         body: text,
       }).pipe(Effect.map((made) => made.html_url)),
+
+    addComment: (slug, number, text) =>
+      GitHubWork.ask(call, Made, "POST", `${root(slug)}/issues/${number}/comments`, {
+        body: text,
+      }).pipe(Effect.map((made) => made.id)),
+
+    editComment: (slug, _number, id, text) =>
+      GitHubWork.ask(call, Made, "PATCH", `${root(slug)}/issues/comments/${id}`, { body: text }),
+
+    isPublic: (slug) =>
+      GitHubWork.ask(call, Visible, "GET", root(slug)).pipe(Effect.map((repo) => !repo.private)),
 
     pullDiff: (slug, number) =>
       Effect.gen(function* () {
