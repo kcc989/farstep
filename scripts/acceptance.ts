@@ -697,7 +697,6 @@ const program = Effect.gen(function* () {
         name: `acceptance-fork-${Date.now()}`,
         instructions: "",
         repositories: [],
-        kind: "conversation",
       });
 
       const settings = yield* client.GetModelSettings({});
@@ -730,12 +729,34 @@ const program = Effect.gen(function* () {
       const question =
         "Run no tool for this. Which number did the command print, and which code word did I tell you? Write unknown for one that you do not know.";
 
-      const threadId = project.orchestratorId;
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `fork-${Date.now().toString(36)}`,
+      });
 
-      const first = yield* say(
-        threadId,
-        "Run this command one time: od -An -N4 -tu4 /dev/urandom. Do not write its output in your answer. Answer only: done",
+      // A worker: a chat has no shell.
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: "Run one command",
+        body: "Run this command one time in the shell: od -An -N4 -tu4 /dev/urandom. Change no files. Never write its output in a message, a report or a file. End with the word done.",
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("fork: no thread started.");
+
+      const first = yield* askUntil(
+        transcript(threadId),
+        (entries) => {
+          const state = entries.filter(Entry.guards.StateChanged).at(-1)?.state;
+
+          return state !== undefined && settled(state) && entries.some(Entry.guards.ToolResult);
+        },
+        8 * MINUTE,
       );
+
+      for (const entry of first) console.log(`  ${JSON.stringify(entry).slice(0, 700)}`);
 
       const second = yield* say(threadId, "The code word is PELICAN. Answer only: noted");
       const taken = second.find(Entry.guards.User);
