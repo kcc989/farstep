@@ -36,6 +36,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 
 ## Rules
 
+- A change that a person notices adds one small file to `changelog/`, in words for the person who uses
+  Farstep (`changelog/README.md`). For other changes, write `Changelog: none` in a commit message. CI checks it.
 - A change of the contract must still read what older versions stored: new fields are optional.
 - The Mac app and a deployment update at different times, in either order. `bun scripts/contract-check.ts`
   finds a change of the contract that breaks one of them (`docs/versions.md`).

@@ -97,9 +97,10 @@ says. The build then installs by itself (`src/update.rs`):
 - when the app quits;
 - when nobody has touched the Mac for 15 minutes and nothing is open that a restart would
   lose. The app opens again behind the other windows, on the same chat;
-- at once, with **Update** at the bottom of the sidebar, which shows while a build is ready.
+- at once, from **Update Farstep** at the bottom of the sidebar. It opens Settings > General > Updates,
+  the one place for the app and the deployment (`src/ui/version.rs`).
 
-Opened from its disk image, the app can't replace itself. The sidebar then shows **Install**: it
+Opened from its disk image, the app can't replace itself. The sidebar then shows **Install Farstep**: it
 puts the app in Applications (never over a newer build), ejects the image and opens the app there.
 
 **Check for Updates…** in the Farstep menu, or the button on Settings > General, looks at once.
