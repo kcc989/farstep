@@ -144,10 +144,19 @@ pub fn close(s: &mut State) {
     }
 }
 
-/// The page goes to `route`: a second thread stays only beside another chat or the inbox (`besideFits`).
+/// Whether a thread can stay beside the page `route`: the inbox, which is of all projects, or
+/// another chat of the thread's own project (`besideFits`).
+fn fits(route: &Route, thread: &Route) -> bool {
+    match route {
+        Route::Inbox => true,
+        Route::Thread(..) | Route::Project(_) => route.project_id() == thread.project_id() && route != thread,
+        _ => false,
+    }
+}
+
+/// The page goes to `route`: a second thread that does not belong there closes.
 pub fn page_goes(s: &mut State, route: &Route) {
-    let fits = matches!(route, Route::Thread(..) | Route::Project(_) | Route::Inbox);
-    if !s.right && s.beside.as_ref().is_some_and(|other| !fits || other.route == *route) {
+    if !s.right && s.beside.as_ref().is_some_and(|other| !fits(route, &other.route)) {
         close(s);
     }
 }
@@ -169,8 +178,17 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{on_side, turn};
+    use super::{fits, on_side, turn};
     use crate::app::{Route, State};
+
+    #[test]
+    fn a_thread_stays_beside_its_own_project_only() {
+        let thread = |project: &str, id: &str| Route::Thread(project.into(), id.into());
+        let open = thread("a", "1");
+        assert!([Route::Inbox, Route::Project("a".into()), thread("a", "2")].iter().all(|page| fits(page, &open)));
+        let others = [Route::Home, Route::Project("b".into()), thread("b", "2"), open.clone()];
+        assert!(!others.iter().any(|page| fits(page, &open)));
+    }
 
     #[test]
     fn a_turn_keeps_what_belongs_to_the_app() {
