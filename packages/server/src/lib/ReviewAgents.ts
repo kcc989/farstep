@@ -114,7 +114,10 @@ export const next = (
 ): Step => {
   if (BUSY.includes(state)) return "wait";
 
-  if (stored === null) return agent.enabled ? "start" : "wait";
+  // Off means that nothing runs, also when it asked for a fix before.
+  if (!agent.enabled) return "wait";
+
+  if (stored === null) return "start";
 
   if (isRunning(stored, now)) return "wait";
 
@@ -131,8 +134,7 @@ export const next = (
     )
       return "keep";
 
-    // An agent that is off still checks the fix that it asked for.
-    return agent.enabled || inLoop ? "start" : "wait";
+    return "start";
   }
 
   // The thread changed nothing: it may have said why a finding is wrong.

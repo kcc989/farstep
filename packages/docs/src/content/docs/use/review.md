@@ -19,7 +19,9 @@ With nothing to say, merge from the same pane. The button is there when the chan
 
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. With one of them on, **Run a review** on a change's card starts it at once.
+
+While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
@@ -53,7 +55,7 @@ Each page uses your model account. To turn off the automatic pages or choose the
 
 The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
-It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Review agents > Verifier**.
+It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Review agents > Verifier**. The button then goes away too.
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, open **How to run it** in the verifier's settings. What you write there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 

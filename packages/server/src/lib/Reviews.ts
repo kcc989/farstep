@@ -604,7 +604,8 @@ export const make = (deps: Deps) => {
       }),
 
     /**
-     * The owner asks for a review now, with one agent or with those that read the change.
+     * The owner asks for a review now, with one agent or with those that read the change. Only
+     * agents that are on can be asked.
      * A string is why there is none.
      */
     startNow: (threadId: ThreadId, agentId: string | null) =>
@@ -615,18 +616,13 @@ export const make = (deps: Deps) => {
         if (author === null || changes.length === 0)
           return "This thread has no open change to review yet.";
 
-        const list = yield* agents;
-        const readers = list.filter((agent) => !isVerifier(agent));
-        const on = readers.filter((agent) => agent.enabled);
+        const wanted = (yield* agents).filter(
+          (agent) =>
+            agent.enabled && (agentId === null ? !isVerifier(agent) : agent.id === agentId),
+        );
 
-        const wanted =
-          agentId === null
-            ? on.length > 0
-              ? on
-              : readers.slice(0, 1)
-            : list.filter((agent) => agent.id === agentId);
-
-        if (wanted.length === 0) return "This project has no such review agent.";
+        if (wanted.length === 0)
+          return "This review agent is off. Turn it on in Project settings, Review agents.";
 
         for (const change of changes) {
           const repository = yield* repositoryOf(change);

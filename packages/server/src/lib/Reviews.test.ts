@@ -229,6 +229,21 @@ const played = (over: Partial<Proof> = {}): Proof => ({
   ...over,
 });
 
+it("starts nothing with an agent that is off, also when it waits for a fix", async () => {
+  const { reviews, sent, push, answer } = await project();
+
+  await push("a1", "p1");
+  await answer({ summary: "One problem.", findings: [HIGH] });
+  await run(reviews.saveAgent({ ...(REVIEW_PRESETS[0] ?? VERIFIER), enabled: false }));
+  await push("a2", "p2");
+  expect(sent).toHaveLength(1);
+
+  for (const agent of [null, "code-review", VERIFIER.id])
+    expect(await run(reviews.startNow(author, agent))).toContain("is off");
+
+  expect(sent).toHaveLength(1);
+});
+
 it("ties proof to one commit and sends failed scenarios back", async () => {
   const flow = await project(VERIFIER);
   const a = "a".repeat(40);

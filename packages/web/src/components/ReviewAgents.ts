@@ -18,6 +18,7 @@ import {
   reviewLabel,
   RUN_NOTES_LIMIT,
   RunNotes,
+  runningText,
   type Severity,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
@@ -51,7 +52,8 @@ import { Dropdown } from "./Dropdown.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
- * what they found; `ReviewAgentsPage` is the project's list of agents in its settings.
+ * what they found; `RunningReviews` says over the message box which ones work now;
+ * `ReviewAgentsPage` is the project's list of agents in its settings.
  */
 
 /* ---------- What they found, on a change's card ---------- */
@@ -339,6 +341,10 @@ export const ReviewFindings = Html.component({
         threadId: ThreadId.make(props.threadId),
       }),
     },
+    agents: {
+      query: ListReviewAgents,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
   },
 })
   .make({
@@ -437,7 +443,13 @@ export const ReviewFindings = Html.component({
         (): ReadonlyArray<Review> => [],
       ).filter((review) => repository === null || review.repository === repository);
 
-      if (reviews.length === 0 && !h.props.open) return h.div.class("review-agents-none");
+      // Only an agent that is on can be asked for a review.
+      const on = AsyncResult.getOrElse(
+        h.queries.agents,
+        (): ReadonlyArray<ReviewAgent> => [],
+      ).filter((agent) => h.props.open && agent.enabled);
+
+      if (reviews.length === 0 && on.length === 0) return h.div.class("review-agents-none");
 
       const busy = reviews.some((review) => isRunning(review, now));
       const high = reviews.flatMap(openHigh).length;
@@ -462,7 +474,7 @@ export const ReviewFindings = Html.component({
           ? null
           : h.p.class("review-agent-note danger").attr("role", "alert").children(model.notice),
         h.div.class("review-agents-foot").children(
-          h.props.open && !busy
+          !busy && on.some((agent) => !isVerifier(agent))
             ? h.button
                 .class("button button-quiet button-small")
                 .attr("type", "button")
@@ -471,7 +483,7 @@ export const ReviewFindings = Html.component({
                 .on("click", Message.ClickedReview())
                 .children(read ? "Review again" : "Run a review")
             : null,
-          h.props.open && !busy
+          !busy && on.some(isVerifier)
             ? h.button
                 .class("button button-quiet button-small")
                 .attr("type", "button")
@@ -495,12 +507,70 @@ export const ReviewFindings = Html.component({
   .pipe(
     Component.provide([
       ListReviews.layer,
+      ListReviewAgents.layer,
       StartReview.layer,
       SetFinding.layer,
       SendReview.layer,
       SendWithFiles.layer,
     ]),
   );
+
+/* ---------- The reviews that run, over the message box ---------- */
+
+/**
+ * One chip for each review that runs. The change's card is not in view beside a chat, and a merge
+ * can wait for these. The gear leads to the setting: the verifier is on with nobody asking for it.
+ */
+export const RunningReviews = Html.component({
+  name: "RunningReviews",
+  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  queries: {
+    reviews: {
+      query: ListReviews,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        threadId: ThreadId.make(props.threadId),
+      }),
+    },
+  },
+})
+  .make({
+    init: () => ({}),
+    update: {},
+    view: (h) => {
+      const now = Date.now();
+      const { projectId } = h.props;
+
+      return h.div.class("review-chips").children(
+        AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => [])
+          .filter((review) => isRunning(review, now))
+          .map((review) =>
+            h.div
+              .key(review.id)
+              .class("review-chip")
+              .children(
+                h.a
+                  .class("review-chip-open")
+                  .attr(
+                    "href",
+                    AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
+                  )
+                  .attr("title", "Watch the review")
+                  .children(spinner(h, 13), h.span.children(runningText(review))),
+                h.a
+                  .class("review-chip-setting")
+                  .attr("href", AppRoute.ReviewAgents.href({ params: { projectId } }))
+                  .attr("title", "Choose which agents review your changes")
+                  .attr("aria-label", "Review agent settings")
+                  .children(icon(h, "gear", 15)),
+              ),
+          ),
+      );
+    },
+  })
+  .pipe(Component.provide([ListReviews.layer]));
 
 /* ---------- The agents, in the project's settings ---------- */
 

@@ -272,6 +272,13 @@ export const reviewLabel = (review: Review, now: number) => {
   return open === 0 ? "Passed" : `${open} open ${open === 1 ? "finding" : "findings"}`;
 };
 
+/**
+ * A review that runs, for a person who may not know that the project has review agents: what
+ * works on the change now, and what it does.
+ */
+export const runningText = (review: Pick<Review, "agentId" | "agentName">) =>
+  `${review.agentName} is ${review.agentId === VERIFIER.id ? "testing" : "reading"} this change`;
+
 /** Findings as line comments, to show in the review pane or to send to an agent. */
 export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray<ReviewComment> =>
   findings.slice(0, MAX_REVIEW_COMMENTS).map((finding) => ({

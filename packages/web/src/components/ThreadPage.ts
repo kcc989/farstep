@@ -120,7 +120,7 @@ import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { ReviewFindings } from "./ReviewAgents.ts";
+import { ReviewFindings, RunningReviews } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -4641,17 +4641,23 @@ export const ThreadPageNoDeps = Html.component({
                             },
                           })
                         : null,
-                      h.div
-                        .class("dock-status")
-                        .children(
-                          summary?.state === "Working" && tasks.length > 0
-                            ? taskList(h, tasks)
-                            : null,
-                          summary === null || changesOf(summary).length === 0
-                            ? null
-                            : h.div.class("pr-chips").children(changeChips(h, summary)),
-                          orchestrator ? null : jumpToLatest(h),
-                        ),
+                      h.div.class("dock-status").children(
+                        summary?.state === "Working" && tasks.length > 0
+                          ? taskList(h, tasks)
+                          : null,
+                        summary === null || changesOf(summary).length === 0
+                          ? null
+                          : h.div.class("pr-chips").children(
+                              changeChips(h, summary),
+                              hasOpenChange(summary)
+                                ? RunningReviews(h, {
+                                    key: `running-${summary.id}`,
+                                    props: { projectId: summary.projectId, threadId: summary.id },
+                                  })
+                                : null,
+                            ),
+                        orchestrator ? null : jumpToLatest(h),
+                      ),
                       orchestrator && (project?.buttons?.length ?? 0) > 0
                         ? h.div
                             .class("composer-buttons")

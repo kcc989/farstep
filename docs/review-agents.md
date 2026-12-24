@@ -7,10 +7,17 @@ change is good.
 One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
-A project also starts with three that read, all off: **Code review**, **Slop** and **Security**. The
-owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none of them on,
-**Run a review** on a change's card runs the first one once. Each has instructions, optional
-path patterns, a model, and a switch that says whether open high findings go back for a fix.
+A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
+The owner turns them on, edits them and adds more in Project settings, up to 8 in all. Each has
+instructions, optional path patterns, a model, and a switch that says whether open high findings go
+back for a fix.
+
+An agent that is off does nothing: it starts no review, also not for a fix that it asked for before,
+and nobody can ask it for one. The change's card shows **Run a review** and **Check that it works**
+only when an agent for it is on.
+
+While a review runs, a chip over the thread's message box says which agent works on the change. It
+opens the reviewer's thread, and its gear opens the setting.
 
 ## The loop
 
