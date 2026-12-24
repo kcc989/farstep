@@ -197,6 +197,7 @@ import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
+import * as McpServer from "./lib/McpServer.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
@@ -274,25 +275,45 @@ export const renderTemplate = (template: string, secret: string) =>
     )
     .replaceAll("{secret}", secret);
 
+/** The MCP servers that this Worker answers for itself. */
+const OWN_SERVERS: ReadonlySet<string> = new Set([
+  Memory.MEMORY_SERVER,
+  PermitMcp.SERVER,
+  CARDS_SERVER,
+  FilesMcp.FILES_SERVER,
+  ProjectMcp.PROJECT_SERVER,
+  Artifacts.ARTIFACTS_SERVER,
+]);
+
+const requestText = (request: Request) =>
+  Effect.tryPromise(() => request.text()).pipe(Effect.orElseSucceed(() => ""));
+
+/** What a call to one of Farstep's own MCP servers asks. Null: it is not JSON-RPC. */
+const mcpBody = (request: Request) =>
+  requestText(request).pipe(
+    Effect.map((text) => Option.getOrNull(Schema.decodeUnknownOption(McpServer.BodyText)(text))),
+  );
+
+/** Null: the call was a notification, which gets no answer. */
+const mcpAnswer = (
+  reply:
+    | McpServer.Reply
+    | McpBridge.Reply
+    | ReadonlyArray<McpServer.Reply | McpBridge.Reply>
+    | null,
+) =>
+  reply === null
+    ? Effect.succeed(HttpServerResponse.empty({ status: 202 }))
+    : HttpServerResponse.json(reply);
+
 /** The built-in cards server: weather, scores and maps from public sources, no token. */
 const cardsServer = (request: Request) =>
   Effect.gen(function* () {
-    if (request.method !== "POST")
-      return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+    const body = yield* mcpBody(request);
 
-    const text = yield* Effect.tryPromise(() => request.text()).pipe(
-      Effect.catch(() => Effect.succeed("")),
-    );
-
-    const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-    if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
-
-    const reply = yield* Cards.handle(body.value);
-
-    if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-    return yield* HttpServerResponse.json(reply);
+    return yield* body === null
+      ? HttpServerResponse.json(McpServer.invalidRequest)
+      : Effect.flatMap(Cards.handle(body), mcpAnswer);
   });
 
 const denied = (reason: string) =>
@@ -2055,9 +2076,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const memoryServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const threadId = props.threadId ?? "";
         const summary = threadId === "" ? null : yield* threads.getByName(threadId).summary();
 
@@ -2103,34 +2121,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
           propose: (change) => owner().addPendingMemory(change),
         };
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        const reply = yield* MemoryMcp.handle(deps, body);
 
-        const reply = yield* MemoryMcp.handle(deps, body.value);
-
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** The project's own files, for threads with or without a workspace. */
     const filesServer = (projectId: string, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+        const body = yield* mcpBody(request);
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* FilesMcp.handle(
           {
@@ -2150,12 +2155,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
               ),
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** The saved data and the tabs of the project's artifacts, for its threads. */
@@ -2165,16 +2168,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // An agent in a container is named by threadId; a thread that is the client itself is not.
         const threadId = props.threadId || props.clientId;
 
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+        const body = yield* mcpBody(request);
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* ArtifactsMcp.handle(
           {
@@ -2207,12 +2203,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a tab." })
                 : projects.getByName(projectId).agentTab(threadId, id, tab),
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /**
@@ -2264,9 +2258,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Farstep's own actions for agents: threads and issues of the caller's project. */
     const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const project = projects.getByName(props.projectId);
         const threadId = props.threadId ?? props.clientId ?? "";
         const all = yield* project.threads();
@@ -2276,13 +2267,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (self === null) return denied("the project server needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const info = yield* project.get();
 
@@ -2601,23 +2588,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
             explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        // No stream from server to client. Claude Code asks for one with a GET, and any other
-        // answer than 405 makes it ask again each second, for as long as the CLI is open: that
-        // kept idle workspaces running.
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const threadId = props.threadId ?? "";
         const stub = threads.getByName(threadId);
         const summary = threadId === "" ? null : yield* stub.summary();
@@ -2625,51 +2604,35 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (summary === null || summary.projectId !== props.projectId)
           return denied("permit needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* PermitMcp.handle(
           (tool, input) => stub.permit(tool, input),
           { servers: stub.programServers(), run: (code) => stub.runProgram(code) },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** A connected server for a CLI agent, answered by the calling thread. */
     const bridgeServer = (threadId: string, projectId: string, name: string, request: Request) =>
       Effect.gen(function* () {
-        // No stream from server to client: the thread delivers late results as new turns.
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const stub = threads.getByName(threadId);
         const summary = yield* stub.summary();
 
         if (summary === null || summary.projectId !== projectId)
           return denied("MCP needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
         const reply = yield* stub
-          .mcpBridge(name, text)
+          .mcpBridge(name, yield* requestText(request))
           .pipe(Effect.catchTag("McpThreadError", () => Effect.succeed(undefined)));
 
         if (reply === undefined) return denied(`no MCP connection named ${name}`);
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /* ---------- MCP gateway ---------- */
@@ -2682,6 +2645,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const url = new URL(request.url);
         const [, name = "", ...rest] = url.pathname.split("/");
+        const forCli = props.threadId !== undefined && props.threadId !== "";
+
+        // Farstep's own servers, and the bridge, send no stream to the client. Claude Code asks
+        // for one with a GET, and any other answer than 405 makes it ask again each second, for
+        // as long as the CLI is open: that kept idle workspaces running.
+        if (
+          request.method !== "POST" &&
+          (OWN_SERVERS.has(decodeURIComponent(name)) ||
+            name.startsWith(McpBridge.GATE_PREFIX) ||
+            (forCli && name !== LINEAR_SERVER))
+        )
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
 
         if (name.startsWith(McpBridge.GATE_PREFIX) && props.threadId !== undefined)
           return yield* bridgeServer(
@@ -2708,7 +2683,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // A CLI agent in a container: its thread is the server's client, and the CLI
         // gets a plain server in front of it (lib/McpBridge.ts).
-        if (props.threadId !== undefined && props.threadId !== "")
+        if (props.threadId !== undefined && forCli)
           return yield* bridgeServer(
             props.threadId,
             props.projectId,

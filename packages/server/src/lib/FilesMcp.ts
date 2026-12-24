@@ -3,7 +3,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
  * The built-in `files` MCP server: the project's files, for every thread of a project.
@@ -153,7 +153,7 @@ const read = (deps: Deps, target: string, offset: number) =>
   });
 
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, call: ToolCall) =>
+export const callTool = (deps: Deps, call: McpServer.ToolCall) =>
   Effect.gen(function* () {
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
 
@@ -184,53 +184,13 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     return fail(`No tool named ${call.name}.`);
   });
 
-const answer = (deps: Deps, request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const reply = { jsonrpc: "2.0" as const, id: request.id };
-
-    if (request.method === "initialize")
-      return {
-        ...reply,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-files", version: "1.0.0" },
-        },
-      };
-
-    if (request.method === "ping") return { ...reply, result: {} };
-
-    if (request.method === "tools/list") return { ...reply, result: { tools: TOOLS } };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        ...reply,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      };
-    }
-
-    return {
-      ...reply,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-files",
+      tools: Effect.succeed(TOOLS),
+      call: (call) => callTool(deps, call),
+    },
+    body,
+  );

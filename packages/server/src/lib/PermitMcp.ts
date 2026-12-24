@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
 import * as CodeMode from "./CodeMode.ts";
-import type { Body, Request } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
  * The "farstep" MCP server in a Mode B container. Claude Code calls its tool `permit`
@@ -61,83 +61,42 @@ const runTool = (servers: ReadonlyArray<string>) => ({
 
 export type Permit = (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
 
-const answer = (permit: Permit, programs: Programs, request: Request) =>
+const answerPermit = (permit: Permit, asked: McpServer.ToolCall["arguments"]) =>
   Effect.gen(function* () {
-    if (request.id === undefined) return null;
+    const parsed = Option.getOrElse(Schema.decodeUnknownOption(PermitInput)(asked), () => ({
+      tool_name: "",
+      input: {},
+    }));
 
-    const id = request.id;
+    const input = parsed.input ?? {};
+    const verdict = yield* permit(parsed.tool_name, JSON.stringify(input));
 
-    if (request.method === "initialize")
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep", version: "1.0.0" },
-        },
-      };
+    const decision = verdict.ok
+      ? { behavior: "allow", updatedInput: input }
+      : { behavior: "deny", message: verdict.message };
 
-    if (request.method === "tools/list") {
-      const servers = yield* programs.servers;
-      const tools = servers.length === 0 ? [TOOL] : [TOOL, runTool(servers)];
-
-      return { jsonrpc: "2.0" as const, id, result: { tools } };
-    }
-
-    if (request.method === "tools/call" && request.params?.name === RUN) {
-      const { code } = Option.getOrElse(
-        Schema.decodeUnknownOption(ProgramInput)(request.params.arguments),
-        () => ({ code: "" }),
-      );
-
-      const { isError, text } = yield* programs.run(code);
-
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: { content: [{ type: "text", text }], isError },
-      };
-    }
-
-    if (request.method === "tools/call" && request.params?.name === TOOL.name) {
-      const parsed = Option.getOrElse(
-        Schema.decodeUnknownOption(PermitInput)(request.params.arguments),
-        () => ({ tool_name: "", input: {} }),
-      );
-
-      const input = parsed.input ?? {};
-      const verdict = yield* permit(parsed.tool_name, JSON.stringify(input));
-
-      const decision = verdict.ok
-        ? { behavior: "allow", updatedInput: input }
-        : { behavior: "deny", message: verdict.message };
-
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: { content: [{ type: "text", text: JSON.stringify(decision) }] },
-      };
-    }
-
-    if (request.method === "ping") return { jsonrpc: "2.0" as const, id, result: {} };
-
-    return {
-      jsonrpc: "2.0" as const,
-      id,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
+    return { text: JSON.stringify(decision), isError: false };
   });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
 
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (permit: Permit, programs: Programs, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(permit, programs, body);
+export const handle = (permit: Permit, programs: Programs, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep",
+      tools: Effect.map(programs.servers, (servers) =>
+        servers.length === 0 ? [TOOL] : [TOOL, runTool(servers)],
+      ),
+      call: ({ name, arguments: asked }) => {
+        if (name === TOOL.name) return answerPermit(permit, asked);
 
-    const answers = yield* Effect.forEach(body, (message) => answer(permit, programs, message));
-    const out = answers.filter((item) => item !== null);
+        if (name !== RUN) return Effect.succeed({ text: `No tool named ${name}.`, isError: true });
 
-    return out.length === 0 ? null : out;
-  });
+        const { code } = Option.getOrElse(Schema.decodeUnknownOption(ProgramInput)(asked), () => ({
+          code: "",
+        }));
+
+        return programs.run(code);
+      },
+    },
+    body,
+  );

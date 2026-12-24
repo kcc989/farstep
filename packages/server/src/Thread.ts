@@ -136,7 +136,7 @@ import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
-import * as MemoryMcp from "./lib/MemoryMcp.ts";
+import * as McpServer from "./lib/McpServer.ts";
 import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
@@ -6030,7 +6030,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.gen(function* () {
             const parsed = Schema.decodeUnknownOption(McpBridge.BodyText)(body);
 
-            if (Option.isNone(parsed)) return MemoryMcp.invalidRequest;
+            if (Option.isNone(parsed)) return McpServer.invalidRequest;
 
             const current = yield* meta;
 

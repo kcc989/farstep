@@ -14,7 +14,7 @@ import { LIST_LIMIT } from "./ArtifactData.ts";
 import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, pageGuide, tabIconOf } from "./Artifacts.ts";
 import * as PageCheck from "./PageCheck.ts";
 import * as RareTools from "./RareTools.ts";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
  * The built-in `artifacts` MCP server: an artifact's page or document, its saved data and its tab in
@@ -441,7 +441,7 @@ const requestOf = (
 };
 
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, call: ToolCall) =>
+export const callTool = (deps: Deps, call: McpServer.ToolCall) =>
   Effect.gen(function* () {
     if (call.name === "page_guide") return ok(pageGuide);
 
@@ -521,7 +521,7 @@ const NewDocument = Schema.Struct({
 
 const asResult = (said: Said) => (said.ok ? ok(said.text) : fail(said.text));
 
-const documentTool = (deps: Deps, call: ToolCall, id: string) =>
+const documentTool = (deps: Deps, call: McpServer.ToolCall, id: string) =>
   Effect.gen(function* () {
     if (call.name === "comment_reply") {
       const reply = Schema.decodeUnknownOption(CommentReply)(call.arguments ?? {});
@@ -570,7 +570,7 @@ const PAGE_TOOLS: ReadonlyArray<string> = [
   "page_use",
 ];
 
-const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type) =>
+const pageTool = (deps: Deps, call: McpServer.ToolCall, id: string, args: typeof Args.Type) =>
   Effect.gen(function* () {
     if (call.name === "page_read") {
       const page = yield* deps.page(id);
@@ -626,57 +626,13 @@ const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type
     return saved.ok ? ok(saved.text) : fail(saved.text);
   });
 
-const answer = (deps: Deps, request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const reply = { jsonrpc: "2.0" as const, id: request.id };
-
-    if (request.method === "initialize")
-      return {
-        ...reply,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-artifacts", version: "1.0.0" },
-        },
-      };
-
-    if (request.method === "ping") return { ...reply, result: {} };
-
-    if (request.method === "tools/list")
-      return {
-        ...reply,
-        result: { tools: RareTools.marked(ARTIFACTS_SERVER, TOOLS, yield* deps.kind) },
-      };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        ...reply,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      };
-    }
-
-    return {
-      ...reply,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-artifacts",
+      tools: Effect.map(deps.kind, (kind) => RareTools.marked(ARTIFACTS_SERVER, TOOLS, kind)),
+      call: (call) => callTool(deps, call),
+    },
+    body,
+  );

@@ -2,7 +2,7 @@ import { Card, CARDS_SERVER, type Game, formatCard, skyLabel } from "@farstep/co
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
  * The built-in `cards` MCP server: tools that answer with a card (see the
@@ -755,7 +755,7 @@ export const TOOLS = [
 const invalid = (name: string) =>
   new CardError({ message: `The arguments of ${name} do not match its schema.` });
 
-const run = (call: ToolCall) => {
+const run = (call: McpServer.ToolCall) => {
   const input = call.arguments ?? {};
 
   if (call.name === "weather")
@@ -786,7 +786,7 @@ const run = (call: ToolCall) => {
 };
 
 /** Run one tool. A failure is text for the model, which then answers without the card. */
-export const callTool = (call: ToolCall) =>
+export const callTool = (call: McpServer.ToolCall) =>
   run(call).pipe(
     Effect.map((text) => ({ text, isError: false })),
     Effect.catch((error) =>
@@ -813,59 +813,15 @@ export const refresh = (name: string, input: string, date: string | undefined) =
     });
   });
 
-const answer = (request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const id = request.id;
-
-    if (request.method === "initialize")
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-cards", version: "1.0.0" },
-          instructions:
-            "Cards for weather, scores and maps. Each tool shows a card and returns its facts.",
-        },
-      };
-
-    if (request.method === "ping") return { jsonrpc: "2.0" as const, id, result: {} };
-
-    if (request.method === "tools/list")
-      return { jsonrpc: "2.0" as const, id, result: { tools: TOOLS } };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool({
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      };
-    }
-
-    return {
-      jsonrpc: "2.0" as const,
-      id,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(body);
-
-    const answers = yield* Effect.forEach(body, answer);
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-cards",
+      instructions:
+        "Cards for weather, scores and maps. Each tool shows a card and returns its facts.",
+      tools: Effect.succeed(TOOLS),
+      call: callTool,
+    },
+    body,
+  );
