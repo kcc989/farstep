@@ -40,6 +40,14 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href={font.href} />
     <style is:inline set:html={cssVariables()} />
+    <script is:inline>
+      // The page follows the device, until the reader chooses. Set before the first paint.
+      try {
+        const saved = localStorage.getItem("farstep.theme");
+
+        if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+      } catch {}
+    </script>
   </head>
   <body>
     <div class="shell" id="shell">
@@ -108,7 +116,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               </a>
             </div>
             <div class="side-group">
-              <div class="side-group-label">Recents</div>
+              <div class="side-group-label">FAQs</div>
               {questions.map((question) => (
                 <a class="side-row" href={`#${question.id}`} data-group={question.id}>
                   <span class="side-label">{question.title}</span>
@@ -116,7 +124,19 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               ))}
             </div>
           </nav>
-          <p class="side-note">Open source, Apache 2.0. Not a Cloudflare product.</p>
+          <div class="side-end">
+            <button class="side-row" type="button" data-theme-switch>
+              <span class="side-icon theme-to-dark">
+                <Icon name="moon" />
+              </span>
+              <span class="side-icon theme-to-light">
+                <Icon name="sun" />
+              </span>
+              <span class="side-label theme-to-dark">Dark mode</span>
+              <span class="side-label theme-to-light">Light mode</span>
+            </button>
+            <p class="side-note">Open source, Apache 2.0. Not a Cloudflare product.</p>
+          </div>
         </div>
       </aside>
       <div class="scrim" data-close aria-hidden="true"></div>
@@ -135,8 +155,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             <h1 class="lead">Coding agents on Cloudflare, with any model</h1>
             <div class="prose">
               <p>
-                Farstep is an open source app for coding agents. One command puts your own copy in
-                your Cloudflare account. This page is a model of the app, so look around.
+                Farstep is an open source app for coding agents. Your coding agent can put your own
+                copy in your Cloudflare account. This page is a model of the app, so look around.
               </p>
             </div>
             <div class="thread-rows topic-rows">
@@ -219,7 +239,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <h2 class="rail-label">Your copy</h2>
               <div class="rail-fact">
                 <span class="rail-fact-key">Install</span>
-                <span>One command</span>
+                <span>With your coding agent</span>
               </div>
               <div class="rail-fact">
                 <span class="rail-fact-key">Account</span>
@@ -798,17 +818,20 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <ol>
                 <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
                 <li>
-                  Run the command below, and approve the sign-in on Cloudflare's own page. You need
-                  git and Node 20 or newer.
+                  Copy the prompt below and paste it into your coding agent. The agent asks you
+                  three short questions and does the install.
                 </li>
-                <li>Open the link it prints, and connect a model.</li>
+                <li>Approve the sign-in on Cloudflare's own page.</li>
+                <li>Open the link you get, and connect a model.</li>
               </ol>
               <p>
-                It takes about 10 minutes. To take it out again, run <code>npx farstep remove</code>
-                .
+                Do you prefer a terminal? Run <code>npx farstep</code> yourself. Both ways need git
+                and Node 20 or newer, and take about 10 minutes.
               </p>
               <p>
-                You can also paste a prompt into Claude Code or Codex, or{" "}
+                {"To take it out again, run "}
+                <code>npx farstep remove</code>
+                {". On Windows, "}
                 <a href={`${DOCS}/start/deploy/`}>deploy from a GitHub fork</a>.
               </p>
             </div>
@@ -913,7 +936,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
       };
 
       const copy = async (button: HTMLElement) => {
-        const label = button.dataset["label"] ?? button.textContent ?? "";
+        const place = button.querySelector("[data-copy-label]") ?? button;
+        const label = button.dataset["label"] ?? place.textContent ?? "";
 
         const copied = await navigator.clipboard.writeText(button.dataset["copy"] ?? "").then(
           () => true,
@@ -921,11 +945,30 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         );
 
         button.dataset["label"] = label;
-        button.textContent = copied ? "Copied" : "Not copied";
+        place.textContent = copied ? "Copied" : "Not copied";
 
         if (status !== null)
           status.textContent = copied ? "Copied" : "The browser did not allow the copy.";
-        setTimeout(() => (button.textContent = label), 2000);
+        setTimeout(() => (place.textContent = label), 2000);
+      };
+
+      const switchTheme = () => {
+        const { dataset } = document.documentElement;
+
+        const dark =
+          dataset["theme"] === undefined
+            ? matchMedia("(prefers-color-scheme: dark)").matches
+            : dataset["theme"] === "dark";
+
+        const next = dark ? "light" : "dark";
+
+        dataset["theme"] = next;
+
+        try {
+          localStorage.setItem("farstep.theme", next);
+        } catch {
+          // The choice then lasts until the page closes.
+        }
       };
 
       document.addEventListener("click", (event) => {
@@ -963,11 +1006,14 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           copy: text,
           drawer: menu,
           set,
+          themeSwitch,
         } = button.dataset;
 
         if (index !== undefined) choose(Number(index));
 
         if (text !== undefined) void copy(button);
+
+        if (themeSwitch !== undefined) switchTheme();
 
         if (menu !== undefined) openDrawer(!shell?.classList.contains("drawer-open"));
 

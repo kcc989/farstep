@@ -66,18 +66,30 @@ const hue = project === "Storefront" ? "hue-teal" : "hue-green";
       <div class="composer-dock">
         <div class="composer install-box">
           <div class="composer-row">
-            <span class="install-sign" aria-hidden="true">
-              <Icon name="terminal" size={17} />
-            </span>
-            <code class="install-command">{COMMAND}</code>
-            <button class="button button-primary" type="button" data-copy={COMMAND}>
-              Copy
+            <div class="install-text">
+              <span class="install-hint">Paste into Claude Code or Codex</span>
+              <span class="install-message">Install Farstep on my Cloudflare account</span>
+            </div>
+            <button
+              class="button button-primary"
+              type="button"
+              data-copy={PROMPT}
+              aria-label="Copy the install prompt"
+            >
+              <span data-copy-label>Copy prompt</span>
             </button>
           </div>
         </div>
         <div class="composer-foot">
-          <button class="foot-button install-prompt" type="button" data-copy={PROMPT}>
-            Copy a prompt for your coding agent
+          <button
+            class="foot-button install-command"
+            type="button"
+            data-copy={COMMAND}
+            aria-label={`Copy the command ${COMMAND}`}
+          >
+            <span>Or run</span>
+            <code data-copy-label>{COMMAND}</code>
+            <Icon name="copy" size={14} />
           </button>
           <span class="spacer"></span>
           <div class="model-menu">

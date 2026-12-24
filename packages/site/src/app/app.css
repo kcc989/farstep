@@ -9,9 +9,13 @@
   text-decoration: none;
 }
 
+.side-end {
+  padding: 0 10px;
+}
+
 .side-note {
-  padding: 0 14px;
-  margin: 0 0 14px;
+  padding: 0 8px;
+  margin: 8px 0 14px;
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
@@ -35,35 +39,69 @@
   align-items: center;
 }
 
-.install-sign {
+.install-text {
   display: grid;
-  width: 36px;
-  flex: none;
-  color: var(--ink-3);
-  place-items: center;
-}
-
-.install-command {
   flex: 1;
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 16px;
+  padding: 4px 0 4px 12px;
+  gap: 1px;
 }
 
-.install-box .button {
-  min-width: 84px;
-  justify-content: center;
-}
-
-.install-prompt {
-  width: auto;
-  padding-inline: 8px;
+.install-hint {
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
 
-.install-prompt:hover {
+.install-message {
   color: var(--ink);
+  font-weight: 500;
+}
+
+.install-box .button {
+  min-width: 118px;
+  flex: none;
+  justify-content: center;
+}
+
+.composer-foot .install-command {
+  display: flex;
+  width: auto;
+  align-items: center;
+  padding-inline: 10px;
+  color: var(--ink-3);
+  gap: 6px;
+}
+
+.install-command code {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.install-command:hover {
+  color: var(--ink);
+}
+
+/* The switch names the theme that it goes to. */
+.theme-to-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .theme-to-light {
+  display: grid;
+}
+
+:root[data-theme="dark"] .theme-to-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-to-light {
+    display: grid;
+  }
+
+  :root:not([data-theme="light"]) .theme-to-dark {
+    display: none;
+  }
 }
 
 .model-menu-row:not(.selected) .model-menu-check {
