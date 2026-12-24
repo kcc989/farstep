@@ -1586,7 +1586,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const heard = yield* threads.getByName(link.by).handedBack(
             next.id,
-            `hand-back:${next.id}:${next.updatedAt}`,
+            `${HandBack.HAND_BACK}${next.id}:${next.updatedAt}`,
             HandBack.handBackText(next, found),
             Entry.cases.Message.make({
               id: "",

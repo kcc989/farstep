@@ -156,6 +156,7 @@ import {
   UpcallBody,
   vendorHosts,
 } from "./lib/Props.ts";
+import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
@@ -3414,7 +3415,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             !failed &&
             !compacting &&
             (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
-            (yield* selfWake.awaited).length > 0;
+            // One that ended during this turn has its result in the queue already.
+            ((yield* selfWake.awaited).length > 0 ||
+              (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)));
 
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;

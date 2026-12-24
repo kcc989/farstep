@@ -8,6 +8,9 @@ import { waitingReasonOf } from "./Report.ts";
 
 const TEXT_LIMIT = 4000;
 
+/** How the request id of such a message starts. */
+export const HAND_BACK = "hand-back:";
+
 export interface HandBack {
   /** What the thread left. The same again is not told twice. */
   readonly mark: string;
