@@ -302,6 +302,21 @@ export const Page = Schema.Struct({
 
 export type Page = typeof Page.Type;
 
+/** Answers that refuse the reader, whatever their body holds. */
+const REFUSED = new Set([401, 403, 429, 451, 503]);
+
+/**
+ * Whether a site sent a check for robots in place of its page: AWS and Cloudflare say so in a
+ * header, others answer 202 with a script only. There is nothing in it to read or to render.
+ */
+const isRobotCheck = (
+  { status, headers }: Pick<HttpClientResponse.HttpClientResponse, "status" | "headers">,
+  thin: boolean,
+) =>
+  headers["x-amzn-waf-action"] !== undefined ||
+  headers["cf-mitigated"] !== undefined ||
+  (status === 202 && thin);
+
 /** Fetch one page as text. Each redirect goes back through Egress, so each host is checked. */
 export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Render<R>) =>
   Effect.gen(function* () {
@@ -347,6 +362,14 @@ export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Rend
       const type = response.headers["content-type"] ?? "";
       const html = /html/i.test(type);
       const plain = html ? htmlToText(body, url.href) : body;
+
+      if (
+        REFUSED.has(response.status) ||
+        (html && isRobotCheck(response, plain.length < THIN_TEXT))
+      )
+        return yield* new WebError({
+          message: `${url.hostname} does not let automated readers in (status ${response.status}). Use another site that the search found`,
+        });
 
       // A JavaScript app sends a near-empty shell: render it to read what a person sees.
       const rendered =

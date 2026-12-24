@@ -410,7 +410,7 @@ const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
 export const FETCH_TOOL = {
   name: "web_fetch",
   description:
-    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next. When a page is refused or does not have the answer, open another one that the search found, or search again in other words. Only when that fails too, tell the owner what you could not confirm, and still give what the search said, with its date.",
+    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read a page that a search found, because a search summary can be incomplete or old. Open the page most likely to hold the whole answer first, such as the own site of the place, company or project; open two at once only when you cannot tell which is better. One page that answers for the right date is enough: then answer, with no more pages or searches to confirm it, unless sources disagree or a mistake would be costly. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next. When a page is refused or does not have the answer, open another one that the search found, or search again in other words. Only when that fails too, tell the owner what you could not confirm, and still give what the search said, with its date.",
   inputSchema: {
     type: "object",
     properties: {
@@ -866,7 +866,9 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
       if (Option.isNone(given)) return fail(WRONG_ARGS);
 
-      return ok(yield* deps.readPage(given.value.url, given.value.question));
+      const read = yield* deps.readPage(given.value.url, given.value.question);
+
+      return read.startsWith("Fetch failed:") ? fail(read) : ok(read);
     }
 
     if (call.name === ReviewAgents.SUBMIT_TOOL) {
