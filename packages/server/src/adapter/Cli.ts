@@ -807,7 +807,8 @@ const cliAdapter =
               .join(" ")}`;
 
             // A command (`/compact`, a skill) runs in a process of its own: the open process
-            // ends first, so two processes never write one conversation.
+            // ends first, so two processes never write one conversation. `/goal` can work for
+            // hours, so it runs in the open process, where it can still take a message (`join`).
             const endOpen = `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && `;
 
             // A new conversation ends the open process too: it would go on with the old one. The
@@ -821,7 +822,7 @@ const cliAdapter =
             const run =
               spec.chat === null
                 ? once
-                : prompt.startsWith("/")
+                : prompt.startsWith("/") && !/^\/goal\b/.test(prompt)
                   ? `${endOpen}${once}`
                   : `${restart ? endOpen : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
                       texts.word(prompt),

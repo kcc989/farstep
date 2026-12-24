@@ -499,7 +499,6 @@ export const toolsFor = (caller: Caller) => {
         Report.TOOL,
         ANSWER_TOOL,
         ...TOOLS,
-        ...GoalTools.WORKER_TOOLS,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
     : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>

@@ -3,6 +3,9 @@
 A goal is an outcome that takes several rounds of work. Farstep works toward it by
 itself until a separate agent has seen that every criterion is met.
 
+This page is about the goal of a project. A goal for one thread is Claude Code's own `/goal`: see
+[In one thread](#in-one-thread).
+
 1. Write what you want in the project chat, such as `Goal: people can import notes
    from any app` (`/goal` starts the line). The agent proposes a goal: the outcome,
    criteria to check, and limits.
@@ -34,13 +37,30 @@ The goal pauses, says why in the project chat, and sends a notification when:
 - the agent needs something only you can give.
 
 **Resume** goes on and forgets the counts of failures. At a limit, raise the limit first.
-A merge still follows the project's rules for merges: a goal does not merge changes.
+A merge still follows the project's rules for merges: a goal does not merge changes. With the
+rule `ask`, the goal goes on when you say yes. The project chat asks you when a change of the goal
+is ready (docs/project-news.md).
+
+## In one thread
+
+`/goal` and an outcome in a thread or a chat that runs on a Claude plan go to
+[Claude Code's own goal mode](https://code.claude.com/docs/en/goal). After each round a small model
+reads the conversation and says if the outcome is met, and the agent goes on until it is. Farstep
+adds nothing to it, but it must not stop it:
+
+- `work_report` ends a turn (`workspace/bin/end-turn`), and the goal is judged only after a turn that
+  ends by itself. So a report of "done" does not end the turn while a goal is open. A report of
+  "blocked" or "failed" does: the goal then goes on with your next message, or ends with `/goal clear`.
+- It runs in the open process of the chat (`adapter/Cli.ts`), so it takes messages while it works.
+
+It has no limit for money. Pi and Antigravity have no such command, so the `/` menu does not show it
+there. In the project chat, `/goal` asks for a goal of the project.
 
 ## Who may do what
 
 Only a person starts a goal, changes it, raises a limit, or says that it is met. The
-project chat's agent can propose, plan and pause. Other threads can read the goal. Only
-the thread that checks can give results. A project has one goal at a time.
+project chat's agent can propose, plan, read and pause. Only the thread that checks can give
+results. A project has one goal at a time.
 
 ## Events
 

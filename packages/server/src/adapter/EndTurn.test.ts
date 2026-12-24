@@ -19,7 +19,12 @@ interface Block {
 
 interface Call {
   readonly tool_name?: string;
-  readonly tool_input?: { readonly last?: boolean; readonly question?: boolean };
+  readonly tool_input?: {
+    readonly last?: boolean;
+    readonly question?: boolean;
+    readonly outcome?: string;
+  };
+  readonly transcript_path?: string;
 }
 
 interface Settings {
@@ -33,6 +38,10 @@ const said = (id: string, block: Block) =>
 const REPORT = { type: "tool_use", id: "call_1", name: "mcp__project__work_report" };
 
 const TEXT = { type: "text", text: "Both bugs are fixed." };
+
+/** What Claude Code writes in its conversation when a goal is set, judged or cleared. */
+const status = (met: boolean) =>
+  JSON.stringify({ type: "attachment", attachment: { type: "goal_status", met } });
 
 /** Whether the turn ends after the call, with these lines of the CLI before it. */
 const ends = (lines: ReadonlyArray<string>, call: Call = {}, settings: Settings = {}) => {
@@ -76,6 +85,20 @@ it("ends a turn that only passed on a question, with no words to the owner", () 
 
   expect(ends(lines, { ...call, tool_input: { last: true, question: true } })).toBe(true);
   expect(ends(lines, { ...call, tool_input: { question: true } })).toBe(false);
+});
+
+it("leaves the end of finished work to /goal until the goal is met", () => {
+  const transcript_path = join(dir, "conversation.jsonl");
+
+  const endsWith = (outcome: string, ...lines: ReadonlyArray<string>) => {
+    writeFileSync(transcript_path, `${lines.join("\n")}\n{"type":"user"}\n`);
+
+    return ends([said("m1", REPORT)], { transcript_path, tool_input: { outcome } });
+  };
+
+  expect(endsWith("done", status(false))).toBe(false);
+  expect(endsWith("blocked", status(false))).toBe(true);
+  expect(endsWith("done", status(false), status(true))).toBe(true);
 });
 
 it("leaves the turn to a project that has a Stop hook or plugins", () => {
