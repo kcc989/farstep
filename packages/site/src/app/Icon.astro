@@ -1,0 +1,32 @@
+---
+import { iconPaths } from "../../../web/src/ui/Icons.ts";
+
+/** The line icons of the web app. */
+interface Props {
+  name: keyof typeof iconPaths;
+  size?: number;
+}
+
+const { name, size = 18 } = Astro.props;
+
+/** The app draws its three dots by itself, so their list of paths is empty. */
+const dots = [5, 12, 19].map((x) => `M${x - 0.8} 12a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0 -1.6 0`);
+const paths = name === "more" ? dots : iconPaths[name];
+---
+
+<svg
+  class={`icon icon-${name}`}
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill={name === "more" ? "currentColor" : "none"}
+  stroke="currentColor"
+  stroke-width="1.8"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  {paths.map((d) => (
+    <path d={d} />
+  ))}
+</svg>

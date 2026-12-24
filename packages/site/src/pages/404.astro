@@ -1,12 +1,51 @@
 ---
-import Page from "../components/Page.astro";
+import Head from "../components/Head.astro";
 ---
 
-<Page title="Page not found | Farstep" description="This page does not exist.">
-  <section class="wrap missing">
-    <h1>This page does not exist</h1>
-    <p>
-      Go to the <a href="/">home page</a> or the <a href="https://docs.farstep.dev">docs</a>.
-    </p>
-  </section>
-</Page>
+<!doctype html>
+<html lang="en">
+  <head>
+    <Head title="Page not found | Farstep" description="This page does not exist." />
+  </head>
+  <body>
+    <main>
+      <h1>This page does not exist</h1>
+      <p>
+        Go to the <a href="/">home page</a> or the <a href="https://docs.farstep.dev">docs</a>.
+      </p>
+    </main>
+  </body>
+</html>
+
+<style>
+  body {
+    display: grid;
+    min-height: 100dvh;
+    margin: 0;
+    place-items: center;
+    background: var(--sheet);
+    color: var(--prose);
+    font-family: var(--font-sans);
+  }
+
+  main {
+    padding: 1.25rem;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0 0 0.75rem;
+    color: var(--ink);
+    font-size: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    color: var(--ink);
+  }
+</style>

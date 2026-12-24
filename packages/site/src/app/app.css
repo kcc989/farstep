@@ -1,0 +1,384 @@
+/* What the page adds to the web app's own styles. */
+
+[hidden] {
+  display: none !important;
+}
+
+.shell a.side-row,
+.shell .rail-thread,
+.search-row {
+  text-decoration: none;
+}
+
+.lead {
+  max-width: 17ch;
+  margin: 0 0 14px;
+  font-size: clamp(30px, 4vw, 42px);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+/* The message box holds the message that installs Farstep. */
+.composer-input.install-message {
+  display: block;
+  color: var(--ink);
+}
+
+.install-copy {
+  min-width: 112px;
+  flex: none;
+  justify-content: center;
+  border-radius: var(--pill);
+}
+
+.install-hint {
+  padding-left: 10px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.install-command {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.install-command:hover {
+  background: var(--sunken);
+}
+
+.install-command code {
+  font-family: var(--font-mono);
+}
+
+/* What a button of the app does. */
+.tip {
+  position: fixed;
+  z-index: 80;
+  bottom: 120px;
+  left: 50%;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: var(--radius-card);
+  margin: 0;
+  background: var(--ink);
+  box-shadow: var(--e2);
+  color: var(--sheet);
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.panel-closed :is(.panel-head, [data-pane]) {
+  display: none;
+}
+
+.panel-closed .panel-toggle-open.panel-toggle-open {
+  display: grid;
+}
+
+.view .bubble {
+  white-space: pre-line;
+}
+
+/* The switch names the theme that it goes to. */
+.theme-to-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .theme-to-light {
+  display: grid;
+}
+
+:root[data-theme="dark"] .theme-to-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-to-light {
+    display: grid;
+  }
+
+  :root:not([data-theme="light"]) .theme-to-dark {
+    display: none;
+  }
+}
+
+.model-menu-row:not(.selected) .model-menu-check,
+.model-menu-row.selected .model-menu-key {
+  display: none;
+}
+
+.choices {
+  display: grid;
+  margin: 4px 0 16px;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+}
+
+.choice {
+  display: grid;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  column-gap: 10px;
+  grid-template-columns: 20px 1fr;
+  text-align: left;
+}
+
+.choice img {
+  grid-row: span 2;
+}
+
+.choice small {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  grid-column: 2;
+}
+
+.choice:hover {
+  border-color: var(--ink-3);
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--signal);
+  box-shadow: inset 0 0 0 1px var(--signal);
+}
+
+.rail-fact > :last-child {
+  text-align: right;
+}
+
+.rail-more,
+.rail-help {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.rail-help {
+  margin: 0;
+}
+
+.setup {
+  display: grid;
+}
+
+.setup a {
+  display: grid;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  text-decoration: none;
+}
+
+.setup a:hover strong {
+  text-decoration: underline;
+}
+
+.setup strong {
+  font-weight: 500;
+}
+
+.setup span {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.agent-edit {
+  margin-block: 4px 16px;
+}
+
+.thinking {
+  display: flex;
+  align-items: center;
+  color: var(--ink-3);
+  gap: 8px;
+}
+
+.sample-page {
+  --done: 50%;
+
+  overflow-y: auto;
+  padding: 28px 28px 20px;
+}
+
+.sample-page-count {
+  margin: 0;
+}
+
+.sample-page-count strong {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sample-page-bar {
+  overflow: hidden;
+  height: 8px;
+  border-radius: var(--pill);
+  margin: 12px 0 8px;
+  background: var(--line);
+}
+
+.sample-page-bar span {
+  display: block;
+  width: var(--done);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width var(--duration) var(--easing);
+}
+
+.sample-page label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  cursor: pointer;
+  gap: 10px;
+}
+
+.sample-page input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.sample-page input:checked + span {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.lead {
+  max-width: 22ch;
+  font-size: clamp(28px, 3.2vw, 36px);
+}
+
+/* A wide window lists the topics in the panel at the right. */
+@media (width > 1180px) {
+  .view:not(.panel-closed) .topic-rows {
+    display: none;
+  }
+}
+
+.shell .project-icon.hue-green {
+  color: var(--primary);
+}
+
+.model-picker .icon-chevronDown {
+  opacity: 1;
+}
+
+.choice:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.view .thread-scroll {
+  flex-direction: column;
+}
+
+.shell:not(.collapsed) .expand-sidebar {
+  display: none;
+}
+
+.block .mcp-input {
+  margin-top: 14px;
+}
+
+.view .artifact {
+  width: 44%;
+}
+
+/* With no room at the side, a thread's panel goes under the conversation. */
+@media (width <= 1180px) {
+  .view[data-kind="thread"] .thread-body {
+    display: flex;
+    overflow-y: auto;
+    flex-direction: column;
+  }
+
+  .view[data-kind="thread"] .thread-main {
+    display: contents;
+  }
+
+  .view[data-kind="thread"] .thread-scroll {
+    overflow: visible;
+    flex: none;
+    padding-bottom: 20px;
+  }
+
+  .view[data-kind="thread"] :is(.rail, .review, .artifact) {
+    position: static;
+    display: flex;
+    overflow: visible;
+    width: 100%;
+    max-width: 720px;
+    height: auto;
+    flex: none;
+    padding: 8px 40px 32px;
+    border: 0;
+    margin-inline: auto;
+    order: 1;
+  }
+
+  .view[data-kind="thread"] .composer-dock {
+    position: sticky;
+    z-index: 2;
+    bottom: 0;
+    width: 100%;
+    padding-top: 12px;
+    margin-top: auto;
+    background: var(--sheet);
+    order: 2;
+  }
+}
+
+@media (width <= 760px) {
+  /* The name of the thread needs the room. */
+  .view[data-kind="thread"]
+    .thread-head
+    > :is(.button-quiet, [aria-label="Browser"], [aria-label="Fork thread"]),
+  .sample-pill,
+  .shell .voice-input {
+    display: none;
+  }
+
+  .shell .composer-foot {
+    flex-wrap: wrap;
+  }
+
+  .install-hint {
+    width: 100%;
+  }
+
+  .view[data-kind="thread"] :is(.rail, .review, .artifact) {
+    padding-inline: 16px;
+  }
+}
+
+/* These logos are black, so a dark page turns them over. */
+:root[data-theme="dark"] .ink-logo {
+  filter: invert(1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ink-logo {
+    filter: invert(1);
+  }
+}
