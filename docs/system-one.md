@@ -79,6 +79,9 @@ Both sets are used now. Write new cases before the limits change again.
 ## Limits
 
 - No trial on real messages has finished yet.
+- With both parts on, a test deployment ran five messages (2026-12-24, trial cut to 2 examples): a
+  follow-up and a new task went straight to a thread in 0.7 s and 2.1 s, two questions stayed with the
+  chat, and a turn with no report was read as done. DeepSeek's own route took 1.8 to 4.8 s.
 - "Same answer" does not prove that both are right. The rule compares; it does not measure accuracy.
 - The results trial compares turns that have a report. The part is used on turns that have none, and
   those can be different.

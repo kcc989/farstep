@@ -33,7 +33,7 @@ export const withAuthor = (text: string, author: Author | undefined) =>
 export const heardBlock = (lines: ReadonlyArray<string>) =>
   lines.length === 0
     ? ""
-    : `<messages-between-people>\nPeople wrote these since your last turn, to each other or to a thread. They did not go to you, and they need nothing from you. Use them as context only.\n\n${lines.join("\n\n")}\n</messages-between-people>\n\n`;
+    : `<messages-between-people>\nPeople wrote these in this chat since your last turn. They need nothing from you: they were for another person, or Farstep sent them to a thread in your place. Use them as context only.\n\n${lines.join("\n\n")}\n</messages-between-people>\n\n`;
 
 /** The part of the system prompt that every shared project adds. No names: they would break the prompt cache. */
 export const TEAM_GUIDE = `# This is a shared project

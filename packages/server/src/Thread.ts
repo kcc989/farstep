@@ -2985,7 +2985,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!(yield* stands(turn))) return true;
 
           const now = yield* meta;
-          const line = `${Team.withAuthor(turn.text, turn.author)}\n(Farstep sent this to the thread ${sentTo}.)`;
+          const line = `${Team.withAuthor(turn.text, turn.author)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
 
           // The agent hears of it with its next turn.
           yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
