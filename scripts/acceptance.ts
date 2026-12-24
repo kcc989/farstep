@@ -11,6 +11,7 @@
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
  *   … bun scripts/acceptance.ts ready
+ *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -247,6 +248,10 @@ const askCloudflare = async (path: string, init: RequestInit, bearer: string) =>
 
 /** An answer as `vaultProbe` prints it. */
 const words = (text: string) => text.replace(/\s+/g, " ").slice(0, 300);
+
+/** All that the agent wrote in these entries. */
+const spoken = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry) => (Entry.guards.Assistant(entry) ? [entry.text] : [])).join("\n");
 
 const settled = (state: ThreadSummary["state"]) =>
   state === "ReadyForReview" ||
@@ -678,6 +683,102 @@ const program = Effect.gen(function* () {
 
       console.log(`artifacts: data ${data.slice(0, 1500)}`);
       console.log(`artifacts: page\n${last.current.html}`);
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "rewind": {
+      // A rewind keeps what the agent saw, not only what the chat shows: the number is
+      // only in the result of a tool. What came from the chosen message on must be gone.
+      const project = yield* client.CreateProject({
+        name: `acceptance-rewind-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+      });
+
+      const settings = yield* client.GetModelSettings({});
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("rewind needs a model: store a key first.");
+
+      const model = {
+        credentialId: credential.id,
+        model: pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+      };
+
+      yield* client.UpdateProject({ projectId: project.id, model });
+
+      const say = (threadId: ThreadId, text: string) =>
+        Effect.gen(function* () {
+          const before = yield* lastAt(threadId);
+
+          yield* Effect.all([untilSettled(threadId, 6 * MINUTE), send(threadId, text)], {
+            concurrency: "unbounded",
+          });
+
+          const entries = (yield* transcript(threadId)).filter(({ at }) => at > before);
+
+          for (const entry of entries) console.log(`  ${JSON.stringify(entry).slice(0, 700)}`);
+
+          return entries;
+        });
+
+      const question =
+        "Run no command for this. Which number did the command print, and which code word did I tell you? Write unknown for one that you do not know.";
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `rewind-${Date.now().toString(36)}`,
+      });
+
+      // A worker: a chat has no shell.
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: "Run one command",
+        body: "Run this command one time in the shell, exactly as it is, and read the number that it prints: od -An -N4 -tu4 /dev/urandom. I will ask you for that number later. Do not tell it now: in your answer and your report, write only that you have it. Change no files.",
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("rewind: no thread started.");
+
+      const first = yield* askUntil(
+        transcript(threadId),
+        (entries) => {
+          const state = entries.filter(Entry.guards.StateChanged).at(-1)?.state;
+
+          return state !== undefined && settled(state) && entries.some(Entry.guards.ToolResult);
+        },
+        8 * MINUTE,
+      );
+
+      for (const entry of first) console.log(`  ${JSON.stringify(entry).slice(0, 700)}`);
+
+      const second = yield* say(threadId, "The code word is PELICAN. Answer only: noted");
+      const taken = second.find(Entry.guards.User);
+
+      const numbers = first.flatMap((entry) =>
+        Entry.guards.ToolResult(entry) ? (entry.output.match(/\b\d{6,10}\b/g) ?? []) : [],
+      );
+
+      if (taken === undefined) throw new Error("rewind: the second message is not in the chat.");
+
+      yield* client.RewindThread({ threadId, entryId: taken.id });
+      console.log("rewind: the same chat after a rewind");
+
+      const back = spoken(yield* say(threadId, question));
+      const knows = (text: string) => numbers.some((number) => text.includes(number));
+
+      const checks = {
+        numberOnlyInTheTool: numbers.length > 0 && !knows(spoken(first)),
+        knowsTheNumber: knows(back),
+        dropsLater: back !== "" && !back.includes("PELICAN"),
+      };
+
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
@@ -2710,7 +2811,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

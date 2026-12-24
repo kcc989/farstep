@@ -6,6 +6,7 @@
 //        chat-turn --end
 // <resume-id> is the conversation a new process continues ("" for a new one). It is given
 // apart from the command, because it changes after the first turn and the process does not.
+// `<id>@<message>` goes on in a copy of that conversation, which ends at the message.
 // `--stdin` reads the prompt from stdin: Linux takes at most 128 KiB in one argument.
 // `--join` gives the running turn another message; the CLI reads it after its current step.
 // A message is given once, also when it is asked again. It prints "taken", or fails when the turn is over or has another process: the caller keeps it.
@@ -256,7 +257,12 @@ const main = () => {
     execFileSync("mkfifo", [FIFO]);
     // Its own session, so `stop-turn` can end the CLI and everything it started.
     fs.writeFileSync(`${DIR}/first`, ask);
-    const server = spawn(process.execPath, [__filename, "--serve", `${DIR}/first`, ...command, ...(resume === "" ? [] : ["--resume", resume])], {
+    const [talk, at] = resume.split("@");
+    const goOn = [
+      ...(talk === "" ? [] : ["--resume", talk]),
+      ...(at === undefined ? [] : ["--fork-session", "--resume-session-at", at]),
+    ];
+    const server = spawn(process.execPath, [__filename, "--serve", `${DIR}/first`, ...command, ...goOn], {
       detached: true,
       stdio: "ignore",
     });
