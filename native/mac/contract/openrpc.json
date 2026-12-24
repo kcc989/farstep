@@ -5027,6 +5027,44 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": {
+                        "sha": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "pending",
+                            "success",
+                            "failure"
+                          ]
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "sha",
+                        "state",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -5378,6 +5416,67 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "ask": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "question",
+                      "approval",
+                      "input"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "detail": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "whole": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "text",
+                  "options",
+                  "detail",
+                  "reason",
+                  "whole"
+                ],
+                "additionalProperties": false
+              },
+              "doing": {
+                "type": "string"
               }
             },
             "required": [
@@ -5706,6 +5805,44 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": {
+                        "sha": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "pending",
+                            "success",
+                            "failure"
+                          ]
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "sha",
+                        "state",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -6057,6 +6194,67 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "ask": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "question",
+                      "approval",
+                      "input"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "detail": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "whole": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "text",
+                  "options",
+                  "detail",
+                  "reason",
+                  "whole"
+                ],
+                "additionalProperties": false
+              },
+              "doing": {
+                "type": "string"
               }
             },
             "required": [
@@ -6076,6 +6274,411 @@
             "additionalProperties": false
           }
         }
+      }
+    },
+    {
+      "name": "GetInbox",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "group": {
+                    "type": "string",
+                    "enum": [
+                      "waiting",
+                      "review",
+                      "suggested"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "ask",
+                      "signin",
+                      "stopped",
+                      "broken",
+                      "change",
+                      "edit"
+                    ]
+                  },
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ask": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "question",
+                              "approval",
+                              "input"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "options": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "detail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "whole": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "text",
+                          "options",
+                          "detail",
+                          "reason",
+                          "whole"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "change": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "url": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "count": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "insertions": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "deletions": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "tone": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "danger",
+                                  "signal"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "url",
+                          "count",
+                          "insertions",
+                          "deletions",
+                          "status",
+                          "tone",
+                          "ready"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "url": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "ref": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "threads": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "later": {
+                    "type": "boolean"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "version",
+                  "group",
+                  "kind",
+                  "projectId",
+                  "threadId",
+                  "title",
+                  "text",
+                  "note",
+                  "ask",
+                  "change",
+                  "url",
+                  "ref",
+                  "threads",
+                  "later",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "working": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "workingProjects": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "items",
+            "working",
+            "workingProjects"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "name": "SetInboxLater",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "id",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "version",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "later",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "later": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "later"
+        ],
+        "additionalProperties": false
       }
     },
     {
@@ -6219,6 +6822,9 @@
                           "properties": {
                             "note": {
                               "type": "string"
+                            },
+                            "question": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -7757,6 +8363,44 @@
                           },
                           "closed": {
                             "type": "boolean"
+                          },
+                          "checks": {
+                            "type": "object",
+                            "properties": {
+                              "sha": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "pending",
+                                  "success",
+                                  "failure"
+                                ]
+                              },
+                              "at": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "sha",
+                              "state",
+                              "at"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -8108,6 +8752,67 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "ask": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "question",
+                            "approval",
+                            "input"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "detail": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "whole": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "id",
+                        "text",
+                        "options",
+                        "detail",
+                        "reason",
+                        "whole"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "doing": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -8267,6 +8972,9 @@
                               "properties": {
                                 "note": {
                                   "type": "string"
+                                },
+                                "question": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -9805,6 +10513,44 @@
                               },
                               "closed": {
                                 "type": "boolean"
+                              },
+                              "checks": {
+                                "type": "object",
+                                "properties": {
+                                  "sha": {
+                                    "type": "string"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "pending",
+                                      "success",
+                                      "failure"
+                                    ]
+                                  },
+                                  "at": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "sha",
+                                  "state",
+                                  "at"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -10156,6 +10902,67 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "ask": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "question",
+                                "approval",
+                                "input"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "string"
+                            },
+                            "options": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "detail": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "reason": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "whole": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "text",
+                            "options",
+                            "detail",
+                            "reason",
+                            "whole"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "doing": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -10312,6 +11119,9 @@
                             "properties": {
                               "note": {
                                 "type": "string"
+                              },
+                              "question": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -11850,6 +12660,44 @@
                             },
                             "closed": {
                               "type": "boolean"
+                            },
+                            "checks": {
+                              "type": "object",
+                              "properties": {
+                                "sha": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "pending",
+                                    "success",
+                                    "failure"
+                                  ]
+                                },
+                                "at": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "sha",
+                                "state",
+                                "at"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -12201,6 +13049,67 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "ask": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "question",
+                              "approval",
+                              "input"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "options": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "detail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "whole": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "text",
+                          "options",
+                          "detail",
+                          "reason",
+                          "whole"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "doing": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -23943,6 +24852,44 @@
                   },
                   "closed": {
                     "type": "boolean"
+                  },
+                  "checks": {
+                    "type": "object",
+                    "properties": {
+                      "sha": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "pending",
+                          "success",
+                          "failure"
+                        ]
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "sha",
+                      "state",
+                      "at"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -24294,6 +25241,67 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "ask": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "question",
+                    "approval",
+                    "input"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "whole": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "text",
+                "options",
+                "detail",
+                "reason",
+                "whole"
+              ],
+              "additionalProperties": false
+            },
+            "doing": {
+              "type": "string"
             }
           },
           "required": [
@@ -28030,6 +29038,44 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": {
+                        "sha": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "pending",
+                            "success",
+                            "failure"
+                          ]
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "sha",
+                        "state",
+                        "at"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -28381,6 +29427,67 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "ask": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "question",
+                      "approval",
+                      "input"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "detail": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "whole": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "text",
+                  "options",
+                  "detail",
+                  "reason",
+                  "whole"
+                ],
+                "additionalProperties": false
+              },
+              "doing": {
+                "type": "string"
               }
             },
             "required": [

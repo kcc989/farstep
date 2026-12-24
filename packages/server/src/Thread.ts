@@ -47,6 +47,7 @@ import {
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
+  ThreadAsk,
   ThreadSummary,
   type ThreadState,
   type McpCatalog,
@@ -110,7 +111,9 @@ import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as AgyHook from "./lib/AgyHook.ts";
 import * as Approvals from "./lib/Approvals.ts";
+import * as Asks from "./lib/Asks.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
+import * as Doing from "./lib/Doing.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
@@ -210,6 +213,14 @@ interface LandHooks {
 
 /** The report that the agent gave in the running turn. */
 const REPORTED = "reported";
+
+/** The questions from the project chat that the agent answered in the running turn. */
+const ANSWERED = "answered";
+
+const Answered = Schema.Struct({
+  requestId: Schema.String,
+  questions: Schema.Array(Schema.String),
+});
 
 /** The workspace setup prints this before the name of a repository that it could not check out. */
 const NOT_READY = "farstep-not-ready:";
@@ -678,7 +689,7 @@ const pageOf = (server: string): AutoMode.Said => ({
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
   if (item.forwarded !== undefined)
-    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded.note);
+    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded);
 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
@@ -710,6 +721,10 @@ const slug = (text: string) =>
     .replaceAll(/[^a-z0-9]+/g, "-")
     .replaceAll(/^-+|-+$/g, "")
     .slice(0, 40);
+
+/** The open change with this pull request. */
+const openAt = (summary: ThreadSummary, url: string | null) =>
+  changesOf(summary).find((change) => change.url === url && change.state === "open");
 
 const stateOfReport = (report: WorkerReport, changes: ReadonlyArray<ThreadChange>): ThreadState => {
   if (report.outcome === "done")
@@ -955,7 +970,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       } | null = null;
 
       /** The agent at work on the turn. `live` can go before the turn ends, as for a new model. */
-      let active: Pick<AgentSession, "stop"> | null = null;
+      let active: Pick<AgentSession, "stop" | "join"> | null = null;
 
       /** Held while the agent is asked to take a waiting message, so nobody takes it back then. */
       const offering = yield* Semaphore.make(1);
@@ -1112,12 +1127,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return response.status >= 300 ? undefined : yield* response.text;
         }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
-      const changeSummary = (change: (summary: ThreadSummary) => ThreadSummary) =>
+      const changeSummary = (
+        change: (summary: ThreadSummary) => ThreadSummary,
+        /** Nothing happened in the thread itself: it keeps its place in the lists. */
+        quiet = false,
+      ) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
           const summary = withWaiting(
-            { ...change(current.summary), updatedAt: Date.now() },
+            {
+              ...change(current.summary),
+              updatedAt: quiet ? current.summary.updatedAt : Date.now(),
+            },
             current.queue,
           );
 
@@ -1138,15 +1160,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       ) => changeSummary((summary) => withChanges({ ...summary, ...patch }, changes));
 
       /** Set something of the change to one repository. */
-      const editChange = (repository: string, patch: Partial<ThreadChange>) =>
-        changeSummary((summary) =>
-          withChanges(
-            summary,
-            changesOf(summary).map((change) =>
-              sameRepo(change.repository, repository) ? { ...change, ...patch } : change,
+      const editChange = (repository: string, patch: Partial<ThreadChange>, quiet = false) =>
+        changeSummary(
+          (summary) =>
+            withChanges(
+              summary,
+              changesOf(summary).map((change) =>
+                sameRepo(change.repository, repository) ? { ...change, ...patch } : change,
+              ),
             ),
-          ),
+          quiet,
         );
+
+      /** The agent changed its task list: say in the lists of threads what it does now. */
+      const noteTask = (entry: Entry) =>
+        Effect.gen(function* () {
+          if (!Entry.guards.ToolCall(entry) || !Doing.isAbout(entry.name)) return;
+
+          const before = Option.getOrElse(
+            yield* kv.get(Doing.Tasks, "tasks"),
+            () => Doing.NO_TASKS,
+          );
+
+          const next = Doing.step(before, entry.name, entry.input);
+
+          if (next === null) return;
+
+          if (next.tasks !== before) yield* kv.put(Doing.Tasks, "tasks", next.tasks);
+
+          const { doing } = next;
+
+          if (doing === undefined || doing === ((yield* meta).summary.doing ?? null)) return;
+
+          yield* changeSummary(({ doing: _before, ...summary }) =>
+            doing === null ? summary : { ...summary, doing },
+          );
+        });
 
       /** The input of each web search that still runs, by call id. */
       const searches = new Map<string, string>();
@@ -1186,6 +1235,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* saveMeta({ ...current, seq });
           yield* noteSearch(entry);
           yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
+          yield* noteTask(entry);
 
           return entry;
         });
@@ -1237,6 +1287,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         next: ThreadState,
         waitingReason: string | null = null,
         reauthUrl: string | null = null,
+        ask: ThreadAsk | null = null,
       ) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -1245,7 +1296,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(Entry.cases.StateChanged.make({ id: "", at: 0, state: next }));
           }
 
-          return yield* setSummary({ state: next, waitingReason, reauthUrl });
+          return yield* changeSummary(({ ask: _asked, doing: _did, ...summary }) => {
+            const now = { ...summary, state: next, waitingReason, reauthUrl };
+
+            return ask === null ? now : { ...now, ask };
+          });
         });
 
       const entriesAfter = (after: number, limit = 500) =>
@@ -1295,7 +1350,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           for (;;) {
             const page = yield* entriesAfter(after, 500);
 
-            if (page.some(Entry.guards.Assistant)) return true;
+            // A thread that got the message, or gave its answer in another chat, shows it too.
+            if (
+              page.some(
+                (entry) =>
+                  Entry.guards.Assistant(entry) ||
+                  Entry.guards.Routed(entry) ||
+                  (Entry.guards.Message(entry) && entry.direction === "out"),
+              )
+            )
+              return true;
 
             const last = page.at(-1);
 
@@ -2761,6 +2825,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           );
 
+      /** The questions from the project chat that this turn answered. */
+      const answeredIn = (turn: Turn) =>
+        kv
+          .get(Answered, ANSWERED)
+          .pipe(
+            Effect.map((kept) =>
+              Option.isSome(kept) && kept.value.requestId === turn.requestId
+                ? kept.value.questions
+                : [],
+            ),
+          );
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -3257,6 +3333,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const done = (yield* meta).turn ?? turn;
 
+          // The owner has the answer in the project chat. The report and state from before stand.
+          if (
+            current.summary.kind === "worker" &&
+            !failed &&
+            (yield* reportedIn(done)) === null &&
+            Routing.onlyAnswered([done, ...(done.joined ?? [])], yield* answeredIn(done))
+          )
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
+
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
           // Its result went to the project with `review_submit`, or as a page.
           else if (current.summary.kind === "reviewer") yield* setState("Idle");
@@ -3646,21 +3731,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A chat that runs outside the workspace has none to stop.
           if (yield* box.running.pipe(Effect.orElseSucceed(() => false))) yield* touch;
 
-          const open = yield* McpThread.openInputs(kv);
-          const asks = yield* approvals.open;
+          const input = (yield* McpThread.openInputs(kv))[0];
+          const approval = (yield* approvals.open)[0];
           const question = (yield* selfWake.questions)[0];
           const now = yield* meta;
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
 
-          if (asks > 0 && idle) {
-            yield* setState("WaitingOnYou", "A tool call is waiting for your approval.");
-          } else if (open > 0 && idle) {
+          if (approval !== undefined && idle) {
+            yield* setState(
+              "WaitingOnYou",
+              "A tool call is waiting for your approval.",
+              null,
+              Asks.ofApproval(approval),
+            );
+          } else if (input !== undefined && idle) {
             yield* setState(
               "WaitingOnYou",
               "An MCP server needs your input to finish a tool call.",
+              null,
+              Asks.ofInput(input),
             );
           } else if (question !== undefined && idle) {
-            yield* setState("WaitingOnYou", question.question.slice(0, 300));
+            yield* setState(
+              "WaitingOnYou",
+              question.question.slice(0, 300),
+              null,
+              Asks.ofQuestion(question),
+            );
           }
 
           const landNext = yield* state.storage.get<string>(LAND_AFTER).pipe(Effect.orDie);
@@ -4347,6 +4444,37 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (news.state === "open" && autoFixes(now.summary)) yield* autoFixArm.run;
         });
 
+      /** Keep what the checks of an open pull request say, for the lists of threads. */
+      const followChecks = (
+        { url }: ThreadChange,
+        pull: Pull,
+        host: Host,
+        repo: string,
+        told: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const sha = pull.head;
+
+          const { summary } = yield* meta;
+          const change = openAt(summary, url);
+
+          if (
+            change === undefined ||
+            !PullNews.checksDue(change.checks, sha, told, summary.updatedAt, Date.now())
+          )
+            return;
+
+          const ci = yield* host.ci(repo, sha);
+
+          // The host took its time: the thread can have another change by now.
+          if (openAt((yield* meta).summary, url) !== undefined)
+            yield* editChange(
+              change.repository,
+              { checks: { sha, state: ci.state, at: Date.now() } },
+              true,
+            );
+        });
+
       let askedHostsAt = 0;
 
       /**
@@ -4367,7 +4495,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (found !== null)
               yield* found.host.pull(found.slug, found.number).pipe(
-                Effect.flatMap((pull) => followPull(change, pull, found.host.noun)),
+                Effect.tap((pull) => followPull(change, pull, found.host.noun)),
+                Effect.flatMap((pull) => followChecks(change, pull, found.host, found.slug, told)),
                 Effect.catchTag("HostRefused", (refused) =>
                   Effect.logWarning(`thread: ${found.slug} not read`, refused.message),
                 ),
@@ -5334,6 +5463,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return null;
           }),
 
+        /**
+         * Whether a question gets to the agent soon: not in a turn that waits for the owner, or
+         * with a provider that takes no message before its turn ends.
+         */
+        canAnswer: () =>
+          meta.pipe(
+            Effect.map(
+              ({ summary, turn }) =>
+                turn === null ||
+                (summary.state !== "WaitingOnYou" &&
+                  (active === null || active.join !== undefined)),
+            ),
+          ),
+
+        /** The project chat's questions in the running turn with no answer yet, oldest first. */
+        openQuestions: () =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            return turn === null
+              ? []
+              : Routing.questionsIn([turn, ...(turn.joined ?? [])], yield* answeredIn(turn));
+          }),
+
+        /** The project chat shows the answer to these questions. */
+        answered: (questions: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn === null) return;
+
+            yield* kv.put(Answered, ANSWERED, {
+              requestId: turn.requestId,
+              questions: [...(yield* answeredIn(turn)), ...questions],
+            });
+          }),
+
         /** The agent's emoji on the message of the running turn. A string is why not. */
         agentReact: (emoji: string, on: boolean) =>
           Effect.gen(function* () {
@@ -5427,7 +5593,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               current.summary.state === "WaitingOnYou" &&
               current.turn === null &&
               current.queue.length === 0 &&
-              (yield* mcp.openInputs) === 0
+              (yield* mcp.openInputs).length === 0
             ) {
               yield* setState("Idle");
             }

@@ -92,7 +92,7 @@ Press **Merge**, or type `/land`.
 
 **Merge when ready** puts a change in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on.
 
-The top of the **Threads** panel shows the queue, the changes that wait for your yes, and the last merges with who or what allowed each one.
+The **Threads** panel shows what the queue does with a change on the row of its thread. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
 
 ### Let finished changes merge by themselves
 
@@ -111,7 +111,7 @@ Only a person can change the rule or allow a time. An agent cannot.
 
 ### When a merge breaks the default branch
 
-If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert** in the Threads panel, or **Go on without a revert**.
+If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert** in the inbox or the Threads panel, or **Go on without a revert**.
 
 ## Code stored in Farstep
 

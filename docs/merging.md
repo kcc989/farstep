@@ -64,7 +64,7 @@ watches the default branch after it, up to an hour. When its checks or deploy fa
 
 - A merge that no person looked at gets a thread that finds the cause and reverts it, if the rule or
   a grant still allows merges. That revert goes through the queue too.
-- Any other merge shows **Revert** in the Threads panel.
+- Any other merge shows **Revert** in the inbox and the Threads panel.
 - Other merges with no question wait until the default branch passes again, or until a person
   presses **Go on without a revert**.
 

@@ -98,6 +98,7 @@ import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -2448,6 +2449,8 @@ This project is shared, so it has no general memory: use only the project scope,
         decision: Routing.RouteDecision,
         note: string,
         wanted: ThreadSetup.Wanted = {},
+        /** The owner asks about the thread's work: the thread answers in the project chat. */
+        question = false,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -2466,7 +2469,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (!chosen.ok) return refused(chosen.reason);
 
           const task = passesOn ? asked.words : note;
-          const forwarded = passesOn ? { note } : undefined;
+          const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
 
           const target =
             decision.threadId === null
@@ -2477,6 +2480,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (decision.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${decision.threadId}`);
+
+          if (question && target !== undefined) {
+            const why =
+              target.state === "Resolved"
+                ? "the thread is resolved, and a question does not reopen it"
+                : (yield* threads.getByName(target.id).canAnswer())
+                  ? null
+                  : "the thread cannot read a message before its present step or turn ends";
+
+            if (why !== null)
+              return refused(`${why}. Answer the owner yourself, from its report and thread_read`);
+          }
 
           const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
           const key = `routes:${asked.requestId}`;
@@ -2911,6 +2926,28 @@ This project is shared, so it has no general memory: use only the project scope,
 
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /** What this project has for the inbox of its people. */
+        inbox: () =>
+          Effect.gen(function* () {
+            const all = yield* summaries;
+            const { held, queue, records } = yield* merges.state;
+            const parts = { held, queue, records };
+            const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
+
+            return {
+              threads: all.filter(
+                (thread) => shown.has(thread.id) || thread.state === "WaitingOnYou",
+              ),
+              working: all.filter(Inbox.isWorking).length,
+              merges: parts,
+              edits: (yield* agentEdits).filter((edit) => edit.state === "proposed"),
+              reviews:
+                shown.size === 0
+                  ? []
+                  : (yield* reviews.list(null)).filter((review) => shown.has(review.threadId)),
+            };
+          }),
 
         /** Another part of Farstep saw something happen in this project. */
         emit: (draft: EventDraft) => emit(draft),
@@ -3460,7 +3497,7 @@ This project is shared, so it has no general memory: use only the project scope,
          * turn; both transcripts show it. "project" names the project chat. A sender may send
          * RELAY_LIMIT messages an hour, so two threads cannot keep each other busy forever.
          */
-        relay: (from: string, to: string, text: string, requestId: string) =>
+        relay: (from: string, to: string, text: string, requestId: string, question = false) =>
           Effect.gen(function* () {
             const project = yield* info;
             const all = yield* summaries;
@@ -3476,6 +3513,8 @@ This project is shared, so it has no general memory: use only the project scope,
               const sent = yield* routeFromChat(
                 { ...Routing.ANSWER, action: "followup", threadId: to, task },
                 task,
+                {},
+                question,
               );
 
               return sent.ok ? null : sent.reason;
@@ -3569,6 +3608,54 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* authorOf(sender.id),
               "thread",
             );
+
+            return null;
+          }),
+
+        /**
+         * A worker answers the questions that the project chat passed to it. The answer shows in
+         * that chat as a message from the thread, and starts no turn there. One question takes
+         * one answer, so an agent cannot fill the chat. A string is why it was not shown.
+         */
+        answerChat: (from: string, text: string) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const sender = (yield* summaries).find(
+              (summary) => summary.id === from && summary.kind === "worker",
+            );
+
+            if (sender === undefined) return "the caller is not a worker thread of this project";
+
+            const worker = threads.getByName(sender.id);
+            const open = yield* worker.openQuestions();
+            const newest = open.at(-1);
+
+            if (newest === undefined)
+              return "no question from the project chat waits for an answer. Put it in your report";
+
+            const said = { id: "", at: 0, text: text.slice(0, RELAY_TEXT_LIMIT) };
+            const key = `answer:${newest}`;
+
+            yield* threads.getByName(project.orchestratorId).note(
+              Entry.cases.Message.make({
+                ...said,
+                direction: "in",
+                threadId: sender.id,
+                title: sender.title,
+              }),
+              key,
+            );
+            yield* worker.note(
+              Entry.cases.Message.make({
+                ...said,
+                direction: "out",
+                threadId: project.orchestratorId,
+                title: project.name,
+              }),
+              key,
+            );
+            yield* worker.answered(open);
 
             return null;
           }),

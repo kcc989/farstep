@@ -163,7 +163,7 @@ const textOfBlob = (blob: string | Uint8Array) =>
 
 /** Open input requests in a thread's storage. */
 export const openInputs = (kv: Effect.Success<typeof Kv.make>) =>
-  kv.list(PendingInput, "mcpin:").pipe(Effect.map((rows) => rows.length));
+  kv.list(PendingInput, "mcpin:").pipe(Effect.map((rows) => rows.map(([, input]) => input)));
 
 export class McpThreadError extends Schema.TaggedError<McpThreadError>()("McpThreadError", {
   message: Schema.String,

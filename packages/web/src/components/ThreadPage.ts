@@ -1,8 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
-import type { CheckSummary } from "@farstep/contract/Checks";
-import type { Review } from "@farstep/contract/ReviewAgent";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
@@ -120,7 +119,6 @@ import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
-import { changeStatus } from "../client/ChangeStatus.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
@@ -138,7 +136,8 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { MergePanel, MergeWhenReady } from "./Merging.ts";
+import { MergeWhenReady } from "./Merging.ts";
+import { needYou, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -158,13 +157,12 @@ import {
   ListFiles,
   ListMcpCatalog,
   ListRepoFiles,
-  ListReviews,
   AskAside,
   SuggestNext,
   ListCredentials,
   ListTeamCredentials,
   GetMe,
-  ListChecks,
+  GetMerges,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -196,7 +194,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, stateGlyph, workingDots } from "../ui/Icons.ts";
+import { type IconName, icon, workingDots } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -263,8 +261,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedContext: {},
   /** A thread of this project, opened in the panel beside its chat. */
   OpenedThread: { threadId: Schema.String },
-  ChangedThreadQuery: { query: Schema.String },
-  PickedThreadFilter: { filter: Schema.Literals(["open", "waiting", "resolved"]) },
   ToggledAside: {},
   ChangedAside: { question: Schema.String },
   SubmittedAside: {},
@@ -2589,43 +2585,6 @@ const contextRow = (h: H, href: string, key: string, value: string) =>
     .attr("href", href)
     .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
 
-/** Which threads the panel lists. */
-const ThreadFilter = Schema.Literals(["open", "waiting", "resolved"]);
-
-type ThreadFilter = typeof ThreadFilter.Type;
-
-const filterLabel: Record<ThreadFilter, string> = {
-  open: "Open",
-  waiting: "Needs you",
-  resolved: "Resolved",
-};
-
-const inFilter = (thread: ThreadSummary, filter: ThreadFilter) => {
-  if (filter === "waiting") return thread.state === "WaitingOnYou";
-
-  return (thread.state === "Resolved") === (filter === "resolved");
-};
-
-/** What needs the owner goes first, then changes that are ready to merge, then starred threads. */
-const threadRank = (thread: ThreadSummary) => {
-  if (thread.state === "WaitingOnYou") return 0;
-
-  if (thread.state === "ReadyForReview" && hasOpenChange(thread)) return 1;
-
-  return thread.starred === true ? 2 : 3;
-};
-
-/** The threads the panel lists; a search looks through all of them. */
-const listed = (threads: ReadonlyArray<ThreadSummary>, query: string, filter: ThreadFilter) => {
-  const words = query.trim().toLowerCase();
-
-  return threads
-    .filter((thread) =>
-      words === "" ? inFilter(thread, filter) : thread.title.toLowerCase().includes(words),
-    )
-    .toSorted((a, b) => threadRank(a) - threadRank(b) || b.updatedAt - a.updatedAt);
-};
-
 /**
  * A press on a link to a thread in the project chat opens the thread in the
  * panel. With no room for two, or with a key held, the link works as any other.
@@ -2639,180 +2598,22 @@ const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
     ? undefined
     : ThreadPageMessage.OpenedThread({ threadId });
 
-/** The commits whose checks the Threads panel shows: the tips of the open change requests. */
-const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.flatMap((thread) =>
-    thread.kind === "worker" && thread.state !== "Resolved"
-      ? changesOf(thread).flatMap(({ head, repository, state, url }) =>
-          url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
-        )
-      : [],
-  );
-
-/** The line under a thread's title: its open pull request or change request. */
-const railChange = (
-  h: H,
-  thread: ThreadSummary,
-  summaries: ReadonlyArray<CheckSummary>,
-  reviews: ReadonlyArray<Review>,
-  now: number,
-) => {
-  const open = changesOf(thread).filter((change) => change.state === "open");
-  const [first] = open;
-
-  const status = changeStatus(thread, summaries, reviews, now);
-
-  const sum = (field: "insertions" | "deletions") =>
-    open.reduce((total, change) => total + change[field], 0);
-
-  return h.span
-    .class("rail-thread-change")
-    .children(
-      open.length === 1 && first?.url != null
-        ? `Pull request #${prNumber(first.url)}`
-        : [
-            open.length === 1 ? "Change request " : `${open.length} changes `,
-            h.span.class("change-add").children(`+${sum("insertions")}`),
-            " ",
-            h.span.class("change-del").children(`−${sum("deletions")}`),
-          ],
-      status === null ? null : [" · ", h.span.class(status.tone).children(status.text)],
-    );
-};
-
-/** One thread in the panel: its state, title, open change and age. */
-const railThread = (
-  h: H,
-  thread: ThreadSummary,
-  checks: ReadonlyArray<CheckSummary>,
-  reviews: ReadonlyArray<Review>,
-  now: number,
-) => {
-  const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
-  const draft = readDraft(thread.id).trim() !== "";
-
-  return h.a
-    .key(thread.id)
-    .class("rail-thread")
-    .attr(
-      "href",
-      AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
-    )
-    .on("click", opensBeside(thread.id), { preventDefault: true })
-    .children(
-      h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-      h.span.class("rail-thread-text").children(
-        h.span.class("rail-thread-title").children(thread.title),
-        // What the thread wants from the person says more than its change.
-        thread.state === "WaitingOnYou" && thread.waitingReason !== null
-          ? h.span
-              .class("rail-thread-change")
-              .attr("title", thread.waitingReason)
-              .children(thread.waitingReason)
-          : hasOpenChange(thread)
-            ? railChange(h, thread, checks, reviews, now)
-            : null,
-      ),
-      thread.starred === true
-        ? h.span
-            .class("rail-thread-meta")
-            .attr("aria-label", "Starred")
-            .children(icon(h, "star", 13))
-        : null,
-      h.span
-        .class("rail-thread-meta", signIn && "signal")
-        .children(signIn ? "Sign in" : draft ? "Draft" : ago(thread.updatedAt, now)),
-    );
-};
-
-const FILTER_MENU = "thread-filter";
-
-/** The Threads panel: a search box, a filter and a plain list. */
-const threadsPanel = (
-  h: H,
-  projectId: string,
-  threads: ReadonlyArray<ThreadSummary>,
-  checks: ReadonlyArray<CheckSummary>,
-  reviews: ReadonlyArray<Review>,
-  search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
-  picked: boolean,
-  now: number,
-  loading: boolean,
-) => {
-  const workers = threads.filter((thread) => thread.kind === "worker");
-  const rows = listed(workers, search.query, search.filter);
-
-  const empty =
-    workers.length === 0
-      ? loading
-        ? "Loading"
-        : "No threads yet. Ask for some work and it shows up here."
-      : search.query.trim() !== ""
-        ? "No thread has that in its title."
-        : search.filter === "waiting"
-          ? "Nothing needs you."
-          : `No ${filterLabel[search.filter].toLowerCase()} threads.`;
-
-  return h.aside
+/** The project chat's Threads panel. */
+const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
+  h.aside
     .class("rail rail-threads", picked && "rail-picked")
     .attr("aria-label", "Threads")
     .children(
-      h.div.class("rail-search").children(
-        h.label.class("rail-search-box").children(
-          icon(h, "search", 15),
-          h.input
-            .class("rail-search-input")
-            .attr("type", "search")
-            .attr("placeholder", "Search threads")
-            .attr("aria-label", "Search threads")
-            .value(search.query)
-            .on("input", ({ value }) => ThreadPageMessage.ChangedThreadQuery({ query: value })),
-        ),
-        h.div.class("thread-menu-anchor").children(
-          h.button
-            .class("icon-button", search.filter !== "open" && "rail-filter-on")
-            .attr("type", "button")
-            .attr("aria-label", `Filter threads: ${filterLabel[search.filter]}`)
-            .attr("title", "Filter")
-            .attr("aria-haspopup", "menu")
-            .attr("aria-expanded", search.menuOpen ? "true" : "false")
-            .on("click", ThreadPageMessage.ToggledMenu({ id: FILTER_MENU }))
-            .children(icon(h, "filter", 16)),
-          search.menuOpen
-            ? h.div
-                .class("msg-menu thread-menu")
-                .attr("role", "menu")
-                .children(
-                  ThreadFilter.literals.map((filter) =>
-                    h.button
-                      .key(filter)
-                      .class("msg-menu-item")
-                      .attr("type", "button")
-                      .attr("role", "menuitemradio")
-                      .attr("aria-checked", search.filter === filter ? "true" : "false")
-                      .on("click", ThreadPageMessage.PickedThreadFilter({ filter }))
-                      .children(
-                        filterLabel[filter],
-                        h.span.class("spacer"),
-                        search.filter === filter ? icon(h, "check", 14, 2) : null,
-                      ),
-                  ),
-                )
-            : null,
-        ),
-      ),
-      MergePanel(h, {
-        key: `merges-${projectId}`,
+      ThreadsPanel(h, {
+        key: `threads-${projectId}`,
         props: { projectId, now },
-        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
+        onEmit: {
+          Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }),
+          OpenedPage: ({ artifactId, version }) =>
+            ThreadPageMessage.OpenedArtifact({ artifactId, version }),
+        },
       }),
-      rows.length === 0
-        ? h.p.class("rail-none").children(empty)
-        : h.div
-            .class("rail-list")
-            .children(rows.map((thread) => railThread(h, thread, checks, reviews, now))),
     );
-};
 
 /** The project chat's Context panel. */
 const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
@@ -3831,8 +3632,6 @@ export const ThreadPageNoDeps = Html.component({
     /** The open side panel; null when the person closed it with its tab. */
     railTab: Schema.NullOr(RailTab),
     /** What is typed in the Threads panel's search box, and its filter. */
-    threadQuery: Schema.String,
-    threadFilter: ThreadFilter,
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
     /** The side panel has the whole page, in place of the chat. */
@@ -3891,39 +3690,15 @@ export const ThreadPageNoDeps = Html.component({
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
     },
-    // The checks of the project's open change requests, while the Threads panel shows them.
-    changeChecks: {
-      query: ListChecks,
-      args: ({ props, model, queries }) => {
-        const threads = AsyncResult.getOrElse(
-          queries.threads,
-          (): ReadonlyArray<ThreadSummary> => [],
-        );
-
-        const commits = changeCommits(threads);
-
-        return model.railTab === "threads" &&
-          commits.length > 0 &&
-          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator")
-          ? { projectId: ProjectId.make(props.projectId), commits }
-          : undefined;
-      },
-    },
-    // What the review agents found, for the changes that the panel could call ready.
-    changeReviews: {
-      query: ListReviews,
-      args: ({ props, model, queries }) => {
-        const threads = AsyncResult.getOrElse(
-          queries.threads,
-          (): ReadonlyArray<ThreadSummary> => [],
-        );
-
-        return model.railTab === "threads" &&
-          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator") &&
-          threads.some((thread) => thread.state === "ReadyForReview" && hasOpenChange(thread))
-          ? { projectId: ProjectId.make(props.projectId), threadId: null }
-          : undefined;
-      },
+    // For the number on the Threads tab.
+    merges: {
+      query: GetMerges,
+      args: ({ props, queries }) =>
+        AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
+          ({ id, kind }) => id === props.threadId && kind === "orchestrator",
+        )
+          ? { projectId: ProjectId.make(props.projectId) }
+          : undefined,
     },
     // For the greeting of a project chat, and to tell the person's own messages from others'.
     me: { query: GetMe, args: () => ({}) },
@@ -3991,8 +3766,6 @@ export const ThreadPageNoDeps = Html.component({
     filesNear: false,
     signIn: null,
     railTab: "threads" as const,
-    threadQuery: "",
-    threadFilter: "open" as const,
     railPicked: false,
     panelFull: false,
     menu: null,
@@ -4339,8 +4112,6 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
-    ChangedThreadQuery: ($, { query }) => $.evolve({ threadQuery: query }),
-    PickedThreadFilter: ($, { filter }) => $.evolve({ threadFilter: filter, menu: null }),
     OpenedThread: ($, { threadId }) =>
       // The thread takes the panel's place, beside the chat.
       $.evolve({ panelFull: false }).emit(
@@ -4754,9 +4525,10 @@ export const ThreadPageNoDeps = Html.component({
                         pages,
                         model.railPicked,
                         model.panelFull,
-                        threads.filter(
-                          (thread) => thread.kind === "worker" && thread.state === "WaitingOnYou",
-                        ).length,
+                        needYou(
+                          threads,
+                          AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
+                        ),
                       )
                     : null,
                   {
@@ -5178,21 +4950,7 @@ export const ThreadPageNoDeps = Html.component({
                                 ? contextRail(h, h.props.projectId, model.railPicked, now)
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                  : threadsPanel(
-                                      h,
-                                      h.props.projectId,
-                                      threads,
-                                      AsyncResult.getOrElse(h.queries.changeChecks, () => []),
-                                      AsyncResult.getOrElse(h.queries.changeReviews, () => []),
-                                      {
-                                        query: model.threadQuery,
-                                        filter: model.threadFilter,
-                                        menuOpen: model.menu === FILTER_MENU,
-                                      },
-                                      model.railPicked,
-                                      now,
-                                      AsyncResult.isInitial(h.queries.threads),
-                                    )
+                                  : threadsRail(h, h.props.projectId, model.railPicked, now)
                           : workerRail(
                               h,
                               summary,
@@ -5312,8 +5070,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetModelSettings.layer,
     GetMe.layer,
     ListPullRequestChecks.layer,
-    ListChecks.layer,
-    ListReviews.layer,
+    GetMerges.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

@@ -1,25 +1,24 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, state_glyph, tool_button,
-    underlined, user_message, waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, tool_button, underlined,
+    user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
-use crate::app::{Filter, Route, State, ago, entry_at, send_text};
+use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
-use crate::changes::{self, Tone};
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction,
-    ThreadChange, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+    ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -72,6 +71,15 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
         }
         _ => items.push(Item::Threads(vec![link])),
     };
+    // What a thread says has its title over it, so its row just before goes.
+    let drop_row = |items: &mut Vec<Item>, thread_id: &str| {
+        if let Some(Item::Threads(links)) = items.last_mut() {
+            links.retain(|link| link.thread_id != thread_id);
+            if links.is_empty() {
+                items.pop();
+            }
+        }
+    };
     for entry in entries {
         let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
         match entry {
@@ -91,23 +99,29 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
-            Entry::Report { thread_id, report, attachments, .. } => items.push(Item::FromThread {
-                at,
-                thread_id: thread_id.clone(),
-                title: String::new(),
-                text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
-                report: Some(report.clone()),
-                attachments: attachments.clone().unwrap_or_default(),
-            }),
-            Entry::Message { direction, thread_id, title, text, .. } => match direction {
-                EntryMessageDirection::In => items.push(Item::FromThread {
+            Entry::Report { thread_id, report, attachments, .. } => {
+                drop_row(&mut items, thread_id);
+                items.push(Item::FromThread {
                     at,
                     thread_id: thread_id.clone(),
-                    title: title.clone(),
-                    text: text.clone(),
-                    report: None,
-                    attachments: Vec::new(),
-                }),
+                    title: String::new(),
+                    text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
+                    report: Some(report.clone()),
+                    attachments: attachments.clone().unwrap_or_default(),
+                });
+            }
+            Entry::Message { direction, thread_id, title, text, .. } => match direction {
+                EntryMessageDirection::In => {
+                    drop_row(&mut items, thread_id);
+                    items.push(Item::FromThread {
+                        at,
+                        thread_id: thread_id.clone(),
+                        title: title.clone(),
+                        text: text.clone(),
+                        report: None,
+                        attachments: Vec::new(),
+                    });
+                }
                 EntryMessageDirection::Out => {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }
@@ -155,7 +169,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         } else if s.context.open {
             super::context::panel(s, p, width)
         } else {
-            threads_panel(s, p, width, room)
+            super::threads::panel(s, p, width, room)
         };
         col()
             .w(width)
@@ -203,7 +217,7 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
     let pages = page::tabs(s);
     // Pages make the row long: on a narrow panel only the tab on show keeps its name.
     let short = !pages.is_empty() && width < 580.0;
-    let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
+    let waiting = super::threads::need_you(s);
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
             .h(32.0)
@@ -265,7 +279,7 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
 /// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner.
 fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
-    let dot = hidden && s.data.threads.iter().any(is_waiting);
+    let dot = hidden && super::threads::need_you(s) > 0;
     icon_button(p, &icons::PANEL_RIGHT)
         .children(dot.then(|| {
             el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)
@@ -515,188 +529,4 @@ fn report_meta(p: &Palette, report: &WorkerReport) -> El {
         meta = meta.child(label(format!("Tests {tests}"), style, p.ink3.c()));
     }
     meta
-}
-
-fn is_waiting(thread: &ThreadSummary) -> bool {
-    thread.kind == ThreadKind::Worker && thread.state == ThreadState::WaitingOnYou
-}
-
-/// The threads the panel lists (`listed`): what needs the owner, then changes that are ready to
-/// merge, then starred threads, then the newest. A search looks through all of them.
-fn listed(s: &State) -> Vec<&ThreadSummary> {
-    let words = s.thread_query.text.trim().to_lowercase();
-    let fits = |thread: &ThreadSummary| match s.thread_filter {
-        _ if !words.is_empty() => thread.title.to_lowercase().contains(&words),
-        Filter::Open => thread.state != ThreadState::Resolved,
-        Filter::Waiting => thread.state == ThreadState::WaitingOnYou,
-        Filter::Resolved => thread.state == ThreadState::Resolved,
-    };
-    let rank = |thread: &ThreadSummary| match thread.state {
-        ThreadState::WaitingOnYou => 0,
-        ThreadState::ReadyForReview if changes::has_open(thread) => 1,
-        _ if thread.starred == Some(true) => 2,
-        _ => 3,
-    };
-    let mut threads: Vec<_> =
-        s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker && fits(thread)).collect();
-    threads.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.updated_at.0.total_cmp(&a.updated_at.0)));
-    threads
-}
-
-const FILTERS: [(Filter, &str, &str); 3] = [
-    (Filter::Open, "open", "Open"),
-    (Filter::Waiting, "waiting", "Needs you"),
-    (Filter::Resolved, "resolved", "Resolved"),
-];
-
-fn filter_menu(s: &mut State, tx: &mut Tx) {
-    let now = s.thread_filter;
-    let items = FILTERS.map(|(filter, id, title)| PopupItem::new(id, title).checked(filter == now));
-    tx.popup_menu(PopupMenu::new().items(items), "thread-filter", |s: &mut State, picked, _| {
-        if let Some((filter, ..)) = FILTERS.iter().find(|(_, id, _)| picked == Some(*id)) {
-            s.thread_filter = *filter;
-        }
-    });
-}
-
-/// `.rail-threads`: a search box, a filter and a plain list of threads.
-fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
-    let input = text_input(&s.thread_query, sans(tokens::TYPE_UI, 21.0, 400.0))
-        .key("thread-search")
-        .label("Search threads")
-        .placeholder("Search threads", p.ink3.c())
-        .color(p.ink.c())
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .on_edit(|s: &mut State| &mut s.thread_query);
-    let field = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .h(34.0)
-        .px(10.0)
-        .gap(8.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .fill(p.sunken.c())
-        .child(icon(&icons::SEARCH, 15.0, p.ink3.c()))
-        .child(input);
-    let ink = if s.thread_filter == Filter::Open { p.ink2.c() } else { p.signal.c() };
-    let filter = el()
-        .size(36.0, 36.0)
-        .center()
-        .radius(tokens::RADIUS_CONTROL)
-        .hover_fill(p.sunken.c())
-        .child(icon(&icons::FILTER, 16.0, ink))
-        .key("thread-filter")
-        .help("Filter")
-        .on_press(filter_menu);
-    let head = row().w_full().pt(10.0).pl(12.0).pr(10.0).pb(6.0).gap(4.0).items_center().child(field).child(filter);
-
-    let threads = listed(s);
-    let body = if threads.is_empty() {
-        let any = s.data.threads.iter().any(|thread| thread.kind == ThreadKind::Worker);
-        let text = match s.thread_filter {
-            _ if !any && !s.data.loaded => "Loading",
-            _ if !any => "No threads yet. Ask for some work and it shows up here.",
-            _ if !s.thread_query.text.trim().is_empty() => "No thread has that in its title.",
-            Filter::Open => "No open threads.",
-            Filter::Waiting => "Nothing needs you.",
-            Filter::Resolved => "No resolved threads.",
-        };
-        let text =
-            label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(220.0);
-        col().w_full().grow(1.0).center().child(text)
-    } else {
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .pt(2.0)
-            .px(8.0)
-            .pb(12.0)
-            .key("threads-scroll")
-            .scroll(ScrollSpec { stick_bottom: false })
-            .children(threads.into_iter().map(|thread| panel_row(s, p, thread, room)))
-    };
-    col()
-        .w(width)
-        .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
-        .border_layout()
-        .child(head)
-        .children(super::merging::panel(s, p, room))
-        .child(body)
-}
-
-/// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).
-fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
-    let small = sans(tokens::TYPE_META, 18.75, 400.0);
-    let changes = changes::of(thread);
-    let open: Vec<_> = changes.iter().filter(|change| changes::is_open(change)).collect();
-    let status = changes::status(thread, &s.data.change_checks, &s.data.change_reviews, s.now);
-    let status = status.map(|(word, tone)| {
-        let color = match tone {
-            Tone::Danger => p.danger.c(),
-            Tone::Signal => p.signal.c(),
-            Tone::Quiet => p.ink3.c(),
-        };
-        (word, color)
-    });
-    let sum = |of: fn(&ThreadChange) -> f64| open.iter().map(|change| of(change)).sum::<f64>();
-    let what = match open.as_slice() {
-        [ThreadChange { url: Some(url), .. }] => {
-            row().child(label(format!("Pull request #{}", changes::number(url)), small, p.ink3.c()))
-        }
-        several => {
-            let name =
-                if several.len() == 1 { "Change request ".into() } else { format!("{} changes ", several.len()) };
-            row()
-                .child(label(name, small, p.ink3.c()))
-                .child(label(format!("+{}", sum(|change| change.insertions.0)), small, p.signal.c()))
-                .child(label(format!(" −{}", sum(|change| change.deletions.0)), small, p.danger.c()))
-        }
-    };
-    what.children(
-        status.map(|(word, color)| row().child(label(" · ", small, p.ink3.c())).child(label(word, small, color))),
-    )
-}
-
-/// `.rail-thread`: a thread's state, title, open change and age.
-fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
-    let small = sans(tokens::TYPE_META, 18.75, 400.0);
-    let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
-    let open = Route::Thread(thread.project_id.clone(), thread.id.clone());
-    let meta = if sign_in {
-        label("Sign in", small, p.signal.c())
-    } else if crate::drafts::waits(s, &open) {
-        label("Draft", small, p.ink3.c())
-    } else {
-        label(ago(thread.updated_at.0, s.now), small, p.ink3.c())
-    };
-    let title = label(&thread.title, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c());
-    let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
-    row()
-        .key(format!("panel-{}", thread.id))
-        .w_full()
-        .min_h(36.0)
-        .py(6.0)
-        .px(10.0)
-        .gap(9.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .hover_fill(p.sunken.c())
-        .child(el().w(15.0).center().child(state_glyph(thread.state, sign_in, p, p.ink2.c())))
-        .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(1.0).child(title.truncate()).children(
-            match &thread.waiting_reason {
-                // What the thread wants from the person says more than its change.
-                Some(reason) if thread.state == ThreadState::WaitingOnYou => {
-                    Some(label(reason, small, p.ink3.c()).truncate())
-                }
-                _ => changes::has_open(thread).then(|| change_line(s, p, thread)),
-            },
-        ))
-        .children((thread.starred == Some(true)).then(|| icon(&icons::STAR, 13.0, p.ink3.c())))
-        .child(meta)
-        .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
 }

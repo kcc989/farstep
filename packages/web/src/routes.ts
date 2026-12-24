@@ -4,6 +4,8 @@ import { Route } from "effect/ui";
 /** Every page of the app. Build links with `href`, never by hand. */
 export const AppRoute = Route.union({
   Home: Route.make("/"),
+  /** What needs the person, of all projects. */
+  Inbox: Route.make("/inbox"),
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
@@ -183,6 +185,7 @@ export const pluginsOf = (
 /** Which part of the app a route belongs to: picks the sidebar's mode and its selected row. */
 export const Section = Schema.Literals([
   "home",
+  "inbox",
   "projects",
   "chat",
   "newProject",
@@ -213,6 +216,7 @@ export const focusOf = (
 ): { projectId: string | null; threadId: string | null; section: Section } =>
   AppRoute.match(route, {
     Home: () => ({ projectId: null, threadId: null, section: "home" as const }),
+    Inbox: () => ({ projectId: null, threadId: null, section: "inbox" as const }),
     Projects: () => ({ projectId: null, threadId: null, section: "projects" as const }),
     Chat: ({ params }) => ({
       projectId: params.projectId,

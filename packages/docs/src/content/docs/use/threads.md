@@ -15,13 +15,24 @@ A thread starts with your own message and its files, marked **Forwarded from pro
 
 Small questions get an answer in the chat, with no thread.
 
+You can also ask how a thread's work goes, for example "How is the login fix going?". The thread answers in the project chat, under its own title, and goes on with its work. It answers after its current step, so a long command can delay the answer.
+
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every open thread. Threads that need you come first, then threads that are ready to merge. Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working** and **Idle**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge-when-ready). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
+
+## See what needs you in all projects
+
+**Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to review. An item goes away by itself when it is done.
+
+- Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
+- Press an item to open its thread beside the list.
+- Press the clock to put an item away for a day. It comes back sooner if it changes.
+- **Suggested by your agents** holds changes that agents propose to how they work. They do not count in the number.
 
 ## Step in
 
