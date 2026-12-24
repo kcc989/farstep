@@ -812,11 +812,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const artifactPrompt = Effect.all([artifacts.list, info]).pipe(
         Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
-            { key: "artifacts", text: Artifacts.ARTIFACT_GUIDE },
-            // A plain chat has no side panel.
-            ...(project.kind === "conversation"
-              ? []
-              : [{ key: "artifact-tabs", text: Artifacts.ARTIFACT_TAB_GUIDE }]),
+            { key: "artifacts", text: Artifacts.ARTIFACT_PROMPT },
             { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
           ];
 

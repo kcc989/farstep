@@ -8,9 +8,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
+import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
 import * as AgyHook from "../lib/AgyHook.ts";
 import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
+import * as ShellText from "../lib/ShellText.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -61,7 +63,7 @@ export const turnCost = (seen: CostSeen | undefined, sessionId: string, totalUsd
   return totalUsd >= before ? totalUsd - before : totalUsd;
 };
 
-const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+const { quote } = ShellText;
 
 const CHAT_TURN = "/opt/farstep/bin/chat-turn";
 
@@ -486,6 +488,8 @@ interface CliSpec {
   readonly provider: "claude-subscription" | "antigravity-subscription";
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
   readonly compacts: boolean;
+  /** What makes the CLI compact a chat of this kind sooner than it would by itself. */
+  readonly compactsAt: (kind: SessionContext["kind"]) => Readonly<Record<string, string>>;
   /** Build the CLI command for one turn. */
   readonly command: (input: CommandInput) => ReadonlyArray<string>;
   /**
@@ -536,6 +540,9 @@ const claudeFlags = ({
 const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
+  // The same size as in Mode A. A variable and not a flag: an older CLI ignores it.
+  compactsAt: (kind) =>
+    kind === "orchestrator" ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) } : {},
   joinsPieces: false,
   command: ({ prompt, sessionId, ...rest }) => [
     "claude",
@@ -571,6 +578,7 @@ const antigravity: CliSpec = {
   provider: "antigravity-subscription",
   // No confirmed agy command or flag for compaction or effort yet.
   compacts: false,
+  compactsAt: () => ({}),
   joinsPieces: true,
   chat: null,
   runningCost: false,
@@ -700,7 +708,7 @@ const cliAdapter =
                 : "";
 
             const grant = yield* host.grant;
-            const env = yield* spec.prepare(host, grant);
+            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context.kind) };
 
             const files = yield* fetchAttachments(host, input);
 
@@ -715,9 +723,12 @@ const cliAdapter =
               runs: context.runs,
             };
 
+            // The prompts can be long: see `lib/ShellText.ts`.
+            const texts = ShellText.make(`/var/farstep/text-${turnId.replaceAll(/[^\w.-]/g, "_")}`);
+
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
               .command({ ...settings, prompt, sessionId })
-              .map(quote)
+              .map(texts.word)
               .join(" ")}`;
 
             // A command (`/compact`, a skill) runs in a process of its own: the open process
@@ -726,18 +737,34 @@ const cliAdapter =
 
             // A new conversation ends the open process too: it would go on with the old one. The
             // new process stays open, so that this turn can still take a message (`join`).
+            const chatTurn = (word: string, long: boolean, rest: string) =>
+              long
+                ? // Too long for an argument. A container from an older image cannot take it.
+                  `{ grep -q -e --stdin ${CHAT_TURN} || { echo "The message is too long for this older workspace."; false; }; } && printf %s ${word} | ${CHAT_TURN} --stdin ${quote(turnId)} ${rest}`
+                : `${CHAT_TURN} ${quote(turnId)} ${word} ${rest}`;
+
             const run =
               spec.chat === null
                 ? once
                 : prompt.startsWith("/")
                   ? `${endOpen}${once}`
-                  : `${restart ? endOpen : ""}if [ -x ${CHAT_TURN} ]; then ${CHAT_TURN} ${quote(turnId)} ${quote(prompt)} ${quote(sessionId ?? "")} ${spec
-                      .chat(settings)
-                      .map(quote)
-                      .join(" ")}; else ${once}; fi`;
+                  : `${restart ? endOpen : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
+                      texts.word(prompt),
+                      ShellText.bytesOf(prompt) > ShellText.ARGUMENT_LIMIT,
+                      [sessionId ?? "", ...spec.chat(settings)].map(texts.word).join(" "),
+                    )}; else ${once}; fi`;
+
+            const { before: writes, open } = texts.setup();
+
+            for (const write of writes) {
+              const written = yield* host.sh(write);
+
+              if (written.exitCode !== 0)
+                return yield* new AdapterError({ message: written.output, retryable: true });
+            }
 
             const started = yield* host.sh(
-              `cd "$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)" && ${run}`,
+              `cd "$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)" && ${open}${run}`,
               env,
             );
 

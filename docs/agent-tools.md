@@ -23,6 +23,10 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
 | `react`                                                                        | An emoji on the message that the agent answers.                                                                |
 
+Tools that few messages need are not in each model call: the agent finds them with tool search,
+or calls them from a program ([architecture.md](architecture.md), "Tool search" and "Code
+mode"). The list is `lib/RareTools.ts`. A tool that a prompt names as a routine stays out of it.
+
 ## One name for a change
 
 `change` is a thread id, or `owner/name#12` for a GitHub pull request. Without it, the tools
@@ -70,6 +74,9 @@ owner dismissed or undid, so that it is not proposed again. A chat's rule for
 A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps the report with
 the running turn, and the last call counts. A message that joins the turn drops an earlier
 report. The tool is never asked about.
+
+The owner reads the report's summary in the project chat, so the tool asks for plain words about
+the result, not a record of the work. The project chat's agent reads the thread for details.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).

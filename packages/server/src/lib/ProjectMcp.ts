@@ -15,6 +15,7 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 import * as Explain from "./Explain.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
@@ -1026,7 +1027,8 @@ const answer = (deps: Deps, caller: Caller, request: Request) =>
 
     if (request.method === "ping") return { ...reply, result: {} };
 
-    if (request.method === "tools/list") return { ...reply, result: { tools: toolsFor(caller) } };
+    if (request.method === "tools/list")
+      return { ...reply, result: { tools: RareTools.marked(PROJECT_SERVER, toolsFor(caller)) } };
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, caller, {
