@@ -1,7 +1,9 @@
 import {
+  approveText,
   behindText,
   changeGroups,
   type DeploymentUpdate,
+  signInText,
   type UpdateChange,
   type UpdateRun,
 } from "@farstep/contract/Update";
@@ -11,11 +13,17 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CancelUpdate, GetUpdate, LookForUpdate, StartUpdate } from "../client/Rpc.ts";
+import {
+  CancelUpdate,
+  GetUpdate,
+  KeepUpdateSignIn,
+  LookForUpdate,
+  StartUpdate,
+} from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
-import { settingsRow, settingsSection } from "../ui/Settings.ts";
+import { settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 /** An update of the deployment itself, from the browser. Only an admin sees it (docs/self-host.md). */
@@ -29,6 +37,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedStart: {},
   ClickedCancel: {},
   ClickedReload: {},
+  ToggledSignIn: { keep: Schema.Boolean },
   Answered: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -95,7 +104,7 @@ const stepList = (h: H, run: UpdateRun) =>
     }),
   );
 
-const runView = (h: H, run: UpdateRun, busy: boolean) => {
+const runView = (h: H, update: DeploymentUpdate, run: UpdateRun, busy: boolean) => {
   switch (run.state) {
     case "approve":
       return [
@@ -104,7 +113,7 @@ const runView = (h: H, run: UpdateRun, busy: boolean) => {
           {
             key: "approve",
             label: "Approve the update on Cloudflare",
-            sub: `Compare the code there: ${run.code}. Farstep gives this access back when the update ends.`,
+            sub: `Compare the code there: ${run.code}. ${approveText(update)}`,
           },
           button(h, "Cancel", Message.ClickedCancel(), { busy }),
           h.a
@@ -155,6 +164,18 @@ const runView = (h: H, run: UpdateRun, busy: boolean) => {
   }
 };
 
+const SIGN_IN = "Stay signed in to Cloudflare";
+
+/** Not while an update goes on: it uses the sign-in. */
+const signInRow = (h: H, { run, signIn }: DeploymentUpdate) =>
+  signIn === undefined || run?.state === "approve" || run?.state === "working"
+    ? null
+    : settingsRow(
+        h,
+        { key: "sign-in", label: SIGN_IN, sub: signInText[signIn] },
+        toggle(h, SIGN_IN, signIn !== "each", Message.ToggledSignIn({ keep: signIn === "each" })),
+      );
+
 /** Settings > General > Updates. */
 export const UpdateSection = Html.component({
   name: "UpdateSection",
@@ -193,6 +214,15 @@ export const UpdateSection = Html.component({
           ),
         ),
       ClickedReload: ($) => $.run(Reload.make({}).pipe(Command.asNoop)),
+      ToggledSignIn: ($, { keep }) =>
+        $.evolve({ error: null }).run(
+          KeepUpdateSignIn.make({ keep }).pipe(
+            Command.match({
+              onSuccess: () => Message.Answered({ error: null }),
+              onFailure: () => Message.Answered({ error: "Could not save. Try again." }),
+            }),
+          ),
+        ),
       Answered: ($, { error }) => $.evolve({ error }),
     },
     view: (h, model) => {
@@ -262,7 +292,8 @@ export const UpdateSection = Html.component({
         "Updates",
         ...(update.run === null || (update.run.state === "done" && update.run.problem === null)
           ? idle()
-          : runView(h, update.run, busy)),
+          : runView(h, update, update.run, busy)),
+        signInRow(h, update),
         model.error === null
           ? null
           : h.p.key("error").class("st-note bad").attr("role", "alert").children(model.error),
@@ -275,6 +306,7 @@ export const UpdateSection = Html.component({
       LookForUpdate.layer,
       StartUpdate.layer,
       CancelUpdate.layer,
+      KeepUpdateSignIn.layer,
     ]),
   );
 

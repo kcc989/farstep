@@ -4267,6 +4267,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "DisconnectCloudflareCost",
       "GetUpdate",
       "StartUpdate",
+      "KeepUpdateSignIn",
       "CancelUpdate",
       "ListMembers",
       "GetTeamSpend",
@@ -7198,6 +7199,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           GetUpdate: ({ refresh }) => vault.update(refresh),
 
           StartUpdate: () => vault.startUpdate,
+
+          KeepUpdateSignIn: ({ keep }) => vault.keepUpdateSignIn(keep),
 
           CancelUpdate: () => vault.cancelUpdate,
 

@@ -1823,6 +1823,13 @@ const StartUpdate = Rpc.make("StartUpdate", {
   error: ApiError,
 });
 
+/** Admin: keep the sign-in to Cloudflare for the next updates, or remove it. Not during an update. */
+const KeepUpdateSignIn = Rpc.make("KeepUpdateSignIn", {
+  payload: { keep: Schema.Boolean },
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
 /** Admin: stop waiting for the approval, or close the message of an update that ended. */
 const CancelUpdate = Rpc.make("CancelUpdate", {
   payload: {},
@@ -2261,6 +2268,7 @@ export class Api extends RpcGroup.make(
   DisconnectCloudflareCost,
   GetUpdate,
   StartUpdate,
+  KeepUpdateSignIn,
   CancelUpdate,
   AnswerMcpInput,
   GetMcpApp,

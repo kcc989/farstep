@@ -4148,6 +4148,16 @@ pub struct UpdateRun {
     pub detail: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateSignIn {
+    #[serde(rename = "each")]
+    Each,
+    #[serde(rename = "next")]
+    Next,
+    #[serde(rename = "kept")]
+    Kept,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeploymentUpdate {
     #[serde(default)]
@@ -4162,6 +4172,13 @@ pub struct DeploymentUpdate {
     pub problem: Option<String>,
     #[serde(default)]
     pub run: Option<UpdateRun>,
+    #[serde(rename = "signIn", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub sign_in: Option<Option<UpdateSignIn>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeepUpdateSignInPayload {
+    pub keep: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6462,6 +6479,15 @@ pub struct StartUpdate;
 impl Rpc for StartUpdate {
     const TAG: &'static str = "StartUpdate";
     type Payload = StartUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
+/// The `KeepUpdateSignIn` RPC.
+pub struct KeepUpdateSignIn;
+
+impl Rpc for KeepUpdateSignIn {
+    const TAG: &'static str = "KeepUpdateSignIn";
+    type Payload = KeepUpdateSignInPayload;
     type Success = DeploymentUpdate;
 }
 

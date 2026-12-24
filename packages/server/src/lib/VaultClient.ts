@@ -71,6 +71,8 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
     update: (refresh: boolean) =>
       call(refresh ? "/update/look" : "/update", DeploymentUpdate).pipe(Effect.orDie),
     startUpdate: call("/update/start", DeploymentUpdate).pipe(Effect.orDie),
+    keepUpdateSignIn: (keep: boolean) =>
+      call(keep ? "/update/keep" : "/update/forget", DeploymentUpdate).pipe(Effect.orDie),
     cancelUpdate: call("/update/cancel", DeploymentUpdate).pipe(Effect.orDie),
     adopt: (input: Vault.Adopt) => call("/adopt", Schema.Null, adopt(input)).pipe(Effect.orDie),
     /** Delete all that a preview made. False: something is left. */

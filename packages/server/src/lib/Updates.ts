@@ -14,9 +14,12 @@ import * as Crypto from "./Crypto.ts";
  * and an alarm goes on from there.
  *
  * 1. approve: a sign-in on Cloudflare's own page, with a code. The same sign-in as `npx farstep`.
- *    Nothing that can change Farstep stays in the account between updates.
+ *    Nothing that can change Farstep stays in the account between updates, unless an admin turned
+ *    on "Stay signed in to Cloudflare". Then the sign-in stays here, sealed, and the next update
+ *    starts with 2.
  * 2. make, start, watch: a temporary container in the account runs the setup of the new version.
- * 3. clean: the container and its Worker go away, and the access is handed back.
+ * 3. clean: the container and its Worker go away, and the access is handed back. The container never
+ *    gets the sign-in that stays, only an access that ends by itself.
  */
 
 /** Cloudflare's public client for command line tools, as in Alchemy's sign-in. It has no secret. */
@@ -161,9 +164,23 @@ const Stored = Schema.Struct({
   worker: Schema.NullOr(Schema.Struct({ url: Schema.String, key: Schema.String })),
   /** The person closed the message of an update that failed. */
   hidden: Schema.Boolean,
+  /** The permissions it asks for. Missing in a run from before this, as is `kept`. */
+  scope: Schema.optional(Schema.String),
+  /** The access comes from the sign-in that stays, so it must not be handed back. */
+  kept: Schema.optional(Schema.Boolean),
 });
 
 type Stored = typeof Stored.Type;
+
+/** The sign-in that stays between updates. */
+const Kept = Schema.Struct({
+  /** Sealed. Cloudflare gives a new one each time it is used, and the old one is worth nothing then. */
+  secret: Schema.String,
+  /** The permissions it has. */
+  scope: Schema.String,
+});
+
+type Kept = typeof Kept.Type;
 
 export interface Store {
   readonly get: (key: string) => Promise<string | undefined>;
@@ -190,6 +207,10 @@ export interface Settings {
 const RUN = "run";
 const FEED = "feed";
 const NOTES = "notes";
+const KEPT = "kept";
+
+/** "on": the admin wants the sign-in to stay. */
+const KEEP = "keep";
 
 const MINUTE = 60_000;
 
@@ -218,7 +239,11 @@ const Device = Schema.Struct({
   interval: Schema.optional(Schema.Number),
 });
 
-const Token = Schema.Struct({ access_token: Schema.String });
+const Token = Schema.Struct({
+  access_token: Schema.String,
+  /** Only with the scope "offline_access". */
+  refresh_token: Schema.optional(Schema.String),
+});
 
 const Refused = Schema.Struct({ error: Schema.String });
 
@@ -243,6 +268,12 @@ const stageOf = (run: Stored, stage: Stored["stage"]): Stored => ({
   stage,
   since: Date.now(),
   tries: 0,
+});
+
+const working = (run: Stored): Stored => ({
+  ...stageOf(run, "make"),
+  state: "working",
+  steps: ["Starting a container"],
 });
 
 const oauth = (path: string, body: Record<string, string>) =>
@@ -307,6 +338,57 @@ export const make = (store: Store, settings: Settings) => {
 
   const save = (run: Stored) =>
     store.put(RUN, Schema.encodeSync(Schema.fromJsonString(Stored))(run));
+
+  const keepSignIn = async (secret: string, scope: string) =>
+    store.put(
+      KEPT,
+      Schema.encodeSync(Schema.fromJsonString(Kept))({ secret: await seal(secret), scope }),
+    );
+
+  /** Forgets the sign-in here, and on Cloudflare when it answers. Nobody else has it. */
+  const forgetSignIn = async () => {
+    const kept = await load(Kept, KEPT);
+
+    if (kept === null) return;
+
+    await store.remove(KEPT);
+
+    const token = await unseal(kept.secret);
+
+    if (token !== null)
+      await oauth("revoke", { token, token_type_hint: "refresh_token" }).catch(() => null);
+  };
+
+  /** An access from the sign-in that stays. Null: a person must approve on Cloudflare. */
+  const accessFromKept = async (scope: string): Promise<string | null> => {
+    const kept = await load(Kept, KEPT);
+    const token = kept === null ? null : await unseal(kept.secret);
+    const has = new Set(kept?.scope.split(" "));
+
+    // A new version can need a permission that the sign-in does not have.
+    if (token === null || !scope.split(" ").every((one) => has.has(one))) return null;
+
+    const response = await oauth("token", { grant_type: "refresh_token", refresh_token: token });
+
+    // It ended, or someone removed it on Cloudflare.
+    if (response.status === 400 || response.status === 401) return null;
+
+    if (!response.ok) throw new Error(`Cloudflare answered HTTP ${response.status}`);
+
+    const next = Schema.decodeUnknownSync(Token)(await response.json());
+
+    // At once: the old one is spent.
+    await keepSignIn(next.refresh_token ?? token, kept?.scope ?? scope);
+
+    return next.access_token;
+  };
+
+  const signIn = async (): Promise<DeploymentUpdate["signIn"]> =>
+    (await store.get(KEEP)) !== "on"
+      ? "each"
+      : (await store.get(KEPT)) === undefined
+        ? "next"
+        : "kept";
 
   /* One change at a time: the alarm and a person can come together. */
   let line: Promise<unknown> = Promise.resolve();
@@ -418,6 +500,7 @@ export const make = (store: Store, settings: Settings) => {
       checkedAt,
       problem,
       run,
+      signIn: await signIn(),
     };
   };
 
@@ -447,7 +530,7 @@ export const make = (store: Store, settings: Settings) => {
       );
     }
 
-    const token = Schema.decodeUnknownSync(Token)(answer).access_token;
+    const { access_token: token, refresh_token: staying } = Schema.decodeUnknownSync(Token)(answer);
     const signed = { ...run, code: "", url: "", secret: await seal(token) };
 
     // Someone can have more than one account, and pick another one on Cloudflare's page.
@@ -458,11 +541,14 @@ export const make = (store: Store, settings: Settings) => {
 
     if (account === null || !account.ok)
       return failed(
-        signed,
+        // The longer one, so that nothing of this sign-in stays.
+        staying === undefined ? signed : { ...signed, secret: await seal(staying) },
         "This sign-in cannot change the Cloudflare account that Farstep runs in. Start again, and pick that account.",
       );
 
-    return { ...stageOf(signed, "make"), state: "working", steps: ["Starting a container"] };
+    if (staying !== undefined) await keepSignIn(staying, run.scope ?? "");
+
+    return working({ ...signed, kept: staying !== undefined });
   };
 
   const makeWorker = async (run: Stored, cloudflare: Builder.Api): Promise<Stored> => {
@@ -555,12 +641,14 @@ export const make = (store: Store, settings: Settings) => {
 
   const clean = async (run: Stored, token: string | null): Promise<Stored> => {
     if (token !== null) {
-      if (run.worker !== null || run.state === "failed")
+      // No step: it ended before there was a container.
+      if (run.steps.length > 0)
         await Builder.removeBuilder(Builder.api({ token, accountId: settings.accountId }), name);
 
-      const gone = await oauth("revoke", { token, token_type_hint: "access_token" });
+      // To hand back the access would end the sign-in that stays too.
+      const gone = run.kept === true ? null : await oauth("revoke", { token });
 
-      if (!gone.ok) throw new Error(`Cloudflare answered HTTP ${gone.status}`);
+      if (gone !== null && !gone.ok) throw new Error(`Cloudflare answered HTTP ${gone.status}`);
     }
 
     return { ...stageOf(run, "over"), secret: "", worker: null };
@@ -704,8 +792,23 @@ export const make = (store: Store, settings: Settings) => {
         };
 
         try {
+          const scope = await scopesOf(installed, newest.version);
+          const access = await accessFromKept(scope);
+
+          if (access !== null) {
+            await save(working({ ...run, scope, kept: true, secret: await seal(access) }));
+            await store.wake(0);
+
+            return;
+          }
+
+          // It is of no use any more, and the approval brings a new one.
+          await forgetSignIn();
+
+          const keep = (await store.get(KEEP)) === "on";
+
           const response = await oauth("device/auth", {
-            scope: await scopesOf(installed, newest.version),
+            scope: keep ? `${scope} offline_access` : scope,
           });
 
           if (!response.ok) throw new Error(`Cloudflare answered HTTP ${response.status}`);
@@ -720,6 +823,7 @@ export const make = (store: Store, settings: Settings) => {
 
           await save({
             ...run,
+            scope,
             code: device.user_code,
             url: url.href,
             secret: await seal(device.device_code),
@@ -734,6 +838,24 @@ export const make = (store: Store, settings: Settings) => {
             detail: asError(cause) ? messageOf(cause) : null,
           });
         }
+      });
+
+      return view(false);
+    },
+
+    /** Keeps the sign-in of the next update, or removes the one that is here. */
+    keep: async (on: boolean): Promise<DeploymentUpdate> => {
+      await inLine(async () => {
+        let run = await load(Stored, RUN);
+
+        if (run?.stage === "clean") run = await advance(run);
+
+        // The one that goes on needs its access to the end, and asked for it already.
+        if (run?.state === "approve" || run?.state === "working" || run?.stage === "clean") return;
+
+        await (on ? store.put(KEEP, "on") : store.remove(KEEP));
+
+        if (!on) await forgetSignIn();
       });
 
       return view(false);

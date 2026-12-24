@@ -111,7 +111,7 @@ import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
-import type { DeploymentUpdate } from "@farstep/contract/Update";
+import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
@@ -3225,6 +3225,7 @@ const DEV_STEPS = [
 const devUpdateKind = process.env["FARSTEP_DEV_UPDATE"] ?? "";
 let devUpdateStart: number | null = null;
 let devUpdated = devUpdateKind === "newest";
+let devSignIn: UpdateSignIn = "each";
 
 /** Approved after 6 seconds, then a step each 3 seconds. */
 const devUpdate = (): DeploymentUpdate => {
@@ -3238,6 +3239,7 @@ const devUpdate = (): DeploymentUpdate => {
     checkedAt: at - 120_000,
     problem: null,
     run: null,
+    signIn: devUpdateKind === "elsewhere" ? undefined : devSignIn,
   };
 
   if (devUpdateStart === null) return idle;
@@ -3249,8 +3251,11 @@ const devUpdate = (): DeploymentUpdate => {
 
   if (done) devUpdated = true;
 
+  if (!approving && devSignIn === "next") devSignIn = "kept";
+
   return {
     ...idle,
+    signIn: devSignIn,
     changes: devUpdated ? [] : idle.changes,
     run: {
       state: approving ? "approve" : fails ? "failed" : done ? "done" : "working",
@@ -5342,7 +5347,13 @@ const handlers = Api.toLayer({
   GetUpdate: () => Effect.sync(devUpdate),
   StartUpdate: () =>
     Effect.sync(() => {
-      devUpdateStart = Date.now();
+      devUpdateStart = Date.now() - (devSignIn === "kept" ? 6000 : 0);
+
+      return devUpdate();
+    }),
+  KeepUpdateSignIn: ({ keep }) =>
+    Effect.sync(() => {
+      devSignIn = keep ? "next" : "each";
 
       return devUpdate();
     }),
