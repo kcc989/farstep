@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { eventsOfLine, parseTurnRead } from "./Cli.ts";
+import * as Fault from "../lib/Fault.ts";
+import { eventsOfLine, exitMessage, HUNG_TEXT, parseTurnRead } from "./Cli.ts";
 
 /* `read-turn` and `stop-turn` on a real shell, with a turn whose CLI hangs. */
 const dir = mkdtempSync(join(tmpdir(), "farstep-read-"));
@@ -68,8 +69,13 @@ it("ends a turn whose log did not change for the idle time, with all it started"
 
   expect(got.exit).toBe('{"type":"farstep_exit","code":124}');
   expect(eventsOfLine(got.exit ?? "")).toMatchObject([
-    { stopReason: "interrupted", error: expect.stringContaining("no output for 30 minutes") },
+    { stopReason: "interrupted", error: HUNG_TEXT },
   ]);
+  // The owner reads the cause, not the last words of the CLI.
+  expect(Fault.ended(exitMessage(HUNG_TEXT, "SIGTERM"))).toMatchObject({
+    hint: HUNG_TEXT,
+    detail: null,
+  });
   expect(alive(pid)).toBe(false);
   expect(alive(Number(sleeper.stdout.trim()))).toBe(false);
 });

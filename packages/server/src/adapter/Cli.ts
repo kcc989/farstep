@@ -72,9 +72,9 @@ const EXIT_MARK = '\n{"type":"farstep_exit"';
 /** The exit code that `read-turn` gives a turn whose log did not change for 30 minutes. */
 const HUNG = 124;
 
-/** The chat shows it after "Turn ended: ". */
+/** One short line, so the chat shows it as it is (`lib/Fault.ts`). */
 export const HUNG_TEXT =
-  "no output for 30 minutes, so Farstep stopped it. Its last command or tool call hung.";
+  "It wrote nothing for 30 minutes, so Farstep stopped it. Its last command or tool call hung.";
 
 /**
  * One `read-turn` answer: the log's complete new lines, and the exit line once the turn
