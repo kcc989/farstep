@@ -5,9 +5,9 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This repository includes work by others, under its own license:
 
-- tools/oxlint/anti-slop and .agents/skills/install-anti-slop: anti-slop,
-  Copyright (c) 2026 Dillon Mulroy, MIT License (LICENSE in each folder). It
-  includes a rule from ESLint Stylistic, MIT License (vendor/eslint-stylistic).
+- tools/oxlint/anti-slop: anti-slop, Copyright (c) 2026 Dillon Mulroy, MIT
+  License (LICENSE in that folder). It includes a rule from ESLint Stylistic,
+  MIT License (vendor/eslint-stylistic).
 - native/mac/assets/fonts: Figtree and Geist Mono, SIL Open Font License 1.1
   (OFL.txt in that folder).
 - packages/server/src/ci/sdk.d.ts: type declarations from

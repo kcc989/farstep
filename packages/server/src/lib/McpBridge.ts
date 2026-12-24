@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
+import * as McpServer from "./McpServer.ts";
 import type * as Modern from "./McpModern.ts";
 import type { Catalog, McpThreadError, McpTool } from "./McpThread.ts";
 
@@ -53,7 +54,7 @@ export type Body = typeof Body.Type;
 
 export const BodyText = Schema.fromJsonString(Body);
 
-type Reply = { readonly jsonrpc: "2.0"; readonly id: string | number | null } & (
+export type Reply = { readonly jsonrpc: "2.0"; readonly id: string | number | null } & (
   | { readonly result: Modern.JsonObject }
   | { readonly error: { readonly code: number; readonly message: string } }
 );
@@ -270,15 +271,6 @@ const answer = (deps: Deps, request: Request) =>
     ),
   );
 
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
 export const handle = (deps: Deps, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+  McpServer.each(body, (request) => answer(deps, request));
