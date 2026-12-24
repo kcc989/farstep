@@ -20,7 +20,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 48 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 51 cases, about 100 short model calls.
 
 ## What is scored
 
@@ -30,6 +30,7 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | Category       | Checks                                                                              |
 | -------------- | ----------------------------------------------------------------------------------- |
 | answer         | Questions about the project start nothing                                           |
+| ask            | A question about one open thread's work goes to that thread, as a question          |
 | new            | New work starts one thread                                                          |
 | followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens") |
 | split          | One message with independent asks routes each one                                   |
