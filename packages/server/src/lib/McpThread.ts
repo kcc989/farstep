@@ -217,7 +217,8 @@ export interface Host<R> {
   readonly enqueue: (
     requestId: string,
     text: string,
-    shown: Entry,
+    /** What the chat shows of it. Null: nothing. */
+    shown: Entry | null,
   ) => Effect.Effect<void, never, R>;
   /** Whether the page of an App may call this tool of its server now, by the chat's controls. */
   readonly gateApp: (
@@ -769,11 +770,7 @@ export const make = <R>(host: Host<R>) => {
     host.enqueue(
       requestId,
       `Result of the ${name} tool ${tool.name}, which was waiting:\n${text}`,
-      Entry.cases.Notice.make({
-        id: "",
-        at: 0,
-        text: `${name} finished ${tool.name}. Sent the result to the agent.`,
-      }),
+      null,
     );
 
   /** A CreateMessageResult once the owner approved, else an error the server can read. */

@@ -200,9 +200,13 @@ pictures under its report. Limits: 10 files a call, 30 MB a file. They are not i
 App made before, the owner changes it on GitHub (App settings, Permissions) and accepts it for
 each installation. Without it `ci_start` says so, and the other tools work.
 
-The note of `wake_me` is for the agent only. When a reminder is due, the chat shows what the agent
-answers and not the note. The server also leaves out the notes that older versions put in chats
-(`isReminderLine` in `lib/SelfWake.ts`).
+## What the chat does not show
+
+Text that Farstep and the agent write to each other stays out of the chat: the note of `wake_me`,
+the lines that the learning pass saves to memory, and the late result of a tool or a browser's
+errors on a page. The agent gets it, and people see what the agent then does. The server also leaves
+these lines out of old chats (`lib/AgentNotes.ts`). A new wake calls `enqueue` with `shown` null,
+unless people must know what happened, such as a failed check.
 
 Code: `lib/ProjectMcp.ts` (server, threads, issues), `lib/ChangeTools.ts`, `lib/OwnerTools.ts`,
 `lib/GitHubWork.ts`, `lib/SelfWake.ts` (reminders, CI, questions), and `projectServer` in `Api.ts`.

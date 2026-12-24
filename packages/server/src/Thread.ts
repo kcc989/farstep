@@ -137,6 +137,7 @@ import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
+import { isAgentNote } from "./lib/AgentNotes.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as ToolSearch from "./lib/ToolSearch.ts";
@@ -5896,13 +5897,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(draft);
           }),
 
-        /** Queue what a review agent found, shown as a notice. Once for each id. */
-        ask: (requestId: string, text: string, notice: string) =>
+        /** Queue what a review or a check of a page found. With no notice, the chat shows only the answer. */
+        ask: (requestId: string, text: string, notice: string | null) =>
           enqueue(
             "review",
             requestId,
             text,
-            Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+            notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
           ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
@@ -5962,7 +5963,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return Stream.fromIterable(head).pipe(
                 Stream.concat(
                   allAfter(entriesAfter, after).pipe(
-                    Stream.filter((entry) => !SelfWake.isReminderLine(entry)),
+                    Stream.filter((entry) => !isAgentNote(entry)),
                     Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
                   ),
                 ),
@@ -6700,8 +6701,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   at: 0,
                   text:
                     controller === "human"
-                      ? "The user took over the browser. The agent's browser commands wait until it is handed back."
-                      : "The user handed the browser back to the agent.",
+                      ? "The browser is under a person's control. The agent waits until it is handed back."
+                      : "The agent has the browser again.",
                 }),
               );
             }
