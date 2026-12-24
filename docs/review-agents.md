@@ -48,6 +48,10 @@ owner gets a card only when the verifier is off, or ran and did not pass.
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
 
+A reviewer that cannot start tries again by itself, 4 times in about 18 minutes (`RETRY_MS`). While a
+deployment updates, its objects run different versions for some minutes, and calls between them can
+fail. Only after the last try does the change say that the reviewer could not start.
+
 `next` in `lib/ReviewAgents.ts` decides each step from what is stored, so a step that runs
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`
 object.
