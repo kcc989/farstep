@@ -14,13 +14,14 @@ The Mac app is native, in Rust, and shows the same things as the web app. (AGENT
 
 ## Users
 
+- First: solo developers and tiny teams who ship code. When needs conflict, speed and control for one
+  person who ships code win. Team features and people who do not code come second, but both must
+  still work. (owner)
 - People who give coding work to AI agents, and who run Farstep in their own Cloudflare account.
   They write what they want, leave, and come back to answer or to review. (docs: index)
 - Some of them do not use a terminal. (owner)
 - Several people can share one deployment. Each has a private space, and they work together in
   shared projects. (docs: deploy/people, use/sharing)
-- Open decision: which of these people comes first. Until then, do not design for only one. (owner
-  to answer)
 
 ## Product Purpose
 
