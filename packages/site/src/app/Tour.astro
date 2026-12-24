@@ -1,0 +1,388 @@
+---
+import Icon from "./Icon.astro";
+import TourIcon from "./TourIcon.astro";
+import { steps } from "./tour";
+
+/** The bar of the walkthrough: what happens now and why, and the controls. */
+---
+
+<section class="tour" aria-label="Walkthrough" data-tour data-state="idle" hidden>
+  <div class="tour-steps">
+    {steps.map((step, index) => (
+      <button
+        type="button"
+        title={step.title}
+        aria-label={`Step ${index + 1} of ${steps.length}: ${step.title}`}
+        data-tour-step={index}
+      >
+        <span>
+          <span />
+        </span>
+      </button>
+    ))}
+  </div>
+  <div class="tour-row">
+    <p class="tour-text" data-tour-text>
+      <strong>See how Farstep works</strong>
+      <span>Ten short steps. You can stop at any time and look around.</span>
+    </p>
+    <div class="tour-controls">
+      <button class="icon-button" type="button" aria-label="Step back" data-tour-move="-1">
+        <Icon name="back" />
+      </button>
+      <button class="icon-button tour-play" type="button" aria-label="Play" data-tour-toggle>
+        <span class="tour-when-stopped">
+          <TourIcon name="play" />
+        </span>
+        <span class="tour-when-playing">
+          <TourIcon name="pause" />
+        </span>
+        <span class="tour-when-ended">
+          <TourIcon name="again" />
+        </span>
+      </button>
+      <button class="icon-button" type="button" aria-label="Next step" data-tour-move="1">
+        <Icon name="forward" />
+      </button>
+    </div>
+  </div>
+</section>
+<svg
+  class="tour-pointer"
+  width="26"
+  height="26"
+  viewBox="0 0 24 24"
+  aria-hidden="true"
+  data-tour-pointer
+>
+  <path d="M5 3l14 8.2-6.3 1.5L9.4 19z"></path>
+</svg>
+
+<script>
+  import { beats, COMMENT, flagsAt, indexOf, settled, steps, type TourState } from "./tour";
+
+  /**
+   * The player. Each moment of the story is a full state of the page, so a jump to any step and a
+   * walk back give the same picture as the play. A press on the app itself ends the play, and the
+   * page then belongs to the reader.
+   */
+  const shell = document.getElementById("shell");
+  const bar = document.querySelector<HTMLElement>("[data-tour]");
+  const caption = document.querySelector<HTMLElement>("[data-tour-text]");
+  const toggle = document.querySelector<HTMLElement>("[data-tour-toggle]");
+  const pointer = document.querySelector<SVGElement>("[data-tour-pointer]");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+  /** GPT in the list of models: the story does not stay with the first one. */
+  const PICKED = 2;
+
+  type State = "idle" | "playing" | "paused" | "away" | "ended";
+
+  let state: State = "idle";
+  let index = 0;
+  let elapsed = 0;
+  let last = 0;
+  let moved = false;
+
+  const tell = (detail: TourState) =>
+    document.dispatchEvent(new CustomEvent("farstep:tour", { detail }));
+
+  const open = () => document.querySelector<HTMLElement>("[data-view]:not([hidden])");
+
+  const seen = (selector: string) =>
+    [...(open()?.querySelectorAll<HTMLElement>(selector) ?? [])].find(
+      (item) => item.offsetWidth > 0,
+    );
+
+  const say = (title: string, why: string) => {
+    if (caption === null) return;
+
+    const name = document.createElement("strong");
+    const text = document.createElement("span");
+
+    name.textContent = title;
+    text.textContent = why;
+    caption.replaceChildren(name, " ", text);
+  };
+
+  const setState = (next: State) => {
+    const labels = { playing: "Pause", ended: "Play again" };
+
+    state = next;
+    shell?.classList.toggle("touring", next === "playing" || next === "paused");
+    bar?.setAttribute("data-state", next);
+    toggle?.setAttribute(
+      "aria-label",
+      next === "playing" || next === "ended" ? labels[next] : "Play",
+    );
+    // The words change by themselves during the play, so they are read out only after a press.
+    caption?.setAttribute("aria-live", next === "playing" ? "off" : "polite");
+
+    if (next !== "playing") pointer?.classList.remove("shows");
+  };
+
+  /** How much of each step has played. */
+  const fill = () => {
+    const step = beats[index]?.step ?? 0;
+    const own = beats.filter((beat) => beat.step === step);
+    const total = own.reduce((sum, beat) => sum + beat.ms, 0);
+
+    const before = own
+      .slice(0, index - beats.findIndex((beat) => beat.step === step))
+      .reduce((sum, beat) => sum + beat.ms, 0);
+
+    for (const item of document.querySelectorAll<HTMLElement>("[data-tour-step]")) {
+      const number = Number(item.dataset["tourStep"]);
+      const now = number === step && state !== "idle";
+
+      const part =
+        number < step || (number === step && state !== "playing") ? 1 : (before + elapsed) / total;
+
+      item.style.setProperty("--played", String(state === "idle" || number > step ? 0 : part));
+
+      if (now) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    }
+  };
+
+  const type = (whole: boolean) => {
+    const beat = beats[index];
+    // The message stays in the box while the person chooses a model.
+    const kept = beat?.step === 1 ? beats[indexOf("write")]?.type : undefined;
+
+    for (const box of document.querySelectorAll<HTMLElement>("[data-say]")) {
+      const words = beat?.type ?? kept;
+
+      if (words?.into !== box.dataset["say"]) {
+        box.textContent = "";
+        continue;
+      }
+
+      const part = whole || beat?.type === undefined ? 1 : Math.min(1, elapsed / (beat.ms - 1300));
+
+      const text = words.text.slice(0, Math.round(words.text.length * part));
+
+      if (box.textContent !== text) box.textContent = text;
+    }
+  };
+
+  /** Bring the newest part of the conversation into sight. */
+  const follow = () => {
+    const noted = [...(open()?.querySelectorAll(".review .arrives") ?? [])].at(-1);
+
+    if (noted !== undefined) {
+      noted.scrollIntoView({ block: "center" });
+
+      return;
+    }
+
+    const parts = [
+      ...(open()?.querySelectorAll<HTMLElement>(".transcript > :not([hidden])") ?? []),
+    ];
+
+    const { view } = beats[index] ?? {};
+
+    const fresh = parts.filter(
+      (part) => part.matches(".arrives") || part.querySelector(".arrives"),
+    );
+
+    (view === "storefront" ? parts : fresh).at(-1)?.scrollIntoView({
+      behavior: state === "playing" ? "smooth" : "instant",
+      block: "end",
+    });
+  };
+
+  const render = (next: number, whole = false) => {
+    const beat = beats[next];
+
+    if (beat === undefined) return;
+
+    const step = steps[beat.step];
+
+    index = next;
+    elapsed = 0;
+    moved = false;
+    pointer?.classList.remove("presses");
+
+    if (beat.name === "end") setState("ended");
+
+    for (const item of document.querySelectorAll("[data-sent-text]")) item.textContent = COMMENT;
+
+    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-send-review]"))
+      item.disabled = beat.name !== "commented";
+
+    for (const item of document.querySelectorAll("[data-answer-text]"))
+      item.textContent = "30 days";
+
+    tell({ ...flagsAt(next), beat, model: next >= indexOf("chosen") ? PICKED : 0 });
+    type(whole);
+
+    if (step !== undefined && caption?.firstChild?.textContent !== step.title)
+      say(step.title, step.why);
+
+    follow();
+    fill();
+  };
+
+  const move = (press: string) => {
+    const target = seen(press);
+    const box = target?.getBoundingClientRect();
+
+    if (box === undefined || pointer === null) return;
+
+    pointer.style.transform = `translate(${box.x + Math.min(box.width / 2, 120)}px, ${box.y + box.height / 2}px)`;
+    pointer.classList.add("shows");
+  };
+
+  const tick = (now: number) => {
+    if (state !== "playing") return;
+
+    const beat = beats[index];
+
+    if (beat === undefined) return;
+
+    // A tab in the background gets no frames, so the story waits there.
+    const before = elapsed;
+
+    elapsed += Math.min(now - last, 100);
+    last = now;
+
+    if (beat.type !== undefined) type(false);
+
+    if (beat.press !== undefined) {
+      if (before < beat.ms - 1500 && elapsed >= beat.ms - 1500)
+        // The message box covers the end of a narrow page, so "nearest" is not enough.
+        seen(beat.press)
+          ?.closest(".transcript *, .rail *, .review *")
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      if (!moved && elapsed >= beat.ms - 1050) {
+        moved = true;
+        move(beat.press);
+      }
+
+      if (elapsed >= beat.ms - 220) pointer?.classList.add("presses");
+    } else if (elapsed > 500) pointer?.classList.remove("shows");
+
+    if (elapsed >= beat.ms) render(index + 1);
+    else fill();
+
+    requestAnimationFrame(tick);
+  };
+
+  const play = (from: number) => {
+    setState("playing");
+    render(from);
+    last = performance.now();
+    requestAnimationFrame(tick);
+  };
+
+  /** Open one step: it plays on, or it shows its one still picture. */
+  const go = (step: number) => {
+    const { still: name } = steps[step] ?? {};
+
+    if (name === undefined) return;
+
+    if (state === "playing" && !still.matches && step < steps.length - 1) {
+      render(beats.findIndex((beat) => beat.step === step));
+
+      return;
+    }
+
+    setState("paused");
+    render(indexOf(name), true);
+  };
+
+  /** The reader takes over: the project as it is in the middle of its work, with what was done. */
+  const leave = () => {
+    if (state !== "playing" && state !== "paused") return;
+
+    const done = flagsAt(index).on;
+
+    setState("away");
+    tell({
+      on: settled.filter((flag) => flag !== "waiting" || !done.includes("answered")),
+      off: ["composing", "commented"],
+    });
+
+    for (const item of document.querySelectorAll<HTMLButtonElement>("[data-send-review]"))
+      item.disabled = true;
+
+    say("Look around", "It is a sample, so nothing can break. Press play to go on with the steps.");
+  };
+
+  const start = () => {
+    if (still.matches) go(0);
+    else play(0);
+  };
+
+  /** The bar stands under the pages of the sample project only. */
+  const place = () => {
+    const name = location.hash.slice(1);
+
+    if (bar !== null) bar.hidden = !["storefront", "safari", "search"].includes(name);
+
+    if (name === "storefront" && state === "idle" && !still.matches) play(0);
+
+    if (name !== beats[index]?.view) leave();
+  };
+
+  addEventListener("hashchange", place);
+
+  // Before the page's own answer to the press, so that it works on the page the reader sees.
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+
+      if (target?.closest("[data-tour-start]")) {
+        location.hash = "storefront";
+        start();
+
+        return;
+      }
+
+      if (target?.closest("[data-tour]") === null) {
+        leave();
+
+        return;
+      }
+
+      // The page closes its menus at a press, and this one belongs to the story.
+      event.stopPropagation();
+
+      const { tourMove, tourStep } = target?.closest<HTMLElement>("button")?.dataset ?? {};
+      const step = state === "idle" ? -1 : (beats[index]?.step ?? 0);
+
+      if (tourMove !== undefined)
+        go(Math.min(steps.length - 1, Math.max(0, step + Number(tourMove))));
+
+      if (tourStep !== undefined) go(Number(tourStep));
+
+      if (target?.closest("[data-tour-toggle]")) {
+        if (state === "playing") setState("paused");
+        else if (state === "idle" || state === "ended") start();
+        else play(index);
+      }
+    },
+    { capture: true },
+  );
+
+  document.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") leave();
+  });
+
+  // Who scrolls wants to read.
+  for (const kind of ["wheel", "touchmove"] as const)
+    document.addEventListener(
+      kind,
+      () => {
+        if (state === "playing") setState("paused");
+      },
+      { passive: true },
+    );
+
+  addEventListener("resize", () => pointer?.classList.remove("shows"));
+
+  place();
+</script>

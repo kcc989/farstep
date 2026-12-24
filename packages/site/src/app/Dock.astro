@@ -5,6 +5,12 @@ import Tip from "./Tip.astro";
 import { efforts, models } from "./content";
 
 /** The message box. Its message is the one that installs Farstep, for the reader's own coding agent. */
+interface Props {
+  /** What the box says when it is empty, during the walkthrough. */
+  placeholder?: string;
+}
+
+const { placeholder = "Ask anything" } = Astro.props;
 ---
 
 <div class="composer">
@@ -18,6 +24,7 @@ import { efforts, models } from "./content";
       />
     </div>
     <span class="composer-input install-message">Install Farstep on my Cloudflare account</span>
+    <span class="composer-input tour-say" data-say="dock" data-placeholder={placeholder}></span>
     <span class="voice-input">
       <Tip
         class="dictate-button"
@@ -35,6 +42,9 @@ import { efforts, models } from "./content";
     >
       <span data-copy-label>Copy prompt</span>
     </button>
+    <span class="send-button tour-send" data-tour-send>
+      <Icon name="arrowUp" size={16} />
+    </span>
   </div>
 </div>
 <div class="composer-foot">

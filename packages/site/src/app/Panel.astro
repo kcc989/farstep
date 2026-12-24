@@ -1,6 +1,7 @@
 ---
 import { DOCS, REPOSITORY } from "../install";
 import Icon from "./Icon.astro";
+import ReleaseBoard from "./ReleaseBoard.astro";
 import Tip from "./Tip.astro";
 
 /** The panel of a project: Threads, Issues and Context. The threads come in the slot. */
@@ -203,3 +204,8 @@ const issues = [
     )}
   </div>
 </aside>
+{sample && (
+  <aside class="rail rail-page" aria-label="Release" data-pane="page" hidden>
+    <ReleaseBoard live />
+  </aside>
+)}

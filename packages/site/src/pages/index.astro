@@ -2,12 +2,17 @@
 import Icon from "../app/Icon.astro";
 import Mark from "../app/Mark.astro";
 import SampleRows from "../app/SampleRows.astro";
+import AgentEdit from "../app/AgentEdit.astro";
 import Dock from "../app/Dock.astro";
 import Panel from "../app/Panel.astro";
+import ReleaseBoard from "../app/ReleaseBoard.astro";
 import Tip from "../app/Tip.astro";
 import Tools from "../app/Tools.astro";
+import Tour from "../app/Tour.astro";
+import TourIcon from "../app/TourIcon.astro";
 import View from "../app/View.astro";
 import { diff, models, questions, topics } from "../app/content";
+import { COMMENT } from "../app/tour";
 import Head from "../components/Head.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
 
@@ -19,13 +24,6 @@ const setup = [
   ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
   ["Rules", "Choose what agents may do and what asks you first.", "/agents/controls/"],
   ["Machine", "Choose the container size and write its setup script.", "/agents/environments/"],
-] as const;
-
-const tasks = [
-  ["Pay with a saved card", true],
-  ["Search in under a second", true],
-  ["Sign-in on Safari", false],
-  ["Receipt by email", false],
 ] as const;
 
 const results = [
@@ -126,12 +124,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   <Icon name="chart" />
                 </span>
                 <span class="side-label">Storefront</span>
-                <span
-                  class="dot-signal"
-                  role="img"
-                  aria-label="Needs you"
-                  data-unless="answered"
-                ></span>
+                <span class="dot-signal" role="img" aria-label="Needs you" data-if="waiting"></span>
               </a>
             </div>
             <div class="side-group">
@@ -278,8 +271,16 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             <div class="prose">
               <p>
                 Write what you want in the project chat. It starts a thread for each task, and each
-                thread has its own container and branch. Try it in{" "}
-                <a href="#storefront">Storefront</a>, a sample project:
+                thread has its own container and branch.
+              </p>
+            </div>
+            <button class="button button-primary tour-start" type="button" data-tour-start>
+              <TourIcon name="play" />
+              See it work, in about a minute
+            </button>
+            <div class="prose">
+              <p>
+                Or look around in <a href="#storefront">Storefront</a>, the sample project:
               </p>
             </div>
             <div class="thread-rows">
@@ -443,51 +444,13 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 twice, and an agent can save it for next time.
               </p>
             </div>
-            <div class="agent-edit">
-              <div class="agent-edit-head">
-                <div class="agent-edit-text">
-                  <div class="agent-edit-title">Skill: release-notes</div>
-                  <div class="agent-edit-sub">
-                    <span data-unless="undone">Changed</span>
-                    <span data-if="undone" hidden>
-                      Undone
-                    </span>
-                  </div>
-                </div>
-                <div class="button-row">
-                  <button
-                    class="button button-quiet"
-                    type="button"
-                    data-set="undone"
-                    data-unless="undone"
-                  >
-                    Undo
-                  </button>
-                  <button
-                    class="button button-quiet"
-                    type="button"
-                    data-clear="undone"
-                    data-if="undone"
-                    hidden
-                  >
-                    Apply again
-                  </button>
-                </div>
-              </div>
-              <p class="agent-edit-reason">You asked for shorter release notes two times.</p>
-              <div class="review-rows agent-edit-lines" data-unless="undone">
-                <div class="review-rows-inner">
-                  <div class="review-row review-del">
-                    <span class="review-sign">-</span>
-                    <span class="review-code">Describe each change in a paragraph.</span>
-                  </div>
-                  <div class="review-row review-add">
-                    <span class="review-sign">+</span>
-                    <span class="review-code">Write one line for each change.</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <AgentEdit
+              title="Skill: release-notes"
+              reason="You asked for shorter release notes two times."
+              before="Describe each change in a paragraph."
+              after="Write one line for each change."
+              undone="undone"
+            />
             <div class="prose">
               <p>
                 You see each change and can undo it. And <a href={REPOSITORY}>the source</a> is
@@ -570,20 +533,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               />
               <Tip icon="download" size={16} label="Download" tip="Download the page as a file." />
             </header>
-            <div class="sample-page" data-tasks>
-              <p class="sample-page-count">
-                <strong data-left>2</strong> left for the release
-              </p>
-              <div class="sample-page-bar">
-                <span></span>
-              </div>
-              {tasks.map(([name, done]) => (
-                <label>
-                  <input type="checkbox" checked={done} />
-                  <span>{name}</span>
-                </label>
-              ))}
-            </div>
+            <ReleaseBoard />
           </section>
         </View>
 
@@ -591,14 +541,14 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           <span slot="pill" class="pill">
             Sample project
           </span>
-          <div class="msg msg-user">
+          <div class="msg msg-user" data-if="asked">
             <Tools place="chat" />
             <div class="bubble">
-              Three things today. Search takes four seconds to load. Some people can't sign in on
-              Safari. And our dependencies are a year old.
+              Search takes four seconds to load. Some people can't sign in on Safari. And our
+              dependencies are a year old.
             </div>
           </div>
-          <div class="msg msg-agent">
+          <div class="msg msg-agent" data-if="split">
             <Tools place="chat" />
             <div class="prose">
               <p>
@@ -609,7 +559,48 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <SampleRows />
             </div>
           </div>
-          <div class="msg msg-agent msg-from-thread">
+          <div class="msg msg-user" data-if="followed">
+            <Tools place="chat" />
+            <div class="bubble">For search, also wait for a pause in typing.</div>
+          </div>
+          <div class="msg msg-agent" data-if="routed">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>
+                I sent that to <a href="#search">Make search faster</a>. It is part of the same
+                change.
+              </p>
+            </div>
+          </div>
+          <div class="msg msg-user" data-if="paged">
+            <Tools place="chat" />
+            <div class="bubble">Show what is left for the release, in the side panel.</div>
+          </div>
+          <div class="msg msg-agent" data-if="board">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>Here it is. I keep the list up to date when a thread is done.</p>
+            </div>
+            <div class="artifact-card artifact-card-tab">
+              <button class="artifact-card-main" type="button" data-open-page>
+                <span class="artifact-card-tile">
+                  <Icon name="rocket" size={18} />
+                </span>
+                <span class="artifact-card-text">
+                  <span class="artifact-card-title">Release</span>
+                  <span class="artifact-card-sub">Tab in the side panel</span>
+                </span>
+              </button>
+              <button
+                class="button button-quiet"
+                type="button"
+                data-tip="Take the page out of the side panel again."
+              >
+                Undo
+              </button>
+            </div>
+          </div>
+          <div class="msg msg-agent msg-from-thread" data-if="ready">
             <Tools place="chat" />
             <a class="from-thread-head" href="#search">
               <span class="thread-curve thread-curve-up" aria-hidden="true"></span>
@@ -632,63 +623,78 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           </div>
           <Fragment slot="rail">
             <Panel project="Storefront">
-              <a class="rail-thread" href="#safari">
-                <span class="rail-thread-glyph">
-                  <span class="glyph glyph-waiting" data-unless="answered"></span>
-                  <span class="glyph" data-if="answered" hidden>
-                    <span class="working-dots" aria-hidden="true">
-                      <span></span>
-                      <span></span>
-                      <span></span>
+              <p class="empty" data-unless="split" hidden>
+                No threads yet. Ask for some work and it shows up here.
+              </p>
+              <div data-if="split">
+                <a class="rail-thread" href="#safari">
+                  <span class="rail-thread-glyph">
+                    <span class="glyph glyph-waiting" data-if="waiting"></span>
+                    <span class="glyph" data-unless="waiting" hidden>
+                      <span class="working-dots" aria-hidden="true">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span class="rail-thread-text">
-                  <span class="rail-thread-title">Fix sign-in on Safari</span>
-                  <span class="rail-thread-change" data-unless="answered">
-                    <span class="signal">Needs you</span>
-                  </span>
-                  <span class="rail-thread-change" data-if="answered" hidden>
-                    Working
-                  </span>
-                </span>
-                <span class="rail-thread-meta">2m</span>
-              </a>
-              <a class="rail-thread" href="#search">
-                <span class="rail-thread-glyph">
-                  <span class="glyph">
-                    <Icon name="ready" size={15} />
-                  </span>
-                </span>
-                <span class="rail-thread-text">
-                  <span class="rail-thread-title">Make search faster</span>
-                  <span class="rail-thread-change">
-                    Pull request #48 ·{" "}
-                    <span class="signal" data-unless="merged">
-                      Ready to merge
+                  <span class="rail-thread-text">
+                    <span class="rail-thread-title">Fix sign-in on Safari</span>
+                    <span class="rail-thread-change" data-if="waiting">
+                      <span class="signal">Needs you</span>
                     </span>
-                    <span data-if="merged" hidden>
-                      Merged
+                    <span class="rail-thread-change" data-unless="waiting" hidden>
+                      Working
                     </span>
                   </span>
-                </span>
-                <span class="rail-thread-meta">3m</span>
-              </a>
-              <div class="rail-thread">
-                <span class="rail-thread-glyph">
-                  <span class="glyph">
-                    <span class="working-dots" aria-hidden="true">
-                      <span></span>
-                      <span></span>
-                      <span></span>
+                  <span class="rail-thread-meta">2m</span>
+                </a>
+                <a class="rail-thread" href="#search">
+                  <span class="rail-thread-glyph">
+                    <span class="glyph" data-if="ready">
+                      <Icon name="ready" size={15} />
+                    </span>
+                    <span class="glyph" data-unless="ready" hidden>
+                      <span class="working-dots" aria-hidden="true">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                      </span>
                     </span>
                   </span>
-                </span>
-                <span class="rail-thread-text">
-                  <span class="rail-thread-title">Update dependencies</span>
-                  <span class="rail-thread-change">Working</span>
-                </span>
-                <span class="rail-thread-meta">1m</span>
+                  <span class="rail-thread-text">
+                    <span class="rail-thread-title">Make search faster</span>
+                    <span class="rail-thread-change" data-unless="ready" hidden>
+                      Working
+                    </span>
+                    <span class="rail-thread-change" data-if="ready">
+                      Pull request #48 ·{" "}
+                      <span class="signal" data-unless="merged">
+                        Ready to merge
+                      </span>
+                      <span data-if="merged" hidden>
+                        Merged
+                      </span>
+                    </span>
+                  </span>
+                  <span class="rail-thread-meta">3m</span>
+                </a>
+                <div class="rail-thread">
+                  <span class="rail-thread-glyph">
+                    <span class="glyph">
+                      <span class="working-dots" aria-hidden="true">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                      </span>
+                    </span>
+                  </span>
+                  <span class="rail-thread-text">
+                    <span class="rail-thread-title">Update dependencies</span>
+                    <span class="rail-thread-change">Working</span>
+                  </span>
+                  <span class="rail-thread-meta">1m</span>
+                </div>
               </div>
             </Panel>
           </Fragment>
@@ -738,9 +744,6 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 <li>The page now waits 150 ms after the last key press before it asks.</li>
               </ul>
               <p>All 126 tests pass.</p>
-              <p data-if="merged" hidden>
-                Merged to <code>main</code>. This thread is done.
-              </p>
             </div>
             <Tools place="thread" />
           </div>
@@ -750,13 +753,31 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <div class="block block-agent" data-if="sent" hidden>
-            <div class="thinking">
+            <div class="thinking" data-unless="revised">
               <span class="working-dots" aria-hidden="true">
                 <span></span>
                 <span></span>
                 <span></span>
               </span>
               Working on your review
+            </div>
+            <div class="prose" data-if="revised" hidden>
+              <p>Done. Search now waits 200 ms after the last key press. All 126 tests pass.</p>
+            </div>
+            <div data-if="learned" hidden>
+              <AgentEdit
+                title="Rule: search fields"
+                reason="You corrected the wait after typing two times."
+                after="Wait 200 ms after the last key press."
+                undone="forgotten"
+              />
+            </div>
+          </div>
+          <div class="block block-agent" data-if="merged" hidden>
+            <div class="prose">
+              <p>
+                Merged to <code>main</code>. This thread is done.
+              </p>
             </div>
           </div>
           <span slot="dock" class="pr-chip pr-chip-open">
@@ -971,13 +992,46 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                               <span class="review-sign">
                                 {kind === "add" ? "+" : kind === "del" ? "-" : ""}
                               </span>
-                              {text}
+                              {line === 22 ? (
+                                <>
+                                  <span data-unless="revised">{text}</span>
+                                  <span data-if="revised" hidden>
+                                    {text.replace("150", "200")}
+                                  </span>
+                                </>
+                              ) : (
+                                text
+                              )}
                             </span>
                             <span class="review-add-mark" aria-hidden="true">
                               <Icon name="plus" size={12} />
                             </span>
                           </button>
                         ))}
+                        {file.rows.some(([, line]) => line === 22) && (
+                          <>
+                            <div class="review-thread" data-if="composing" hidden>
+                              <div class="review-compose">
+                                <div class="review-input" data-say="comment" />
+                                <div class="review-compose-foot">
+                                  <span class="spacer" />
+                                  <button
+                                    class="button button-small button-primary"
+                                    type="button"
+                                    data-tour-add
+                                  >
+                                    Add comment
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                            <div class="review-thread" data-if="commented" hidden>
+                              <div class="review-comment">
+                                <div class="review-comment-text">{COMMENT}</div>
+                              </div>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </section>
@@ -1051,10 +1105,22 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               </div>
               <p class="mcp-input-message">Keep people signed in for 7 or 30 days?</p>
               <div class="question-choices" data-unless="answered">
-                <button class="button" type="button" data-set="answered" data-answer="7 days">
+                <button
+                  class="button"
+                  type="button"
+                  data-set="answered"
+                  data-clear="waiting"
+                  data-answer="7 days"
+                >
                   7 days
                 </button>
-                <button class="button" type="button" data-set="answered" data-answer="30 days">
+                <button
+                  class="button"
+                  type="button"
+                  data-set="answered"
+                  data-clear="waiting"
+                  data-answer="30 days"
+                >
                   30 days
                 </button>
                 <p class="field-hint">Or write your answer in the message box.</p>
@@ -1192,6 +1258,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </details>
           </div>
         </View>
+        <Tour />
       </main>
     </div>
     <div class="search-layer" data-palette hidden>
@@ -1231,6 +1298,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
     <p class="status" role="status" data-status></p>
     <script>
       import { models } from "../app/content";
+      import { settled, type TourState } from "../app/tour";
 
       /** The page works like the app: the address says which view is open, and flags say what you did. */
 
@@ -1420,10 +1488,36 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         openDrawer(false);
       };
 
-      const setFlag = (flag: string, on: boolean) => {
-        for (const item of all(`[data-if="${flag}"]`)) item.hidden = !on;
+      const flags = new Set<string>(settled);
 
-        for (const item of all(`[data-unless="${flag}"]`)) item.hidden = on;
+      /** Show and hide the parts of the page that depend on a flag. What is new comes up softly. */
+      const applyFlags = () => {
+        for (const item of all("[data-if], [data-unless]")) {
+          const { if: needs, unless } = item.dataset;
+
+          const hidden =
+            (needs !== undefined && !flags.has(needs)) ||
+            (unless !== undefined && flags.has(unless));
+
+          item.classList.toggle("arrives", item.hidden && !hidden);
+          item.hidden = hidden;
+        }
+      };
+
+      const setFlag = (flag: string, on: boolean) => {
+        const changed = flags.has(flag) !== on;
+
+        if (on) flags.add(flag);
+        else flags.delete(flag);
+
+        applyFlags();
+
+        if (!changed) return;
+
+        for (const box of all<HTMLInputElement>(`[data-done-by="${flag}"]`)) {
+          box.checked = on;
+          box.dispatchEvent(new Event("change", { bubbles: true }));
+        }
       };
 
       const choose = (index: number) => {
@@ -1533,6 +1627,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           copy: text,
           copyTurn,
           drawer: menu,
+          openPage,
           paletteClose,
           panel,
           search,
@@ -1559,6 +1654,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         if (tab !== undefined && view !== null) showTab(view, tab);
 
         if (panel !== undefined && view !== null) setPanel(view, panel);
+
+        if (openPage !== undefined && view !== null) {
+          setPanel(view, "open");
+          showTab(view, "page");
+        }
 
         if (toggle !== undefined) {
           const on = button.getAttribute("aria-checked") !== "true";
@@ -1665,6 +1765,48 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               .toLowerCase()
               .includes(input.value.trim().toLowerCase());
         });
+
+      /** The walkthrough moves the page to one moment of its story. */
+      const follow = ({ beat, model, off, on }: TourState) => {
+        for (const flag of off) setFlag(flag, false);
+
+        for (const flag of on) setFlag(flag, true);
+
+        if (model !== undefined) choose(model);
+
+        if (beat === undefined) return;
+
+        if (location.hash !== `#${beat.view}`) {
+          history.replaceState(null, "", `#${beat.view}`);
+          show();
+        }
+
+        const view = viewOf(beat.view);
+
+        if (view === undefined) return;
+
+        closeMenus();
+
+        if (beat.menu === true) {
+          const picker = view.querySelector(".model-picker");
+
+          picker?.setAttribute("aria-expanded", "true");
+          picker?.nextElementSibling?.removeAttribute("hidden");
+        }
+
+        if (view.dataset["kind"] !== "project") return;
+
+        // With no room at its side, the panel lies over the chat: only the page is worth that.
+        view.classList.remove("panel-full", "panel-closed");
+        showTab(view, beat.page === true ? "page" : "threads");
+
+        for (const part of all(".panel-head, [data-pane]", view))
+          part.classList.toggle("rail-picked", beat.page === true);
+      };
+
+      document.addEventListener("farstep:tour", (event) => {
+        if (event instanceof CustomEvent) follow(event.detail);
+      });
 
       addEventListener("hashchange", show);
 
