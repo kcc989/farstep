@@ -6,7 +6,7 @@
  * Needs root on Linux, for a mount namespace and a control group for each run.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { BASE, type Task, TASKS } from "./tasks.ts";
@@ -94,6 +94,9 @@ mkdirSync(values.out, { recursive: true });
 
 const SOCKET = join(values.out, "meter.sock");
 
+// A test that was stopped leaves its socket.
+rmSync(SOCKET, { force: true });
+
 const meter = spawn(
   "bun",
   [join(import.meta.dirname, "meter.ts"), join(values.out, "usage.jsonl"), values.limit, SOCKET],
@@ -135,7 +138,16 @@ const one = ({ side, task, run }: (typeof jobs)[number]) =>
         `${ALONE}\n${LOOPBACK}\n${side.small ? SMALL : ""}\nexec timeout 2400 bun ${join(import.meta.dirname, "run.ts")} ${side.kind} ${task.id} ${out} ${side.tree} > ${out}/log.txt 2>&1`,
       ],
       {
-        env: { ...process.env, RUN: run, OUT: out, EVAL_METER: SOCKET, EVAL_ALONE: "1" },
+        // Only the meter gets the key: the agents that are tested can read their environment.
+        env: {
+          ...process.env,
+          EVAL_KEY: undefined,
+          FARSTEP_TEST_ANTHROPIC_KEY: undefined,
+          RUN: run,
+          OUT: out,
+          EVAL_METER: SOCKET,
+          EVAL_ALONE: "1",
+        },
         stdio: "inherit",
       },
     );

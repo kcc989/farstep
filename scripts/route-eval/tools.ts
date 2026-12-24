@@ -43,6 +43,10 @@ export interface Caller {
   readonly words: string;
 }
 
+/** Whether Farstep ends the turn after this call (lib/EndTurn.ts): what comes later is lost. */
+export const isLast = (args: Schema.JsonObject, { handoff }: Answer) =>
+  args["last"] === true && handoff !== null;
+
 /** Answer one call. `before` holds the handoffs of this turn so far. */
 export const answer = (
   caller: Caller,

@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { reportOf } from "./Report.ts";
+import { Entry } from "@farstep/contract/Thread";
+import { lacksLastWords, reportOf } from "./Report.ts";
+
+it("asks for the summary as the last message only when the agent wrote none", () => {
+  const base = { id: "1", at: 0 };
+  const text = Entry.cases.Assistant.make({ ...base, text: "Both are fixed." });
+
+  const report = Entry.cases.ToolCall.make({
+    ...base,
+    callId: "c",
+    name: "mcp__project__work_report",
+    input: "{}",
+  });
+
+  const result = Entry.cases.ToolResult.make({ ...base, callId: "c", output: "", isError: false });
+
+  // Text of an earlier step says what comes next, not what was done.
+  expect(lacksLastWords([text, result, report, result])).toBe(true);
+  expect(lacksLastWords([result, text, report, result])).toBe(false);
+  expect(lacksLastWords([result, report, result, text])).toBe(false);
+  expect(lacksLastWords([text, result])).toBe(false);
+});
 
 describe("reportOf", () => {
   it("does not take a turn with no report as done", () => {

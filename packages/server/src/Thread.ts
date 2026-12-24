@@ -308,6 +308,9 @@ export const TurnContext = Schema.Struct({
 
 export type TurnContext = typeof TurnContext.Type;
 
+/** How far back the end of a turn looks for its report and the text beside it. */
+const LAST_STEPS = 60;
+
 /** How often a waiting message is offered to an agent in the middle of a step. */
 const OFFER_EVERY = "3 seconds";
 
@@ -1623,7 +1626,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 // Claude Code searches for MCP tools on demand. Farstep's own need no search,
                 // except the rare ones: a server that has some marks the others itself.
                 // Left out, not false, for the others: false would also hide a tool that asks for it.
-                alwaysLoad: ToolSearch.alwaysLoaded(name) ? true : undefined,
+                alwaysLoad: ToolSearch.alwaysLoaded(name, current.summary.kind) ? true : undefined,
               },
             ]),
           );
@@ -2761,16 +2764,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
-          const extracted = Report.reportOf(yield* reportedIn(turn), answer);
+          const said = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
+          const submitted = yield* reportedIn(turn);
+          const answer = said.trim() === "" ? (submitted?.summary ?? "") : said;
+          const extracted = Report.reportOf(submitted, answer);
 
           const { changes, problems } = yield* ship(
             current,
             extracted.prUrl,
             extracted.outcome === "done"
               ? {
-                  title: current.summary.title,
-                  body: extracted.summary.slice(0, 60_000),
+                  title: submitted?.title?.trim().slice(0, 200) || current.summary.title,
+                  body: (submitted?.body?.trim() || extracted.summary).slice(0, 60_000),
                   still: stands(turn),
                 }
               : null,
@@ -2799,6 +2804,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
             yield* autoFixArm.run;
+          // Off by choice stays off. Not chosen: a failed check still comes back to the agent.
+          else if (report.outcome === "done" && summary.autoFix === undefined)
+            yield* Effect.forEach(
+              pulls,
+              ({ head, url, ...change }) => {
+                const at = url === null ? null : changeAt(url);
+
+                return change.state !== "open" || head === undefined || at === null
+                  ? Effect.void
+                  : selfWake.follow(`${at.repository}#${at.number}`, head);
+              },
+              { discard: true },
+            );
 
           if (!(yield* stands(turn))) return;
 
@@ -3207,6 +3225,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Stopped turns end here: no report, no push, and the state the owner's action set.
           if (!(yield* stands(turn))) return;
+
+          // The report is often all that the agent had to say: its summary is then the last message.
+          if (current.summary.kind === "worker") {
+            const submitted = yield* reportedIn(turn);
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(startSeq, seq - LAST_STEPS));
+
+            if (submitted !== null && Report.lacksLastWords(recent)) {
+              yield* append(Entry.cases.Assistant.make({ id: "", at: 0, text: submitted.summary }));
+              said = true;
+            }
+          }
 
           // A turn that ends with nothing to show must not look like a chat that never answered.
           const silent = !compacting && !said && !(yield* repliedAfter(startSeq));

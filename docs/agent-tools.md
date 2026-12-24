@@ -25,7 +25,9 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 
 Tools that few messages need are not in each model call: the agent finds them with tool search,
 or calls them from a program ([architecture.md](architecture.md), "Tool search" and "Code
-mode"). The list is `lib/RareTools.ts`. A tool that a prompt names as a routine stays out of it.
+mode"). The lists are in `lib/RareTools.ts`: one for all agents, and one more for worker threads
+and one for the project chat, because each has its own routine. A tool that a prompt names as a
+routine for that agent stays out of its list.
 
 ## One name for a change
 
@@ -77,6 +79,22 @@ report. The tool is never asked about.
 
 The owner reads the report's summary in the project chat, so the tool asks for plain words about
 the result, not a record of the work. The project chat's agent reads the thread for details.
+
+A report "done" ends the work: Farstep pushes the commits, opens the pull request with the
+report's `title` and `body` (or the thread's title and the summary), and follows its checks
+(`follow` in `lib/SelfWake.ts`). Only a failed check wakes the agent, once for each commit, and not
+when the owner turned auto-fix off. So a small task needs one call at its end. `change_open` and
+`ci_wait` are for work that depends on the open pull request in the same turn. Before this, each
+small fix ended with four calls (`docs/native-eval.md`).
+
+The report ends the turn (`lib/EndTurn.ts`). Its summary is the agent's last message, so the
+agent writes the result one time and there is no model call only to say goodbye. The thread adds
+the summary to the chat when the agent wrote nothing after its last tool call
+(`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
+can have `last: true`: it ends the turn when the agent told the owner in the same step what it
+does. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
+the hook `workspace/bin/end-turn` does it, and an older image without that file only takes one more
+model call. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).

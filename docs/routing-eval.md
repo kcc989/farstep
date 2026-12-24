@@ -42,11 +42,22 @@ every `mustMention` word appears in the handoff text (the forwarded message and 
 checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
 sentence case and no end stop, and reported apart.
 
-## Results with tool calls
+## Results with tool calls (2026-12-24, Sonnet 5.6, `claude` backend)
 
-Not measured yet. The project chat moved from `farstep-route` blocks to tools and
-forwarded messages on 2026-12-22,
-and the results below are from the blocks.
+| Categories                            | Runs | Right |
+| ------------------------------------- | ---- | ----- |
+| answer, new, followup, split          | 124  | 100%  |
+| coordinate (measured one step before) | 18   | 83%   |
+| worker-message (the same)             | 21   | 86%   |
+
+Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
+chat stops the threads with a tool and sends no message. In `worker-needs-shape` the worker
+says in its report what it does not know, and does not ask the other thread.
+
+Farstep ends the project chat's turn after a call with `last: true`, so the eval drops what comes
+after one.
+
+The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 
 ## Results (2026-12-20, 2 runs per case, OpenRouter)
 

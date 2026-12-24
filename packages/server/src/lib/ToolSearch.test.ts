@@ -16,7 +16,7 @@ describe("tool search", () => {
     const large = [...small, server("billing", 60, 1000)];
 
     const waiting = (groups: typeof small, window: number) =>
-      deferredTools(groups, window).map((group) => group.server);
+      deferredTools(groups, window, "chat").map((group) => group.server);
 
     expect(waiting(small, 200_000)).toEqual([]);
     expect(waiting(large, 200_000)).toEqual(["linear", "billing"]);
@@ -27,16 +27,29 @@ describe("tool search", () => {
   it("defers Farstep's own rare tools, and marks the others for Claude Code", () => {
     const tools = [{ name: "thread_read" }, { name: "automation_create" }];
 
-    expect(deferredTools([{ server: "project", tools }], 200_000)).toEqual([
+    expect(deferredTools([{ server: "project", tools }], 200_000, "worker")).toEqual([
       { server: "project", tools: [{ name: "automation_create" }] },
     ]);
-    expect(marked("project", tools)).toEqual([
+    expect(marked("project", tools, "worker")).toEqual([
       { name: "thread_read", _meta: { "anthropic/alwaysLoad": true } },
       { name: "automation_create" },
     ]);
     // `alwaysLoad` on the whole server would load the rare ones too.
-    expect(alwaysLoaded("project")).toBe(false);
-    expect(alwaysLoaded("files")).toBe(true);
+    expect(alwaysLoaded("project", "worker")).toBe(false);
+    expect(alwaysLoaded("files", "worker")).toBe(true);
+  });
+
+  it("keeps the tools that a kind of thread works with, and defers them for the others", () => {
+    const tools = [{ name: "ci_status" }, { name: "issue_create" }];
+
+    const loaded = (kind: "orchestrator" | "reviewer" | "worker") =>
+      marked("project", tools, kind).flatMap((tool) => ("_meta" in tool ? [tool.name] : []));
+
+    expect(loaded("worker")).toEqual([]);
+    expect(loaded("orchestrator")).toEqual(["ci_status", "issue_create"]);
+    expect(loaded("reviewer")).toEqual(["ci_status", "issue_create"]);
+    expect(alwaysLoaded("cards", "worker")).toBe(false);
+    expect(alwaysLoaded("cards", "orchestrator")).toBe(true);
   });
 
   it("names the servers and tools to look for", () => {

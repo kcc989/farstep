@@ -454,7 +454,7 @@ const answer = (deps: Deps, request: Request) =>
       return {
         jsonrpc: "2.0",
         id,
-        result: { tools: RareTools.marked(Memory.MEMORY_SERVER, TOOLS) },
+        result: { tools: RareTools.marked(Memory.MEMORY_SERVER, TOOLS, "chat") },
       } satisfies Response;
 
     if (request.method === "tools/call") {

@@ -77,6 +77,8 @@ export interface Said {
 }
 
 export interface Deps {
+  /** Whose tools they are: a worker finds most of them with a search. */
+  readonly kind: Effect.Effect<RareTools.Kind, never, RuntimeContext>;
   readonly page: (artifactId: string) => Effect.Effect<PageNow | null, never, RuntimeContext>;
   /** Save a whole page, and open it. */
   readonly write: (block: ArtifactBlock) => Effect.Effect<Said, never, RuntimeContext>;
@@ -516,7 +518,10 @@ const answer = (deps: Deps, request: Request) =>
     if (request.method === "ping") return { ...reply, result: {} };
 
     if (request.method === "tools/list")
-      return { ...reply, result: { tools: RareTools.marked(ARTIFACTS_SERVER, TOOLS) } };
+      return {
+        ...reply,
+        result: { tools: RareTools.marked(ARTIFACTS_SERVER, TOOLS, yield* deps.kind) },
+      };
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, {

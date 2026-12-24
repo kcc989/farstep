@@ -20,8 +20,8 @@ const GITHUB: &str = "GITHUB_TOKEN";
 const SIZES: [(WorkspaceSize, &str, &str); 5] = [
     (WorkspaceSize::Basic, "basic", "1/4 vCPU, 1 GB memory, 4 GB disk"),
     (WorkspaceSize::Standard1, "standard-1", "4 vCPU, 4 GB memory, 8 GB disk"),
-    (WorkspaceSize::Standard2, "standard-2", "1 vCPU, 6 GB memory, 12 GB disk"),
-    (WorkspaceSize::Standard3, "standard-3", "2 vCPU, 8 GB memory, 16 GB disk"),
+    (WorkspaceSize::Standard2, "standard-2", "4 vCPU, 6 GB memory, 12 GB disk"),
+    (WorkspaceSize::Standard3, "standard-3", "4 vCPU, 8 GB memory, 16 GB disk"),
     (WorkspaceSize::Standard4, "standard-4", "4 vCPU, 12 GB memory, 20 GB disk"),
 ];
 

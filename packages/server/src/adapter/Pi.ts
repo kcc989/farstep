@@ -79,6 +79,7 @@ import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { endsTurn } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
@@ -898,14 +899,28 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
   );
 
 /** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
+/** The calls of the model's last step, when it also wrote text there. */
+type SpokenCalls = Set<string>;
+
 const mcpTools = (
   host: PiHost,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
   deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
+  spoken: SpokenCalls,
 ) =>
   defineExtension({
     name: "farstep.mcp",
+    hooks: [
+      hook(GenerationTask, {
+        afterResponse: (message) => {
+          spoken.clear();
+
+          if (message.content.some((part) => part.type === "text" && part.text.trim() !== ""))
+            for (const part of message.content) if (part.type === "toolCall") spoken.add(part.id);
+        },
+      }),
+    ],
     sections:
       deferred.length === 0
         ? []
@@ -936,9 +951,25 @@ const mcpTools = (
                   const program = fromProgram(api);
                   const result = await host.runPromise(host.mcp.call(server, tool, args, program));
 
-                  return program && result.startsWith("error: ")
-                    ? { ...text(result), isError: true }
-                    : { ...text(result), structuredOutput: CodeMode.valueOf(result) };
+                  if (result.startsWith("error: ") && program)
+                    return { ...text(result), isError: true };
+
+                  return {
+                    ...text(result),
+                    structuredOutput: CodeMode.valueOf(result),
+                    control: {
+                      terminate:
+                        !result.startsWith("error: ") &&
+                        // A Stop hook of the project runs only when the model ends the turn.
+                        !host.hooks.includes("Stop") &&
+                        endsTurn({
+                          server,
+                          tool: tool.name,
+                          last: args["last"] === true,
+                          spoke: spoken.has(api.callId),
+                        }),
+                    },
+                  };
                 },
               ),
           });
@@ -1344,9 +1375,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
-      const deferred = ToolSearch.deferredTools(groups, window);
+      const deferred = ToolSearch.deferredTools(groups, window, context.kind);
       const code = codeMode(host, context.controls, groups, context.kind);
-      const mcp = mcpTools(host, groups, deferred, code !== null);
+      const mcp = mcpTools(host, groups, deferred, code !== null, new Set());
       const search = deferred.length === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 

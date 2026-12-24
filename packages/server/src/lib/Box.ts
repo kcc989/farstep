@@ -70,11 +70,19 @@ const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
 ];
 
 /**
- * What the platform starts for a size. Cloudflare's own "standard-1" has 1/2 vCPU. It bills CPU
- * by use and memory by the hour, so more CPU makes the same work faster at about the same cost.
+ * What the platform starts for a size. Cloudflare's own "standard-1", "-2" and "-3" have 1/2, 1
+ * and 2 vCPU. It bills CPU by use and memory by the hour, so more CPU makes the same work faster
+ * at about the same cost. A larger size must never be slower: `sizeFor` picks one for a large save.
  */
-export const instanceFor = (size: WorkspaceSize) =>
-  size === "standard-1" ? { vcpu: 4, memoryMib: 4096, diskMb: 8000 } : size;
+export const instanceFor = (size: WorkspaceSize) => {
+  if (size === "standard-1") return { vcpu: 4, memoryMib: 4096, diskMb: 8000 };
+
+  if (size === "standard-2") return { vcpu: 4, memoryMib: 6144, diskMb: 12_000 };
+
+  if (size === "standard-3") return { vcpu: 4, memoryMib: 8192, diskMb: 16_000 };
+
+  return size;
+};
 
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
