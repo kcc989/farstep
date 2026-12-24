@@ -47,6 +47,7 @@ const Check = Schema.Struct({
     "vault",
     "preview",
     "copies",
+    "ready",
     "flow",
     "speed",
     "signin",
