@@ -13,7 +13,8 @@ use serde_json::Value;
 
 /// The reads that are kept: lists and usage. Messages are in `transcripts.rs`.
 /// Memory and files are not kept.
-const KEPT: [&str; 10] = [
+const KEPT: [&str; 11] = [
+    "GetCloudflareCost",
     "GetInbox",
     "GetMe",
     "GetModelSettings",
