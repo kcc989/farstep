@@ -52,6 +52,7 @@ mod reveal;
 mod review;
 mod reviews;
 mod rpc;
+mod select;
 mod sizes;
 mod slash;
 mod tasks;

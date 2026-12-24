@@ -12278,6 +12278,16 @@ button.ask-choice:hover {
   padding: 24px 28px 40px;
 }
 
+/* The title and Save stay in view while the page scrolls. */
+.ps-body > .page > .page-head {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  margin: -24px -28px 0;
+  padding: 24px 28px 12px;
+  background: var(--sheet);
+}
+
 .ps-body .page-title {
   font-size: var(--text-heading);
 }
@@ -12304,6 +12314,11 @@ button.ask-choice:hover {
 
   .ps-body > .page {
     padding: 20px 16px 56px;
+  }
+
+  .ps-body > .page > .page-head {
+    margin: -20px -16px 0;
+    padding: 20px 16px 12px;
   }
 }
 
@@ -12537,12 +12552,12 @@ button.ask-choice:hover {
     color 200ms var(--easing);
 }
 
-/* What was folded fades in; it folds away at once. */
-:is(.steps, .step, .run, .tasks)::details-content {
+/* What was folded fades in; it folds away at once. A tool call opens at once too. */
+:is(.run, .tasks)::details-content {
   opacity: 0;
 }
 
-:is(.steps, .step, .run, .tasks)[open]::details-content {
+:is(.run, .tasks)[open]::details-content {
   opacity: 1;
   transition: opacity 180ms var(--easing);
 }

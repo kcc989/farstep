@@ -414,7 +414,9 @@ fn exact_input(s: &State, p: &Palette, id: &str, input: &str, covered: bool) -> 
         .items_center()
         .child(icon(glyph, 12.0, p.ink3.c()))
         .child(label("Exact input", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-        .on_press(move |s: &mut State| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            // All of it at once, as in `steps::toggle`.
+            tx.instant();
             if !s.open_steps.remove(&of) {
                 s.open_steps.insert(of.clone());
             }

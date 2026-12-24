@@ -44,7 +44,7 @@ export const TOOL = {
       summary: {
         type: "string",
         description:
-          "What the owner reads about this thread in the project chat, so write it for a person who has not seen your work: two to four short, plain sentences. Start with the result: what works now, or the answer to the question. Then, in a few words, how you checked it, and only what the owner must know, decide or do: a limit, a choice that you made for them, a restart, or a check that did not run. Leave out your steps, lists of files, names in code and test counts, unless the owner asked for them; the pull request and the tests have their own fields. It replaces your last report, so when a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
+          "What the owner reads about this thread in the project chat, so write it for a person who has not seen your work: two to four short, plain sentences. Start with the result: what works now, or the answer to the question. Then, in a few words, how you checked it, and only what the owner must know, decide or do: a limit, a choice that you made for them, a restart, or a check that did not run. Leave out your steps, the setup of your workspace, lists of files, names in code and test counts, unless the owner asked for them; the pull request and the tests have their own fields. It replaces your last report, so when a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
       },
       title: {
         type: "string",

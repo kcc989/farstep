@@ -1,7 +1,7 @@
 //! Project settings, Automations (`Automations.ts`): the list with a switch each, the runs of the
 //! open one, the form, and what happened in the project lately.
 
-use rune::{El, PopupMenu, TextEdit, Tx, col, el, row, text_input};
+use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 use super::controls::switch;
 use super::flat::{copy_row, more};
@@ -17,6 +17,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
@@ -29,10 +30,10 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
         "Work that agents start by themselves, at a time or when something happens in this project.",
         new,
     );
-    let mut children = vec![head];
+    let mut children = Vec::new();
     let Some(list) = &s.data.automations else {
         children.push(label("Could not load the automations.", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()));
-        return window_page(children);
+        return window_page(head, children);
     };
     if let Some(form) = &page.form {
         children.push(form_view(s, p, form, list));
@@ -77,7 +78,7 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
         );
     }
     children.push(log(s, p, project_id));
-    window_page(children)
+    window_page(head, children)
 }
 
 fn trigger_tile(p: &Palette, on: &Trigger) -> El {
@@ -387,15 +388,13 @@ const SCHEDULE_TITLE: &str = "It is time (a schedule)";
 fn pick_start(s: &mut State, tx: &mut Tx) {
     let (Some(form), Some(list)) = (&s.automations.form, &s.data.automations) else { return };
     let events = list.events.iter().map(|kind| (kind.name.as_str(), kind.label.as_str()));
-    let menu = PopupMenu::picker(
+    let menu = Options::new(
         std::iter::once((SCHEDULE, SCHEDULE_TITLE)).chain(events),
         form.event.as_deref().unwrap_or(SCHEDULE),
     );
-    tx.popup_menu(menu, "automation-starts", |s: &mut State, picked, _| {
-        let (Some(id), Some(form), Some(list)) = (picked, s.automations.form.as_mut(), &s.data.automations) else {
-            return;
-        };
-        let event = Some(id).filter(|id| *id != SCHEDULE);
+    crate::select::open(s, tx, "automation-starts", menu, |s: &mut State, picked| {
+        let (Some(form), Some(list)) = (s.automations.form.as_mut(), &s.data.automations) else { return };
+        let event = Some(picked).filter(|id| *id != SCHEDULE);
         if event != form.event.as_deref() {
             form.start_on(event, list);
         }
@@ -407,10 +406,10 @@ fn pick_target(s: &mut State, tx: &mut Tx) {
     let selected = TARGETS.iter().find(|(target, ..)| *target == form.target).map_or("thread", |(_, id, _)| id);
     // A schedule is about no thread.
     let offered = TARGETS.iter().filter(|(target, ..)| *target != Target::Same || form.event.is_some());
-    let menu = PopupMenu::picker(offered.map(|(_, id, title)| (*id, *title)), selected);
-    tx.popup_menu(menu, "automation-target", |s: &mut State, picked, _| {
-        let (Some(id), Some(form)) = (picked, s.automations.form.as_mut()) else { return };
-        if let Some((target, ..)) = TARGETS.iter().find(|(_, tid, _)| *tid == id) {
+    let menu = Options::new(offered.map(|(_, id, title)| (*id, *title)), selected);
+    crate::select::open(s, tx, "automation-target", menu, |s: &mut State, picked| {
+        let Some(form) = s.automations.form.as_mut() else { return };
+        if let Some((target, ..)) = TARGETS.iter().find(|(_, id, _)| *id == picked) {
             form.target = *target;
         }
     });
@@ -419,10 +418,10 @@ fn pick_target(s: &mut State, tx: &mut Tx) {
 fn pick_repeat(s: &mut State, tx: &mut Tx) {
     let Some(form) = &s.automations.form else { return };
     let selected = REPEATS.iter().find(|(r, ..)| *r == form.repeat).map_or("weekdays", |(_, id, _)| id);
-    let menu = PopupMenu::picker(REPEATS.iter().map(|(_, id, title)| (*id, *title)), selected);
-    tx.popup_menu(menu, "automation-repeat", |s: &mut State, picked, _| {
-        let (Some(id), Some(form)) = (picked, s.automations.form.as_mut()) else { return };
-        let Some((repeat, ..)) = REPEATS.iter().find(|(_, rid, _)| *rid == id) else { return };
+    let menu = Options::new(REPEATS.iter().map(|(_, id, title)| (*id, *title)), selected);
+    crate::select::open(s, tx, "automation-repeat", menu, |s: &mut State, picked| {
+        let Some(form) = s.automations.form.as_mut() else { return };
+        let Some((repeat, ..)) = REPEATS.iter().find(|(_, id, _)| *id == picked) else { return };
         if *repeat == Repeat::Custom {
             form.custom = TextEdit::new(form.cron());
         }
@@ -433,9 +432,9 @@ fn pick_repeat(s: &mut State, tx: &mut Tx) {
 fn pick_weekday(s: &mut State, tx: &mut Tx) {
     let Some(form) = &s.automations.form else { return };
     let ids: Vec<(String, &str)> = (0..7).map(|i| (i.to_string(), cron::weekday_name(i))).collect();
-    let menu = PopupMenu::picker(ids, &form.weekday.to_string());
-    tx.popup_menu(menu, "automation-day", |s: &mut State, picked, _| {
-        if let (Some(id), Some(form)) = (picked.and_then(|id| id.parse::<u32>().ok()), s.automations.form.as_mut()) {
+    let menu = Options::new(ids, form.weekday.to_string());
+    crate::select::open(s, tx, "automation-day", menu, |s: &mut State, picked| {
+        if let (Some(id), Some(form)) = (picked.parse::<u32>().ok(), s.automations.form.as_mut()) {
             form.weekday = id;
         }
     });

@@ -6,7 +6,12 @@ import {
   resolveControls,
 } from "@farstep/contract/Controls";
 import type { ExplainSettings } from "@farstep/contract/Explain";
-import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
+import {
+  EMPTY_MODEL_SETTINGS,
+  type ModelChoice,
+  offerFor,
+  offersOf,
+} from "@farstep/contract/Credential";
 import {
   Automation,
   type AutomationDraft,
@@ -123,6 +128,7 @@ import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
+import type { PrinciplesFile } from "@farstep/contract/Principles";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -1193,14 +1199,18 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.catchCause(() => Effect.succeed([])),
       );
 
-      /** The models that the owner can use now, in the order of their list. */
-      const offersNow = Effect.all(
+      /** The models that the owner can use now: those of their list, in its order, and all. */
+      const modelsNow = Effect.all(
         [workingCredentials, owner.modelSettings(), owner.defaultLists()],
         { concurrency: 3 },
       ).pipe(
-        Effect.map(([working, settings, lists]) =>
-          offersOf({ ...settings, defaults: DefaultModels.defaultsOf(lists) }, working),
-        ),
+        Effect.map(([working, settings, lists]): ThreadSetup.Models => ({
+          listed: offersOf({ ...settings, defaults: DefaultModels.defaultsOf(lists) }, working),
+          all: offersOf(
+            { ...EMPTY_MODEL_SETTINGS, defaults: DefaultModels.everyModel(lists) },
+            working,
+          ),
+        })),
       );
 
       /**
@@ -1210,7 +1220,7 @@ This project is shared, so it has no general memory: use only the project scope,
        */
       const runsOn = (chosen: ModelChoice | null, use: ModelRoute.Use) =>
         Effect.gen(function* () {
-          const choice = chosen ?? (yield* offersNow)[0]?.choice ?? null;
+          const choice = chosen ?? (yield* modelsNow).listed[0]?.choice ?? null;
 
           if (choice === null) return null;
 
@@ -1244,6 +1254,7 @@ This project is shared, so it has no general memory: use only the project scope,
             model,
             person,
             refusals,
+            models,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -1265,6 +1276,9 @@ This project is shared, so it has no general memory: use only the project scope,
               ),
               personOf(author),
               owner.refusals(),
+              kind === "orchestrator" && project.kind !== "conversation"
+                ? modelsNow
+                : Effect.succeed(null),
             ],
             { concurrency: "unbounded" },
           );
@@ -1419,6 +1433,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   ? ""
                   : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
+            ...(models === null ? [] : [{ key: "models", text: ThreadSetup.modelGuide(models) }]),
             ...art.guide,
             ...mem,
             { key: "customize", text: AgentEdits.GUIDE },
@@ -2494,12 +2509,13 @@ This project is shared, so it has no general memory: use only the project scope,
           if (wanted.model === undefined && wanted.effort === undefined)
             return { ok: true as const, setup: { model: null, effort: null } };
 
-          const offers = yield* offersNow;
+          const models = yield* modelsNow;
+          const usual = modelOf(yield* info, "worker");
 
           return ThreadSetup.choose(
             wanted,
-            offers,
-            offerFor(offers, modelOf(yield* info, "worker")),
+            models,
+            offerFor(models.listed, usual) ?? offerFor(models.all, usual),
           );
         });
 
@@ -2557,7 +2573,9 @@ This project is shared, so it has no general memory: use only the project scope,
               return refused(`${why}. Answer the owner yourself, from its report and thread_read`);
           }
 
-          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
+          // The model too: the same work on two models is two threads.
+          const work = [decision.threadId ?? decision.title, note, chosen.setup.named ?? []].flat();
+          const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -2615,7 +2633,12 @@ This project is shared, so it has no general memory: use only the project scope,
             requestId,
           );
 
-          return { ok: true as const, id: thread.id, title: thread.title };
+          return {
+            ok: true as const,
+            id: thread.id,
+            title: thread.title,
+            model: chosen.setup.named,
+          };
         });
 
       /** The times under `key` within the last hour. */
@@ -4049,7 +4072,7 @@ This project is shared, so it has no general memory: use only the project scope,
           kv.put(Principles.Answered, "principles", { answer, threadId: null }),
 
         /** Start the thread that drafts them, or give the one that does. Null: no repository. */
-        draftPrinciples: (author?: Author) =>
+        draftPrinciples: (present: ReadonlyArray<PrinciplesFile>, author?: Author) =>
           Effect.gen(function* () {
             const [repo] = (yield* info).repositories;
 
@@ -4065,7 +4088,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const { id } = yield* startWorker(
               Principles.DRAFT_TITLE,
-              Principles.draftTask(repo.slug),
+              Principles.draftTask(repo.slug, present),
               `principles:${answered?.threadId ?? "first"}`,
               "person",
               [],

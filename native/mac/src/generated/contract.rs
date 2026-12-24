@@ -3805,10 +3805,30 @@ pub struct ActOnGoalPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetPrinciplesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub files: Option<Option<bool>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrinciplesFile {
+    #[serde(rename = "PRODUCT.md")]
+    PRODUCTMd,
+    #[serde(rename = "DESIGN.md")]
+    DESIGNMd,
+    #[serde(rename = "SECURITY.md")]
+    SECURITYMd,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Principles {
     pub offer: bool,
     #[serde(rename = "threadId", default)]
     pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub present: Option<Option<Vec<PrinciplesFile>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -6284,8 +6304,6 @@ impl Rpc for ActOnGoal {
     type Payload = ActOnGoalPayload;
     type Success = Option<Goal>;
 }
-
-pub type GetPrinciplesPayload = GetProjectPayload;
 
 /// The `GetPrinciples` RPC.
 pub struct GetPrinciples;

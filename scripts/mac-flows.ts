@@ -57,6 +57,8 @@ const FLOWS = {
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
   threads: { scene: "chat", shows: "Merged lately" },
+  // Picks an effort at the foot of the page, and saves from the head that stays in view.
+  select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
   settings: { scene: "chat", shows: "half a thought" },
   shortcuts: { scene: "chat", shows: "half a thought" },

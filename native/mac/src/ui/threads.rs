@@ -2,7 +2,7 @@
 //! person's first. The merge queue has no list of its own: what it does with a change stands on the
 //! row of the thread that made it.
 
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::flat;
 use super::merging::{allowed, grant_text, waits};
@@ -17,6 +17,7 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
+use crate::select::Options;
 use crate::theme::sans;
 use crate::thread_menu::{self, is_aside, is_due, reminder_text};
 
@@ -81,10 +82,10 @@ const FILTERS: [(Filter, &str, &str); 3] = [
 ];
 
 fn filter_menu(s: &mut State, tx: &mut Tx) {
-    let now = s.thread_filter;
-    let items = FILTERS.map(|(filter, id, title)| PopupItem::new(id, title).checked(filter == now));
-    tx.popup_menu(PopupMenu::new().items(items), "thread-filter", |s: &mut State, picked, _| {
-        if let Some((filter, ..)) = FILTERS.iter().find(|(_, id, _)| picked == Some(*id)) {
+    let now = FILTERS.iter().find(|(filter, ..)| *filter == s.thread_filter).map_or("", |(_, id, _)| id);
+    let options = Options::new(FILTERS.map(|(_, id, title)| (id, title)), now);
+    crate::select::open(s, tx, "thread-filter", options, |s: &mut State, picked| {
+        if let Some((filter, ..)) = FILTERS.iter().find(|(_, id, _)| picked == *id) {
             s.thread_filter = *filter;
         }
     });

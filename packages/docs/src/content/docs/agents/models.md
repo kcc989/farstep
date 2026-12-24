@@ -62,6 +62,8 @@ The list starts with the newest models that your sign-ins offer, such as the new
 | A project's chat    | **Project settings > General > Orchestrator model** |
 | One thread          | The picker below its message box                    |
 
+In a project's chat you can also name the model for a new thread, such as "start a Fable thread" or "redo the UI with Neon". A short name means the first model in your list that fits it. If none fits, it means the newest one that your sign-ins can run. If the name is not clear, the chat asks you.
+
 **Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
 
 To see what is left on each plan, open [Usage](/deploy/usage/).

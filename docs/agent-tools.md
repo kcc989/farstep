@@ -172,8 +172,12 @@ it back. The chat's controls apply, so a rule that turns `thread_start` off stop
 chat from starting threads.
 
 `thread_start` also takes a `model` and an `effort` there. A name such as "opus" or "sonnet 5.6"
-means the first model of the owner's list that has all of its words, in order (`lib/ThreadSetup.ts`); a name
-or effort that does not fit fails, and the result lists those that do. Without them the thread
+means the first model of the owner's list that has all of its words, in order (`lib/ThreadSetup.ts`).
+When the list has none, it means the newest such model that the owner's accounts run, so "Fable"
+works without a change to the list. A model named in full always wins, and a version must fit from its
+start: "Sonnet 6" is not Sonnet 5.6. A name that fits nothing, or several kinds of model, starts no
+thread, and the chat asks the owner. An effort that the model does not have fails too, and the result lists those that it has. The chat's prompt lists the
+model names (`modelGuide`), because a model may not know the ones newer than itself. Without them the thread
 follows the project. They are the thread's own settings, as if a person chose them in the thread.
 
 `thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in

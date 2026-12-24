@@ -1,4 +1,4 @@
-import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
+import { PRINCIPLES_FILES, type PrinciplesFile } from "@farstep/contract/Principles";
 import { ThreadId } from "@farstep/contract/Ids";
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -29,24 +29,36 @@ export const isTimeToOffer = (threads: ReadonlyArray<ThreadSummary>) =>
 /** Where a principles file can be, the first that exists counts. */
 export const placesOf = (file: string): ReadonlyArray<string> => [file, `docs/${file}`];
 
+/** The principles files among the paths of a repository. */
+export const presentIn = (paths: ReadonlyArray<string>) =>
+  PRINCIPLES_FILES.filter((file) => placesOf(file).some((path) => paths.includes(path)));
+
 /** Whether a repository has principles. SECURITY.md alone is often only an address for reports. */
 export const hasPrinciples = (paths: ReadonlyArray<string>) =>
-  PRINCIPLES_FILES.filter((file) => file !== "SECURITY.md").some((file) =>
-    placesOf(file).some((path) => paths.includes(path)),
-  );
+  presentIn(paths).some((file) => file !== "SECURITY.md");
 
 export const DRAFT_TITLE = "Write down the project's principles";
 
-/** The task of the thread that drafts them, in this repository. */
+const ABOUT: Record<PrinciplesFile, string> = {
+  "PRODUCT.md":
+    "who the product is for, what they use it for, what it does on purpose and what it does not, and how to choose when two good things conflict.",
+  "DESIGN.md":
+    "how it looks, behaves and speaks: layout, color and type rules, components to use again, words, states such as empty and error, accessibility. For software with no screen: the design of its commands or its API.",
+  "SECURITY.md":
+    "what is worth protecting, from whom, which inputs are not trusted, where the borders of trust are, the rules that code must keep, and which risks are accepted. This stops agents from too little care, and also from too much.",
+};
+
+/** The task of the thread that drafts them, in this repository that has the `present` ones. */
 export const draftTask = (
   repository: string,
+  present: ReadonlyArray<PrinciplesFile> = [],
 ) => `Draft the principles files of the repository ${repository}. AI agents and reviewers will follow them in all later work, so a wrong line does harm many times, and a vague line does nothing.
 
 The files:
-- PRODUCT.md: who the product is for, what they use it for, what it does on purpose and what it does not, and how to choose when two good things conflict.
-- DESIGN.md: how it looks, behaves and speaks: layout, color and type rules, components to use again, words, states such as empty and error, accessibility. For software with no screen: the design of its commands or its API.
-- SECURITY.md: what is worth protecting, from whom, which inputs are not trusted, where the borders of trust are, the rules that code must keep, and which risks are accepted. This stops agents from too little care, and also from too much.
-
+${PRINCIPLES_FILES.filter((file) => !present.includes(file))
+  .map((file) => `- ${file}: ${ABOUT[file]}`)
+  .join("\n")}
+${present.length === 0 ? "" : `\nThe repository has ${present.join(" and ")} already. Read what is there, agree with it, and do not change it.\n`}
 Put them in docs/ when the repository has that folder, else at the root. When one of them exists, keep what it says and add to it. A SECURITY.md that tells people how to report a problem keeps that part first.
 
 Where the content comes from:

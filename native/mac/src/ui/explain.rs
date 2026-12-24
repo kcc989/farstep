@@ -5,7 +5,7 @@ use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
 use super::general::select_box;
-use super::parts::{icon, label, link, model_menu_or, quiet_button, setting_head, spinner};
+use super::parts::{icon, label, link, model_options_or, quiet_button, setting_head, spinner};
 use crate::app::{Route, State, model_name};
 use crate::explain::{self, Stand, Target};
 use crate::generated::contract::{Explanation, ModelChoice, ThreadSummary};
@@ -135,11 +135,16 @@ pub fn setting(s: &State, p: &Palette) -> Option<El> {
 
 fn pick_model(s: &mut State, tx: &mut Tx) {
     let own = s.data.explain_settings.as_ref().and_then(|now| now.model.clone());
-    tx.popup_menu(model_menu_or(s, own.as_ref(), SMALL_MODEL), "explain-model", |s: &mut State, picked, _| {
-        let Some(value) = picked else { return };
-        let model = value
-            .split_once('|')
-            .map(|(credential_id, model)| ModelChoice { credential_id: credential_id.into(), model: model.into() });
-        explain::set_model(s, model);
-    });
+    crate::select::open(
+        s,
+        tx,
+        "explain-model",
+        model_options_or(s, own.as_ref(), SMALL_MODEL),
+        |s: &mut State, picked| {
+            let model = picked
+                .split_once('|')
+                .map(|(credential_id, model)| ModelChoice { credential_id: credential_id.into(), model: model.into() });
+            explain::set_model(s, model);
+        },
+    );
 }
