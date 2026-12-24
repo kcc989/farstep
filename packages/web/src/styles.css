@@ -11258,8 +11258,18 @@ button.ask-choice:hover {
   transition: transform var(--duration) var(--ease-out);
 }
 
+/* Chips on two lines fill the width, so they leave the room that the arrow then stands in. */
+.dock-status:not(:has(> .tasks)) > .pr-chips {
+  max-width: calc(100% - 44px);
+}
+
 .dock-status:has(> .pr-chips):not(:has(> .tasks)) > .jump-latest:not([data-fresh]) {
   margin-right: -44px;
+}
+
+/* Hidden, it waits where it will stand: past the edge it would make the page wider. */
+.dock-status:has(> .pr-chips):not(:has(> .tasks)) > .jump-latest:not([data-shown], [data-fresh]) {
+  transform: translate(-22px, 6px);
 }
 
 .dock-status:has(> .pr-chips):not(:has(> .tasks)):has(
