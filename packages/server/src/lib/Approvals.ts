@@ -25,6 +25,7 @@ import * as FilesMcp from "./FilesMcp.ts";
 import * as ProjectMcp from "./ProjectMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
+import type { Kind } from "./RareTools.ts";
 
 /**
  * Tool approvals. A call that the chat's controls say to ask about does not wait:
@@ -106,6 +107,21 @@ const RUN_PROGRAM = "mcp__farstep__run_program";
 /** Farstep's own web fetch, as Claude Code names it. */
 const WEB_FETCH = `mcp__${ProjectMcp.PROJECT_SERVER}__${ProjectMcp.FETCH_TOOL.name}`;
 
+/**
+ * Tools of Claude Code that need its own app. In a workspace they do nothing: nobody sees the
+ * question or the findings, and the process is not there when the alarm rings. Farstep has
+ * `ask_owner`, `wake_me` and automations for the same. Their definitions are 12 KB of each call.
+ */
+const NOT_HERE: ReadonlyArray<string> = [
+  "AskUserQuestion",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "ListAgents",
+  "ReportFindings",
+  "ScheduleWakeup",
+];
+
 /** Claude Code's tool name as a controls key. */
 export const claudeKey = (name: string): string => {
   if (name === "Bash" || name === "BashOutput" || name === "KillShell") return "bash";
@@ -142,9 +158,13 @@ const CLAUDE_TOOLS = new Map<string, ReadonlyArray<string>>([
 export const claudeArgs = (
   controls: EffectiveControls,
   servers: ReadonlyArray<string>,
+  kind: Kind,
 ): ReadonlyArray<string> => {
   // Its fetch leaves from the container, where a page's host would be open to commands too.
-  const denied = new Set<string>(["WebFetch"]);
+  const denied = new Set<string>(["WebFetch", ...NOT_HERE]);
+
+  // The project chat does no work itself: threads do.
+  if (kind === "orchestrator") denied.add("Workflow");
 
   if (!controls.webSearch) {
     denied.add("WebSearch");

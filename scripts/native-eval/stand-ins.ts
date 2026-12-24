@@ -221,6 +221,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
   const waiting: Array<{ readonly to: string; readonly text: string }> = [];
   const changes = new Map<string, { readonly title: string; readonly body: string }>();
   const seconds = new Map<string, number>();
+  /** Since the owner's message, when the project chat last gave a thread work. */
+  let handedOff = 0;
+  let askedAt = 0;
   const counts = { permits: 0 };
   let entryId = 0;
 
@@ -376,13 +379,16 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
   // SAFETY: a server uses what it depends on in calls only, and here it gets only `LIST`.
   const none = {} as never;
 
+  // SAFETY: as above. The list of this server depends on who asks.
+  const kindOnly = (chat: Chat) => ({ kind: Effect.succeed(chat.kind) }) as never;
+
   const listOf = async (server: string, chat: Chat) => {
     const lists = new Map<string, () => Promise<object | null>>([
       [
         "project",
         () => run(ProjectMcp.handle(none, { kind: chat.kind, cli: true, threadId: chat.id }, LIST)),
       ],
-      ["artifacts", () => run(ArtifactsMcp.handle(none, LIST))],
+      ["artifacts", () => run(ArtifactsMcp.handle(kindOnly(chat), LIST))],
       ["memory", () => run(MemoryMcp.handle(none, LIST))],
       ["files", () => run(FilesMcp.handle(none, LIST))],
       ["cards", () => run(Cards.handle(LIST))],
@@ -396,6 +402,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     Recent.conversationLines(chat.entries).join("\n\n").slice(-20_000);
 
   const call = async (server: string, chat: Chat, name: string, params: Params) => {
+    if (name === "thread_start" || name === "thread_message")
+      handedOff = (Date.now() - askedAt) / 1000;
+
     const args = Schema.decodeUnknownSync(Args)(params.arguments ?? {});
     const forwarded = Routing.forwardedText(chat.asked, args.note ?? "");
 
@@ -416,6 +425,13 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       if (Option.isNone(given)) return "error: the arguments do not match the tool's schema";
 
       chat.report = Report.reportOf(given.value, "");
+
+      // As the end of a turn in Thread.ts: "done" opens the change.
+      if (given.value.outcome === "done" && !changes.has(chat.id) && fixed)
+        changes.set(chat.id, {
+          title: given.value.title ?? chat.title,
+          body: given.value.body ?? given.value.summary,
+        });
 
       return "Reported.";
     }
@@ -608,7 +624,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
             {
               type: "http",
               url: `http://127.0.0.1:${server.port}/${chat.id}/${name}`,
-              alwaysLoad: ToolSearch.alwaysLoaded(name) ? true : undefined,
+              alwaysLoad: ToolSearch.alwaysLoaded(name, chat.kind) ? true : undefined,
             },
           ]),
         ),
@@ -659,6 +675,12 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
     await run(session.stream.pipe(Stream.runForEach((event) => Effect.sync(() => record(event)))));
 
+    // As the end of a turn in Thread.ts: the summary is the last message when there is no other.
+    if (fixed && failed === null && chat.report !== null && Report.lacksLastWords(chat.entries)) {
+      said = chat.report.summary;
+      chat.entries.push(Entry.cases.Assistant.make({ ...stamp(), text: said }));
+    }
+
     seconds.set(chat.id, (seconds.get(chat.id) ?? 0) + (Date.now() - from) / 1000);
     chat.told = { ...chat.told, now };
     writeFileSync(`${out}/${chat.id}.json`, JSON.stringify(chat.entries, null, 1));
@@ -673,6 +695,8 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       const before = [...chats.values()].reduce((sum, one) => sum + one.tools.length, 0);
 
       seconds.clear();
+      askedAt = Date.now();
+      handedOff = 0;
       main.asked = message;
 
       const texts = [await turn(main, message)];
@@ -699,9 +723,10 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
       const tools = [...chats.values()].flatMap((one) => one.tools).slice(before);
 
-      // Threads work at the same time in Farstep, so the longest one counts.
+      // A thread works from the call that starts it, also while the chat still writes, and
+      // threads work at the same time. So the longest one counts.
       const { [main.id]: own = 0, ...others } = Object.fromEntries(seconds);
-      const waited = own + Math.max(0, ...Object.values(others));
+      const waited = Math.max(own, handedOff + Math.max(0, ...Object.values(others)));
 
       return {
         text: texts.join("\n\n---\n\n"),

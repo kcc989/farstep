@@ -475,8 +475,8 @@ interface CommandInput {
   readonly sessionId: string | null;
   readonly controls: EffectiveControls;
   readonly servers: ReadonlyArray<string>;
-  /** A review agent: it reads code that another agent wrote, and takes nothing from it. */
-  readonly reviewer: boolean;
+  /** A `reviewer` reads code that another agent wrote, and takes nothing from it. */
+  readonly kind: SessionContext["kind"];
   /** A reviewer that runs the change, so it has a shell. */
   readonly runs: boolean;
 }
@@ -520,6 +520,27 @@ interface CliSpec {
   ) => Effect.Effect<Readonly<Record<string, string>>, AdapterError, RuntimeContext>;
 }
 
+/**
+ * Ends the turn after the call that the agent makes last (workspace/bin/end-turn), in place of
+ * one more model call with nothing left to say. An image from before the script goes on as before.
+ */
+const END_TURN = JSON.stringify({
+  hooks: {
+    PostToolUse: [
+      {
+        matcher: "mcp__project__(work_report|thread_start|thread_message)",
+        hooks: [
+          {
+            type: "command",
+            command: "[ ! -x /opt/farstep/bin/end-turn ] || /opt/farstep/bin/end-turn",
+            timeout: 5,
+          },
+        ],
+      },
+    ],
+  },
+});
+
 /** Claude Code's `--effort` levels; it has no "off", so that is its lowest. */
 const claudeEffort = (controls: EffectiveControls) =>
   controls.effort === null ? [] : ["--effort", controls.effort === "off" ? "low" : controls.effort];
@@ -529,10 +550,10 @@ const claudeFlags = ({
   systemPrompt,
   controls,
   servers,
-  reviewer,
+  kind,
   runs,
 }: Omit<CommandInput, "prompt" | "sessionId">) => [
-  ...(reviewer ? reviewerFlags(runs) : []),
+  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", END_TURN]),
   "--output-format",
   "stream-json",
   "--verbose",
@@ -540,7 +561,7 @@ const claudeFlags = ({
   "--model",
   model,
   ...claudeEffort(controls),
-  ...claudeArgs(controls, servers),
+  ...claudeArgs(controls, servers, kind),
   "--append-system-prompt",
   systemPrompt,
   "--mcp-config",
@@ -729,7 +750,7 @@ const cliAdapter =
               systemPrompt: context.systemPrompt,
               controls: context.controls,
               servers: context.servers,
-              reviewer: context.kind === "reviewer",
+              kind: context.kind,
               runs: context.runs,
             };
 

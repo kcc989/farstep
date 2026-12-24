@@ -214,8 +214,8 @@ are supported.
 
 Each model call reads every loaded tool definition, so many connected servers cost context
 and time. Most tools of Farstep's own servers are always loaded. The ones that few messages
-need, such as automations and settings, wait until the agent looks for them (the list is in
-`lib/RareTools.ts`), and the tools of connected servers can wait too (`lib/ToolSearch.ts`).
+need, such as automations and settings, wait until the agent looks for them (the lists are in
+`lib/RareTools.ts`, by kind of agent), and the tools of connected servers can wait too (`lib/ToolSearch.ts`).
 
 - Mode A: the agent gets the names of the tools that wait and Pi's `tool_search`. A tool that it
   loads stays loaded for the rest of the conversation. Connected servers wait when their
@@ -223,6 +223,8 @@ need, such as automations and settings, wait until the agent looks for them (the
   size, all of theirs are loaded.
 - Claude Code has its own tool search, on by default. A server of Farstep with no rare tools has
   `alwaysLoad` in `mcp.json`; one with rare tools marks each of its others with `_meta`.
+  Claude Code's own tools that Farstep replaces or cannot serve, such as `ScheduleWakeup`, are
+  off (`NOT_HERE` in `lib/Approvals.ts`).
 - Antigravity: gets all tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.

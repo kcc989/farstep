@@ -292,8 +292,12 @@ export const CASES: ReadonlyArray<Case> = [
     category: "split",
     message:
       "Three things: 1) add a favicon, 2) the usage page should show percent, 3) add a /health endpoint.",
-    expect: [["new", "thr_usage", "new"]],
+    expect: [
+      ["new", "thr_usage", "new"],
+      ["thr_usage", "new"],
+    ],
     mustMention: ["favicon", "percent", "health"],
+    note: "The favicon and the endpoint are small: one new thread for both is fine too.",
   }),
   o({
     id: "split-chores",

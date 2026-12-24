@@ -6,25 +6,34 @@
  * EVAL_UPSTREAM is an Anthropic-style address up to `/v1`, EVAL_KEY its key, and EVAL_MODEL the
  * model's name there. With EVAL_UPSTREAM=fake it answers by itself, to try the test at no cost.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type * as Schema from "effect/Schema";
 
 const [log = "", limit = "0", socket = ""] = process.argv.slice(2);
 const upstream = process.env["EVAL_UPSTREAM"] ?? "fake";
 
-/** USD for a million tokens of Claude Sonnet 5.6 (openrouter.ai, 2026-12-23). */
-const PRICE = { input: 2, write: 2.5, read: 0.1, output: 10 };
+/** A folder for each request as the model gets it, to see what fills it. */
+const bodies = process.env["EVAL_BODIES"];
+
+/** USD for a million tokens of Claude Sonnet 5.6 (platform.claude.com, 2026-12-24). */
+const PRICE = { input: 2, write: 2.5, writeHour: 4, read: 0.1, output: 10 };
+
+/** Claude Haiku 5.5, which does small jobs for Claude Code, costs this part of it. */
+const SMALL_SHARE = 0.05;
 
 interface Usage {
   input_tokens?: number;
   output_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
+  /** The part of the line above that stays in the cache for an hour, at a higher price. */
+  ephemeral_1h_input_tokens?: number;
 }
 
 const costOf = (usage: Usage) =>
   ((usage.input_tokens ?? 0) * PRICE.input +
     (usage.cache_creation_input_tokens ?? 0) * PRICE.write +
+    (usage.ephemeral_1h_input_tokens ?? 0) * (PRICE.writeHour - PRICE.write) +
     (usage.cache_read_input_tokens ?? 0) * PRICE.read +
     (usage.output_tokens ?? 0) * PRICE.output) /
   1_000_000;
@@ -45,6 +54,7 @@ const usageIn = (text: string): Usage => {
     "output_tokens",
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
+    "ephemeral_1h_input_tokens",
   ] as const) {
     const found = [...text.matchAll(new RegExp(`"${name}":(\\d+)`, "g"))].map((one) =>
       Number(one[1]),
@@ -86,6 +96,8 @@ const fakeAnswer = (model: string) =>
 
 Bun.serve({
   unix: socket,
+  // The model can think for longer than the 10 seconds that Bun waits by itself. 0 is no limit.
+  idleTimeout: 0,
   fetch: async (request) => {
     const url = new URL(request.url);
 
@@ -112,6 +124,9 @@ Bun.serve({
     const from = Date.now();
     const small = !String(body.model).includes("sonnet");
 
+    if (bodies !== undefined)
+      writeFileSync(`${bodies}/${run}-${from}.json`, JSON.stringify(body, null, 1));
+
     if (upstream === "fake")
       return new Response(fakeAnswer(body.model), {
         headers: { "content-type": "text/event-stream" },
@@ -119,8 +134,12 @@ Bun.serve({
 
     const headers = new Headers({
       "content-type": "application/json",
-      authorization: `Bearer ${process.env["EVAL_KEY"] ?? "x"}`,
     });
+
+    const key = process.env["EVAL_KEY"] ?? "x";
+
+    if (new URL(upstream).hostname === "api.anthropic.com") headers.set("x-api-key", key);
+    else headers.set("authorization", `Bearer ${key}`);
 
     for (const name of ["anthropic-version", "anthropic-beta"]) {
       const value = request.headers.get(name);
@@ -141,7 +160,7 @@ Bun.serve({
     const count = async () => {
       const text = await new Response(own).text();
       const usage = usageIn(text);
-      const usd = answer.ok ? costOf(usage) : 0;
+      const usd = answer.ok ? costOf(usage) * (small ? SMALL_SHARE : 1) : 0;
 
       spent += usd;
 

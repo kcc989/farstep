@@ -3,7 +3,7 @@ import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
-import { hasRare, isRare } from "./RareTools.ts";
+import { hasRare, isRare, type Kind } from "./RareTools.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
 /**
@@ -25,7 +25,7 @@ const CORE: ReadonlySet<string> = new Set([
 export const isOwn = (server: string) => CORE.has(server);
 
 /** Whether Claude Code loads all tools of a server at the start. */
-export const alwaysLoaded = (server: string) => isOwn(server) && !hasRare(server);
+export const alwaysLoaded = (server: string, kind: Kind) => isOwn(server) && !hasRare(server, kind);
 
 /** Connected tools may take this share of the context window before they are deferred. */
 const WINDOW_SHARE = 0.1;
@@ -55,6 +55,7 @@ const tokensOf = (tool: McpTool) =>
 export const deferredTools = (
   groups: ReadonlyArray<ServerTools>,
   window: number | null,
+  kind: Kind,
 ): ReadonlyArray<ServerTools> => {
   const tokens = groups
     .flatMap((group) => (isOwn(group.server) ? [] : group.tools))
@@ -64,7 +65,7 @@ export const deferredTools = (
 
   return groups.flatMap(({ server, tools }) => {
     const waiting = isOwn(server)
-      ? tools.filter((tool) => isRare(server, tool.name))
+      ? tools.filter((tool) => isRare(server, tool.name, kind))
       : large
         ? tools
         : [];

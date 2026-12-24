@@ -40,6 +40,13 @@ const NOTE = {
     "Only what the thread needs and the owner's message does not say, in one or two sentences: which of several asks is its part, or a fact or decision from this chat. No plan, no steps, no summary of the message. Omit it when the message says it all.",
 };
 
+/** Read by `endsTurn` (lib/EndTurn.ts) and by workspace/bin/end-turn. */
+const LAST = {
+  type: "boolean",
+  description:
+    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
+};
+
 /**
  * How the project chat gets the tools that hand out work: it does no work itself, and Farstep
  * passes on the owner's own message. When to use them is in its role (lib/Routing.ts).
@@ -65,6 +72,7 @@ const FOR_PROJECT_CHAT = new Map([
             enum: Effort.literals,
             description: "How hard the model thinks. Omit it for the project's effort.",
           },
+          last: LAST,
         },
         required: ["title"],
         additionalProperties: false,
@@ -78,7 +86,11 @@ const FOR_PROJECT_CHAT = new Map([
         "Pass the owner's message that you answer on to a worker thread that exists, word for word, with its files. It arrives as that thread's next task. When a thread's message is what you answer, only your note is sent, so write the whole answer there. The result says whether it was sent.",
       inputSchema: {
         type: "object",
-        properties: { to: { type: "string", description: "A thread id." }, note: NOTE },
+        properties: {
+          to: { type: "string", description: "A thread id." },
+          note: NOTE,
+          last: LAST,
+        },
         required: ["to"],
         additionalProperties: false,
       },
@@ -899,7 +911,9 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.report(given.value);
 
       return problem === null
-        ? ok("The report is saved. End your turn with your final message.")
+        ? ok(
+            "The report is saved, and the owner sees its summary. End your turn with no more text.",
+          )
         : fail(problem);
     }
 
@@ -1028,7 +1042,10 @@ const answer = (deps: Deps, caller: Caller, request: Request) =>
     if (request.method === "ping") return { ...reply, result: {} };
 
     if (request.method === "tools/list")
-      return { ...reply, result: { tools: RareTools.marked(PROJECT_SERVER, toolsFor(caller)) } };
+      return {
+        ...reply,
+        result: { tools: RareTools.marked(PROJECT_SERVER, toolsFor(caller), caller.kind) },
+      };
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, caller, {

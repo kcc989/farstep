@@ -1,10 +1,19 @@
+/** Who has the tools: what is rare for one kind of thread is another's daily work. */
+export type Kind = "orchestrator" | "worker" | "reviewer" | "chat";
+
+/** The names of tools, for each server. */
+type Lists = ReadonlyMap<string, ReadonlySet<string>>;
+
 /**
  * Farstep's own tools that few messages need. The agent finds them with tool search, or calls
  * them from a program, so their definitions stay out of each model call. Every other tool of
  * Farstep's own servers is there from the start. The names that a prompt tells an agent to call
  * as a routine must not be here.
+ *
+ * Each definition is read again with every model call, and a search costs one call. So a tool
+ * belongs here when fewer than about one turn in twenty needs it.
  */
-const RARE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+const RARE: Lists = new Map([
   [
     "project",
     new Set([
@@ -33,13 +42,60 @@ const RARE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["memory", new Set(["memory_delete", "memory_history"])],
 ]);
 
-export const isRare = (server: string, tool: string) => RARE.get(server)?.has(tool) === true;
+/** A worker changes code. Its report opens the pull request, and Farstep follows the checks. */
+const RARE_FOR_WORKER: Lists = new Map([
+  [
+    "project",
+    new Set([
+      "change_list",
+      "change_merge",
+      "change_open",
+      "ci_status",
+      "ci_wait",
+      "explain_page",
+      "issue_create",
+      "issue_list",
+      "issue_read",
+      "issue_start",
+      "preview_read",
+      "thread_list",
+      "wake_me",
+    ]),
+  ],
+  // page_guide stays: it is what a page starts with.
+  ["artifacts", new Set(["page_edit", "page_open", "page_read", "page_write"])],
+  ["cards", new Set(["map", "scores", "weather"])],
+]);
+
+/** The project chat hands out work and answers questions. */
+const RARE_FOR_PROJECT_CHAT: Lists = new Map([
+  ["project", new Set(["ci_log", "ci_wait", "explain_page", "preview_read", "wake_me"])],
+]);
+
+const EXTRA: ReadonlyMap<Kind, Lists> = new Map([
+  ["worker", RARE_FOR_WORKER],
+  ["orchestrator", RARE_FOR_PROJECT_CHAT],
+]);
+
+const listsFor = (kind: Kind): ReadonlyArray<Lists> => {
+  const extra = EXTRA.get(kind);
+
+  return extra === undefined ? [RARE] : [RARE, extra];
+};
+
+export const isRare = (server: string, tool: string, kind: Kind) =>
+  listsFor(kind).some((lists) => lists.get(server)?.has(tool) === true);
 
 /** Whether a server has such tools: Claude Code must then not load all of it at the start. */
-export const hasRare = (server: string) => RARE.has(server);
+export const hasRare = (server: string, kind: Kind) =>
+  listsFor(kind).some((lists) => lists.has(server));
 
 /** A server's tools for its list, with Claude Code's mark on the ones it loads at the start. */
-export const marked = (server: string, tools: ReadonlyArray<{ readonly name: string }>) =>
+export const marked = (
+  server: string,
+  tools: ReadonlyArray<{ readonly name: string }>,
+  kind: Kind,
+) =>
   tools.map((tool) =>
-    isRare(server, tool.name) ? tool : { ...tool, _meta: { "anthropic/alwaysLoad": true } },
+    isRare(server, tool.name, kind) ? tool : { ...tool, _meta: { "anthropic/alwaysLoad": true } },
   );

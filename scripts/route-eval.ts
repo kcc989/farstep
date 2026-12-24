@@ -26,7 +26,7 @@ import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Reply, type Verdict } from "./route-eval/score.ts";
-import { answer, type Caller, type Handoff, toolsOf } from "./route-eval/tools.ts";
+import { answer, type Caller, type Handoff, isLast, toolsOf } from "./route-eval/tools.ts";
 
 const args = process.argv.slice(2);
 
@@ -176,8 +176,13 @@ const openrouter = async ({ system, turns, caller }: Prompt): Promise<Reply> => 
 
     messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
 
+    let ended = false;
+
     for (const { id, function: called } of calls) {
-      const result = answer(caller, called.name, argsOf(called.arguments), handoffs);
+      const given = argsOf(called.arguments);
+      const result = answer(caller, called.name, given, handoffs);
+
+      ended ||= isLast(given, result);
 
       if (result.handoff !== null) handoffs.push(result.handoff);
 
@@ -187,6 +192,8 @@ const openrouter = async ({ system, turns, caller }: Prompt): Promise<Reply> => 
         content: result.isError ? `Error: ${result.text}` : result.text,
       });
     }
+
+    if (ended) break;
   }
 
   return { text: texts.join("\n\n"), handoffs };

@@ -30,6 +30,8 @@ describe("sizeFor", () => {
 describe("instanceFor", () => {
   it("gives the default size more CPU than Cloudflare's, and leaves the others as they are", () => {
     expect(instanceFor("standard-1")).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 8000 });
+    expect(instanceFor("standard-2")).toMatchObject({ vcpu: 4, memoryMib: 6144 });
+    expect(instanceFor("standard-3")).toMatchObject({ vcpu: 4, memoryMib: 8192 });
     expect(instanceFor("standard-4")).toBe("standard-4");
   });
 });

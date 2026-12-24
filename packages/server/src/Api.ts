@@ -2157,6 +2157,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const reply = yield* ArtifactsMcp.handle(
           {
+            kind:
+              threadId === undefined
+                ? Effect.succeed("chat")
+                : threads
+                    .getByName(threadId)
+                    .summary()
+                    .pipe(Effect.map((summary) => summary?.kind ?? "chat")),
             page: (id) => projects.getByName(projectId).artifactPage(id),
             write: (block) =>
               threadId === undefined
