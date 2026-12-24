@@ -3441,7 +3441,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (shell !== null) return yield* runShell(taken, shell);
 
-          if (turn.attempt === 0 && (yield* routedAlone(current, turn))) return;
+          if (taken.attempt === 0 && (yield* routedAlone(current, taken))) return;
 
           // Read before the session, which starts the workspace again. A turn also comes again
           // after an error or a deploy, with the workspace still up.
