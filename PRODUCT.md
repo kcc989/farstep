@@ -31,7 +31,7 @@ The Mac app is native, in Rust, and shows the same things as the web app. (AGENT
 Farstep is two things in one product:
 
 - **A remote coding environment.** Each thread has its own workspace, in a container in the
-  cloud, with the project's repositories, setup and tools. Nothing runs on the person's computer.
+  cloud, with the project's repositories, setup and tools. Nothing runs on the person's own machine.
   (docs: start/how-it-works)
 - **An agent orchestrator.** You write in a project's chat. Its agent answers, or starts and directs
   a thread for each piece of work. Threads work at the same time, each on its own branch, until
