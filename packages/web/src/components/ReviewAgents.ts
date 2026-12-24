@@ -4,6 +4,7 @@ import {
   ACCEPTANCE_DIR,
   type Finding,
   findingComments,
+  isOldProof,
   isRunning,
   isVerifier,
   MAX_REVIEW_ROUNDS,
@@ -21,6 +22,7 @@ import {
   runningText,
   type Severity,
   VERIFIER,
+  worstResult,
 } from "@farstep/contract/ReviewAgent";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -51,7 +53,8 @@ import { Dropdown } from "./Dropdown.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
- * what they found; `RunningReviews` says over the message box which ones work now;
+ * what they found; `ReviewChips` says over the message box which ones work now
+ * and how the others ended;
  * `ReviewAgentsPage` is the project's list of agents in its settings.
  */
 
@@ -250,7 +253,7 @@ const reviewBlock = (
 
   const proof = review.proof ?? [];
 
-  const old = proof.length > 0 && at.head !== null && review.proofHead !== at.head;
+  const old = isOldProof(review, at.head);
 
   const good =
     review.state === "done" &&
@@ -514,17 +517,29 @@ export const ReviewFindings = Html.component({
     ]),
   );
 
-/* ---------- The reviews that run, over the message box ---------- */
+/* ---------- The reviews, over the message box ---------- */
+
+const ChipsMessage = UiSchema.TaggedEnum({ ClickedResult: {} });
+
+const ChipsEvents = UiSchema.TaggedEnum({ Opened: {} });
 
 /**
- * One chip for each review that runs. The change's card is not in view beside a chat, and a merge
- * can wait for these. The gear leads to the setting: the verifier is on with nobody asking for it.
+ * One chip for each review that runs: a merge can wait for these. The gear leads to the setting,
+ * because the verifier is on with nobody asking for it. One more chip has the result to know of
+ * first. It opens the panel with the change's card, and the styles show it only while that panel
+ * is not on show.
  */
-export const RunningReviews = Html.component({
-  name: "RunningReviews",
-  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
+export const ReviewChips = Html.component({
+  name: "ReviewChips",
+  props: Schema.Struct({
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** The newest commit of each change, where it is known. */
+    heads: Schema.Record(Schema.String, Schema.String),
+  }),
   model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({}),
+  message: ChipsMessage,
+  events: ChipsEvents,
   queries: {
     reviews: {
       query: ListReviews,
@@ -537,13 +552,34 @@ export const RunningReviews = Html.component({
 })
   .make({
     init: () => ({}),
-    update: {},
+    update: { ClickedResult: ($) => $.emit(ChipsEvents.Opened()) },
     view: (h) => {
       const now = Date.now();
-      const { projectId } = h.props;
+      const { projectId, heads } = h.props;
+      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
+      const result = worstResult(reviews, (repository) => heads[repository] ?? null, now);
 
       return h.div.class("review-chips").children(
-        AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => [])
+        result === null
+          ? null
+          : h.button
+              .key("result")
+              .class("pr-chip review-result")
+              .attr("type", "button")
+              .attr("title", "Show what the reviews found")
+              .on("click", ChipsMessage.ClickedResult())
+              .children(
+                icon(h, result.good ? "ready" : "info", 15, 2),
+                h.span.children(result.name),
+                h.span.class("pr-chip-status").children(result.label),
+                result.more === 0
+                  ? null
+                  : h.span
+                      .class("pr-chip-status review-result-more")
+                      .attr("aria-label", `and ${result.more} more`)
+                      .children(`+${result.more}`),
+              ),
+        reviews
           .filter((review) => isRunning(review, now))
           .map((review) =>
             h.div

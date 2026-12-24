@@ -34,6 +34,11 @@ pub fn sidebar(s: &State) -> f32 {
     if s.sidebar_hidden { 0.0 } else { s.widths.sidebar.unwrap_or(tokens::SIDEBAR_WIDTH).clamp(200.0, 420.0) }
 }
 
+/// If a thread `room` wide has a place for its own panel beside the chat.
+pub fn details_fit(room: f32) -> bool {
+    room >= tokens::RAIL_WIDTH + CHAT_LEAST
+}
+
 fn fit(width: f32, room: f32) -> f32 {
     width.min(room - CHAT_LEAST).max(SIDE_LEAST).round()
 }

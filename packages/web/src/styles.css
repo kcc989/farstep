@@ -5972,10 +5972,6 @@ input.search-input:focus {
 /* ---------- Narrow screens: rails go, then the sidebar becomes a drawer ---------- */
 
 /* Wide screens show the PR card in the rail; narrow ones at the end of the transcript. */
-.pr-card-inline {
-  display: none;
-}
-
 /* ---------- Artifacts ---------- */
 
 .artifact-card {
@@ -6857,8 +6853,9 @@ input.search-input:focus {
     display: none;
   }
 
-  /* A tab the person picked opens its panel over the chat. */
-  .rail.rail-picked {
+  /* A tab the person picked, or a thread's own panel, opens over the chat. */
+  .rail.rail-picked,
+  .details-open .rail-details {
     position: absolute;
     z-index: 10;
     top: 0;
@@ -6868,11 +6865,6 @@ input.search-input:focus {
     max-width: calc(100% - 24px);
     background: var(--sheet);
     box-shadow: var(--shadow-group);
-  }
-
-  .pr-card-inline {
-    display: flex;
-    margin-top: 8px;
   }
 }
 
@@ -11262,6 +11254,17 @@ button.ask-choice:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
 }
 
+.review-result {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.review-result > span:not(.review-result-more) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pr-chip svg,
 .pr-chip-status {
   color: var(--ink-3);
@@ -11515,6 +11518,76 @@ button.ask-choice:hover {
 
 .beside .thread-head {
   padding-left: 54px;
+}
+
+/*
+ * A thread's own panel: its change, the reviews and the facts. It stands beside the chat where both
+ * fit. On a narrow page and beside another chat it waits, and opens over the chat. While it is not
+ * on show, a button in the bar and a chip with the result of the reviews lead to it.
+ */
+.details-show,
+.review-result {
+  display: none;
+}
+
+.details-closed .rail-details,
+.details-closed .details-hide,
+.sheet-split .thread:not(.details-open) .details-hide {
+  display: none;
+}
+
+.details-closed .details-show,
+.sheet-split .thread:not(.details-open) .details-show {
+  display: grid;
+}
+
+.details-closed .review-result,
+.sheet-split .thread:not(.details-open) .review-result {
+  display: flex;
+}
+
+.sheet-split .details-open .rail-details {
+  position: absolute;
+  z-index: 10;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  max-width: calc(100% - 24px);
+  background: var(--sheet);
+  box-shadow: var(--shadow-group);
+}
+
+@media (width <= 1180px) {
+  .thread:not(.details-open) .details-hide {
+    display: none;
+  }
+
+  .thread:not(.details-open) .details-show {
+    display: grid;
+  }
+
+  .thread:not(.details-open) .review-result {
+    display: flex;
+  }
+}
+
+/* The title keeps its room beside one more button. */
+@media (width <= 900px) {
+  .thread-head:has(> .details-show) > .crumb,
+  .thread-head:has(> .details-show) > .crumb-sep {
+    display: none;
+  }
+}
+
+@media (width <= 760px) {
+  .thread-head:has(> .details-show) > .project-icon {
+    display: none;
+  }
+
+  .thread-mobile-sub {
+    white-space: nowrap;
+  }
 }
 
 /* On a touch screen, and on a narrow page, there is room for one. */

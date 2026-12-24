@@ -4,7 +4,9 @@
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, link, spinner};
+use super::thread::set_details;
 use crate::app::{Route, State};
+use crate::beside::on_side;
 use crate::changes;
 use crate::generated::contract::{Review, ThreadState};
 use crate::generated::icons;
@@ -129,8 +131,37 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
+/// `.review-result`: how the reviews ended, the worst first. It opens the panel that has them.
+fn result_chip(s: &State, p: &Palette) -> Option<El> {
+    let thread = s.data.thread.as_ref().filter(|thread| changes::has_open(thread))?;
+    let result = reviews::worst_result(thread, &s.data.reviews, s.now)?;
+    let right = s.right;
+    let style = || sans(tokens::TYPE_CONTROL, 19.5, 500.0);
+    let glyph = if result.good { &icons::READY_W2 } else { &icons::INFO_W2 };
+    let chip = row()
+        .h(36.0)
+        .max_w_full()
+        .min_w(0.0)
+        .px(14.0)
+        .gap(7.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.raised.c())
+        .hover_fill(p.sunken.c())
+        .child(icon(glyph, 15.0, p.ink3.c()))
+        .child(label(result.name, style(), p.ink.c()).shrink().min_w(0.0).truncate())
+        .child(label(result.label, style(), p.ink3.c()).shrink().min_w(0.0).truncate())
+        .children((result.more > 0).then(|| label(format!("+{}", result.more), style(), p.ink3.c())));
+    Some(
+        elevate(chip, p.lift)
+            .key(s.at("review-result"))
+            .help("Show what the reviews found")
+            .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, true))),
+    )
+}
+
 /// `.review-chip`: each review that runs, and the way to the setting that turned it on
-/// (`RunningReviews`). The change's card is not in view beside a chat.
+/// (`ReviewChips`).
 fn review_chips(s: &State, p: &Palette) -> Vec<El> {
     let Some(thread) = s.data.thread.as_ref().filter(|thread| changes::has_open(thread)) else { return Vec::new() };
     let chip = |review: &Review| {
@@ -175,16 +206,17 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
 }
 
 /// `.pr-chips`: they wrap where the thread is narrow.
-fn chips(s: &State, p: &Palette) -> Option<El> {
+fn chips(s: &State, p: &Palette, results: bool) -> Option<El> {
     let chip = pr_chip(s, p)?;
     let line = row().min_w(0.0).shrink().flex_wrap().gap(8.0).justify_center();
-    Some(line.child(chip).children(review_chips(s, p)))
+    let result = results.then(|| result_chip(s, p)).flatten();
+    Some(line.child(chip).children(result).children(review_chips(s, p)))
 }
 
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
 /// stand side by side in the middle; a task list fills the line, and then the arrow is above.
-fn status(s: &State, p: &Palette) -> Option<El> {
-    let (tasks, chip) = (task_list(s, p), chips(s, p));
+fn status(s: &State, p: &Palette, results: bool) -> Option<El> {
+    let (tasks, chip) = (task_list(s, p), chips(s, p, results));
     if tasks.is_none() && chip.is_none() {
         return None;
     }
@@ -196,8 +228,8 @@ fn status(s: &State, p: &Palette) -> Option<El> {
     Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
-/// `room`: a thread can open beside the chat.
-pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
+/// `room`: a thread can open beside the chat. `results`: a chip says how the reviews ended.
+pub fn over_composer(s: &State, p: &Palette, room: bool, results: bool) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
@@ -205,7 +237,7 @@ pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
         super::goals::card(s, p, room),
         super::auto_notice::card(s, p),
         super::principles::offer(s, p, room),
-        status(s, p),
+        status(s, p, results),
     ]
     .into_iter()
     .flatten()
