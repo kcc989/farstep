@@ -266,7 +266,7 @@ Three places have sizes of their own: the headings of farstep.dev, the titles of
 - The bar of the chat and the bar of the panel are two bars with a line between them. Do not merge them.
 - One turn of an agent reads as one piece: 10px between its parts, 28px around a message of the owner.
 - Space inside a control or a row is 6, 8 or 12px. Lists are rows with hairlines, not cards in a grid.
-- Below 760px the sidebar is a drawer, the panel covers the chat, and windows and the model menu come up from the foot of the screen.
+- Below 760px the sidebar is a drawer, the panel covers the chat, and windows, the model menu and dropdowns come up from the foot of the screen.
 - Tools of a message show on hover and take no room in the text.
 
 ## Elevation & Depth
@@ -330,6 +330,8 @@ Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then th
 ### Fields
 
 Sunken, 9px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.
+
+A choice from a list is a field that opens a menu (`Dropdown.ts` in the web app), not the select of the browser or the system.
 
 ### Navigation
 

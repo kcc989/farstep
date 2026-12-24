@@ -18,6 +18,7 @@ import {
 import { icon } from "../ui/Icons.ts";
 import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedClientId: { value: Schema.String },
@@ -353,23 +354,18 @@ export const LinearSection = Html.component({
       const projectPicker = (status: LinearStatus, projects: ReadonlyArray<Project>) =>
         h.label.class("field linear-project").children(
           h.span.class("field-label small").children("Mentions and delegations start threads in"),
-          h.select
-            .attr("aria-label", "Project for Linear requests")
-            .on("change", ({ value }) => Message.PickedProject({ value }))
-            .children(
-              h.option
-                .key("")
-                .attr("value", "")
-                .selected(status.projectId === null)
-                .children("The first project"),
-              projects.map((project) =>
-                h.option
-                  .key(project.id)
-                  .attr("value", project.id)
-                  .selected(project.id === status.projectId)
-                  .children(project.name),
-              ),
-            ),
+          Dropdown(h, {
+            key: "project",
+            props: {
+              label: "Project for Linear requests",
+              options: [
+                { value: "", label: "The first project" },
+                ...projects.map((project) => ({ value: project.id, label: project.name })),
+              ],
+              value: status.projectId ?? "",
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedProject({ value }) },
+          }),
         );
 
       const connected = (status: LinearStatus) => {

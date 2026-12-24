@@ -336,7 +336,6 @@ const userMenu = (h: H, email: string, renewals: number) =>
         "Settings",
         renewals === 0 ? undefined : `${renewals} to renew`,
       ),
-      userMenuLink(h, AppRoute.Plugins.href(), "plug", "Plugins"),
       userMenuLink(h, AppRoute.Usage.href(), "chart", "Usage"),
       h.button
         .class("msg-menu-item")
@@ -574,6 +573,12 @@ export const SidebarNoDeps = Html.component({
           label: "Projects",
           glyph: "projects",
           active: section === "projects" || section === "newProject",
+        }),
+        navRow(h, {
+          href: AppRoute.Plugins.href(),
+          label: "Plugins",
+          glyph: "plug",
+          active: section === "plugins" && h.props.projectId === null,
         }),
       ),
       h.nav

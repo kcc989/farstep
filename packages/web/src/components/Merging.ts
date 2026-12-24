@@ -15,6 +15,7 @@ import { GetMerges, GrantMerges, QueueMerge, SaveMergeRule } from "../client/Rpc
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, toggle } from "../ui/Settings.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /**
  * Merging: the rule and the grant in Project settings, and the button on a change. The queue is in
@@ -304,22 +305,21 @@ export const MergeSettings = Html.component({
           ),
           repositories.length < 2
             ? null
-            : h.select
-                .attr("aria-label", "Which repositories")
-                .on("change", ({ value }) => RuleMessage.PickedScope({ repository: value }))
-                .children(
-                  [PROJECT, ...repositories].map((slug) =>
-                    h.option
-                      .key(slug)
-                      .attr("value", slug)
-                      .selected(slug === model.scope)
-                      .children(
-                        slug === PROJECT
-                          ? "All repositories"
-                          : `${slug}${rules.repositories[slug] === undefined ? "" : " (own rule)"}`,
-                      ),
-                  ),
-                ),
+            : Dropdown(h, {
+                key: "scope",
+                props: {
+                  label: "Which repositories",
+                  options: [PROJECT, ...repositories].map((slug) => ({
+                    value: slug,
+                    label:
+                      slug === PROJECT
+                        ? "All repositories"
+                        : `${slug}${rules.repositories[slug] === undefined ? "" : " (own rule)"}`,
+                  })),
+                  value: model.scope,
+                },
+                onEmit: { Picked: ({ value }) => RuleMessage.PickedScope({ repository: value }) },
+              }),
           model.scope === PROJECT
             ? null
             : row(

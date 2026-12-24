@@ -7,7 +7,7 @@ An MCP connection gives agents the tools of another service. You own it: you con
 
 ## Add a connection
 
-1. Open **Plugins** from your name at the bottom of the sidebar, and press **Add connection**.
+1. Open **Plugins** in the sidebar, and press **Add connection**.
 2. Give it a short lowercase name, and paste the server's `https` address.
 3. Under **Access**, choose how to sign in:
    - **Sign in with the browser, or none**: for most servers.

@@ -224,11 +224,13 @@ fn inbox_row(s: &State, p: &Palette) -> Option<El> {
 
 fn navigation(s: &State, p: &Palette) -> Vec<El> {
     let projects = nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None);
+    let plugins = nav_row(p, &icons::PLUG, "Plugins", matches!(s.route, Route::Plugins(None, _)), None);
     [
         Some(link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home)),
         Some(search_row(p)),
         inbox_row(s, p),
         Some(link(projects, Route::Projects)),
+        Some(link(plugins, Route::Plugins(None, crate::plugins::Part::Connections)).key("side-plugins")),
     ]
     .into_iter()
     .flatten()

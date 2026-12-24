@@ -47,6 +47,7 @@ import { MergeSettings } from "./Merging.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
 import { PrinciplesSetting } from "./Principles.ts";
 import { RepoPicker } from "./Repositories.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /** Who a model is for: the orchestrator (the project chat), or the threads it starts. */
 const Role = Schema.Literals(["orchestrator", "thread"]);
@@ -258,22 +259,19 @@ const roleSetting = (
       h.div.class("field-pair").children(
         h.label.class("field").children(
           h.span.class("field-hint").children("Model"),
-          h.select
-            .attr("aria-label", title)
-            .disabled(credentials.length === 0)
-            .on("change", ({ value }) => Message.PickedModel({ role, value }))
-            .children(
-              credential === undefined
-                ? h.option.attr("value", "").selected(true).children("Choose a model")
-                : null,
-              options.map((option) =>
-                h.option
-                  .key(option.value)
-                  .attr("value", option.value)
-                  .selected(option.value === current)
-                  .children(optionName(option)),
-              ),
-            ),
+          Dropdown(h, {
+            key: `${role}-model`,
+            props: {
+              label: title,
+              options: [
+                ...(credential === undefined ? [{ value: "", label: "Choose a model" }] : []),
+                ...options.map((option) => ({ value: option.value, label: optionName(option) })),
+              ],
+              value: current,
+              disabled: credentials.length === 0,
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedModel({ role, value }) },
+          }),
           credentials.length === 0
             ? h.span.class("field-hint").children("Add a credential in Settings first.")
             : credential?.status === "failed"
@@ -282,36 +280,34 @@ const roleSetting = (
         ),
         h.label.class("field").children(
           h.span.class("field-hint").children("Effort"),
-          h.select
-            .attr("aria-label", `${title} effort`)
-            .disabled(efforts.length === 0)
-            .on("change", ({ value }) => Message.PickedEffort({ role, value }))
-            .children(
-              h.option
-                .attr("value", "")
-                .selected(effort === null || efforts.length === 0)
-                .children(
-                  credential === undefined
-                    ? "Choose a model first"
-                    : efforts.length === 0
-                      ? "Not available for this model"
-                      : defaultEffort === null
-                        ? "Model default"
-                        : `Default (${EFFORT_LABELS[defaultEffort]})`,
-                ),
-              // A saved level that this model lacks still shows, so the menu tells what is saved.
-              Effort.literals
-                .filter(
-                  (level) => efforts.includes(level) || (efforts.length > 0 && level === effort),
-                )
-                .map((level) =>
-                  h.option
-                    .key(level)
-                    .attr("value", level)
-                    .selected(level === effort)
-                    .children(EFFORT_LABELS[level]),
-                ),
-            ),
+          Dropdown(h, {
+            key: `${role}-effort`,
+            props: {
+              label: `${title} effort`,
+              options: [
+                {
+                  value: "",
+                  label:
+                    credential === undefined
+                      ? "Choose a model first"
+                      : efforts.length === 0
+                        ? "Not available for this model"
+                        : defaultEffort === null
+                          ? "Model default"
+                          : `Default (${EFFORT_LABELS[defaultEffort]})`,
+                },
+                // A saved level that this model lacks still shows, so the menu tells what is saved.
+                ...Effort.literals
+                  .filter(
+                    (level) => efforts.includes(level) || (efforts.length > 0 && level === effort),
+                  )
+                  .map((level) => ({ value: level, label: EFFORT_LABELS[level] })),
+              ],
+              value: efforts.length === 0 ? "" : (effort ?? ""),
+              disabled: efforts.length === 0,
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedEffort({ role, value }) },
+          }),
         ),
       ),
     );
@@ -697,18 +693,18 @@ const ProjectEditor = Html.component({
             "Merge method",
             "How a thread's change goes into the default branch. If a GitHub repository does not allow your choice, Farstep uses a method that it allows.",
           ),
-          h.select
-            .attr("aria-label", "Merge method")
-            .on("change", ({ value }) => Message.PickedMergeMethod({ value }))
-            .children(
-              MergeMethod.literals.map((method) =>
-                h.option
-                  .key(method)
-                  .attr("value", method)
-                  .selected(method === model.mergeMethod)
-                  .children(MERGE_LABELS[method]),
-              ),
-            ),
+          Dropdown(h, {
+            key: "merge-method",
+            props: {
+              label: "Merge method",
+              options: MergeMethod.literals.map((method) => ({
+                value: method,
+                label: MERGE_LABELS[method],
+              })),
+              value: model.mergeMethod,
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedMergeMethod({ value }) },
+          }),
         ),
 
         MergeSettings(h, {

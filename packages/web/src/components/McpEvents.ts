@@ -12,6 +12,7 @@ import {
   SubscribeMcpEvent,
   UnsubscribeMcpEvent,
 } from "../client/Rpc.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedAdd: {},
@@ -196,14 +197,20 @@ export const McpEvents = Html.component({
               .children(
                 h.label.class("field").children(
                   h.span.class("field-label").children("Event"),
-                  h.select
-                    .value(model.form.event)
-                    .on("change", ({ value }) => Message.ChangedField({ field: "event", value }))
-                    .children(
-                      ...types.map((type) =>
-                        h.option.attr("value", type.name).children(type.title ?? type.name),
-                      ),
-                    ),
+                  Dropdown(h, {
+                    key: "event",
+                    props: {
+                      label: "Event",
+                      options: types.map((type) => ({
+                        value: type.name,
+                        label: type.title ?? type.name,
+                      })),
+                      value: model.form.event,
+                    },
+                    onEmit: {
+                      Picked: ({ value }) => Message.ChangedField({ field: "event", value }),
+                    },
+                  }),
                   chosen === undefined
                     ? null
                     : h.span.class("field-hint").children(chosen.description),

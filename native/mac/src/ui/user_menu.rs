@@ -163,10 +163,6 @@ pub fn view(s: &State, p: &Palette, leaving: Option<&Option<String>>) -> El {
     });
     let pages = [
         settings,
-        page(
-            item(p, "menu-plugins", &icons::PLUG, "Plugins", None),
-            Route::Plugins(None, crate::plugins::Part::Connections),
-        ),
         page(item(p, "menu-usage", &icons::CHART, "Usage", None), Route::Usage),
         item(p, "menu-keys", &icons::KEYBOARD, "Keyboard shortcuts", Some("⌘/".into()))
             .on_press(|s: &mut State| s.layer = Some(Layer::Keys)),

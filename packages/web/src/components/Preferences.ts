@@ -15,6 +15,7 @@ import { Html } from "effect/ui/html";
 import { GetPreferences, SavePreferences } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, settingsSection } from "../ui/Settings.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedInstructions: { value: Schema.String },
@@ -269,24 +270,24 @@ export const PreferencesPage = Html.component({
           "Time and commits",
           h.label.class("field").children(
             h.span.class("field-label small").children("Time zone"),
-            h.select
-              .attr("aria-label", "Time zone")
-              .disabled(!loaded)
-              .on("change", ({ value }) => Message.PickedTimeZone({ value }))
-              .children(
-                h.option
-                  .key("")
-                  .attr("value", "")
-                  .selected(zone === "")
-                  .children(`Same as my device (${deviceZone().replaceAll("_", " ")})`),
-                (zone === "" || ZONES.includes(zone) ? ZONES : [zone, ...ZONES]).map((name) =>
-                  h.option
-                    .key(name)
-                    .attr("value", name)
-                    .selected(name === zone)
-                    .children(name.replaceAll("_", " ")),
-                ),
-              ),
+            Dropdown(h, {
+              key: "zone",
+              props: {
+                label: "Time zone",
+                options: [
+                  { value: "", label: `Same as my device (${deviceZone().replaceAll("_", " ")})` },
+                  ...(zone === "" || ZONES.includes(zone) ? ZONES : [zone, ...ZONES]).map(
+                    (name) => ({
+                      value: name,
+                      label: name.replaceAll("_", " "),
+                    }),
+                  ),
+                ],
+                value: zone,
+                disabled: !loaded,
+              },
+              onEmit: { Picked: ({ value }) => Message.PickedTimeZone({ value }) },
+            }),
           ),
           h.div
             .class("field-pair")
