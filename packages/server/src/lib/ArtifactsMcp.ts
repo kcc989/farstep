@@ -17,7 +17,7 @@ import * as RareTools from "./RareTools.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /**
- * The built-in `artifacts` MCP server: an artifact's page, its saved data and its tab in
+ * The built-in `artifacts` MCP server: an artifact's page or document, its saved data and its tab in
  * the side panel, for every thread of its project. The page reads and writes the same data through the
  * app, so an agent can fill a tracker, read what the owner entered, or fix a
  * value, in a chat with or without a workspace.
@@ -57,6 +57,15 @@ export const UseRequest = Schema.Struct({
 
 export type UseRequest = typeof UseRequest.Type;
 
+/** What comment_reply takes. */
+export const CommentReply = Schema.Struct({
+  comment: Schema.String,
+  text: Schema.String,
+  resolve: Schema.optional(Schema.Boolean),
+});
+
+export type CommentReply = typeof CommentReply.Type;
+
 /** What an agent asks for a page's tab: its new name and icon, or null to take it away. */
 export type TabRequest = { readonly name: string; readonly icon: string | undefined } | null;
 
@@ -68,6 +77,9 @@ export interface PageNow {
   readonly title: string;
   readonly version: number;
   readonly html: string;
+  /** Only for a document: its text, and its open comments as the agent reads them. */
+  readonly markdown?: string | undefined;
+  readonly comments?: string | undefined;
 }
 
 /** What a tool says, and whether it did not work. */
@@ -82,6 +94,16 @@ export interface Deps {
   readonly page: (artifactId: string) => Effect.Effect<PageNow | null, never, RuntimeContext>;
   /** Save a whole page, and open it. */
   readonly write: (block: ArtifactBlock) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Save a whole document. `read`: the version that the agent read last, if it says so. */
+  readonly writeDocument: (
+    block: ArtifactBlock,
+    read: number | undefined,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Answer a comment on a document. */
+  readonly reply: (
+    artifactId: string,
+    reply: CommentReply,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
   /** Save a new version with these changes, and open it. */
   readonly edit: (
     artifactId: string,
@@ -114,6 +136,9 @@ const key = { type: "string", description: 'The key, such as "task/42".' };
 /** A model that reaches its output limit sends a call with no arguments, or only the first ones. */
 const CUT_CALL =
   "Nothing was saved: the call has no id, title or page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
+
+const CUT_DOCUMENT =
+  "Nothing was saved: the call has no id, title or text. Your answer was probably cut off because it was too long. Call document_write again now with the first part, and add the rest with page_edit.";
 
 export const TOOLS = [
   {
@@ -153,8 +178,60 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: "document_write",
+    description:
+      "Save a document that the owner reads, edits and comments on: a plan, research, a report, a spec. An id that exists gets a new version. To change parts of it, use page_edit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The title the owner sees, such as Launch plan." },
+        artifact: {
+          type: "string",
+          description: 'Lowercase letters, digits and "-", at most 64, such as launch-plan.',
+        },
+        version: {
+          type: "number",
+          description: "Only for a document that exists: the version that you read last.",
+        },
+        tab: {
+          type: "string",
+          description: "Only when the owner wants the document as a tab: its name.",
+        },
+        icon: { type: "string", enum: ProjectIcon.literals, description: "The icon of the tab." },
+        markdown: {
+          type: "string",
+          description:
+            "The whole text as Markdown: headings from ##, lists, task lists, tables, code, links and quotes. No HTML. The title stands above it, so do not repeat it.",
+        },
+      },
+      required: ["title", "artifact", "markdown"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "comment_reply",
+    description:
+      "Answer a comment of the owner on a document, after you changed the text for it. page_read lists the open comments with their ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        comment: { type: "string", description: "The comment's id, from page_read." },
+        text: {
+          type: "string",
+          description: "What you changed, or your question, in a line or two.",
+        },
+        resolve: { type: "boolean", description: "true when nothing is left to decide." },
+      },
+      required: ["artifact", "comment", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: "page_read",
-    description: `Read the HTML of an artifact's page as it is now, at most ${RESULT_LIMIT} characters at a time.`,
+    description: `Read an artifact as it is now: the HTML of a page, or the Markdown of a document with its open comments. At most ${RESULT_LIMIT} characters at a time.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -169,7 +246,7 @@ export const TOOLS = [
   {
     name: "page_edit",
     description:
-      "Change parts of a page that exists and save it as a new version. Each edit replaces text that is in the page exactly once. All edits are saved together, or none. Farstep then opens the page in a browser and gives you the errors it found.",
+      "Change parts of a page or a document that exists and save it as a new version. Each edit replaces text that is in it exactly once. All edits are saved together, or none. Farstep then opens a page in a browser and gives you the errors it found.",
     inputSchema: {
       type: "object",
       properties: {
@@ -379,7 +456,12 @@ export const callTool = (deps: Deps, call: ToolCall) =>
       return fail(CUT_CALL);
     }
 
+    if (call.name === "document_write" && args.artifact === undefined) return fail(CUT_DOCUMENT);
+
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
+
+    if (call.name === "document_write" || call.name === "comment_reply")
+      return yield* documentTool(deps, call, id);
 
     if (PAGE_TOOLS.includes(call.name)) return yield* pageTool(deps, call, id, args);
 
@@ -416,15 +498,60 @@ export const callTool = (deps: Deps, call: ToolCall) =>
   });
 
 /** One part of a page, and how to read on when there is more. */
-const pagePart = ({ title, version, html }: PageNow, from: number) => {
+const pagePart = ({ title, version, html, markdown, comments }: PageNow, from: number) => {
   const start = Math.max(0, Math.trunc(from));
   const end = start + RESULT_LIMIT;
+  const text = markdown ?? html;
 
   return [
-    `"${title}", version ${version}, ${html.length} characters${html.length > end ? `. Read on with from ${end}` : ""}:`,
-    html.slice(start, end),
+    ...(start > 0 || comments === undefined || comments === "" ? [] : [comments, ""]),
+    `${markdown === undefined ? "" : "Document "}"${title}", version ${version}, ${text.length} characters${text.length > end ? `. Read on with from ${end}` : ""}:`,
+    text.slice(start, end),
   ].join("\n");
 };
+
+/** What document_write takes, apart from the document's id. */
+const NewDocument = Schema.Struct({
+  title: Schema.String,
+  markdown: Schema.String,
+  version: Schema.optional(Schema.Number),
+  tab: Schema.optional(Schema.String),
+  icon: Schema.optional(Schema.String),
+});
+
+const asResult = (said: Said) => (said.ok ? ok(said.text) : fail(said.text));
+
+const documentTool = (deps: Deps, call: ToolCall, id: string) =>
+  Effect.gen(function* () {
+    if (call.name === "comment_reply") {
+      const reply = Schema.decodeUnknownOption(CommentReply)(call.arguments ?? {});
+
+      return Option.isNone(reply)
+        ? fail("Give the comment's id and a text.")
+        : asResult(yield* deps.reply(id, reply.value));
+    }
+
+    const document = Schema.decodeUnknownOption(NewDocument)(call.arguments ?? {});
+
+    if (Option.isNone(document)) return fail(CUT_DOCUMENT);
+
+    const { title, markdown, version, icon } = document.value;
+    const tab = tabNameOf(document.value.tab ?? "");
+
+    return asResult(
+      yield* deps.writeDocument(
+        {
+          id,
+          title: title.trim() || id,
+          html: "",
+          markdown,
+          tools: [],
+          ...(tab === "" ? undefined : { tab: { name: tab, icon: tabIconOf(icon) } }),
+        },
+        version,
+      ),
+    );
+  });
 
 /** What page_write takes, apart from the page's id. */
 const NewPage = Schema.Struct({

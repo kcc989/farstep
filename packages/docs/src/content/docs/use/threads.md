@@ -57,7 +57,7 @@ Write to a thread at any time. You do not need to stop it first: the agent reads
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
-Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project.
+Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project. When an agent needs the result of a thread that it started, it goes on by itself as soon as that thread ends.
 
 ## Choose a model for a thread
 

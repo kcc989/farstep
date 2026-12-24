@@ -138,6 +138,7 @@ pub fn restore(s: &mut State) {
 /// Writes every draft's text, the one on show too.
 pub fn save(s: &State) {
     crate::review::keep(s);
+    crate::document::keep(s);
     write(s, key_of(&s.route));
 }
 

@@ -80,6 +80,20 @@ const PRUNE = [
   .map((path) => `-path ${path}`)
   .join(" -o ");
 
+/** A setup script that waits for something, such as an answer or a server, never ends. */
+export const SETUP_MINUTES = 30;
+
+/** In the output when the script was stopped, because its own exit code can be 124 too. */
+export const SETUP_STOPPED = "farstep: setup stopped, too slow";
+
+/** The step that runs the script. `timeout` leaves alone what a script in time leaves behind. */
+const RUN = [
+  "setup_from=$(date +%s)",
+  `timeout -k 10 ${SETUP_MINUTES * 60} bash /var/farstep/setup.sh </dev/null || {`,
+  `  code=$?; [ $(( $(date +%s) - setup_from )) -lt ${SETUP_MINUTES * 60} ] || echo ${quote(SETUP_STOPPED)} >&2`,
+  "  exit $code; }",
+];
+
 export interface SetupOptions {
   /** The project's environment. Without one nothing is cached. */
   readonly environmentId: string | null;
@@ -97,7 +111,7 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
 
   const write = `printf %s ${quote(options.script)} > /var/farstep/setup.sh`;
 
-  if (options.environmentId === null) return [write, "bash /var/farstep/setup.sh"];
+  if (options.environmentId === null) return [write, ...RUN];
 
   const base = `http://${SNAPSHOT_HOST}/${options.environmentId}`;
 
@@ -117,9 +131,8 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
     '  echo "farstep: setup cache $KEY restored" >&2',
     "else",
     "  touch /var/farstep/setup-start",
-    "  started=$(date +%s)",
-    "  bash /var/farstep/setup.sh",
-    "  if [ $(( $(date +%s) - started )) -le " + String(CACHE_SECONDS) + " ]; then",
+    ...RUN.map((line) => `  ${line}`),
+    "  if [ $(( $(date +%s) - setup_from )) -le " + String(CACHE_SECONDS) + " ]; then",
     // `set -e` does not apply inside an if condition, so the steps are chained with &&.
     "    save() {",
     "      rm -f /tmp/farstep-snap* &&",

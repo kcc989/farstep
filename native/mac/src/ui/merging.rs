@@ -15,7 +15,7 @@ use crate::merging;
 use crate::theme::{mono, sans};
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
-fn clock_of(at: f64) -> String {
+pub fn clock_of(at: f64) -> String {
     let zone = jiff::tz::TimeZone::system();
     let Ok(stamp) = jiff::Timestamp::from_millisecond(at as i64) else { return String::new() };
     let time = stamp.to_zoned_datetime(zone.clone());

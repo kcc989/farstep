@@ -209,6 +209,12 @@ Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on t
 and in the review pane opens the thread that made the page, with the page in place of the rail
 (`--scene explanation`). Project settings, Review agents, has the switch and the model.
 
+Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, not in a web view: one
+rich text field, a field for each cell of a table, a bar with the formats, and the comments under
+the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
+saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
+check, and `--scene document` renders one beside its thread.
+
 Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
 `src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.
 The Threads panel has groups by whose turn it is, and the merge queue stands on the rows of its

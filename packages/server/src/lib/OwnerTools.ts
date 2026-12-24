@@ -1,4 +1,4 @@
-import type { AskChoice } from "@farstep/contract/Ask";
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   type Automation,
   type AutomationDraft,
@@ -15,11 +15,13 @@ import {
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import { AutomationId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
+import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import type { Project } from "@farstep/contract/Project";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { type HostsRequest, hostsCard } from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
 
@@ -62,8 +64,16 @@ export interface Deps {
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** Add hosts to the project's environment. A project with none gets one. */
+  readonly allowHosts: (
+    hosts: ReadonlyArray<string>,
+  ) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
-  readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  readonly approve: (
+    tool: string,
+    input: string,
+    about?: AskCard,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /** Save the grant that a person just confirmed. */
   readonly grantMerges: (
     until: number,
@@ -89,6 +99,13 @@ export interface Deps {
 const text = { type: "string" };
 
 export const SETTINGS_TOOL = "settings_update";
+
+export const NETWORK_TOOL = "network_request";
+
+/** More hosts than a person reads on one card are not one need. */
+const HOSTS_LIMIT = 5;
+
+const REASON_LIMIT = 300;
 
 export const REACT_TOOL = "react";
 
@@ -225,6 +242,23 @@ export const CHAT_TOOLS = [
     // Only the people of this chat see it, so it asks no one.
     true,
   ),
+  tool(
+    NETWORK_TOOL,
+    "Ask the owner to open the network access for hosts that were refused. Call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log for the log of a check. Give all the hosts you need in one call.",
+    {
+      hosts: {
+        type: "array",
+        items: text,
+        description: `1 to ${HOSTS_LIMIT} full host names, such as api.stripe.com.`,
+      },
+      reason: {
+        type: "string",
+        description: `For the owner, who may not know these names: whose hosts they are, what you want from them, and what does not work without them. One or two plain sentences, at most ${REASON_LIMIT} characters.`,
+      },
+    },
+    ["hosts", "reason"],
+    false,
+  ),
 ];
 
 export const PROJECT_TOOLS = [
@@ -310,6 +344,7 @@ export const Args = Schema.Struct({
   setVariables: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
+  hosts: Schema.optional(Schema.Array(Schema.String)),
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
@@ -574,6 +609,50 @@ const updateSettings = (deps: Deps, args: Args) =>
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
   });
 
+const requestHosts = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const wanted = [...new Set((args.hosts ?? []).map((host) => host.trim().toLowerCase()))];
+    const wrong = wanted.find((host) => !HOST.test(host) || host.startsWith("*"));
+    const reason = (args.reason ?? "").replace(/\s+/g, " ").trim();
+
+    if (wrong !== undefined) return fail(`${wrong} is not the full name of one host.`);
+
+    if (wanted.length === 0 || wanted.length > HOSTS_LIMIT)
+      return fail(`Give 1 to ${HOSTS_LIMIT} hosts.`);
+
+    if (reason === "" || reason.length > REASON_LIMIT)
+      return fail(`Give a reason of at most ${REASON_LIMIT} characters.`);
+
+    const environment = yield* deps.environment;
+    const policy = environment ?? DEFAULT_POLICY;
+
+    if (policy.network === "none")
+      return fail(
+        "This environment's network access is None, and only the owner changes that. Go on without these hosts, and say in your answer what is missing.",
+      );
+
+    const blocked = wanted
+      .filter((host) => !requestAllowed(policy, "POST", new URL(`https://${host}/`), []))
+      .toSorted();
+
+    if (blocked.length === 0) return ok("Nothing to ask: the network access allows these hosts.");
+
+    const asked: HostsRequest = { hosts: blocked, environment: environment?.name ?? null };
+
+    // The reason is not a part of what the yes is for: agents word it anew when they call again.
+    const verdict = yield* deps.approve(
+      NETWORK_TOOL,
+      JSON.stringify(asked),
+      hostsCard(asked, reason),
+    );
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.allowHosts(blocked);
+
+    return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
+  });
+
 /** A person's own words can give a grant, but only their answer on the card makes it. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
@@ -674,6 +753,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case SETTINGS_TOOL:
         return yield* updateSettings(deps, args);
+
+      case NETWORK_TOOL:
+        return yield* requestHosts(deps, args);
 
       case "secret_request":
         return yield* requestSecret(deps, args);

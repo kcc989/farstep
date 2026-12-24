@@ -391,6 +391,8 @@ export const Fault = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The message can go to the agent again (`ResumeThread`), while this is the newest entry. */
   retry: Schema.Boolean,
+  /** When the usage limit that stopped the agent resets, in Unix milliseconds. */
+  resetsAt: Schema.optionalKey(Schema.Number),
 });
 
 export type Fault = typeof Fault.Type;
@@ -620,6 +622,8 @@ export const Entry = Schema.TaggedUnion({
     artifactId: Schema.String,
     title: Schema.String,
     version: Schema.Number,
+    /** Missing: a page. */
+    format: Schema.optionalKey(Schema.Literals(["html", "markdown"])),
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },

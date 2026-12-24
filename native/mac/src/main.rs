@@ -21,6 +21,8 @@ mod context;
 mod cron;
 mod customize;
 mod deployments;
+mod doc_text;
+mod document;
 mod drafts;
 mod edits;
 mod explain;
@@ -190,6 +192,7 @@ const SCENES: &[Scene] = &[
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
+    ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),
     ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
     ("models", |s| open_settings(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
@@ -234,6 +237,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
+    // A document beside the thread that wrote it: its text, and the field that edits it.
+    ("document", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
+    ("document-tab", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
@@ -246,6 +258,8 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
         s.open_steps.insert("fault-f10".into());
     }),
+    // A thread that a usage limit stopped: it goes on by itself.
+    ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
     // The project chat with its usage panel open.

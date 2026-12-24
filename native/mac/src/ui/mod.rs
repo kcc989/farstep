@@ -12,6 +12,7 @@ mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod document;
 mod edits;
 mod environment;
 mod explain;
@@ -38,7 +39,7 @@ mod preferences;
 mod preview;
 mod principles;
 mod projects;
-mod prose;
+pub mod prose;
 mod reactions;
 mod repos;
 mod review;
@@ -163,6 +164,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
         .children(thread_menu::view(s, &p))
+        .children(document::bubble(shown, &p, cx))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer

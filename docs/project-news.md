@@ -28,3 +28,17 @@ rest wait), and 40 with no message from a person in between. After that the repo
 the notifications are all there is, until a person writes.
 
 In a shared project the turn runs for the person whose work the thread does.
+
+## A worker that waits for a thread
+
+A worker that needs the result of a thread it starts says so with `wait` in `thread_start`. Its turn
+then ends with no report, and its state stays Working. When the other thread ends,
+`Project.handBack` gives the worker a turn with the result (`lib/HandBack.ts`), which its chat shows
+as a message from that thread.
+
+- Done or closed: the wait is over. Waits for the owner or stopped: the worker hears it and waits on.
+- The project chat gets no news of a result that needs nobody: no open change, nothing to decide.
+- Each wait counts as one of the 20 times that a thread may wake itself.
+- Stop ends all waits of the stopped worker, so a stopped thread does not start again. The result is
+  then news for the project chat.
+- Without `wait`, a worker hears nothing: most threads that a worker starts are work it hands off.

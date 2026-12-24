@@ -10,6 +10,8 @@ import {
   ArtifactToolGrant,
   ArtifactToolReply,
   ArtifactView,
+  CommentChange,
+  DocumentComment,
 } from "./Artifact.ts";
 import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
@@ -1416,7 +1418,7 @@ const RunScheduledTask = Rpc.make("RunScheduledTask", {
   error: ApiError,
 });
 
-// Artifacts: HTML pages agents make. Each keeps its versions; null version is the latest.
+// Artifacts: HTML pages and documents agents make. Each keeps its versions; null version is the latest.
 
 const ListArtifacts = Rpc.make("ListArtifacts", {
   payload: { projectId: ProjectId },
@@ -1447,6 +1449,42 @@ const SetArtifactTab = Rpc.make("SetArtifactTab", {
     tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
   },
   success: Project,
+  error: ApiError,
+});
+
+/**
+ * A person's edit of a document: a new version with this text. `base` is the version that they
+ * edited. When there is a newer one, nothing is saved, and the answer has that one's summary:
+ * the person looks at it, or saves again over it.
+ */
+const SaveDocument = Rpc.make("SaveDocument", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    markdown: Schema.String,
+    base: Schema.Number,
+  },
+  success: Schema.Struct({ saved: Schema.Boolean, summary: ArtifactSummary }),
+  error: ApiError,
+});
+
+/** The comments of a document, the oldest first. */
+const ListDocumentComments = Rpc.make("ListDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+const ChangeDocumentComment = Rpc.make("ChangeDocumentComment", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, change: CommentChange },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+/** Send the comments that wait to the thread that wrote the document, as one message. */
+const SendDocumentComments = Rpc.make("SendDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, requestId: Schema.String },
+  success: Schema.Array(DocumentComment),
   error: ApiError,
 });
 
@@ -2209,6 +2247,10 @@ export class Api extends RpcGroup.make(
   GetArtifact,
   DeleteArtifact,
   SetArtifactTab,
+  SaveDocument,
+  ListDocumentComments,
+  ChangeDocumentComment,
+  SendDocumentComments,
   ArtifactData,
   CallArtifactTool,
   ForgetArtifactTool,

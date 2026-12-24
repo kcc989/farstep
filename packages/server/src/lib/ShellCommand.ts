@@ -6,7 +6,7 @@ import { quote } from "./Box.ts";
  */
 
 /** A server that never ends must not keep the thread at work. */
-const LIMIT_SECONDS = 600;
+export const LIMIT_SECONDS = 600;
 
 /** The output that the chat and the agent get: the start says what ran, the end how it went. */
 const HEAD = 2_000;
