@@ -391,7 +391,7 @@ const providerSwitch = scenario<Switch>({
     /** What the new provider's CLI gets as its prompt. */
     const handOver = async (entries: ReadonlyArray<Entry>) => {
       const next = await play(place, {
-        text: `${place.server.Thread.carryOf(entries, "switched")}Go on.`,
+        text: `${place.server.Thread.carryOf(entries, "switched", "worker")}Go on.`,
         steps: [done("The checkout is faster.")],
         requestId: "request-2",
       });
@@ -884,7 +884,7 @@ const conflict = scenario<{ readonly requestId: string; readonly person: string 
 
     // As `relayedFrom` in Thread.ts.
     const entries = [user(1, person), user(2, SCHEDULED, source === "person" ? undefined : source)];
-    const carried = Thread.carryOf(entries, "switched");
+    const carried = Thread.carryOf(entries, "switched", "worker");
     const recent = Recent.recentOf(entries);
 
     const played = await play(place, {
