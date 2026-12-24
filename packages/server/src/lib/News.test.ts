@@ -1,0 +1,258 @@
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { expect, it } from "vitest";
+import type { After } from "./MergeQueue.ts";
+import { ALONE_LIMIT, type Deps, HOUR_LIMIT, make } from "./News.ts";
+
+const MINUTE = 60_000;
+
+const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
+  // SAFETY: nothing here reaches a Durable Object, so no runtime context is needed.
+  Effect.runPromise(effect as Effect.Effect<A>);
+
+const working = (id: string): ThreadSummary => ({
+  id: ThreadId.make(id),
+  projectId: ProjectId.make("prj_a"),
+  kind: "worker",
+  title: `Title of ${id}`,
+  state: "Working",
+  waitingReason: null,
+  reauthUrl: null,
+  branch: `farstep/${id}`,
+  prUrl: null,
+  model: null,
+  report: null,
+  updatedAt: 1,
+});
+
+const reported = (id: string, summary: string): ThreadSummary => ({
+  ...working(id),
+  state: "Idle",
+  report: {
+    outcome: "done",
+    summary,
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  },
+});
+
+const finished = (id: string, head = "a1"): ThreadSummary => ({
+  ...reported(id, "The export works."),
+  state: "ReadyForReview",
+  change: {
+    repository: "notes",
+    branch: `farstep/${id}`,
+    base: "main",
+    head,
+    commits: 1,
+    files: 1,
+    insertions: 5,
+    deletions: 1,
+    state: "open",
+  },
+});
+
+const stuck = (id: string, reason: string): ThreadSummary => ({
+  ...working(id),
+  state: "WaitingOnYou",
+  waitingReason: reason,
+});
+
+const project = () => {
+  const stored = new Map<string, unknown>();
+  const threads = new Map<string, ThreadSummary>();
+  const turns: Array<string> = [];
+
+  const pending: After = { state: "pending", text: "" };
+
+  const world = {
+    now: 1_000_000,
+    checks: pending,
+    reviewing: false,
+    queued: false,
+    goal: false,
+  };
+
+  const kv: Deps["kv"] = {
+    get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
+      // SAFETY: each key is read with the schema that wrote it.
+      Effect.sync(() => Option.fromUndefinedOr(stored.get(key) as S["Type"] | undefined)),
+    put: (_schema, key, value) => Effect.sync(() => void stored.set(key, value)),
+    list: <S extends { readonly Type: unknown }>(_schema: S, prefix: string) =>
+      Effect.sync(() =>
+        [...stored].flatMap(([key, value]): Array<readonly [string, S["Type"]]> =>
+          // SAFETY: each prefix is read with the schema that wrote it.
+          key.startsWith(prefix) ? [[key, value as S["Type"]]] : [],
+        ),
+      ),
+    remove: (key) => Effect.sync(() => void stored.delete(key)),
+  };
+
+  const news = make({
+    kv,
+    now: () => world.now,
+    thread: (id) => Effect.sync(() => threads.get(id) ?? null),
+    lookedAfter: () => Effect.sync(() => world.goal),
+    checks: () => Effect.sync(() => world.checks),
+    reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
+    merging: () => Effect.sync(() => ({ queued: world.queued, held: null })),
+    authorOf: () => Effect.sync(() => undefined),
+    wake: (_requestId, text) => Effect.sync(() => void turns.push(text)),
+    later: () => Effect.void,
+  });
+
+  const change = async (next: ThreadSummary) => {
+    const previous = threads.get(next.id) ?? null;
+
+    threads.set(next.id, next);
+    await run(news.threadChanged(previous, next));
+  };
+
+  /** A whole turn of the thread. */
+  const turn = async (end: ThreadSummary) => {
+    await change(working(end.id));
+    await change(end);
+  };
+
+  const look = async (after = MINUTE) => {
+    world.now += after;
+    await run(news.look);
+  };
+
+  const ended = (id: string, source: "person" | "route", outcome: "completed" | "stopped") =>
+    run(news.runEnded({ threadId: ThreadId.make(id), source, outcome }));
+
+  return { news, turns, world, change, turn, look, ended };
+};
+
+it("tells of a finished change when its checks and reviews ended, once", async () => {
+  const { turns, world, turn, look } = project();
+
+  world.reviewing = true;
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toEqual([]);
+
+  world.checks = { state: "success", text: "" };
+  await look();
+  expect(turns).toEqual([]);
+
+  world.reviewing = false;
+  await look();
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain('"Title of thr_a" (thr_a)');
+  expect(turns[0]).toContain("Its checks passed.");
+
+  // A turn that only confirms the same commit is no news.
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toHaveLength(1);
+
+  await turn(finished("thr_a", "b2"));
+  await look();
+  expect(turns).toHaveLength(2);
+});
+
+it("tells what waits for the owner at once, in one turn for several threads", async () => {
+  const { turns, turn, look } = project();
+
+  await turn(stuck("thr_a", "The agent crashed."));
+  await turn(reported("thr_b", "The limit is 5 MB."));
+  await look();
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain("The agent crashed.");
+  expect(turns[0]).toContain("The limit is 5 MB.");
+});
+
+it("leaves a failed check to its thread first", async () => {
+  const { turns, world, turn, look } = project();
+
+  world.checks = { state: "failure", text: "- lint failed" };
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toEqual([]);
+
+  await look(6 * MINUTE);
+  expect(turns[0]).toContain("- lint failed");
+});
+
+it("gives up on checks that do not end", async () => {
+  const { turns, turn, look } = project();
+
+  await turn(finished("thr_a"));
+  await look(46 * MINUTE);
+  expect(turns[0]).toContain("Its checks still run.");
+});
+
+it("says nothing about a change in the merge queue until it merged", async () => {
+  const { news, turns, world, turn, look } = project();
+
+  world.queued = true;
+  world.checks = { state: "success", text: "" };
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toEqual([]);
+
+  await run(news.merged(ThreadId.make("thr_a")));
+  await look();
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain("Its change merged.");
+});
+
+it("says nothing to a person who talks with the thread, or who stopped it", async () => {
+  const { turns, turn, look, ended } = project();
+
+  await turn(reported("thr_a", "Yes, it does."));
+  await ended("thr_a", "person", "completed");
+  await turn(reported("thr_b", "Half of it."));
+  await ended("thr_b", "route", "stopped");
+  await look();
+  expect(turns).toEqual([]);
+});
+
+it("leaves the threads of a goal to the goal, and works on again to the thread", async () => {
+  const { turns, world, change, turn, look } = project();
+
+  world.goal = true;
+  await turn(stuck("thr_a", "Which one?"));
+  await look();
+
+  world.goal = false;
+  await turn(stuck("thr_b", "Which one?"));
+  await change(working("thr_b"));
+  await look();
+  expect(turns).toEqual([]);
+});
+
+it("stops after many turns with no word from a person", async () => {
+  const { turns, turn, look, ended } = project();
+
+  for (let count = 0; count < HOUR_LIMIT + 1; count += 1) {
+    await turn(reported("thr_a", `Answer ${count}`));
+    await look(1);
+  }
+
+  expect(turns).toHaveLength(HOUR_LIMIT);
+
+  // The hour is over: the one that waited is told.
+  await look(61 * MINUTE);
+  expect(turns).toHaveLength(HOUR_LIMIT + 1);
+
+  for (let count = 0; count < ALONE_LIMIT; count += 1) {
+    await turn(reported("thr_a", `Later answer ${count}`));
+    await look(10 * MINUTE);
+  }
+
+  expect(turns).toHaveLength(ALONE_LIMIT);
+
+  await ended("thr_chat", "person", "completed");
+  await turn(reported("thr_a", "The last answer."));
+  await look(10 * MINUTE);
+  expect(turns).toHaveLength(ALONE_LIMIT + 1);
+});

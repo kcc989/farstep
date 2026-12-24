@@ -12,7 +12,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                 |
 | `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                 |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                            |
-| `change_merge`                                                                 | Merge, with the owner's approval unless the merge rule allows it.                                              |
+| `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                              |
 | `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.                                   |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |
 | `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
@@ -42,7 +42,8 @@ use the caller's own change. The same tools work on both hosts.
   each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
   again, and the merge itself takes only that commit. `change_merge` does not ask when the
-  project's merge rule or a grant allows the change (see [merging](merging.md)).
+  owner's own words in the chat, the project's merge rule or a grant allow the change (see
+  [merging](merging.md)).
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.

@@ -488,6 +488,16 @@ export const make = (deps: Deps) => {
         yield* nudge;
       }),
 
+    /** Whether a goal that is not finished plans the work of this thread. */
+    holds: (threadId: ThreadId) =>
+      Effect.map(
+        current,
+        (goal) =>
+          goal !== null &&
+          (goal.state === "active" || goal.state === "paused") &&
+          goal.threadIds.includes(threadId),
+      ),
+
     /** A thread is deleted: what it spent still counts. */
     threadGone: (thread: ThreadSummary) =>
       Effect.gen(function* () {

@@ -31,7 +31,7 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 An agent's tools for these actions ask you each time:
 
-- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again. It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
+- **Merge this change.** The agent does not ask when you wrote it in that chat, such as "merge it when it passes". It still asks for [files that always ask](/use/review/#let-finished-changes-merge-by-themselves). Your approval covers one commit. If a new commit arrives, the agent asks again. It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
 - **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
 

@@ -584,13 +584,26 @@ export const make = (deps: Deps) => {
       );
     }).pipe(Effect.orDie);
 
+  /** The owner said yes in words: close their cards about the same thing. */
+  const saidYes = (tool: string, same: (input: string) => boolean) =>
+    Effect.gen(function* () {
+      for (const { approvalId, ...item } of yield* waits) {
+        if (item.tool !== tool || !same(item.input)) continue;
+
+        yield* deps.kv.remove(key(approvalId));
+        yield* deps.append(
+          Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision: "once" }),
+        );
+      }
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
   /** The questions that the agent waits for. */
   const open = waits.pipe(
     Effect.map((items) => items.length),
     Effect.orDie,
   );
 
-  return { gate, gateApp, approve, answer, open };
+  return { gate, gateApp, approve, answer, saidYes, open };
 };
 
 /** What an agent does after auto mode stopped a call. */
