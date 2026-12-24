@@ -292,6 +292,8 @@ const newId = (prefix: string) =>
 const linearReplyFor = (
   previous: ThreadSummary | null,
   next: ThreadSummary,
+  /** The agent's own answer: the report can still be about the work before a follow-up. */
+  said: string | null,
 ): { readonly type: Linear.ActivityType; readonly body: string } | null => {
   // Only the end of a turn: not a merge, a resolve or a repeat of the same state.
   if (previous !== null && previous.state !== "Working") return null;
@@ -311,7 +313,7 @@ const linearReplyFor = (
 
   return {
     type: report.outcome === "failed" ? "error" : "response",
-    body: [report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
+    body: [said ?? report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
       .filter((part) => part !== "")
       .join("\n\n"),
   };
@@ -1686,7 +1688,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (sessionId === null) return;
 
-          const reply = linearReplyFor(previous, next);
+          if (linearReplyFor(previous, next, null) === null) return;
+
+          const said = yield* threads
+            .getByName(next.id)
+            .saidLately()
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          const reply = linearReplyFor(previous, next, said);
 
           if (reply === null) return;
 

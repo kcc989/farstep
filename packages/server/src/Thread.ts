@@ -2973,7 +2973,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const current = yield* meta;
           const said = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
           const submitted = yield* reportedIn(turn);
-          const answer = said.trim() === "" ? (submitted?.summary ?? "") : said;
+
+          const answer =
+            said.trim() === "" ? (submitted === null ? "" : Report.wordsOf(submitted)) : said;
+
           const extracted = Report.reportOf(submitted, answer);
 
           const { changes, problems } = yield* ship(
@@ -3440,14 +3443,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Stopped turns end here: no report, no push, and the state the owner's action set.
           if (!(yield* stands(turn))) return;
 
-          // The report is often all that the agent had to say: its summary is then the last message.
+          // The report is often all that the agent had to say: its words are then the last message.
           if (current.summary.kind === "worker") {
             const submitted = yield* reportedIn(turn);
             const { seq } = yield* meta;
             const recent = yield* entriesAfter(Math.max(startSeq, seq - LAST_STEPS));
 
             if (submitted !== null && Report.lacksLastWords(recent)) {
-              yield* append(Entry.cases.Assistant.make({ id: "", at: 0, text: submitted.summary }));
+              yield* append(
+                Entry.cases.Assistant.make({ id: "", at: 0, text: Report.wordsOf(submitted) }),
+              );
               said = true;
             }
           }
@@ -5495,11 +5500,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
-        keepReport: (report: Report.Submitted) =>
+        keepReport: (given: Report.Submitted) =>
           Effect.gen(function* () {
-            const { turn } = yield* meta;
+            const { summary, turn } = yield* meta;
 
             if (turn === null) return "No turn runs.";
+
+            const report = Report.complete(given, summary.report);
+
+            if (report === null) return "Give a `reply` or a `summary`.";
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
@@ -6721,6 +6730,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               .slice(asked + 1)
               .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
               .slice(-MAX_ATTACHMENTS);
+          }),
+
+        /** What the agent said last since the newest message to it, or null. */
+        saidLately: () =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+            const last = Report.lastWordsIn(recent);
+
+            return last === null ? null : Routing.withoutMessageBlocks(last);
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
