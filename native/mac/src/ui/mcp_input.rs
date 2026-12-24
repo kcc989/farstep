@@ -158,11 +158,11 @@ pub fn view(s: &State, p: &Palette, Request { input_id, server, tool, requests, 
         Some(EntryMcpInputDoneAction::Accept) => format!("You answered {server}"),
         Some(_) => format!("You declined {server}'s request"),
     };
-    let (size, corner) = if closed { (28.0, 8.0) } else { (40.0, 10.0) };
+    let (size, corner) = if closed { (28.0, tokens::RADIUS_CONTROL) } else { (40.0, tokens::RADIUS_BUTTON) };
     let letters: String = server.chars().take(2).collect::<String>().to_uppercase();
     let tile = el().size(size, size).center().radius(corner).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
         letters,
-        mono(12.0, 18.0, 600.0),
+        mono(tokens::TYPE_CODE, 18.75, 600.0),
         p.ink.c(),
     ));
     let ink = if closed { p.ink3 } else { p.ink };

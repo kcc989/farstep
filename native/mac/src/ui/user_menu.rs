@@ -41,8 +41,8 @@ fn item(p: &Palette, key: &str, glyph: &'static Icon, text: &str, meta: Option<S
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(el().w(MARK_W).center().child(icon(glyph, 16.0, p.ink2.c())))
-        .child(label(text, sans(13.5, 20.0, 400.0), p.ink.c()).grow(1.0))
-        .children(meta.map(|meta| label(meta, sans(12.5, 18.0, 400.0), p.ink3.c())))
+        .child(label(text, sans(tokens::TYPE_UI, 20.741, 400.0), p.ink.c()).grow(1.0))
+        .children(meta.map(|meta| label(meta, sans(tokens::TYPE_META, 18.0, 400.0), p.ink3.c())))
 }
 
 /// Closes the menu and opens a page.
@@ -68,8 +68,8 @@ fn question(p: &Palette, one: &Deployment) -> El {
             col()
                 .w_full()
                 .gap(2.0)
-                .child(label(title, sans(13.5, 19.0, 500.0), p.ink.c()).wrap_anywhere())
-                .child(label(text, sans(12.5, 18.0, 400.0), p.ink2.c()).wrap()),
+                .child(label(title, sans(tokens::TYPE_CONTROL, 19.0, 500.0), p.ink.c()).wrap_anywhere())
+                .child(label(text, sans(tokens::TYPE_META, 18.0, 400.0), p.ink2.c()).wrap()),
         )
         .child(
             row()
@@ -100,17 +100,17 @@ fn deployment(p: &Palette, one: &Deployment, here: bool) -> El {
         (true, true) => None,
     };
     let first: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let tile = el().size(MARK_W, MARK_W).radius(8.0).fill(p.avatar.c()).center().child(label(
+    let tile = el().size(MARK_W, MARK_W).radius(tokens::RADIUS_CONTROL).fill(p.avatar.c()).center().child(label(
         first,
-        sans(12.5, 18.0, 600.0),
+        sans(tokens::TYPE_META, 18.0, 600.0),
         p.ink.c(),
     ));
     let words = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
-        .child(label(name, sans(13.5, 19.0, 500.0), p.ink.c()).truncate())
-        .children(sub.map(|sub| label(sub, sans(12.0, 16.0, 400.0), p.ink3.c()).truncate()));
+        .child(label(name, sans(tokens::TYPE_CONTROL, 19.0, 500.0), p.ink.c()).truncate())
+        .children(sub.map(|sub| label(sub, sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()).truncate()));
     let to = one.id.clone();
     let open = stop(p, row())
         .key(format!("to-{key}"))
@@ -172,7 +172,8 @@ pub fn view(s: &State, p: &Palette, leaving: Option<&Option<String>>) -> El {
             .on_press(|s: &mut State| s.layer = Some(Layer::Keys)),
     ];
     let rows: Vec<El> = if many {
-        let title = el().px(8.0).pt(6.0).pb(4.0).child(label("Deployments", sans(12.0, 16.0, 500.0), p.ink3.c()));
+        let title =
+            el().px(8.0).pt(6.0).pb(4.0).child(label("Deployments", sans(tokens::TYPE_META, 16.0, 500.0), p.ink3.c()));
         let known = s
             .deployments
             .iter()

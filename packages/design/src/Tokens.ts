@@ -46,6 +46,9 @@ export const color = {
     diffAdd: "rgba(23,23,22,.045)",
     diffDel: "rgba(201,58,39,.07)",
     diffDelInk: "#9E2F20",
+    codeKeyword: "#7A3E9D",
+    codeString: "#3D6B3A",
+    codeNumber: "#8A5A00",
     side: "#F3F5F3",
     sideHover: "#EBEDEC",
     sideSelected: "#E0E3E1",
@@ -93,6 +96,9 @@ export const color = {
     diffAdd: "rgba(255,255,255,.05)",
     diffDel: "rgba(240,112,94,.10)",
     diffDelInk: "#F0907F",
+    codeKeyword: "#C9A3E6",
+    codeString: "#A3C99B",
+    codeNumber: "#DCB878",
     side: "#232524",
     sideHover: "#2D2F2D",
     sideSelected: "#393B3A",
@@ -135,24 +141,38 @@ export const sky = {
 /** White text on a sky, and the pin of a map. */
 export const onSky = "#FFFFFF";
 
+/**
+ * Every size of text. A new size needs a reason: a step that is only half a pixel from another
+ * one makes the page look uneven, and nobody can say which of the two to use.
+ */
 export const type = {
   title: "26px",
   titleOverview: "28px",
+  /** A figure, or the title of an empty page. */
   cardTitle: "20px",
+  /** The title of a window or a panel. */
+  heading: "18px",
   prose: "15.5px",
   proseLeading: "1.5",
   ui: "14px",
   uiLeading: "1.5",
+  /** Buttons, tabs and small rows. */
+  control: "13px",
   meta: "12.5px",
   code: "12.5px",
+  /** Counts, keys and badges. */
+  micro: "11px",
 } as const;
 
 export const corners = {
+  small: "6px",
   control: "8px",
+  /** Buttons, fields and the rows of the sidebar. */
   button: "9px",
   card: "12px",
   sheet: "14px",
   composer: "18px",
+  window: "20px",
   pill: "999px",
 } as const;
 
@@ -210,6 +230,9 @@ const vars = (palette: Palette) =>
     `--diff-add: ${palette.diffAdd};`,
     `--diff-del: ${palette.diffDel};`,
     `--diff-del-ink: ${palette.diffDelInk};`,
+    `--code-keyword: ${palette.codeKeyword};`,
+    `--code-string: ${palette.codeString};`,
+    `--code-number: ${palette.codeNumber};`,
     `--side: ${palette.side};`,
     `--side-hover: ${palette.sideHover};`,
     `--side-selected: ${palette.sideSelected};`,
@@ -234,11 +257,11 @@ export const cssVariables = () =>
   [
     `:root { color-scheme: light dark; ${vars(color.light)}`,
     `--font-sans: ${font.sans}; --font-mono: ${font.mono};`,
-    `--text-title: ${type.title}; --text-title-overview: ${type.titleOverview}; --text-card-title: ${type.cardTitle};`,
+    `--text-title: ${type.title}; --text-title-overview: ${type.titleOverview}; --text-card-title: ${type.cardTitle}; --text-heading: ${type.heading};`,
     `--text-prose: ${type.prose}; --leading-prose: ${type.proseLeading}; --text-ui: ${type.ui}; --leading-ui: ${type.uiLeading};`,
-    `--text-meta: ${type.meta}; --text-code: ${type.code};`,
-    `--radius-control: ${corners.control}; --radius-button: ${corners.button}; --radius-card: ${corners.card};`,
-    `--radius-sheet: ${corners.sheet}; --radius-composer: ${corners.composer}; --pill: ${corners.pill};`,
+    `--text-control: ${type.control}; --text-meta: ${type.meta}; --text-code: ${type.code}; --text-micro: ${type.micro};`,
+    `--radius-small: ${corners.small}; --radius-control: ${corners.control}; --radius-button: ${corners.button}; --radius-card: ${corners.card};`,
+    `--radius-sheet: ${corners.sheet}; --radius-composer: ${corners.composer}; --radius-window: ${corners.window}; --pill: ${corners.pill};`,
     `--duration: ${motion.duration}; --easing: ${motion.easing};`,
     `--ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --ease-drawer: ${motion.easeDrawer};`,
     `--sidebar-width: ${layout.sidebarWidth}; --reading-width: ${layout.readingWidth}; --composer-width: ${layout.composerWidth};`,

@@ -36,7 +36,7 @@ fn head(p: &Palette, preview: &Preview) -> El {
         .gap(4.0)
         .items_center()
         .child(label(&file.name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate())
-        .child(label(format_bytes(file.size.0), sans(12.5, 18.75, 400.0), p.ink3.c()).ml(6.0).grow(1.0))
+        .child(label(format_bytes(file.size.0), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).ml(6.0).grow(1.0))
         .children(save)
         .child(icon_button(p, &icons::CLOSE).help("Close").key("preview-close").on_press(super::layer::close))
 }
@@ -50,8 +50,9 @@ fn picture_size((across, down): (f32, f32), room: (f32, f32)) -> (f32, f32) {
 /// `width` and `height` are the window's.
 pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) -> El {
     let (most, tall) = (width - 32.0, height - 48.0);
-    let card =
-        |wide: f32| elevate(col().w(wide).max_h(tall).radius(20.0).fill(p.sheet.c()), p.e2).child(head(p, preview));
+    let card = |wide: f32| {
+        elevate(col().w(wide).max_h(tall).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2).child(head(p, preview))
+    };
     let pad = |body: El| col().w_full().px(20.0).pb(20.0).gap(14.0).items_start().child(body);
 
     if preview.kind() == Kind::Image {

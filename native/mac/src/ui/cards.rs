@@ -62,7 +62,7 @@ pub fn view(s: &State, p: &Palette, id: &str, card: &Card, at: f64, input: &str)
         let button = el()
             .size(22.0, 22.0)
             .center()
-            .radius(6.0)
+            .radius(tokens::RADIUS_SMALL)
             .child(icon(&icons::RELOAD_W2, 13.0, if busy { ink.alpha(0.4) } else { ink }))
             .key(format!("card-refresh-{id}"))
             .hover_fill(ink.alpha(0.14))
@@ -252,7 +252,7 @@ fn side_row(s: &State, p: &Palette, side: &Side, game: &Game, alone: bool) -> El
         Some(image) => el().size(22.0, 22.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
         None => {
             let letter: String = side.short.chars().take(1).collect();
-            el().size(22.0, 22.0).center().child(label(letter, sans(11.0, 11.0, 600.0), p.ink3.c()))
+            el().size(22.0, 22.0).center().child(label(letter, sans(tokens::TYPE_MICRO, 11.0, 600.0), p.ink3.c()))
         }
     };
     let record = (alone && !side.record.is_empty()).then(|| label(&side.record, meta(400.0), p.ink3.c()));
@@ -275,7 +275,7 @@ fn game_view(s: &State, p: &Palette, game: &Game, alone: bool) -> El {
     }
     .unwrap_or_else(|| if game.detail.is_empty() { "Final".to_owned() } else { game.detail.clone() });
     let (ink, weight) = if live { (p.ink.c(), 500.0) } else { (p.ink3.c(), 400.0) };
-    let dot = live.then(|| el().size(6.0, 6.0).radius(999.0).fill(p.danger.c()));
+    let dot = live.then(|| el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.danger.c()));
     let situation = game
         .situation
         .as_deref()
@@ -401,7 +401,7 @@ fn map(s: &State, p: &Palette, places: &[Place]) -> El {
         el().size(26.0, 33.0)
             .key(format!("pin-{index}"))
             .child(canvas(shape).size(26.0, 33.0).absolute(0.0, 0.0))
-            .child(el().size(26.0, 26.0).center().child(label(number, sans(12.0, 12.0, 600.0), white)))
+            .child(el().size(26.0, 26.0).center().child(label(number, sans(tokens::TYPE_META, 12.5, 600.0), white)))
             .absolute((at.0 - center.0).round() as f32 - 13.0, (at.1 - center.1).round() as f32 - 32.0)
             .on_press(open_place(place))
     });
@@ -410,9 +410,9 @@ fn map(s: &State, p: &Palette, places: &[Place]) -> El {
     let credit = el()
         .py(1.0)
         .px(6.0)
-        .radius(6.0)
+        .radius(tokens::RADIUS_SMALL)
         .fill(p.raised.c().alpha(0.85))
-        .child(label("© OpenStreetMap", sans(11.0, 16.5, 400.0), p.ink2.c()))
+        .child(label("© OpenStreetMap", sans(tokens::TYPE_MICRO, 16.5, 400.0), p.ink2.c()))
         .key("map-credit")
         .on_press(|_: &mut State, tx: &mut Tx| {
             let _ = tx.open_url_redacted("https://www.openstreetmap.org/copyright");
@@ -424,9 +424,10 @@ fn map(s: &State, p: &Palette, places: &[Place]) -> El {
         .child(row().w_full().h(VIEW / 2.0).justify_center().items_end().child(middle))
         .child(row().w_full().h(VIEW / 2.0).px(6.0).pb(6.0).justify_end().items_end().child(credit));
     let list = places.iter().enumerate().map(|(index, place)| {
-        let number = el().size(22.0, 22.0).center().radius(999.0).fill(p.sunken.c()).border(1.0, p.line.c());
+        let number =
+            el().size(22.0, 22.0).center().radius(tokens::RADIUS_PILL).fill(p.sunken.c()).border(1.0, p.line.c());
         let number = match many {
-            true => number.child(label((index + 1).to_string(), sans(12.0, 12.0, 600.0), p.ink2.c())),
+            true => number.child(label((index + 1).to_string(), sans(tokens::TYPE_META, 12.5, 600.0), p.ink2.c())),
             false => number.child(icon(&icons::MAP_PIN_W2, 13.0, p.ink2.c())),
         };
         let detail = (!place.detail.is_empty())

@@ -47,8 +47,8 @@ fn empty(p: &Palette) -> El {
         .py(48.0)
         .gap(6.0)
         .items_center()
-        .child(label("No connections yet", sans(15.0, 22.5, 600.0), p.ink.c()))
-        .child(label(what, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().max_w(520.0))
+        .child(label("No connections yet", sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
+        .child(label(what, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().max_w(520.0))
 }
 
 fn lock_note(p: &Palette) -> El {
@@ -133,7 +133,7 @@ fn form(s: &State, p: &Palette, draft: &Form) -> El {
         .child(hint(about))
         .children((now == Access::Client).then(|| {
             let address = format!("{}/mcp/callback", crate::config::api_url().trim_end_matches('/'));
-            label(address, mono(12.5, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
+            label(address, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
         }));
     let secret = match now {
         Access::Auto => None,
@@ -243,14 +243,14 @@ fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
     let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or_default();
     let tools = (!tools.is_empty() && !needs_you).then(|| {
         let shown = tools.iter().take(8).map(|tool| {
-            row().h(24.0).px(8.0).items_center().radius(6.0).fill(p.sunken.c()).child(label(
+            row().h(24.0).px(8.0).items_center().radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).child(label(
                 tool,
-                mono(12.0, 16.0, 400.0),
+                mono(tokens::TYPE_CODE, 16.0, 400.0),
                 p.ink2.c(),
             ))
         });
-        let more =
-            (tools.len() > 8).then(|| label(format!("+{}", tools.len() - 8), sans(12.0, 16.0, 400.0), p.ink3.c()));
+        let more = (tools.len() > 8)
+            .then(|| label(format!("+{}", tools.len() - 8), sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()));
         row().w_full().gap(6.0).items_center().flex_wrap().children(shown).children(more)
     });
     let details = [error, signing, tools].into_iter().flatten().map(|part| col().w_full().pl(48.0).child(part));
@@ -298,7 +298,7 @@ pub fn events(s: &State, p: &Palette, connection_id: &str) -> Option<El> {
             .gap(8.0)
             .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
             .border_layout()
-            .child(label("Events", sans(12.5, 18.75, 500.0), p.ink2.c()))
+            .child(label("Events", sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c()))
             .children(rows),
     )
 }

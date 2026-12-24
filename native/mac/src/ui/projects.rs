@@ -70,15 +70,12 @@ fn card(p: &Palette, project: &Project) -> El {
         .gap(4.0)
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c());
-    let body = elevate(body, p.card)
-        .child(
-            row()
-                .gap(9.0)
-                .items_center()
-                .child(project_icon(p, project, 18.0))
-                .child(label(&project.name, sans(15.0, 22.5, 600.0), p.ink.c()).wrap().shrink().min_w(0.0)),
-        )
-        .child(label(repos, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap());
+    let body =
+        elevate(body, p.card)
+            .child(row().gap(9.0).items_center().child(project_icon(p, project, 18.0)).child(
+                label(&project.name, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).wrap().shrink().min_w(0.0),
+            ))
+            .child(label(repos, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap());
     link(body, Route::Project(project.id.clone()))
 }
 
@@ -318,7 +315,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         .pl(24.0)
         .items_center()
         .justify_between()
-        .child(label("New project", sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+        .child(label("New project", sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
         .child(icon_button(p, &icons::CLOSE).help("Close").key("new-project-close").on_press(close));
     let error = form.error.as_ref().map(|error| label(error, sans(14.0, 21.0, 400.0), p.danger.c()).wrap());
     // The head and the foot take 124px, and 24px stay free over and under the sheet.
@@ -370,7 +367,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         .child(el().grow(1.0))
         .child(button(p, "Cancel", false, 36.0).key("new-project-cancel").on_press(close))
         .child(submit);
-    elevate(col().w(560.0).radius(20.0).fill(p.sheet.c()), p.e2).child(head).child(body).child(foot)
+    elevate(col().w(560.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2).child(head).child(body).child(foot)
 }
 
 fn close(s: &mut State) {

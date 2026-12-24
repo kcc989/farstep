@@ -18,9 +18,14 @@ fn lines(p: &Palette, id: &str, patch: &str) -> El {
         let line = row()
             .w_full()
             .min_h(21.0)
-            .child(label(if hunk { "" } else { sign }, mono(12.5, 21.0, 400.0), p.ink3.c()).w(22.0).pl(8.0))
             .child(
-                label(if hunk { "⋯" } else { text }, mono(12.5, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).min_w(0.0),
+                label(if hunk { "" } else { sign }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink3.c()).w(22.0).pl(8.0),
+            )
+            .child(
+                label(if hunk { "⋯" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
             );
         match sign {
             "+" => line.fill(p.diff_add.c()),

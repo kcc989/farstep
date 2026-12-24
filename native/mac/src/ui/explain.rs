@@ -10,13 +10,13 @@ use crate::app::{Route, State, model_name};
 use crate::explain::{self, Stand, Target};
 use crate::generated::contract::{Explanation, ModelChoice, ThreadSummary};
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 
 const SMALL_MODEL: &str = "A small model of the threads' account";
 
 fn note(text: &str, danger: bool, p: &Palette) -> El {
-    label(text, sans(12.5, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
+    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
 }
 
 /// `.explanation`: the page of one change, or the button that asks for it.
@@ -29,7 +29,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
     if page.is_none() && !target.open {
         return None;
     }
-    let small = sans(12.5, 18.75, 500.0);
+    let small = sans(tokens::TYPE_META, 18.75, 500.0);
     let words = if page.is_some() { "Open the explanation" } else { "Explanation" };
     let words = repository.map_or_else(|| words.to_owned(), |name| format!("{words}: {name}"));
     let key = format!("{place}-{}", repository.unwrap_or_default());
@@ -40,7 +40,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
             .help("Open the page, and ask about the change"),
         None => name,
     };
-    let runs = |text: &str| Some(label(text, sans(12.5, 18.75, 400.0), p.ink3.c()));
+    let runs = |text: &str| Some(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     let ask = |text: &str| {
         target.open.then(|| {
             let (thread_id, repository) = (thread.id.clone(), target.repository.clone());

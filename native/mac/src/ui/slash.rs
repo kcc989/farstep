@@ -36,7 +36,7 @@ fn menu(s: &State, p: &Palette) -> Option<El> {
     for (at, row) in rows.into_iter().enumerate() {
         if row.group != group {
             group.clone_from(&row.group);
-            let name = label(group.to_uppercase(), sans(11.0, 16.5, 600.0).tracking(0.44), p.ink3.c());
+            let name = label(group.to_uppercase(), sans(tokens::TYPE_MICRO, 16.5, 600.0).tracking(0.44), p.ink3.c());
             list = list.child(name.pt(8.0).pb(4.0).px(10.0));
         }
         list = list.child(item(s, p, row, at, at == on));

@@ -215,7 +215,7 @@ pub fn view(s: &State, p: &Palette) -> El {
 
 /// `.secret-row`: name, hosts, a masked value and the actions.
 fn secret_row(p: &Palette, name: &str, host: &str, set: bool, removable: bool) -> El {
-    let small = mono(12.5, 18.75, 400.0);
+    let small = mono(tokens::TYPE_CODE, 18.75, 400.0);
     let value = if set {
         label("••••••••", small.tracking(1.5), p.ink3.c())
     } else {
@@ -235,7 +235,13 @@ fn secret_row(p: &Palette, name: &str, host: &str, set: bool, removable: bool) -
         .pl(16.0)
         .gap(12.0)
         .items_center()
-        .child(label(name, mono(12.5, 18.75, 500.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(120.0).truncate())
+        .child(
+            label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(120.0)
+                .truncate(),
+        )
         .child(label(host, small, p.ink3.c()).grow(1.4).flex_basis(0.0).min_w(120.0).truncate())
         .child(row().w(96.0).child(value))
         .child(actions)
@@ -251,7 +257,7 @@ fn code_editor(
     field: fn(&mut State) -> &mut rune::TextEdit,
 ) -> El {
     let lines = edit.text.lines().count().max(5);
-    let code = mono(12.5, 22.0, 400.0);
+    let code = mono(tokens::TYPE_CODE, 22.0, 400.0);
     let gutter =
         col().pl(20.0).pr(12.0).items_end().children((1..=lines).map(|n| label(n.to_string(), code, p.ink3.c())));
     let input = text_input(edit, code)
@@ -311,8 +317,8 @@ fn limited(s: &State, p: &Palette) -> El {
             col()
                 .w_full()
                 .gap(2.0)
-                .child(label(*name, sans(12.5, 18.75, 500.0), p.ink2.c()))
-                .child(label(hosts.join("  "), mono(12.5, 18.75, 400.0), p.ink3.c()).wrap())
+                .child(label(*name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c()))
+                .child(label(hosts.join("  "), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).wrap())
         });
         body = body.child(
             col()
@@ -331,20 +337,35 @@ fn limited(s: &State, p: &Palette) -> El {
         let remove = el()
             .size(22.0, 22.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .hover_fill(p.sunken.c())
             .child(icon(&icons::CLOSE_W2, 12.0, p.ink3.c()))
             .on_press(move |s: &mut State| s.env_hosts.retain(|item| *item != gone));
         elevate(
-            row().key(host.clone()).h(30.0).pl(10.0).pr(4.0).gap(6.0).items_center().radius(999.0).fill(p.raised.c()),
+            row()
+                .key(host.clone())
+                .h(30.0)
+                .pl(10.0)
+                .pr(4.0)
+                .gap(6.0)
+                .items_center()
+                .radius(tokens::RADIUS_PILL)
+                .fill(p.raised.c()),
             p.control,
         )
-        .child(label(host, mono(12.5, 16.0, 400.0), p.ink.c()))
+        .child(label(host, mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink.c()))
         .child(remove)
     });
-    let add =
-        row().w(180.0).h(30.0).px(12.0).items_center().radius(999.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(
-            text_input(&s.host_draft, mono(12.5, 16.0, 400.0))
+    let add = row()
+        .w(180.0)
+        .h(30.0)
+        .px(12.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(
+            text_input(&s.host_draft, mono(tokens::TYPE_CODE, 16.0, 400.0))
                 .key("host-draft")
                 .label("Add a host")
                 .placeholder("Add a host, *.example.com", p.ink3.c())
@@ -365,7 +386,7 @@ fn limited(s: &State, p: &Palette) -> El {
             check_row(p, s.env_web_pages, "Read web pages of other hosts")
                 .on_press(|s: &mut State| s.env_web_pages = !s.env_web_pages),
         )
-        .child(label(WEB_PAGES_NOTE, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap())
+        .child(label(WEB_PAGES_NOTE, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap())
 }
 
 /// "184 MB", "1.2 GB", "12 KB" (`formatBytes` on this page).

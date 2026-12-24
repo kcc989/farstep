@@ -24,12 +24,12 @@ use crate::theme::{mono, sans};
 
 /// `.review-agent-note`.
 fn note(text: &str, danger: bool, p: &Palette) -> El {
-    label(text, sans(12.5, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
+    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
 }
 
 /// `.finding-detail`: what goes wrong, and what the owner can do.
 fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
-    let small = sans(12.5, 18.75, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let waits = |element: El| if s.reviews.busy { element.opacity(0.45) } else { element };
     let set = |text: &str, key: &str, status: SetFindingPayloadStatus| {
         let (review_id, finding_id) = (review.id.clone(), finding.id.clone());
@@ -87,9 +87,13 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
         .w_full()
         .py(6.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(el().w(48.0).child(label(word, sans(11.5, 18.2, 600.0), if closed { p.ink3.c() } else { ink })))
+        .child(el().w(48.0).child(label(
+            word,
+            sans(tokens::TYPE_MICRO, 17.409, 600.0),
+            if closed { p.ink3.c() } else { ink },
+        )))
         .child(
             col()
                 .grow(1.0)
@@ -99,7 +103,10 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
                 .child(
                     label(&finding.title, sans(13.0, 18.2, 500.0), if closed { p.ink3.c() } else { p.ink.c() }).wrap(),
                 )
-                .child(label(format!("{file}:{}", finding.line.0), mono(11.5, 16.0, 400.0), p.ink3.c()).truncate()),
+                .child(
+                    label(format!("{file}:{}", finding.line.0), mono(tokens::TYPE_MICRO, 16.0, 400.0), p.ink3.c())
+                        .truncate(),
+                ),
         )
         .on_press(move |s: &mut State| {
             s.reviews.notice = None;
@@ -115,14 +122,11 @@ fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
 
 /// What the verifier did and saw for one scenario.
 fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
-    let small = sans(12.5, 18.75, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let output = (!item.output.is_empty()).then(|| {
-        el().w_full()
-            .py(10.0)
-            .px(12.0)
-            .radius(8.0)
-            .fill(p.sunken.c())
-            .child(label(&item.output, mono(11.5, 17.25, 400.0), p.ink.c()).wrap_anywhere().selectable(true))
+        el().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_CONTROL).fill(p.sunken.c()).child(
+            label(&item.output, mono(tokens::TYPE_MICRO, 16.5, 400.0), p.ink.c()).wrap_anywhere().selectable(true),
+        )
     });
     let source = match item.source {
         ProofSource::Project => "Acceptance check",
@@ -169,9 +173,9 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
         .w_full()
         .py(6.0)
         .gap(8.0)
-        .radius(8.0)
+        .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(el().w(48.0).child(label(word, sans(11.5, 18.2, 600.0), ink)))
+        .child(el().w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 17.409, 600.0), ink)))
         .child(label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
         .on_press(move |s: &mut State| {
             s.reviews.notice = None;
@@ -197,7 +201,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
     } else {
         icon(&icons::FORWARD_W2, 13.0, p.ink2.c())
     };
-    let name = label(&review.agent_name, sans(12.5, 18.75, 500.0), p.ink2.c());
+    let name = label(&review.agent_name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c());
     // A skipped change never had a reviewer to look at.
     let name = if review.state == ReviewState::Skipped {
         name
@@ -208,7 +212,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
     };
     let head = row().w_full().gap(6.0).items_center().child(glyph).child(name).child(el().grow(1.0)).child(label(
         reviews::state_text(review, s.now),
-        sans(12.5, 18.75, 400.0),
+        sans(tokens::TYPE_META, 18.75, 400.0),
         p.ink3.c(),
     ));
     let words = match review.state {
@@ -327,8 +331,11 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 )
                 .child(label(status, small, p.ink3.c())),
         )
-        .child(label(&thread.title, sans(14.5, 19.575, 600.0), p.ink.c()).wrap())
-        .child(label(format!("{} → {}", change.branch, change.base), mono(12.0, 16.0, 400.0), p.ink3.c()).truncate())
+        .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap())
+        .child(
+            label(format!("{} → {}", change.branch, change.base), mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink3.c())
+                .truncate(),
+        )
         .child(
             row()
                 .gap(10.0)
@@ -396,7 +403,7 @@ fn agent_row(p: &Palette, agent: &ReviewAgent) -> El {
                 .flex_basis(0.0)
                 .min_w(0.0)
                 .child(label(&agent.name, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-                .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate()),
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate()),
         )
         .child(
             quiet_button(p, "Edit")

@@ -31,7 +31,7 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
     );
     let mut children = vec![head];
     let Some(list) = &s.data.automations else {
-        children.push(label("Could not load the automations.", sans(13.5, 20.25, 400.0), p.ink3.c()));
+        children.push(label("Could not load the automations.", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()));
         return window_page(children);
     };
     if let Some(form) = &page.form {
@@ -48,12 +48,12 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
                 .py(48.0)
                 .gap(6.0)
                 .items_center()
-                .child(label("No automations yet", sans(15.0, 22.5, 600.0), p.ink.c()))
+                .child(label("No automations yet", sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
                 .child(
                     label(
                         "Let an agent reproduce each new bug, look into errors from production, or update the \
                          dependencies every week.",
-                        sans(13.5, 20.25, 400.0),
+                        sans(tokens::TYPE_UI, 21.0, 400.0),
                         p.ink3.c(),
                     )
                     .wrap()
@@ -82,13 +82,17 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
 
 fn trigger_tile(p: &Palette, on: &Trigger) -> El {
     let glyph = if matches!(on, Trigger::Schedule { .. }) { &icons::CLOCK } else { &icons::BOLT };
-    row().size(34.0, 34.0).center().radius(8.0).fill(p.sunken.c()).child(icon(glyph, 16.0, p.ink2.c()))
+    row().size(34.0, 34.0).center().radius(tokens::RADIUS_CONTROL).fill(p.sunken.c()).child(icon(
+        glyph,
+        16.0,
+        p.ink2.c(),
+    ))
 }
 
 /// A ready-made automation (`routineRow`).
 fn routine_row(s: &State, p: &Palette, routine: &Routine, list: &AutomationList) -> El {
     let Routine { id, about, draft, needs_setup } = routine;
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let customize = |element: El| {
         let id = id.clone();
         element.on_press(move |s: &mut State| automations::customize(s, &id))
@@ -186,7 +190,7 @@ fn field(p: &Palette, title: &str, control: El, hint: Option<&str>) -> El {
         col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(6.0).child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()));
     out = out.child(control);
     if let Some(hint) = hint {
-        out = out.child(label(hint, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap());
+        out = out.child(label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap());
     }
     out
 }
@@ -449,7 +453,9 @@ fn run_line(s: &State, p: &Palette, project_id: &str, run: &AutomationRun) -> El
         .flex_basis(0.0)
         .min_w(0.0)
         .child(thread_line(p, project_id, &run.cause, run.thread_id.as_ref()))
-        .children(run.reason.as_ref().map(|reason| label(reason, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap()));
+        .children(
+            run.reason.as_ref().map(|reason| label(reason, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()),
+        );
     row().w_full().gap(12.0).child(label(word, style, ink).w(58.0)).child(cause).child(label(
         format!("{} ago", ago(run.at.0, s.now)),
         style,
@@ -459,7 +465,7 @@ fn run_line(s: &State, p: &Palette, project_id: &str, run: &AutomationRun) -> El
 
 /// The prompt, the last runs and the buttons of the open automation.
 fn details(s: &State, p: &Palette, project_id: &str, item: &Automation) -> El {
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let runs = s.automations.runs.as_deref();
     let title = match runs {
         None => "Loading runs".to_owned(),
@@ -507,7 +513,7 @@ fn details(s: &State, p: &Palette, project_id: &str, item: &Automation) -> El {
 }
 
 fn automation_row(s: &State, p: &Palette, project_id: &str, item: &Automation, list: &AutomationList) -> El {
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let last = match (&item.last_run_at, &item.last_error) {
         (None, _) => "Not run yet".to_owned(),
         (Some(at), None) => format!("Last run {} ago", ago(at.0, s.now)),

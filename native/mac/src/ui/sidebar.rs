@@ -84,7 +84,7 @@ fn nav_row(p: &Palette, glyph: &'static Icon, text: &str, selected: bool, hint: 
 }
 
 fn meta(text: &str, color: Color) -> El {
-    label(text, sans(12.5, 18.75, 400.0), color)
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), color)
 }
 
 /// `.side-group`: a 12.5px label over rows, 22px below what comes before.
@@ -95,7 +95,11 @@ fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     Some(
         col()
             .mt(22.0)
-            .child(el().px(10.0).pb(6.0).child(label(title, sans(12.5, 18.75, 400.0).tracking(0.125), p.side_ink3.c())))
+            .child(el().px(10.0).pb(6.0).child(label(
+                title,
+                sans(tokens::TYPE_META, 18.75, 400.0).tracking(0.125),
+                p.side_ink3.c(),
+            )))
             .children(rows),
     )
 }
@@ -145,7 +149,7 @@ pub fn renewals(s: &State) -> usize {
 fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> El {
     el().size(26.0, 26.0)
         .center()
-        .radius(6.0)
+        .radius(tokens::RADIUS_SMALL)
         .fill(if selected { p.side_selected.c() } else { p.side_hover.c() })
         .child(icon(glyph, 15.0, p.side_ink2.c()))
         .help(help)
@@ -156,7 +160,7 @@ fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> 
 /// What a project or chat does now: it needs the owner, works, or has work to review.
 fn row_mark(p: &Palette, project: &Project) -> Option<El> {
     match project.state.flatten()? {
-        ThreadState::WaitingOnYou => Some(el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())),
+        ThreadState::WaitingOnYou => Some(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
         ThreadState::Working | ThreadState::Landing => {
             Some(state_glyph(ThreadState::Working, false, p, p.side_ink3.c()))
         }
@@ -236,13 +240,13 @@ fn version_row(app: &State, p: &Palette) -> Option<El> {
 fn account(app: &State, s: &State, p: &Palette) -> El {
     let name = s.data.person.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Owner");
     let first: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let avatar = el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
+    let avatar = el().size(28.0, 28.0).radius(tokens::RADIUS_PILL).fill(p.avatar.c()).center().child(label(
         first,
-        sans(12.5, 18.75, 600.0),
+        sans(tokens::TYPE_META, 18.75, 600.0),
         p.ink.c(),
     ));
     let mark = if renewals(s) > 0 || s.data.pending_memory > 0 {
-        el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())
+        el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())
     } else {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
     };
@@ -256,9 +260,9 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
             .h(28.0)
             .px(12.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.ink.c())
-            .child(label(text, sans(12.5, 16.0, 500.0), p.on_ink.c()))
+            .child(label(text, sans(tokens::TYPE_META, 16.0, 500.0), p.on_ink.c()))
             .help(help)
             .key("update")
             .on_press(crate::update::restart_now)
@@ -277,13 +281,9 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.side_hover.c())
         .child(avatar)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(label(name, UI, p.ink.c()).truncate())
-                .children(place.map(|place| label(place, sans(12.0, 16.0, 400.0), p.side_ink3.c()).truncate())),
-        )
+        .child(col().grow(1.0).min_w(0.0).child(label(name, UI, p.ink.c()).truncate()).children(
+            place.map(|place| label(place, sans(tokens::TYPE_META, 16.0, 400.0), p.side_ink3.c()).truncate()),
+        ))
         .child(mark)
         .on_press(|s: &mut State| s.layer = Some(Layer::User { leaving: None }));
     row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)

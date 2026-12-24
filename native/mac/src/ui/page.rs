@@ -16,7 +16,7 @@ use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
 
 pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
-    let meta = sans(12.5, 18.75, 400.0);
+    let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
@@ -81,7 +81,7 @@ fn old_bar(s: &State, p: &Palette, view: &ArtifactView) -> Option<El> {
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label("The change has newer commits than this page.", sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-        .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
     let update = (!about.running).then(|| {
         let (thread_id, repository) = (about.thread_id.clone(), about.repository.clone());
         let update = button(p, "Update the page", false, 32.0).key("page-update");
@@ -119,7 +119,7 @@ fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(says, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-        .child(label(fault, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+        .child(label(fault, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
     row()
         .key("page-fault")
         .w_full()
@@ -158,7 +158,7 @@ fn question(p: &Palette, call: &Call) -> El {
     } else {
         format!("This page wants to call {} on {}", call.tool, call.server)
     };
-    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(12.5, 18.75, 400.0) };
+    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(tokens::TYPE_CODE, 18.75, 400.0) };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
     col()
         .w_full()
@@ -240,7 +240,7 @@ pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &Ar
                 .min_w(0.0)
                 .gap(1.0)
                 .child(label(&change.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate()),
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate()),
         )
         .key(format!("page-open-{id}"));
     let (open, artifact) = (artifact_id.to_owned(), artifact_id.to_owned());
