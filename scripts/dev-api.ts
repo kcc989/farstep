@@ -21,6 +21,7 @@ import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
   REVIEW_PRESETS,
+  type RunNotes,
   type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
@@ -35,7 +36,12 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
+import {
+  type AgentEdit,
+  BUTTONS_TARGET,
+  HOST_TARGET,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -85,6 +91,14 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
+import {
+  DEFAULT_EXPLAIN,
+  type Explanation,
+  isExplaining,
+  isOldPage,
+} from "@farstep/contract/Explain";
+import type { PageContent } from "../packages/server/src/lib/Explain.ts";
+import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
@@ -111,6 +125,7 @@ import {
   withTab,
 } from "@farstep/contract/Project";
 import * as Goals from "../packages/server/src/lib/Goals.ts";
+import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
@@ -121,13 +136,15 @@ import {
   automationProblem,
   type AutomationRun,
   EVENT_KINDS,
-  IDEAS,
   type ProjectEvent,
   Trigger,
 } from "@farstep/contract/Automation";
+import type { AutoNotice } from "@farstep/contract/AutoNotice";
+import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
+  type Attachment,
   Entry,
   type Notification,
   sharedEntriesOf,
@@ -136,7 +153,9 @@ import {
   type ThreadShare,
   type ThreadSummary,
   type WaitingMessage,
+  changesOf,
   withChanges,
+  mcpAppMessage,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -274,6 +293,7 @@ const environments: Array<Environment> = [
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
     packageManagers: true,
+    webPages: true,
     allowedHosts: ["api.openai.com"],
     secrets: [
       {
@@ -849,6 +869,18 @@ const projectEvents: ReadonlyArray<ProjectEvent> = [
   chain: [],
 }));
 
+const NO_NOTICE: AutoNotice = { tools: [], everywhere: false };
+
+let autoNotice: AutoNotice =
+  process.env["FARSTEP_DEV_AUTO_NOTICE"] === "show"
+    ? { tools: ["Run shell commands", "linear: create_issue"], everywhere: true }
+    : NO_NOTICE;
+
+let principles: Principles = {
+  offer: process.env["FARSTEP_DEV_PRINCIPLES"] === "offer",
+  threadId: null,
+};
+
 const automationOf = (automationId: string) =>
   Effect.suspend(() => {
     const found = automations.find((item) => item.id === automationId);
@@ -1295,6 +1327,12 @@ addThread(
       text: "Proposed: Buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
+    Entry.cases.Notice.make({
+      id: "e12",
+      at: now - 1 * MINUTE,
+      text: "Blocked: api.example.com",
+      edit: { projectId, editId: "edt_host" },
+    }),
   ],
 );
 
@@ -1315,6 +1353,7 @@ const agentEdit = (
   before: string | null,
   after: string,
   minutes: number,
+  applied = false,
 ) => {
   const asks = asksOf(target, after, before, false);
 
@@ -1330,13 +1369,30 @@ const agentEdit = (
       target,
       reason,
       asks,
-      state: asks === null ? ("applied" as const) : ("proposed" as const),
+      state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
       patch: patchOf(before, after),
     },
   };
 };
 
+const blockedHost = agentEdit(
+  "edt_host",
+  `${HOST_TARGET}api.example.com`,
+  "An agent tried to reach api.example.com, and the network access blocked it.",
+  null,
+  "api.example.com",
+  1,
+);
+
 agentEdits.set("proj_farstep", [
+  {
+    ...blockedHost,
+    edit: {
+      ...blockedHost.edit,
+      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
+      state: "proposed",
+    },
+  },
   agentEdit(
     "edt_rule",
     INSTRUCTIONS_TARGET,
@@ -1374,6 +1430,7 @@ agentEdits.set("proj_farstep", [
     null,
     "---\nname: release-notes\ndescription: Write release notes from merged changes.\n---\n\n1. List the changes merged since the last tag.\n2. Group them: new, better, fixed.\n3. Write one plain sentence for each.\n",
     30,
+    true,
   ),
 ]);
 
@@ -1587,7 +1644,10 @@ addThread(
       at: now - 5 * MINUTE,
       approvalId: "appr_demo",
       tool: "bash",
-      input: JSON.stringify({ command: "rm -rf packages/*/dist" }),
+      input: JSON.stringify({
+        command: "rm -rf packages/*/dist && git push origin --delete old-build",
+      }),
+      reason: "This also deletes the branch old-build on GitHub, which you did not ask for.",
     }),
   ],
 );
@@ -2052,7 +2112,7 @@ addThread(
 
 const DEMO_APP = `<!doctype html><html><body style="font-family:system-ui,sans-serif;margin:0;padding:16px">
 <h3 style="margin:0 0 8px">WEB board</h3><ul id="list"></ul>
-<button id="more">Load more</button><p id="status"></p>
+<button id="more">Load more</button> <button id="ask">Plan the week</button><p id="status"></p>
 <script>
 let next = 1;
 const pending = new Map();
@@ -2075,6 +2135,10 @@ window.addEventListener("message", (event) => {
 document.getElementById("more").addEventListener("click", async () => {
   const result = await send("tools/call", { name: "show_board", arguments: { team: "WEB", page: 2 } });
   document.getElementById("status").textContent = JSON.stringify(result).slice(0, 120);
+});
+document.getElementById("ask").addEventListener("click", async () => {
+  const result = await send("ui/message", { role: "user", content: [{ type: "text", text: "Plan the week for WEB-12, WEB-13 and WEB-14." }] });
+  document.getElementById("status").textContent = JSON.stringify(result);
 });
 send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version: "1" }, protocolVersion: "2026-01-26" })
   .then(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*"));
@@ -2209,6 +2273,35 @@ addThread(both, [
     id: "two2",
     at: now - 4 * MINUTE,
     text: "The endpoint has its new name in both repositories. Merge the service first.",
+  }),
+]);
+
+/** One whose pull request someone closed on the host without a merge. */
+const closedThere = withChanges(
+  summary("thr_closed", "Show the route in the chat", "Idle", 5, {
+    branch: "farstep/show-the-route",
+  }),
+  changesOf(both)
+    .slice(0, 1)
+    .map((change) => ({
+      ...change,
+      branch: "farstep/show-the-route",
+      state: "closed",
+      url: "https://github.com/kcc989/farstep/pull/19",
+    })),
+);
+
+addThread(closedThere, [
+  Entry.cases.User.make({ id: "cl1", at: now - 30 * MINUTE, text: "Show the route in the chat." }),
+  Entry.cases.Assistant.make({
+    id: "cl2",
+    at: now - 25 * MINUTE,
+    text: "The route shows above each answer. The pull request is open.",
+  }),
+  Entry.cases.Notice.make({
+    id: "cl3",
+    at: now - 5 * MINUTE,
+    text: "The pull request https://github.com/kcc989/farstep/pull/19 was closed without merging.",
   }),
 ]);
 
@@ -3051,6 +3144,15 @@ let devPreviewKeys: ReadonlyArray<PreviewKey> = [
 
 let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
+let devRunNotes: ReadonlyArray<RunNotes> = [
+  {
+    repository: "kcc989/farstep",
+    text: "- `bun install`, then `bun scripts/dev-api.ts` (port 1338) and `bunx vite packages/web` (port 5173).\n- Open http://localhost:5173. You are signed in, with sample projects.\n- The sample data starts again with each start of the API.",
+    byOwner: false,
+    updatedAt: DEV_T0,
+  },
+];
+
 addThread(
   {
     ...summary("thr_reviewer", "Code review: Fix Safari export button", "Idle", 4, {}),
@@ -3087,6 +3189,74 @@ const devReview = (threadId: string, over: Partial<Review>): Review => ({
   endedAt: now - 5 * MINUTE,
   ...over,
 });
+
+/* A page as the agents' tool makes it, for a change of Farstep itself. */
+const devPage: PageContent = JSON.parse(
+  readFileSync(new URL("./dev-artifacts/explain.json", import.meta.url), "utf8"),
+);
+
+saveArtifact(
+  "explain-guide",
+  devPage.title,
+  ExplainPage.render(devPage),
+  "thr_guide",
+  now - 6 * MINUTE,
+);
+
+addThread(
+  {
+    ...summary("thr_guide", "Explain: Fix Safari export button", "Idle", 6, {}),
+    kind: "reviewer",
+  },
+  [
+    Entry.cases.User.make({
+      id: "ex1",
+      at: now - 9 * MINUTE,
+      text: 'Explain the change "Fix Safari export button".',
+    }),
+    Entry.cases.Artifact.make({
+      id: "ex2",
+      at: now - 6 * MINUTE,
+      artifactId: "explain-guide",
+      version: 1,
+      title: devPage.title,
+    }),
+    Entry.cases.Assistant.make({ id: "ex3", at: now - 6 * MINUTE, text: "The page is ready." }),
+  ],
+);
+
+let devExplain = DEFAULT_EXPLAIN;
+
+/** The page is about an older commit than the change's newest one. */
+let devExplanations: ReadonlyArray<Explanation> = [
+  {
+    threadId: ThreadId.make("thr_safari"),
+    repository: "kcc989/farstep",
+    guideId: ThreadId.make("thr_guide"),
+    head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    state: "done",
+    problem: null,
+    page: {
+      artifactId: ArtifactId.make("explain-guide"),
+      version: 1,
+      head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    },
+    startedAt: now - 9 * MINUTE,
+  },
+];
+
+const devExplains = (artifactId: string) => {
+  const found = devExplanations.find((item) => item.page?.artifactId === artifactId);
+
+  return found === undefined
+    ? null
+    : {
+        threadId: found.threadId,
+        repository: found.repository,
+        old: isOldPage(found, "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192"),
+        running: isExplaining(found, Date.now()),
+      };
+};
 
 let devReviews: ReadonlyArray<Review> = [
   devReview("thr_safari", {
@@ -3213,6 +3383,33 @@ let devReviews: ReadonlyArray<Review> = [
     endedAt: null,
   }),
 ];
+
+/** Give the sample agent a message, or let it wait for the running turn. */
+const sendMessage = (
+  {
+    threadId,
+    text,
+    requestId,
+    attachments,
+  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    readonly threadId: ThreadId;
+    readonly attachments?: ReadonlyArray<Attachment> | undefined;
+  },
+  headers: Readonly<Record<string, string | undefined>>,
+) =>
+  Effect.gen(function* () {
+    const thread = yield* threadOf(threadId);
+    const { sharing } = yield* projectOf(thread.summary.projectId);
+    const by = me(callerId(headers));
+    const base = { requestId, text, attachments: attachments ?? [] };
+
+    const message: WaitingMessage =
+      sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
+
+    if (answering.has(threadId) || thread.summary.state === "Working")
+      yield* setWaiting(threadId, [...waitingOf(threadId), message]);
+    else yield* take(threadId, message);
+  });
 
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
@@ -3354,20 +3551,12 @@ const handlers = Api.toLayer({
     Effect.sleep("600 millis").pipe(
       Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
     ),
-  SendMessage: ({ threadId, text, requestId, attachments }, { headers }) =>
-    Effect.gen(function* () {
-      const thread = yield* threadOf(threadId);
-      const { sharing } = yield* projectOf(thread.summary.projectId);
-      const by = me(callerId(headers));
-      const base = { requestId, text, attachments: attachments ?? [] };
-
-      const message: WaitingMessage =
-        sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
-
-      if (answering.has(threadId) || thread.summary.state === "Working")
-        yield* setWaiting(threadId, [...waitingOf(threadId), message]);
-      else yield* take(threadId, message);
-    }),
+  SendMessage: (payload, { headers }) => sendMessage(payload, headers),
+  SendMcpAppMessage: ({ threadId, text, requestId }, { headers }) =>
+    sendMessage(
+      { threadId, text: mcpAppMessage("linear", text), requestId, attachments: [] },
+      headers,
+    ),
   StopThread: ({ threadId }) => interrupt(threadId),
   // The dev server has no workspaces to start.
   WarmThread: () => Effect.void,
@@ -3854,6 +4043,17 @@ const handlers = Api.toLayer({
         : Effect.succeed(found);
     }),
   ListReviewAgents: () => Effect.succeed(devReviewAgents),
+  ListRunNotes: () => Effect.sync(() => devRunNotes),
+  SaveRunNotes: ({ repository, text }) =>
+    Effect.sync(() => {
+      devRunNotes = devRunNotes.map((item) =>
+        item.repository === repository
+          ? { repository, text, byOwner: text !== "", updatedAt: Date.now() }
+          : item,
+      );
+
+      return devRunNotes;
+    }),
   SaveReviewAgent: ({ agent }) =>
     Effect.sync(() => {
       devReviewAgents = devReviewAgents.some((item) => item.id === agent.id)
@@ -3867,6 +4067,25 @@ const handlers = Api.toLayer({
       devReviewAgents = devReviewAgents.filter((item) => item.id !== agentId);
 
       return devReviewAgents;
+    }),
+  ListExplanations: ({ threadId }) =>
+    Effect.succeed(
+      devExplanations.filter((item) => threadId === null || item.threadId === threadId),
+    ),
+  ExplainChange: ({ threadId }) =>
+    Effect.sync(() => {
+      devExplanations = devExplanations.map((item) =>
+        item.threadId === threadId
+          ? { ...item, state: "running" as const, startedAt: Date.now() }
+          : item,
+      );
+    }),
+  GetExplainSettings: () => Effect.succeed(devExplain),
+  SaveExplainSettings: ({ settings }) =>
+    Effect.sync(() => {
+      devExplain = settings;
+
+      return devExplain;
     }),
   SetAutoFix: ({ threadId, on }) =>
     Effect.map(threadOf(threadId), (thread) => {
@@ -3899,6 +4118,7 @@ const handlers = Api.toLayer({
           state: "ready" as const,
           allowed: artifactGrants.has(`${artifactId}:${server}/${tool}`),
         })),
+        explains: devExplains(artifactId),
       };
     }),
   ArtifactData: ({ projectId: project, artifactId, request }) =>
@@ -4216,7 +4436,18 @@ const handlers = Api.toLayer({
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
         else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
-        else if (text === null) filesOf(key).delete(target);
+        else if (target.startsWith(HOST_TARGET)) {
+          const host = target.slice(HOST_TARGET.length);
+
+          for (const [index, environment] of environments.entries())
+            environments[index] = {
+              ...environment,
+              allowedHosts: [
+                ...environment.allowedHosts.filter((item) => item !== host),
+                ...(text === null ? [] : [host]),
+              ],
+            };
+        } else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
@@ -4244,8 +4475,14 @@ const handlers = Api.toLayer({
       for (const item of store.keys())
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
-  ListAutomations: () => Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
-  SaveAutomation: ({ automationId, draft }) =>
+  ListAutomations: () =>
+    Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: Routines.IDEAS })),
+  // The sample project is a web app with tests and docs, and no CI file.
+  ListRoutines: () =>
+    Effect.sync(() =>
+      Routines.offered(["code", "tests", "web", "docs", "dependencies"], automations),
+    ),
+  SaveAutomation: ({ automationId, draft, routine }) =>
     Effect.gen(function* () {
       const problem = automationProblem(draft, Date.now());
 
@@ -4255,7 +4492,8 @@ const handlers = Api.toLayer({
 
       return replaceAutomation({
         ...madeBefore,
-        id: AutomationId.make(id("auto")),
+        id:
+          routine === undefined ? AutomationId.make(id("auto")) : Routines.automationIdOf(routine),
         enabled: true,
         by: "person",
         createdAt: Date.now(),
@@ -4347,6 +4585,25 @@ const handlers = Api.toLayer({
       ]);
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
+  // `FARSTEP_DEV_AUTO_NOTICE=show` shows the notice about Auto in the project chat.
+  GetAutoNotice: () => Effect.sync(() => autoNotice),
+  AnswerAutoNotice: () =>
+    Effect.sync(() => {
+      autoNotice = NO_NOTICE;
+
+      return autoNotice;
+    }),
+  // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
+  GetPrinciples: () => Effect.sync(() => principles),
+  AnswerPrinciples: ({ answer }) =>
+    Effect.sync(() => {
+      principles = {
+        offer: false,
+        threadId: answer === "draft" ? ThreadId.make("thr_retry") : null,
+      };
+
+      return principles;
     }),
   GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
   SaveGoal: ({ goalId: given, start, ...draft }) =>
@@ -4440,12 +4697,20 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, size, ...rest }) =>
+  SaveEnvironment: ({
+    id: key,
+    secretValues: _values,
+    projectId: _project,
+    size,
+    webPages,
+    ...rest
+  }) =>
     Effect.sync(() => {
       const environment: Environment = {
         id: key ?? EnvironmentId.make(id("env")),
         image: "farstep/workspace",
         size: size ?? "standard-1",
+        webPages: webPages ?? true,
         ...rest,
       };
 

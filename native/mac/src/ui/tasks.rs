@@ -5,9 +5,10 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, spinner};
 use crate::app::State;
-use crate::generated::contract::{ChangeRequestState, ThreadState};
+use crate::generated::contract::ThreadState;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::issues::change_word;
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
 
@@ -93,20 +94,14 @@ fn jump(s: &State, p: &Palette) -> El {
 /// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
 fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
-    let landed = thread.change.as_ref().is_some_and(|change| change.state == ChangeRequestState::Merged);
-    let status = match thread.state {
-        _ if landed => "Merged",
-        ThreadState::Landing => "Merging",
-        ThreadState::Resolved => "Merged",
-        _ => "Open",
-    };
+    let status = change_word(thread);
     let name = match (&thread.pr_url, &thread.change) {
         (Some(url), _) => format!("#{}", url.rsplit('/').next().unwrap_or_default()),
         (None, Some(change)) => format!("+{} −{}", change.insertions.0, change.deletions.0),
         (None, None) => return None,
     };
     let style = sans(13.5, 20.25, 500.0);
-    let ink = if status == "Merged" { p.ink3.c() } else { p.primary.c() };
+    let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
     let chip = row()
         .h(38.0)
         .px(14.0)
@@ -146,5 +141,14 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let jump = s.far_up.then(|| jump(s, p));
-    [jump, super::goals::card(s, p, room), status(s, p)].into_iter().flatten().collect()
+    [
+        jump,
+        super::goals::card(s, p, room),
+        super::auto_notice::card(s, p),
+        super::principles::offer(s, p, room),
+        status(s, p),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

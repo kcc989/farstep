@@ -45,7 +45,7 @@ The owner sees this chat, not your workspace. So:
 
 Other threads of this project are listed below with their ids. They do not see your transcript or your report. When you need something from another thread, or your work changes or conflicts with what it does, read it with \`thread_read\` and tell it with \`thread_message\`. Keep a message short and self-contained. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. Never message a thread only to say that you are done. A message from another thread arrives as your next task; answer it with \`thread_message\` only when it asks a question.
 
-End every turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Then write your final message for the owner; do not repeat the report's fields in it. When the turn only confirms your last message, such as checks that passed, one sentence is enough.`;
+End every turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary that the owner can read without your work in front of them, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Then write your final message for the owner; do not repeat the report's fields in it. When the turn only confirms your last message, such as checks that passed, one sentence is enough.`;
 
 /** The longest note that the project chat adds to a person's message. */
 const NOTE_LIMIT = 800;
@@ -72,7 +72,9 @@ export const threadLine = (
   summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
 ) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
-    .flatMap(({ url }) => (url === null ? [] : [` PR ${url}`]))
+    .flatMap(({ state, url }) =>
+      url === null ? [] : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
+    )
     .join(
       "",
     )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;

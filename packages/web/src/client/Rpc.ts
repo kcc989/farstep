@@ -699,6 +699,15 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
   },
 ) {}
 
+/** It reads the project's code, so it is not asked again and again. */
+export class ListRoutines extends UiRpc.QueryService<ListRoutines>()("farstep/ListRoutines", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRoutines",
+  tags: [AutomationsTag],
+  staleTime: "5 minutes",
+}) {}
+
 export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
   "farstep/ListAutomationRuns",
   {
@@ -821,6 +830,28 @@ export class ActOnGoal extends UiRpc.CommandService<ActOnGoal>()("farstep/ActOnG
   tag: "ActOnGoal",
   invalidates: () => [GoalTag],
 }) {}
+
+/* Principles. */
+
+export const PrinciplesTag = Query.Tag("principles");
+
+export class GetPrinciples extends UiRpc.QueryService<GetPrinciples>()("farstep/GetPrinciples", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPrinciples",
+  tags: [PrinciplesTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerPrinciples extends UiRpc.CommandService<AnswerPrinciples>()(
+  "farstep/AnswerPrinciples",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerPrinciples",
+    invalidates: () => [PrinciplesTag, ThreadsTag],
+  },
+) {}
 
 /* Project storage. */
 
@@ -1114,6 +1145,20 @@ export class SetControls extends UiRpc.CommandService<SetControls>()("farstep/Se
   tag: "SetControls",
   invalidates: () => [ControlsTag],
 }) {}
+
+/** The one notice about tools on Allow since before auto mode checked calls. */
+export class GetAutoNotice extends UiRpc.QueryService<GetAutoNotice>()("farstep/GetAutoNotice", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetAutoNotice",
+  tags: [ControlsTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerAutoNotice extends UiRpc.CommandService<AnswerAutoNotice>()(
+  "farstep/AnswerAutoNotice",
+  { group: Api, client: ApiClient, tag: "AnswerAutoNotice", invalidates: () => [ControlsTag] },
+) {}
 
 export class AnswerApproval extends UiRpc.CommandService<AnswerApproval>()(
   "farstep/AnswerApproval",
@@ -1421,12 +1466,70 @@ export class SaveReviewAgent extends UiRpc.CommandService<SaveReviewAgent>()(
   },
 ) {}
 
+export class ListRunNotes extends UiRpc.QueryService<ListRunNotes>()("farstep/ListRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRunNotes",
+  tags: [ReviewsTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class SaveRunNotes extends UiRpc.CommandService<SaveRunNotes>()("farstep/SaveRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveRunNotes",
+  invalidates: () => [ReviewsTag],
+}) {}
+
 export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()(
   "farstep/DeleteReviewAgent",
   {
     group: Api,
     client: ApiClient,
     tag: "DeleteReviewAgent",
+    invalidates: () => [ReviewsTag],
+  },
+) {}
+
+/* ---------- pages that explain a change ---------- */
+
+/** One is made in minutes. */
+export class ListExplanations extends UiRpc.QueryService<ListExplanations>()(
+  "farstep/ListExplanations",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListExplanations",
+    tags: [ReviewsTag],
+    staleTime: "3 seconds",
+    refetchInterval: "6 seconds",
+  },
+) {}
+
+export class ExplainChange extends UiRpc.CommandService<ExplainChange>()("farstep/ExplainChange", {
+  group: Api,
+  client: ApiClient,
+  tag: "ExplainChange",
+  invalidates: () => [ReviewsTag, ArtifactsTag],
+}) {}
+
+export class GetExplainSettings extends UiRpc.QueryService<GetExplainSettings>()(
+  "farstep/GetExplainSettings",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetExplainSettings",
+    tags: [ReviewsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SaveExplainSettings extends UiRpc.CommandService<SaveExplainSettings>()(
+  "farstep/SaveExplainSettings",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SaveExplainSettings",
     invalidates: () => [ReviewsTag],
   },
 ) {}

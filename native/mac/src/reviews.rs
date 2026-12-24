@@ -6,9 +6,10 @@ use rune::TextEdit;
 use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
-    ListReviews, ListReviewsPayload, ModelChoice, Proof, ProofResult, Review, ReviewAgent, ReviewAgentKind,
-    ReviewComment, ReviewState, SaveReviewAgent, SaveReviewAgentPayload, SendMessage, SendReview, SendReviewPayload,
-    SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload,
+    ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
+    ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
+    SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
+    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -42,6 +43,8 @@ pub struct Form {
     pub is_new: bool,
     pub name: TextEdit,
     pub instructions: TextEdit,
+    /// Only for the verifier: how to run each repository, as it was and as it is written now.
+    pub notes: Vec<(RunNotes, TextEdit)>,
     pub paths: TextEdit,
     pub model: Option<ModelChoice>,
     pub enabled: bool,
@@ -62,8 +65,8 @@ pub enum News {
     Listed(Vec<Review>),
     /// A change to a finding ended, or a review started: why it failed, and the reviews now.
     Changed(Result<(), String>, Option<Vec<Review>>),
-    /// The agents were saved.
-    Saved(Result<Vec<ReviewAgent>, String>),
+    /// The agents were saved, with what is known about running the project when that changed.
+    Saved(Saved),
 }
 
 pub fn is_running(review: &Review, now: f64) -> bool {
@@ -107,7 +110,7 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
     match (review.state, open_findings(review).len()) {
         (ReviewState::Running | ReviewState::Failed, _) => "Did not finish".into(),
-        (ReviewState::Skipped, _) => "Skipped: no matching files".into(),
+        (ReviewState::Skipped, _) => review.problem.clone().unwrap_or_else(|| "Skipped: no matching files".into()),
         (ReviewState::Done, _) if review.proof.is_some() => proof_text(proof_of(review)),
         (ReviewState::Done, 0) => "Passed".into(),
         (ReviewState::Done, 1) => "1 open finding".into(),
@@ -124,6 +127,10 @@ pub fn agents(client: &Client, project_id: &str) -> Vec<ReviewAgent> {
     client.call::<ListReviewAgents>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
 }
 
+pub fn run_notes(client: &Client, project_id: &str) -> Vec<RunNotes> {
+    client.call::<ListRunNotes>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
+}
+
 /// Applies what a job of the screen on show brought back.
 pub fn take(s: &mut State, news: News) {
     match news {
@@ -138,8 +145,11 @@ pub fn take(s: &mut State, news: News) {
         News::Saved(result) => {
             s.review_agents.busy = false;
             match result {
-                Ok(now) => {
+                Ok((now, notes)) => {
                     s.data.review_agents = now;
+                    if let Some(notes) = notes {
+                        s.data.run_notes = notes;
+                    }
                     s.review_agents.form = None;
                 }
                 // What the person wrote stays in its form.
@@ -237,6 +247,12 @@ fn paths_of(text: &str) -> Vec<String> {
 
 pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
     s.review_agents.notice = None;
+    let notes = match agent.and_then(|agent| agent.kind) {
+        Some(ReviewAgentKind::Verify) => {
+            s.data.run_notes.iter().map(|known| (known.clone(), TextEdit::new(known.text.clone()))).collect()
+        }
+        _ => Vec::new(),
+    };
     s.review_agents.form = Some(match agent {
         Some(agent) => Form {
             id: agent.id.clone(),
@@ -244,6 +260,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             is_new: false,
             name: TextEdit::new(agent.name.clone()),
             instructions: TextEdit::new(agent.instructions.clone()),
+            notes,
             paths: TextEdit::new(agent.paths.join(", ")),
             model: agent.model.clone(),
             enabled: agent.enabled,
@@ -255,6 +272,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             is_new: true,
             name: TextEdit::default(),
             instructions: TextEdit::default(),
+            notes,
             paths: TextEdit::default(),
             model: None,
             enabled: true,
@@ -263,7 +281,9 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
     });
 }
 
-fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<Vec<ReviewAgent>, String> + Send + 'static) {
+type Saved = Result<(Vec<ReviewAgent>, Option<Vec<RunNotes>>), String>;
+
+fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Saved + Send + 'static) {
     let Route::ReviewAgents(project_id) = s.route.clone() else { return };
     if s.review_agents.busy {
         return;
@@ -275,11 +295,17 @@ fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<Vec<Revi
     });
 }
 
-fn save_agent(s: &mut State, agent: ReviewAgent) {
+/// Saves an agent, and how to run the repositories where the person wrote it.
+fn save_agent(s: &mut State, agent: ReviewAgent, notes: Vec<(String, String)>) {
     save_agents(s, move |client, project_id| {
-        client
-            .call::<SaveReviewAgent>(&SaveReviewAgentPayload { project_id: project_id.to_owned(), agent })
-            .map_err(|e| error_text(e, "Could not save. Try again."))
+        let failed = |e| error_text(e, "Could not save. Try again.");
+        let mut known = None;
+        for (repository, text) in notes {
+            let payload = SaveRunNotesPayload { project_id: project_id.to_owned(), repository, text };
+            known = Some(client.call::<SaveRunNotes>(&payload).map_err(failed)?);
+        }
+        let payload = SaveReviewAgentPayload { project_id: project_id.to_owned(), agent };
+        client.call::<SaveReviewAgent>(&payload).map(|agents| (agents, known)).map_err(failed)
     });
 }
 
@@ -296,11 +322,17 @@ pub fn save(s: &mut State) {
         paths: paths_of(&form.paths.text),
         model: form.model.clone(),
     };
-    save_agent(s, agent);
+    let written = form
+        .notes
+        .iter()
+        .filter(|(known, edit)| known.text != edit.text)
+        .map(|(known, edit)| (known.repository.clone(), edit.text.clone()))
+        .collect();
+    save_agent(s, agent, written);
 }
 
 pub fn toggle(s: &mut State, agent: &ReviewAgent) {
-    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() });
+    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() }, Vec::new());
 }
 
 pub fn delete(s: &mut State) {
@@ -308,6 +340,7 @@ pub fn delete(s: &mut State) {
     save_agents(s, move |client, project_id| {
         client
             .call::<DeleteReviewAgent>(&DeleteReviewAgentPayload { project_id: project_id.to_owned(), agent_id })
+            .map(|agents| (agents, None))
             .map_err(|e| error_text(e, "It was not deleted. Try again."))
     });
 }

@@ -5,8 +5,11 @@ use rune::{El, ScrollSpec, col, el, row};
 
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
-use crate::app::{State, ago};
-use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
+use crate::app::{Route, State, ago};
+use crate::explain;
+use crate::generated::contract::{
+    ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ArtifactView, ProjectIcon,
+};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::page::{self, Asked, Call};
@@ -19,16 +22,19 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
     let id = artifact_id.to_owned();
     let on = page::tab_of(s, artifact_id).is_some();
-    // A page from the list has no tab that says its name.
-    let back = (!on).then(|| icon_button(p, &icons::BACK).help("All pages").key("page-back").on_press(page::close));
+    let in_thread = matches!(s.route, Route::Thread(..));
+    // A page from the list, or beside a thread, has no tab that says its name.
+    let named = !on || in_thread;
+    let hint = if in_thread { "Close" } else { "All pages" };
+    let back = named.then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
     let title = view
-        .filter(|_| !on)
+        .filter(|_| named)
         .map(|view| label(&view.summary.title, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate());
     let name = view.map(|view| page::tab_name(&view.summary.title)).unwrap_or_default();
     let head = row()
         .w_full()
         .h(40.0)
-        .pl(if on { 12.0 } else { 4.0 })
+        .pl(if named { 4.0 } else { 12.0 })
         .pr(10.0)
         .gap(8.0)
         .items_center()
@@ -60,8 +66,45 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
         .border_layout()
         .child(head)
         .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
+        .children(view.and_then(|view| old_bar(s, p, view)))
         .child(body)
         .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
+}
+
+/// The page explains a commit that is not the change's newest one any more (`oldBar`).
+fn old_bar(s: &State, p: &Palette, view: &ArtifactView) -> Option<El> {
+    let about = view.explains.as_ref()?.as_ref().filter(|about| about.old)?;
+    let sub = if about.running { "An agent makes a new page now." } else { "What it says can be wrong now." };
+    let sub = s.explain.notice.as_deref().unwrap_or(sub);
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .child(label("The change has newer commits than this page.", sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
+        .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+    let update = (!about.running).then(|| {
+        let (thread_id, repository) = (about.thread_id.clone(), about.repository.clone());
+        let update = button(p, "Update the page", false, 32.0).key("page-update");
+        if s.explain.busy {
+            update.opacity(0.45)
+        } else {
+            update.on_press(move |s: &mut State| explain::ask(s, thread_id.clone(), Some(repository.clone())))
+        }
+    });
+    Some(
+        row()
+            .key("page-old")
+            .w_full()
+            .py(10.0)
+            .pl(16.0)
+            .pr(10.0)
+            .gap(10.0)
+            .items_center()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+            .border_layout()
+            .child(words)
+            .children(update),
+    )
 }
 
 /// The page's code failed: the thread that made it can correct it (`faultBar`).
@@ -131,18 +174,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
                 .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
         )
-        .child(
-            col()
-                .key("page-question-args")
-                .w_full()
-                .max_h(180.0)
-                .py(10.0)
-                .px(12.0)
-                .radius(tokens::RADIUS_CONTROL)
-                .fill(p.sunken.c())
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(label(args, words, p.ink.c()).wrap().selectable(true).w_full()),
-        )
+        .child(asked_text(p, args, words).key("page-question-args"))
         .child(
             row()
                 .w_full()
@@ -161,6 +193,19 @@ fn question(p: &Palette, call: &Call) -> El {
                         .key("page-once"),
                 ),
         )
+}
+
+/// The text that a question is about. A long one scrolls.
+pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
+    col()
+        .w_full()
+        .max_h(180.0)
+        .py(10.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
 }
 
 /// A thread put a page in the side panel, or took it out. The button turns that around, whoever

@@ -19,7 +19,7 @@ const GITHUB: &str = "GITHUB_TOKEN";
 /// `SIZE_LABEL`, in `WorkspaceSize.literals` order.
 const SIZES: [(WorkspaceSize, &str, &str); 5] = [
     (WorkspaceSize::Basic, "basic", "1/4 vCPU, 1 GB memory, 4 GB disk"),
-    (WorkspaceSize::Standard1, "standard-1", "1/2 vCPU, 4 GB memory, 8 GB disk"),
+    (WorkspaceSize::Standard1, "standard-1", "4 vCPU, 4 GB memory, 8 GB disk"),
     (WorkspaceSize::Standard2, "standard-2", "1 vCPU, 6 GB memory, 12 GB disk"),
     (WorkspaceSize::Standard3, "standard-3", "2 vCPU, 8 GB memory, 16 GB disk"),
     (WorkspaceSize::Standard4, "standard-4", "4 vCPU, 12 GB memory, 20 GB disk"),
@@ -273,10 +273,8 @@ fn code_editor(
         .child(input)
 }
 
-/// `.network-limited`: package managers, their hosts, and the extra allowed hosts.
-fn limited(s: &State, p: &Palette) -> El {
-    let count: usize = PACKAGE_MANAGER_HOSTS.iter().map(|(_, hosts)| hosts.len()).sum();
-    let on = s.env_package_managers;
+/// `.check-row`: a checkbox with its text.
+fn check_row(p: &Palette, on: bool, text: &str) -> El {
     let check = row()
         .size(13.0, 13.0)
         .center()
@@ -284,16 +282,19 @@ fn limited(s: &State, p: &Palette) -> El {
         .fill(if on { p.signal.c() } else { p.raised.c() })
         .border(1.0, if on { p.signal.c() } else { p.ink3.c() });
     let check = if on { check.child(icon(&icons::CHECK_W24, 11.0, p.on_ink.c())) } else { check };
+    row().gap(8.0).items_center().pl(4.0).child(check).child(label(text, sans(14.0, 21.0, 400.0), p.ink.c()))
+}
+
+const WEB_PAGES_NOTE: &str = "Agents can read a page that you, a search or a page they read named. Commands and the browser reach only the hosts above, and package managers are for downloads only.";
+
+/// `.network-limited`: package managers, their hosts, and the extra allowed hosts.
+fn limited(s: &State, p: &Palette) -> El {
+    let count: usize = PACKAGE_MANAGER_HOSTS.iter().map(|(_, hosts)| hosts.len()).sum();
     let toggle_row = row()
         .gap(8.0)
         .items_center()
         .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .pl(4.0)
-                .child(check)
-                .child(label("Allow package managers", sans(14.0, 21.0, 400.0), p.ink.c()))
+            check_row(p, s.env_package_managers, "Allow package managers")
                 .on_press(|s: &mut State| s.env_package_managers = !s.env_package_managers),
         )
         .child(
@@ -360,6 +361,11 @@ fn limited(s: &State, p: &Palette) -> El {
         );
     body.child(label("Allowed hosts", sans(14.0, 21.0, 600.0), p.ink.c()))
         .child(row().w_full().gap(8.0).items_center().children(chips).child(add))
+        .child(
+            check_row(p, s.env_web_pages, "Read web pages of other hosts")
+                .on_press(|s: &mut State| s.env_web_pages = !s.env_web_pages),
+        )
+        .child(label(WEB_PAGES_NOTE, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap())
 }
 
 /// "184 MB", "1.2 GB", "12 KB" (`formatBytes` on this page).

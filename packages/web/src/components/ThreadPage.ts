@@ -32,6 +32,7 @@ import {
   type ChangeRequest,
   type ThreadChange,
   changesOf,
+  mainChangeOf,
   type ThreadSummary,
   outcomeLabel,
   type WorkerReport,
@@ -99,7 +100,7 @@ import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
 import { taskList } from "./Tasks.ts";
-import { steadyMarkdown } from "../ui/LiveText.ts";
+import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
@@ -110,10 +111,13 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { GoalCard } from "./Goal.ts";
+import { AutoNoticeCard } from "./AutoNotice.ts";
+import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
+import { ChangeExplanation } from "./Explain.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -283,6 +287,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   },
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
+  /** A thread that explains a change shows its newest page. */
+  ShowedPage: { artifactId: Schema.String, version: Schema.Number },
   ToggledPanel: {},
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
@@ -1015,7 +1021,9 @@ const reportCard = (
           h.span.class("fact-value").children(testsLabel(report)),
         ),
     ),
-    h.p.class("report-summary").children(report.failureCause ?? report.summary.slice(0, 600)),
+    Markdown.view(h, parse(clipMarkdown(report.failureCause ?? report.summary, 600)), {
+      views: codeViews(entry.id),
+    }).class("prose", "report-summary"),
   );
 };
 
@@ -1145,6 +1153,37 @@ const artifactCard = (
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
 };
 
+/** The newest page of a thread that explains a change: it opens by itself beside the chat. */
+const guideCard = (
+  h: H,
+  entry: Extract<Entry, { _tag: "Artifact" }>,
+  open: { readonly artifactId: string; readonly version: number } | null,
+) =>
+  pageCard(h, entry, open)
+    .key(`page-${entry.id}`)
+    .onMount(
+      ArtifactAppeared().pipe(
+        Mount.map(() =>
+          ThreadPageMessage.ShowedPage({ artifactId: entry.artifactId, version: entry.version }),
+        ),
+      ),
+    );
+
+/** Whether the review pane can offer a page for the change, and the commit to compare it with. */
+const explainable = (summary: ThreadSummary | null, repository: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  const change =
+    repository === null
+      ? mainChangeOf(changes)
+      : changes.find((item) => item.repository === repository);
+
+  return {
+    open: change?.state === "open" && change.head !== undefined && summary?.state !== "Resolved",
+    head: change?.head ?? null,
+  };
+};
+
 const pageCard = (
   h: H,
   entry: Extract<Entry, { _tag: "Artifact" }>,
@@ -1200,6 +1239,7 @@ const header = (
   panel: ReadonlyArray<Content | null> | null,
   edit: ThreadEdit,
   beside: boolean,
+  browser: boolean,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1232,7 +1272,8 @@ const header = (
       )
       .attr("aria-label", worker ? "Back to the project" : "Projects")
       .children(icon(h, "back", 18)),
-    project === null
+    // Beside the chat the width goes to the title.
+    project === null || beside
       ? null
       : h.span.class("project-icon", `hue-${hueOf(project)}`).children(icon(h, iconOf(project))),
     worker
@@ -1259,15 +1300,18 @@ const header = (
                   key === "Escape" ? ThreadPageMessage.CancelledRename() : undefined,
                 ),
             )
-        : h.h1.class("thread-title").children(
-            worker ? summary.title : projectName,
-            summary.starred === true
-              ? h.span
-                  .class("thread-star-mark")
-                  .attr("aria-label", "Starred")
-                  .children(icon(h, "star", 14))
-              : null,
-          ),
+        : h.h1
+            .class("thread-title")
+            .attr("title", worker ? summary.title : projectName)
+            .children(
+              worker ? summary.title : projectName,
+              summary.starred === true
+                ? h.span
+                    .class("thread-star-mark")
+                    .attr("aria-label", "Starred")
+                    .children(icon(h, "star", 14))
+                : null,
+            ),
       worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
@@ -1276,23 +1320,14 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    own
+    // Beside the chat only the full-page button and the menu stay; the rest is in the menu.
+    own && !beside
       ? h.button
           .class("button-quiet")
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    worker ? threadTools(h, own) : null,
-    own
-      ? threadMenu(h, summary, edit)
-      : worker
-        ? null
-        : h.a
-            .class("icon-button")
-            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-            .attr("aria-label", "Project settings")
-            .attr("title", "Project settings")
-            .children(icon(h, "gear", 17)),
+    own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
     beside
       ? h.a
           .class("icon-button")
@@ -1301,6 +1336,16 @@ const header = (
           .attr("title", "Open as a full page")
           .children(icon(h, "expand", 16))
       : null,
+    own
+      ? threadMenu(h, summary, edit, { beside, browser })
+      : worker
+        ? null
+        : h.a
+            .class("icon-button")
+            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+            .attr("aria-label", "Project settings")
+            .attr("title", "Project settings")
+            .children(icon(h, "gear", 17)),
     panel,
   );
 };
@@ -1312,9 +1357,15 @@ type ThreadEdit = {
   readonly confirmDelete: boolean;
 };
 
-/** The header's "more" menu on a worker thread: star, rename, delete. */
-const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
+/** The header's "more" menu on a worker thread: the actions without their own button, then star, rename, delete. */
+const threadMenu = (
+  h: H,
+  summary: ThreadSummary,
+  edit: ThreadEdit,
+  shown: { readonly beside: boolean; readonly browser: boolean },
+) => {
   const starred = summary.starred === true;
+  const resolved = summary.state === "Resolved";
 
   return h.div.class("thread-menu-anchor").children(
     h.button
@@ -1343,6 +1394,39 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
                     .children(icon(h, "trash", 15), "Delete thread"),
                 ]
               : [
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedResolve({ resolved: !resolved }))
+                        .children(icon(h, "check", 15), resolved ? "Reopen" : "Resolve")
+                    : null,
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "Watch the agent's browser, or take it over")
+                    .on("click", ThreadPageMessage.ToggledBrowser())
+                    .children(
+                      icon(h, "globe", 15),
+                      shown.browser ? "Close browser" : "Open browser",
+                    ),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "A new thread with a copy of this one")
+                    .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
+                    .children(icon(h, "fork", 15), "Fork thread"),
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedShare())
+                        .children(icon(h, "share", 15), "Share or export")
+                    : null,
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
@@ -1404,7 +1488,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
   );
 };
 
-/** Fork and Share in the header of a thread or a chat. */
+/** Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
 const threadTools = (h: H, forkable: boolean) => [
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
@@ -1425,14 +1509,17 @@ const threadTools = (h: H, forkable: boolean) => [
         .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
         .children(icon(h, "fork", 17))
     : null,
+  shareButton(h),
+];
+
+const shareButton = (h: H) =>
   h.button
     .class("icon-button")
     .attr("type", "button")
     .attr("aria-label", "Share or export thread")
     .attr("title", "Share a read-only link or export")
     .on("click", ThreadPageMessage.ClickedShare())
-    .children(icon(h, "share", 17)),
-];
+    .children(icon(h, "share", 17));
 
 /** An icon button under a message. */
 const turnTool = (h: H, glyph: IconName, label: string, onClick: Msg) =>
@@ -1892,6 +1979,10 @@ const prStatus: Record<ThreadSummary["state"], string> = {
   Resolved: "Merged",
 };
 
+/** Where one change is. The state of its thread says it for an open one. */
+const changeWord = (summary: ThreadSummary, change: ThreadChange) =>
+  ({ merged: "Merged", closed: "Closed", open: prStatus[summary.state] })[change.state];
+
 const checkGlyph: Record<PullRequestCheck["state"], "check" | "close" | "clock" | "forward"> = {
   success: "check",
   failure: "close",
@@ -1962,7 +2053,7 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How the change stands against newer work on its base; null when there is nothing to say. */
-const baseNote = (change: ChangeRequest) => {
+const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
   if (change.baseState === "conflict")
     return `Conflicts with newer work on ${change.base}. Merge asks your agent to fix them first.`;
 
@@ -2037,7 +2128,7 @@ const changeCard = (
                   : `${change.repository} #${prNumber(url)}`,
             ),
           h.span.class("spacer"),
-          h.span.children(open ? prStatus[summary.state] : "Merged"),
+          h.span.children(changeWord(summary, change)),
         ),
       alone ? h.div.class("pr-card-title").children(summary.title) : null,
       h.div
@@ -2072,6 +2163,16 @@ const changeCard = (
           })
         : null,
       alone && open ? autoFixRow(h, summary) : null,
+      ChangeExplanation(h, {
+        key: `explanation-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+      }),
       ReviewFindings(h, {
         key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
         props: {
@@ -2226,8 +2327,8 @@ const changeChips = (h: H, summary: ThreadSummary) => {
   return changes.map((change) => {
     const { repository, url } = change;
     const alone = changes.length === 1;
-    const status = change.state === "merged" ? "Merged" : prStatus[summary.state];
-    const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
+    const status = changeWord(summary, change);
+    const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
     const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
 
     const look = (name: string) => [
@@ -2785,7 +2886,14 @@ const approvalCard = (
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
-    props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
+    props: {
+      threadId,
+      approvalId: entry.approvalId,
+      tool: entry.tool,
+      input: entry.input,
+      reason: entry.reason ?? null,
+      done,
+    },
   });
 
 const modelPicker = (
@@ -2940,6 +3048,8 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
+  const lastPage = blocks.findLast((block) => block.kind === "artifact");
+
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
@@ -3064,7 +3174,9 @@ const transcript = (
             },
           });
         case "artifact":
-          return artifactCard(h, block.entry, open, ui.project, false);
+          return view.summary?.kind === "reviewer" && block === lastPage
+            ? guideCard(h, block.entry, open)
+            : artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -3901,6 +4013,9 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    // On a narrow page the panel lies over the chat, so there the card waits for a click.
+    ShowedPage: ($, artifact) =>
+      globalThis.matchMedia("(max-width: 1180px)").matches ? $.model : $.evolve({ artifact }),
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
@@ -4159,7 +4274,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedResolve: ($, { resolved }) =>
-      $.run(
+      $.evolve({ menu: null }).run(
         ResolveThread.make({ threadId: $.props.threadId, resolved }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
@@ -4242,7 +4357,7 @@ export const ThreadPageNoDeps = Html.component({
     ClickedExport: ($, file) => $.run(DownloadText.make(file).pipe(Command.asNoop)),
     ClickedCopyShare: ($, { url }) => $.evolve({ copied: "share" }).run(copied("share", url)),
     ClickedFork: ($, { upTo }) =>
-      $.evolve({ notice: null }).run(
+      $.evolve({ notice: null, menu: null }).run(
         ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
           Command.match({
             onSuccess: (fork) =>
@@ -4316,7 +4431,8 @@ export const ThreadPageNoDeps = Html.component({
     OpenedReview: ($, { repository }) =>
       $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
-    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
+    ToggledBrowser: ($) =>
+      $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(
@@ -4499,6 +4615,7 @@ export const ThreadPageNoDeps = Html.component({
                     confirmDelete: model.confirmDelete,
                   },
                   h.props.beside === true,
+                  model.browser,
                 ),
             h.div
               .class(
@@ -4602,6 +4719,22 @@ export const ThreadPageNoDeps = Html.component({
                       orchestrator && project !== null
                         ? GoalCard(h, {
                             key: `goal-${project.id}`,
+                            props: { projectId: project.id },
+                            onEmit: {
+                              Opened: ({ threadId }) =>
+                                ThreadPageMessage.OpenedThread({ threadId }),
+                            },
+                          })
+                        : null,
+                      orchestrator && project !== null
+                        ? AutoNoticeCard(h, {
+                            key: `auto-notice-${project.id}`,
+                            props: { projectId: project.id },
+                          })
+                        : null,
+                      orchestrator && project !== null
+                        ? PrinciplesOffer(h, {
+                            key: `principles-${project.id}`,
                             props: { projectId: project.id },
                             onEmit: {
                               Opened: ({ threadId }) =>
@@ -4844,6 +4977,7 @@ export const ThreadPageNoDeps = Html.component({
                           threadId: h.props.threadId,
                           repository: model.reviewOf,
                           pushed: summary !== null && changesOf(summary).length > 0,
+                          ...explainable(summary, model.reviewOf),
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {

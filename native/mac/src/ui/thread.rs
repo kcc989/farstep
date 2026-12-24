@@ -30,6 +30,7 @@ use crate::generated::contract::{
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::issues::{change_word, has_open_change};
 use crate::layer::is_chat;
 use crate::mcp_input::choose;
 use crate::reveal::{shown, steady_id, writing};
@@ -61,6 +62,7 @@ enum Block<'a> {
         change: &'a ArtifactTabChange,
     },
     Artifact {
+        artifact_id: &'a str,
         title: &'a str,
         version: f64,
     },
@@ -78,6 +80,8 @@ enum Block<'a> {
         approval_id: &'a str,
         tool: &'a str,
         input: &'a str,
+        /// Why auto mode stopped the call; none when a rule asked.
+        reason: Option<&'a str>,
         done: Option<EntryApprovalDoneDecision>,
     },
     /// The agent's own question to the owner (`ask_owner`), with choices to press.
@@ -159,7 +163,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::Artifact { artifact_id, tab: Some(change), .. } => {
                 blocks.push((id, Block::Tab { artifact_id, change }));
             }
-            Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
+            Entry::Artifact { artifact_id, title, version, .. } => {
+                blocks.push((id, Block::Artifact { artifact_id, title, version: version.0 }))
+            }
             Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
                 let Some(request) = requests.first() else { continue };
                 blocks.push((
@@ -178,9 +184,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
             Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
-            Entry::Approval { approval_id, tool, input, .. } => blocks.push((
+            Entry::Approval { approval_id, tool, input, reason, .. } => blocks.push((
                 id,
-                Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
+                Block::Approval {
+                    approval_id,
+                    tool,
+                    input,
+                    reason: reason.as_deref(),
+                    done: decided.get(approval_id.as_str()).copied(),
+                },
             )),
             _ => {}
         }
@@ -245,7 +257,42 @@ fn app_card(s: &State, p: &Palette, app_id: &str, server: &str, tool: &str) -> E
     };
     let head = el().w_full().px(14.0).py(10.0).child(label(format!("{server} · {tool}"), meta, p.ink3.c()).truncate());
     let card = col().w_full().max_w(640.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
-    elevate(card, p.card).child(head).child(line()).child(body)
+    let question = frame
+        .and_then(|frame| frame.question.as_ref())
+        .map(|question| col().w_full().child(line()).child(app_question(s, p, app_id, server, &question.text)));
+    elevate(card, p.card).child(head).child(line()).child(body).children(question)
+}
+
+/// The App wants to send a message (`appQuestion`). It takes no focus and no keys: the App picks
+/// the moment.
+fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) -> El {
+    let press = |button: El, name: &str, send: bool| {
+        let id = app_id.to_owned();
+        button
+            .key(s.at(&format!("{name}-{app_id}")))
+            .on_press(move |s: &mut State| crate::mcp_app::answer_question(s, &id, send))
+    };
+    let says = format!("{server} wants to send this message to the agent");
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::CHAT, 15.0, p.ink.c()))
+        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0));
+    let buttons = row()
+        .w_full()
+        .gap(8.0)
+        .child(el().grow(1.0))
+        .child(press(quiet_button(p, "Cancel"), "app-cancel", false))
+        .child(press(button(p, "Send", true, 32.0), "app-send", true));
+    let asked = super::page::asked_text(p, text.to_owned(), sans(14.0, 21.0, 400.0));
+    col()
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .child(head)
+        .child(asked.key(s.at(&format!("app-text-{app_id}"))))
+        .child(buttons)
 }
 
 /// The hosts whose favicons the transcript shows now.
@@ -280,16 +327,19 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
         return col().w_full().h_full();
     };
     // The pane of a review takes the place of the rail, and of the chat where both do not fit.
-    let alone = s.review.is_some() && (split || room <= 660.0);
+    // So does a page that an agent made.
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && !split);
+    let alone = (s.review.is_some() && split) || ((s.review.is_some() || page.is_some()) && room <= 660.0);
     col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .children((!alone).then(|| main(s, p, "Reply to this thread", split)))
-            .children(match &s.review {
-                Some(pane) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
-                None => (!split).then(|| rail(s, p, project, thread)),
+            .children(match (&s.review, page) {
+                (Some(pane), _) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
+                (None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
+                (None, None) => (!split).then(|| rail(s, p, project, thread)),
             }),
     )
 }
@@ -342,7 +392,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
             el().w(10.0),
         ]
     });
-    let mut head = row()
+    let head = row()
         .w_full()
         .h(56.0)
         .pl(title_at)
@@ -371,7 +421,11 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                         .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate(),
+            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c())
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .help(&thread.title),
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
@@ -381,35 +435,45 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     if thread.kind == ThreadKind::Reviewer {
         return head.child(share);
     }
+    let more = icon_button(p, &icons::MORE).key(s.at("thread-menu")).help("More thread actions").on_press(thread_menu);
+    // Beside another chat only the full-page button and the menu stay; the rest is in the menu.
+    if right {
+        let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
+        return head.child(expand.on_press(crate::beside::expand)).child(el().w(10.0)).child(more);
+    }
     let resolved = thread.state == ThreadState::Resolved;
-    head = head.child(
+    head.child(
         quiet_button(p, if resolved { "Reopen" } else { "Resolve" })
             .key("resolve-thread")
             .on_press(move |s: &mut State| resolve_thread(s, !resolved)),
-    );
-    head.child(el().w(10.0))
-        .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
-        .child(el().w(10.0))
-        .child(share)
-        .child(el().w(10.0))
-        .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
-        .children(right.then(|| {
-            let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
-            row().pl(10.0).child(expand.on_press(crate::beside::expand))
-        }))
+    )
+    .child(el().w(10.0))
+    .child(share)
+    .child(el().w(10.0))
+    .child(more)
 }
 
-/// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
+/// `.thread-menu`: Resolve and Share beside another chat, Fork, Star or Unstar, Rename, and
+/// Delete, which asks again before it deletes.
 fn thread_menu(s: &mut State, tx: &mut Tx) {
-    let starred = s.data.thread.as_ref().and_then(|thread| thread.starred).unwrap_or(false);
-    let menu = PopupMenu::new().items([
-        PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
-        PopupItem::new("rename", "Rename"),
-        PopupItem::new("delete", "Delete"),
-    ]);
+    let thread = s.data.thread.as_ref();
+    let starred = thread.and_then(|thread| thread.starred).unwrap_or(false);
+    let resolved = thread.is_some_and(|thread| thread.state == ThreadState::Resolved);
     let right = s.right;
+    let menu = PopupMenu::new()
+        .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
+        .items([PopupItem::new("fork", "Fork thread")])
+        .items(right.then(|| PopupItem::new("share", "Share or export")))
+        .items([
+            PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+            PopupItem::new("rename", "Rename"),
+            PopupItem::new("delete", "Delete"),
+        ]);
     let anchor = s.at("thread-menu");
     tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
+        Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
+        Some("fork") => on_side(s, right, |s| fork(s, None)),
+        Some("share") => on_side(s, right, open_share),
         Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
             let s = s.side(right);
@@ -643,9 +707,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(message_prose(s, text, p))
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
-            Block::Artifact { title, version } => {
+            Block::Artifact { artifact_id, title, version } => {
+                // Only a thread has a place for the page beside its chat.
+                let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
+                let open = artifact_id.to_owned();
                 let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
-                elevate(
+                let card = elevate(
                     row()
                         .w_full()
                         .max_w(460.0)
@@ -675,15 +742,21 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                         .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
                         .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c())),
                 )
-                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()));
+                if opens {
+                    card.key(format!("artifact-{id}"))
+                        .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
+                } else {
+                    card
+                }
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
             Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
-            Block::Approval { approval_id, tool, input, done } => {
+            Block::Approval { approval_id, tool, input, reason, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
-                approval_card(s, p, approval_id, tool, input, done)
+                approval_card(s, p, approval_id, tool, input, reason, done)
             }
             Block::Question { input_id, text, choices, done } => {
                 let done = done.or_else(|| s.inputs.get(input_id)?.sent.then_some(EntryMcpInputDoneAction::Accept));
@@ -804,6 +877,7 @@ fn approval_card(
     approval_id: &str,
     tool: &str,
     input: &str,
+    reason: Option<&str>,
     done: Option<EntryApprovalDoneDecision>,
 ) -> El {
     use EntryApprovalDoneDecision::{Always, Deny, Once};
@@ -838,7 +912,9 @@ fn approval_card(
     let [once, always, deny, hint] = if plan {
         ["Approve", "", "Change the plan", "What to change"]
     } else {
-        ["Allow once", "Allow in this chat", "Deny", "What to do instead (optional)"]
+        // A yes to a call that auto mode stopped is for calls like it, not for the whole tool.
+        let always = if reason.is_some() { "Allow calls like this" } else { "Allow in this chat" };
+        ["Allow once", always, "Deny", "What to do instead (optional)"]
     };
     let asked = if plan {
         col()
@@ -915,6 +991,7 @@ fn approval_card(
     let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));
     elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
         .child(head)
+        .children(reason.map(|text| label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().w_full()))
         .child(asked)
         .child(buttons)
 }
@@ -1024,8 +1101,12 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 3] =
-    ["mcp__project__change_merge", "mcp__project__settings_update", "mcp__project__merge_grant"];
+const ALWAYS_ASKED: [&str; 4] = [
+    "mcp__project__workflow_push",
+    "mcp__project__change_merge",
+    "mcp__project__settings_update",
+    "mcp__project__merge_grant",
+];
 
 /// Whether a question about `tool` offers "Allow in this chat".
 pub fn has_always(tool: &str) -> bool {
@@ -1033,7 +1114,8 @@ pub fn has_always(tool: &str) -> bool {
 }
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 13] = [
+const TOOL_LABELS: [(&str, &str); 14] = [
+    ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
     ("mcp__project__change_merge", "Merge this change"),
     ("mcp__project__merge_grant", "Merge finished changes without asking"),
     ("mcp__project__settings_update", "Change the project's settings"),
@@ -1090,11 +1172,7 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
 fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
     let small = sans(13.0, 19.5, 400.0);
     let number = url.rsplit('/').next().unwrap_or("");
-    let status = match thread.state {
-        ThreadState::Landing => "Merging",
-        ThreadState::Resolved => "Merged",
-        _ => "Open",
-    };
+    let status = change_word(thread);
     let base = s
         .data
         .project
@@ -1141,7 +1219,10 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
                 .child(label(check_note(check), sans(12.0, 18.0, 400.0), p.ink3.c()))
         })));
     }
-    card = card.child(auto_fix_row(p, thread.auto_fix == Some(true))).children(reviews::findings(s, p, thread));
+    card = card
+        .children(has_open_change(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
+        .children(super::explain::on_card(s, p, thread))
+        .children(reviews::findings(s, p, thread));
     let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
     let host = url.to_owned();
     let view = row().w_full().justify_center().child(

@@ -22,6 +22,7 @@ import {
   ProviderModels,
 } from "./Credential.ts";
 import { ProjectCustomization } from "./Customization.ts";
+import { AutoNotice, AutoNoticeAnswer } from "./AutoNotice.ts";
 import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
@@ -83,16 +84,19 @@ import {
   ReviewComment,
   ThreadDiff,
 } from "./Review.ts";
-import { Review, ReviewAgent } from "./ReviewAgent.ts";
+import { Review, ReviewAgent, RunNotes } from "./ReviewAgent.ts";
+import { ExplainSettings, Explanation } from "./Explain.ts";
 import {
   Automation,
   AutomationDraft,
   AutomationList,
   AutomationRun,
+  Routine,
   ProjectEvent,
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
+import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -550,6 +554,8 @@ export const ProbeResult = Schema.Struct({
   unlistedStatus: Schema.Number,
   /** Whether that 403 carried the proxy's x-farstep-denied header. */
   unlistedDeniedByProxy: Schema.Boolean,
+  /** What the web fetch tool said of a page of that host that was named, and of one that was not. */
+  pageTry: Schema.optional(Schema.Array(Schema.String)),
   /**
    * When each of five lines, written one second apart to a turn log, reached the
    * thread: milliseconds after the first. Live output gives about 0, 1000, 2000...
@@ -711,6 +717,50 @@ const SaveReviewAgent = Rpc.make("SaveReviewAgent", {
 const DeleteReviewAgent = Rpc.make("DeleteReviewAgent", {
   payload: { projectId: ProjectId, agentId: Schema.String },
   success: Schema.Array(ReviewAgent),
+  error: ApiError,
+});
+
+/** What the verifier knows about running each repository of a project. */
+const ListRunNotes = Rpc.make("ListRunNotes", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(RunNotes),
+  error: ApiError,
+});
+
+/** Say how to run a repository. An empty text lets the verifier find it out again. */
+const SaveRunNotes = Rpc.make("SaveRunNotes", {
+  payload: { projectId: ProjectId, repository: Schema.String, text: Schema.String },
+  success: Schema.Array(RunNotes),
+  error: ApiError,
+});
+
+/** The pages that explain the project's changes, or those of one thread. */
+const ListExplanations = Rpc.make("ListExplanations", {
+  payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
+  success: Schema.Array(Explanation),
+  error: ApiError,
+});
+
+/** Make the page that explains a thread's change, at its newest commit. */
+const ExplainChange = Rpc.make("ExplainChange", {
+  payload: {
+    threadId: ThreadId,
+    /** Null: the thread's first open change. */
+    repository: Schema.NullOr(Schema.String),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const GetExplainSettings = Rpc.make("GetExplainSettings", {
+  payload: { projectId: ProjectId },
+  success: ExplainSettings,
+  error: ApiError,
+});
+
+const SaveExplainSettings = Rpc.make("SaveExplainSettings", {
+  payload: { projectId: ProjectId, settings: ExplainSettings },
+  success: ExplainSettings,
   error: ApiError,
 });
 
@@ -887,6 +937,20 @@ const SetControls = Rpc.make("SetControls", {
     patch: ControlsPatch,
   },
   success: ControlsView,
+  error: ApiError,
+});
+
+/** Tools on Allow since before auto mode checked calls: said once in the project chat. */
+const GetAutoNotice = Rpc.make("GetAutoNotice", {
+  payload: { projectId: ProjectId },
+  success: AutoNotice,
+  error: ApiError,
+});
+
+/** "auto": these tools go to Auto. "keep": they stay on Allow. The notice does not come back. */
+const AnswerAutoNotice = Rpc.make("AnswerAutoNotice", {
+  payload: { projectId: ProjectId, answer: AutoNoticeAnswer },
+  success: AutoNotice,
   error: ApiError,
 });
 
@@ -1109,12 +1173,21 @@ const ListAutomations = Rpc.make("ListAutomations", {
   error: ApiError,
 });
 
+/** The ready-made automations that fit the project's code and that it does not have yet. */
+const ListRoutines = Rpc.make("ListRoutines", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(Routine),
+  error: ApiError,
+});
+
 /** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
 const SaveAutomation = Rpc.make("SaveAutomation", {
   payload: {
     projectId: ProjectId,
     automationId: Schema.NullOr(AutomationId),
     draft: AutomationDraft,
+    /** With `automationId` null: the routine that it was made from. */
+    routine: Schema.optional(Schema.String),
   },
   success: Automation,
   error: ApiError,
@@ -1269,6 +1342,21 @@ const SaveGoal = Rpc.make("SaveGoal", {
 const ActOnGoal = Rpc.make("ActOnGoal", {
   payload: { projectId: ProjectId, goalId: GoalId, action: GoalAction },
   success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
+// Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
+
+const GetPrinciples = Rpc.make("GetPrinciples", {
+  payload: { projectId: ProjectId },
+  success: Principles,
+  error: ApiError,
+});
+
+/** "draft": a thread writes them and opens a change. "no": Farstep does not offer it again. */
+const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
+  payload: { projectId: ProjectId, answer: PrinciplesAnswer },
+  success: Principles,
   error: ApiError,
 });
 
@@ -1443,6 +1531,8 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     network: NetworkAccess,
     packageManagers: Schema.Boolean,
     allowedHosts: Schema.Array(Schema.String),
+    /** Left out by older apps: a saved environment keeps what it has. */
+    webPages: Schema.optional(Schema.Boolean),
     secrets: Schema.Array(NetworkSecret),
     /** New secret values by name. Omitted names keep their stored value. */
     secretValues: Schema.Record(Schema.String, Schema.String),
@@ -1731,6 +1821,22 @@ const McpAppRequest = Rpc.make("McpAppRequest", {
   error: ApiError,
 });
 
+/**
+ * Send a message that the page of an MCP App wrote, after the person read it and agreed. The
+ * chat shows which app it is from, and it is never a command. A client must not send an App's
+ * text with SendMessage, which is for the person's own words.
+ */
+const SendMcpAppMessage = Rpc.make("SendMcpAppMessage", {
+  payload: {
+    threadId: ThreadId,
+    appId: Schema.String,
+    text: Schema.String,
+    requestId: Schema.String,
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** Prompts, resources and templates of a thread's MCP servers, for the composer's / and @ menus. */
 const ListMcpCatalog = Rpc.make("ListMcpCatalog", {
   payload: { threadId: ThreadId },
@@ -1992,6 +2098,12 @@ export class Api extends RpcGroup.make(
   ListReviewAgents,
   SaveReviewAgent,
   DeleteReviewAgent,
+  ListRunNotes,
+  SaveRunNotes,
+  ListExplanations,
+  ExplainChange,
+  GetExplainSettings,
+  SaveExplainSettings,
   SetAutoFix,
   SetThreadModel,
   ShareThread,
@@ -2001,6 +2113,8 @@ export class Api extends RpcGroup.make(
   RewindThread,
   GetControls,
   SetControls,
+  GetAutoNotice,
+  AnswerAutoNotice,
   AnswerApproval,
   ListMemory,
   WriteMemory,
@@ -2038,6 +2152,7 @@ export class Api extends RpcGroup.make(
   PinFile,
   DeleteFile,
   ListAutomations,
+  ListRoutines,
   SaveAutomation,
   SetAutomationEnabled,
   DeleteAutomation,
@@ -2058,6 +2173,8 @@ export class Api extends RpcGroup.make(
   GetGoal,
   SaveGoal,
   ActOnGoal,
+  GetPrinciples,
+  AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,
   StartAuth,
@@ -2100,6 +2217,7 @@ export class Api extends RpcGroup.make(
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,
+  SendMcpAppMessage,
   ListMcpCatalog,
   GetMcpPrompt,
   CompleteMcpArgument,

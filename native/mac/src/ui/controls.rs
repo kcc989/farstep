@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{elevate, icon, label, window_head, window_page};
@@ -222,33 +222,16 @@ pub fn chat_effort(s: &State) -> Option<Effort> {
     resolve_controls(s.data.controls.as_ref()?).effort
 }
 
-/// What an effort's row in the model menu is called, apart from the ids of models.
-fn effort_row(effort: Option<Effort>) -> String {
-    format!("effort:{}", effort.map_or("default", effort_id))
-}
-
-fn effort_rows() -> impl Iterator<Item = Option<Effort>> {
+/// The efforts of the model menu below the message box; `None` is the default.
+pub fn chat_efforts() -> impl Iterator<Item = Option<Effort>> {
     std::iter::once(None).chain(EFFORTS.into_iter().map(Some))
 }
 
-/// The efforts, for the model menu below the message box (`effortRow` in `ModelMenu.ts`).
-pub fn effort_menu(s: &State) -> Option<PopupMenu> {
-    s.data.controls.as_ref()?;
-    let current = chat_effort(s);
-    let rows = effort_rows().map(|effort| {
-        let name = effort.map_or("Default", effort_label);
-        PopupItem::new(effort_row(effort), name).checked(effort == current)
-    });
-    Some(PopupMenu::new().items(rows))
-}
-
-/// Saves the picked effort for this chat; false when the row is not an effort.
-pub fn pick_chat_effort(s: &mut State, picked: &str) -> bool {
-    let Some(effort) = effort_rows().find(|effort| effort_row(*effort) == picked) else { return false };
+/// Saves the effort picked for this chat.
+pub fn set_chat_effort(s: &mut State, effort: Option<Effort>) {
     let mut patch = empty_patch();
     patch.effort = Some(effort);
     save_controls(s, patch);
-    true
 }
 
 fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
@@ -530,23 +513,35 @@ const RULE_GROUPS: [(&str, &[RuleRow]); 2] = [
     ),
 ];
 
-/// The rule of a row; `None` when its keys have different ones.
-fn rule_of(own: &Controls, keys: &[&str]) -> Option<ToolRule> {
+/// Tools whose calls auto mode checks when they have no rule. The others only read.
+fn is_guarded(keys: &[&str]) -> bool {
+    keys.iter().any(|key| matches!(*key, "bash" | "edit"))
+}
+
+/// What a row offers. `None` is Auto: the tool has no rule, and auto mode checks each call.
+fn rule_choices(keys: &[&str]) -> Vec<(Option<ToolRule>, &'static str)> {
+    let rules = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].map(|rule| (Some(rule), rule_label(rule)));
+    is_guarded(keys).then_some((None, "Auto")).into_iter().chain(rules).collect()
+}
+
+/// The choice of a row; `None` when its keys have different ones.
+fn rule_of(own: &Controls, keys: &[&str]) -> Option<Option<ToolRule>> {
     if keys == WEB_KEYS && own.web_search == Some(false) {
-        return Some(ToolRule::Deny);
+        return Some(Some(ToolRule::Deny));
     }
-    let of = |key: &&str| own.rules.as_ref().and_then(|rules| rules.get(*key)).copied().unwrap_or(ToolRule::Allow);
+    let none = (!is_guarded(keys)).then_some(ToolRule::Allow);
+    let of = |key: &&str| own.rules.as_ref().and_then(|rules| rules.get(*key)).copied().or(none);
     let first = keys.first().map(of)?;
     keys.iter().all(|key| of(key) == first).then_some(first)
 }
 
-fn pick_rule(s: &mut State, keys: &[&str], rule: ToolRule) {
+fn pick_rule(s: &mut State, keys: &[&str], rule: Option<ToolRule>) {
     let mut patch = empty_patch();
-    // Allow is what a tool does with no rule.
-    let kept = (rule != ToolRule::Allow).then_some(rule);
+    // Where auto mode checks nothing, Allow is what a tool does with no rule.
+    let kept = rule.filter(|rule| is_guarded(keys) || *rule != ToolRule::Allow);
     patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), kept)).collect());
     if keys == WEB_KEYS {
-        patch.web_search = Some(Some(rule != ToolRule::Deny));
+        patch.web_search = Some(Some(rule != Some(ToolRule::Deny)));
     }
     save_controls(s, patch);
 }
@@ -561,19 +556,18 @@ pub fn tool_rules(s: &State, p: &Palette) -> Vec<El> {
         let text = if s.data.loaded { "Could not load what agents may do." } else { "Loading" };
         return vec![flat::note(p, text)];
     };
-    let choices = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].map(|rule| (rule, rule_label(rule)));
     RULE_GROUPS
         .iter()
         .enumerate()
         .map(|(index, (title, group))| {
             let rows = group.iter().map(|&(name, keys)| {
-                let pick = flat::segments(p, &choices, rule_of(&view.general, keys), move |s, rule| {
+                let pick = flat::segments(p, &rule_choices(keys), rule_of(&view.general, keys), move |s, rule| {
                     pick_rule(s, keys, rule);
                 });
                 flat::line(p, None, name, "", [pick.key(format!("rule-{name}"))])
             });
             let foot = (index == 0).then(|| {
-                flat::note(p, "Agents always ask before they merge a change or edit a project's settings.").pt(4.0)
+                flat::note(p, "Auto runs normal work and asks you about a call that could do harm you did not ask for. Agents always ask before they merge a change or edit a project's settings.").pt(4.0)
             });
             let failed = not_saved(s, p).filter(|_| index == 0);
             flat::section(p, title, None, [flat::rows(p, rows)].into_iter().chain(foot).chain(failed))

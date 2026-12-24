@@ -1,7 +1,12 @@
 import type { GoalDraft } from "@farstep/contract/Goal";
 import { GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Issue } from "@farstep/contract/Issue";
-import type { ThreadSummary, WorkerReport } from "@farstep/contract/Thread";
+import {
+  changesOf,
+  type ThreadSummary,
+  withChanges,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import * as Goals from "./Goals.ts";
 import { waitingReasonOf } from "./Report.ts";
@@ -120,6 +125,19 @@ it("closes finished work without a change, and waits for a merge of the rest", (
   });
 
   expect(next(active, [taken(1)], [open])).toBe("wait");
+});
+
+it("takes work whose pull request was closed without a merge as not done", () => {
+  const url = "https://github.com/acme/app/pull/1";
+  const report = reported("done");
+  const open = thread(1, { state: "Idle", report, prUrl: url });
+
+  const closed = withChanges(
+    open,
+    changesOf(open).map((change) => ({ ...change, state: "closed" })),
+  );
+
+  expect(next({ ...active, ended: { thr_1: "run_1" } }, [taken(1)], [closed])).toBe("plan");
 });
 
 it("gives a merge on GitHub time to close its issue", () => {

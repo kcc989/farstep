@@ -4,6 +4,7 @@
 mod account;
 mod accounts;
 mod app_general;
+mod auto_notice;
 mod automations;
 mod cards;
 mod chat;
@@ -12,6 +13,7 @@ mod context;
 pub(crate) mod controls;
 mod edits;
 mod environment;
+mod explain;
 mod flat;
 mod general;
 mod goals;
@@ -24,11 +26,13 @@ mod mcp;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
 mod page;
 pub mod parts;
 mod plugins;
 mod preferences;
+mod principles;
 mod projects;
 mod prose;
 mod reactions;
@@ -138,6 +142,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(share)
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, cx.window_height()))
+        .children(model_menu::view(s, &p))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.

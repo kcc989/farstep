@@ -2,21 +2,93 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { GITHUB, type GitServer } from "@farstep/contract/Project";
 import type { PushCommands } from "./CodeRepo.ts";
+import { GITLAB_PARTS } from "./GitServers.ts";
+import { mutationsOf } from "./GraphQl.ts";
 
 /**
- * What an agent's own requests to a Git host may not do: change a default branch. A merge goes
- * through Farstep, where the project's merge rule or a person allows it, so a `gh pr merge`
- * or a push to the default branch from a workspace would be a way around both.
+ * What an agent's own requests to a Git host may change. A merge goes through Farstep, where
+ * the project's merge rule or a person allows it, so nothing sent from a workspace may move a
+ * default branch. The lists here name what an agent may write. All other writes are refused:
+ * a host can have more than one address for a repository, and it gets new requests with time.
  */
 
 const REFUSED =
   "The default branch changes only by a merge that the project's merge rule or the owner allows. Push your own branch, and call change_merge.";
 
-/** GraphQL mutations that move a branch or plan a merge. */
-const MOVES =
-  /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|updateRefs?|deleteRef|createCommitOnBranch)\b/;
+const UNKNOWN =
+  "Farstep does not allow this change on a Git host from a workspace. Name a repository of this project as owner/name, and use issues, pull requests, your own branch or change_open.";
 
-const Branch = Schema.fromJsonString(Schema.Struct({ branch: Schema.optional(Schema.String) }));
+const OUTSIDE = "This repository is not in the project, so its code cannot change from here.";
+
+/** The GraphQL mutations that an agent may send. None of them moves a branch that is there. */
+const MUTATIONS = new Set([
+  "addAssigneesToAssignable",
+  "addBlockedBy",
+  "addComment",
+  "addDiscussionComment",
+  "addLabelsToLabelable",
+  "addPullRequestReview",
+  "addPullRequestReviewComment",
+  "addPullRequestReviewThread",
+  "addPullRequestReviewThreadReply",
+  "addReaction",
+  "addSubIssue",
+  "clearLabelsFromLabelable",
+  "closeDiscussion",
+  "closeIssue",
+  "closePullRequest",
+  "convertPullRequestToDraft",
+  "createDiscussion",
+  "createIssue",
+  "createLabel",
+  "createLinkedBranch",
+  "createPullRequest",
+  "createRef",
+  "deleteDiscussionComment",
+  "deleteIssue",
+  "deleteIssueComment",
+  "deleteLabel",
+  "deletePullRequestReview",
+  "deletePullRequestReviewComment",
+  "disablePullRequestAutoMerge",
+  "dismissPullRequestReview",
+  "lockLockable",
+  "markDiscussionCommentAsAnswer",
+  "markPullRequestReadyForReview",
+  "minimizeComment",
+  "pinIssue",
+  "removeAssigneesFromAssignable",
+  "removeBlockedBy",
+  "removeLabelsFromLabelable",
+  "removeReaction",
+  "removeSubIssue",
+  "reopenIssue",
+  "reopenPullRequest",
+  "replaceActorsForAssignable",
+  "reprioritizeSubIssue",
+  "requestReviews",
+  "requestReviewsByLogin",
+  "resolveReviewThread",
+  "revertPullRequest",
+  "submitPullRequestReview",
+  "transferIssue",
+  "unlockLockable",
+  "unminimizeComment",
+  "unpinIssue",
+  "unresolveReviewThread",
+  "updateDiscussion",
+  "updateDiscussionComment",
+  "updateIssue",
+  "updateIssueComment",
+  "updateLabel",
+  "updatePullRequest",
+  "updatePullRequestReview",
+  "updatePullRequestReviewComment",
+]);
+
+const PROJECT_BOARD = /^[a-z]+ProjectV2\w*$/;
+
+const Branch = Schema.fromJsonString(Schema.Struct({ branch: Schema.optionalKey(Schema.String) }));
 
 /** The default branch of a repository of the project, or undefined for any other repository. */
 export type DefaultBranchOf = (slug: string) => string | undefined;
@@ -29,13 +101,22 @@ const decoded = (text: string) => {
   }
 };
 
+/** A path as the host reads it, or null for one that it could read in another way. */
+const plainPath = (raw: string) => {
+  const path = decoded(raw)?.replace(/\/{2,}/g, "/") ?? null;
+
+  // oxlint-disable-next-line no-control-regex -- A control character has no place in a path.
+  return path === null || /(?:^|\/)\.{1,2}(?:\/|$)|[\\\x00-\x1f]/.test(path) ? null : path;
+};
+
 /** Where a request goes in the API of its host, from the API's root; null when it is not for it. */
 export const apiPath = (server: GitServer, url: URL): string | null => {
   const path = url.pathname.replace(/\/{2,}/g, "/");
 
   if (server.kind === "gitlab") return /^\/api(?:\/v4)?(\/.*)$/.exec(path)?.[1] ?? null;
 
-  if (server.address === GITHUB.address) return url.hostname === "api.github.com" ? path : null;
+  if (server.address === GITHUB.address)
+    return url.hostname === "api.github.com" || url.hostname === "uploads.github.com" ? path : null;
 
   return /^\/api(?:\/v3)?(\/.*)$/.exec(path)?.[1] ?? null;
 };
@@ -74,40 +155,76 @@ export const apiProblem = (request: ApiRequest, defaultBranchOf: DefaultBranchOf
 
 const REPO_PATH = /^\/repos\/([^/]+\/[^/]+)\/(.+?)\/*$/;
 
+/** What an agent may write in any repository that its token reaches: words, and no code. */
+const TALK =
+  /^(?:(?:issues|labels|milestones|comments)(?:\/.+)?|pulls|pulls\/\d+|pulls\/\d+\/(?:comments|reviews|requested_reviewers)(?:\/.+)?|pulls\/comments\/\d+(?:\/.+)?|commits\/[^/]+\/comments)$/;
+
+/** What it may also write in a repository of the project. Branches are judged by their name. */
+const WORK =
+  /^(?:releases(?:\/.+)?|git\/(?:blobs|trees|commits|tags|refs)|git\/refs\/tags\/.+|actions\/(?:runs|jobs|artifacts|caches)(?:\/.+)?|actions\/workflows\/[^/]+\/dispatches|dispatches)$/;
+
+/** Requests that name no repository and change none. */
+const ELSEWHERE = /^\/(?:markdown(?:\/raw)?|gists(?:\/.+)?)\/*$/;
+
+const branchName = (name: string) => name.replace(/^refs\/heads\//, "");
+
+/** Whether a write of a file names a branch, in each place that can name one, and never `main`. */
+const onOwnBranch = ({ search, body }: ApiRequest, main: string) => {
+  const sent =
+    body === null || body.trim() === ""
+      ? Option.some<{ readonly branch?: string }>({})
+      : Schema.decodeUnknownOption(Branch)(body);
+
+  if (Option.isNone(sent)) return false;
+
+  const { branch } = sent.value;
+  const named = [...search.getAll("branch"), ...(branch === undefined ? [] : [branch])];
+
+  // Without a branch, GitHub writes to the default one.
+  return named.length > 0 && named.every((name) => branchName(name) !== main);
+};
+
 const gitHubProblem = (request: ApiRequest, defaultBranchOf: DefaultBranchOf): string | null => {
-  const { search, query, body } = request;
+  if (/^\/graphql\/*$/.test(request.path)) {
+    const mutations = request.query === null ? null : mutationsOf(request.query);
 
-  if (/^\/graphql\/*$/.test(request.path))
-    return query === null || MOVES.test(query) ? REFUSED : null;
+    return mutations?.every((name) => MUTATIONS.has(name) || PROJECT_BOARD.test(name)) === true
+      ? null
+      : REFUSED;
+  }
 
-  const path = decoded(request.path);
+  const path = plainPath(request.path);
 
-  if (path === null) return REFUSED;
+  if (path === null) return UNKNOWN;
+
+  if (ELSEWHERE.test(path)) return null;
 
   const [, slug = "", rest = ""] = REPO_PATH.exec(path) ?? [];
 
-  if (/^pulls\/\d+\/merge$/.test(rest) || rest === "merges" || rest === "merge-upstream")
+  // An update of a pull request's branch writes to it, and that branch can be the default one.
+  if (
+    /^pulls\/\d+\/(?:merge|update-branch)$/.test(rest) ||
+    rest === "merges" ||
+    rest === "merge-upstream"
+  )
     return REFUSED;
+
+  if (TALK.test(rest)) return null;
 
   const main = defaultBranchOf(slug);
 
-  if (main === undefined) return null;
+  if (main === undefined) return slug === "" ? UNKNOWN : OUTSIDE;
 
-  const [, ref] = /^git\/refs\/heads\/(.+)$/.exec(rest) ?? [];
+  if (WORK.test(rest)) return null;
 
-  if (ref === main) return REFUSED;
+  if (rest.startsWith("contents/")) return onOwnBranch(request, main) ? null : REFUSED;
 
-  // The new name of a branch, or its rename to the default one.
-  if (rest === `branches/${main}/rename`) return REFUSED;
+  const branch =
+    /^git\/refs\/heads\/(.+)$/.exec(rest)?.[1] ?? /^branches\/(.+)\/rename$/.exec(rest)?.[1];
 
-  if (!rest.startsWith("contents/")) return null;
+  if (branch === undefined) return UNKNOWN;
 
-  // Without a branch, GitHub writes to the default one. DELETE also takes it in the address.
-  const named =
-    search.get("branch") ??
-    Option.getOrUndefined(Schema.decodeUnknownOption(Branch)(body ?? ""))?.branch;
-
-  return named === undefined || named.replace(/^refs\/heads\//, "") === main ? REFUSED : null;
+  return branch === main ? REFUSED : null;
 };
 
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -138,16 +255,19 @@ const MERGE_ORDER = /^\s*\/(?:merge|ship)\b/im;
 const gitLabProblem = (request: ApiRequest, defaultBranchOf: DefaultBranchOf): string | null => {
   // No token goes on GitLab's GraphQL, and its mutations can merge.
   if (/^\/graphql\/*$/.test(request.path))
-    return request.query === null || /\bmutation\b/.test(request.query) ? REFUSED : null;
+    return request.query !== null && mutationsOf(request.query)?.length === 0 ? null : REFUSED;
 
   const [, id = "", raw = ""] = GITLAB_PROJECT.exec(request.path) ?? [];
-  const slug = decoded(id);
-  const rest = decoded(raw)?.replace(/\/{2,}/g, "/");
+  const slug = plainPath(id);
+  const rest = plainPath(raw);
 
-  if (slug === null || rest === undefined) return REFUSED;
+  if (slug === null || rest === null || !GITLAB_PARTS.has(rest.split("/")[0] ?? "")) return UNKNOWN;
 
-  if (/^merge_requests\/[^/]+\/merge(?:\.\w+)?$/.test(rest) || /^merge_trains(?:\/|$)/.test(rest))
-    return REFUSED;
+  // A number does not say which repository it is.
+  if (/^\d+$/.test(slug)) return "Name the project by its path, not by its number.";
+
+  // A rebase writes to the branch of the merge request, which can be the default one.
+  if (/^merge_requests\/[^/]+\/(?:merge|rebase)(?:\.\w+)?$/.test(rest)) return REFUSED;
 
   if (!GITLAB_JUDGED.test(rest)) return null;
 
@@ -166,9 +286,7 @@ const gitLabProblem = (request: ApiRequest, defaultBranchOf: DefaultBranchOf): s
 
   const main = defaultBranchOf(slug);
 
-  // A number does not say which repository it is.
-  if (main === undefined)
-    return /^\d+$/.test(slug) ? "Name the project by its path, not by its number." : null;
+  if (main === undefined) return OUTSIDE;
 
   if (rest === `repository/branches/${main}`) return REFUSED;
 
@@ -178,22 +296,33 @@ const gitLabProblem = (request: ApiRequest, defaultBranchOf: DefaultBranchOf): s
 
   // Without a branch, GitLab writes to the default one or refuses.
   return named.length === 0 ||
-    named.some(
-      (branch) =>
-        !Option.exists(textOf(branch), (name) => name.replace(/^refs\/heads\//, "") !== main),
-    )
+    named.some((branch) => !Option.exists(textOf(branch), (name) => branchName(name) !== main))
     ? REFUSED
     : null;
 };
 
 const NO_COMMIT = /^0+$/;
 
-/** Why an agent may not send this push to a Git host, or null. A first push may make the branch. */
+/** Whether a push moves only this branch, and does not delete it. */
+export const pushesOnly = (parsed: PushCommands, branch: string) =>
+  parsed.complete &&
+  parsed.options !== true &&
+  parsed.updates.length > 0 &&
+  parsed.updates.every(
+    (update) => update.ref === `refs/heads/${branch}` && !NO_COMMIT.test(update.new),
+  );
+
+/**
+ * Why an agent may not send this push to a Git host, or null. A first push may make the branch.
+ * `defaultBranch` is undefined for a repository that is not in the project.
+ */
 export const pushProblem = (
   parsed: PushCommands,
-  defaultBranch: string,
+  defaultBranch: string | undefined,
   kind: GitServer["kind"] = "github",
 ): string | null => {
+  if (defaultBranch === undefined) return OUTSIDE;
+
   if (!parsed.complete) return "The push could not be read.";
 
   // An option can tell GitLab to merge the change when its pipeline passes.

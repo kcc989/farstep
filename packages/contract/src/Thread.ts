@@ -85,6 +85,17 @@ export const compactCommand = (text: string): { readonly instructions: string | 
 export const shellCommand = (text: string): string | null =>
   /^!(?!\[)\s*(\S[\s\S]*)$/.exec(text.trim())?.[1] ?? null;
 
+/** The longest message that the page of an MCP App may send: the person has to be able to read it. */
+export const MCP_APP_MESSAGE_LIMIT = 4000;
+
+/**
+ * A message that the page of an MCP App wrote, as the chat shows it and the agent reads it. The
+ * first line says whose words these are, so the text is never a command (`!`, `/`) of the
+ * person's own, also when they edit it or send it again.
+ */
+export const mcpAppMessage = (server: string, text: string) =>
+  `From the ${server.replaceAll(/\s+/g, " ").trim()} app:\n\n${text}`;
+
 /**
  * A worker's change to a repository stored in Farstep: its branch against the
  * default branch. It takes the place of a pull request; the owner merges it here.
@@ -123,9 +134,27 @@ export const ThreadChange = Schema.Struct({
   ...ChangeRequest.fields,
   /** Its pull request on the Git host; null for a repository stored in Farstep. */
   url: Schema.NullOr(Schema.String),
+  /**
+   * Its pull request was closed without a merge. `state` stays "open" then, because installed
+   * apps refuse a state that they do not know: read a change with `changesOf`.
+   */
+  closed: Schema.optionalKey(Schema.Boolean),
 });
 
-export type ThreadChange = typeof ThreadChange.Type;
+type SentChange = typeof ThreadChange.Type;
+
+/** A change as `changesOf` reads it: `closed` is a state of its own. */
+export type ThreadChange = Omit<SentChange, "closed" | "state"> & {
+  readonly state: SentChange["state"] | "closed";
+};
+
+const received = ({ closed, state, ...change }: SentChange): ThreadChange => ({
+  ...change,
+  state: closed === true && state === "open" ? "closed" : state,
+});
+
+const sent = ({ state, ...change }: ThreadChange): SentChange =>
+  state === "closed" ? { ...change, state: "open", closed: true } : { ...change, state };
 
 /** The diff of a change request. `truncated`: the patch was cut to fit. */
 export const ChangeDiff = Schema.Struct({
@@ -245,7 +274,7 @@ export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prU
 
 /** The thread's changes, also of a thread from before it could have several. */
 export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
-  if (summary.changes !== undefined) return summary.changes;
+  if (summary.changes !== undefined) return summary.changes.map(received);
 
   if (summary.change !== undefined) return [{ ...summary.change, url: null }];
 
@@ -276,14 +305,14 @@ export const withChanges = (
   changes: ReadonlyArray<ThreadChange>,
 ): ThreadSummary => {
   const main = mainChangeOf(changes);
-  const summary = { ...rest, changes, prUrl: main?.url ?? null };
+  const summary = { ...rest, changes: changes.map(sent), prUrl: main?.url ?? null };
 
   if (main === undefined) return summary;
 
   if (main.url !== null)
     return main.head === undefined ? summary : { ...summary, prHead: main.head };
 
-  const { url: _url, ...change } = main;
+  const { url: _url, closed: _closed, ...change } = sent(main);
 
   return { ...summary, change };
 };
@@ -456,6 +485,8 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    /** Not a person's own words: where they came from (a `MessageSource`), such as "schedule". */
+    relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
     reactions,
   },
@@ -546,7 +577,7 @@ export const Entry = Schema.TaggedUnion({
     inputId: Schema.String,
     action: Schema.Literals(["accept", "decline", "cancel"]),
   },
-  /** A tool call waits for the owner's approval (an "ask" rule, or a tool that always asks). */
+  /** A tool call waits for the owner: an "ask" rule, a tool that always asks, or auto mode. */
   Approval: {
     id: Schema.String,
     at: Schema.Number,
@@ -554,6 +585,8 @@ export const Entry = Schema.TaggedUnion({
     /** Tool key, such as `bash` or `mcp__github__create_issue`. */
     tool: Schema.String,
     input: Schema.String,
+    /** Why auto mode stopped the call. Missing when a rule asks. */
+    reason: Schema.optionalKey(Schema.String),
   },
   /** The owner answered an Approval (or it was dropped). */
   ApprovalDone: {

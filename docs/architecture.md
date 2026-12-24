@@ -86,6 +86,37 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
+Context: every chat and thread keeps its history, tool results too, and compacts when it is
+long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
+The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot compact, so
+there the project chat starts each turn in a new context with the recent conversation
+(`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
+conversation (`--resume` with the new `--model`); a change to another kind of account carries the
+conversation as text.
+
+Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
+`lib/ShellText.ts` writes each long text of a command once, and through files when the script
+would still be too long; `chat-turn --stdin` takes a prompt of any length.
+
+### Code in the project chat
+
+A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container
+for this (`lib/CodeFiles.ts`):
+
+- The `Thread` DO keeps the text files of the project's repositories in its SQLite, each by its git
+  hash. At the first look in a turn it asks for the file list of the default branch and gets only
+  the files that changed. A new repository comes as one archive.
+- The files come through `Egress`, with the same access and controls as a clone: from GitHub's API,
+  or for a stored repository from `code.farstep.internal`.
+- Search uses RE2, so no pattern can hold the object for long. It has no look-around and no
+  back-references.
+- Files over 640 KB are not searched, and the answer names them. `read` opens them.
+- The container does the work when the files cannot be here: a repository with more than 20,000
+  files or 100 MB of text, a GitLab repository, a path outside `/workspace`, or a failed request.
+  The log then says "code read in the workspace" and why.
+
+A project chat on a Mode B model runs its CLI in the container and reads the checkout there.
+
 ## Durability
 
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
@@ -182,15 +213,17 @@ are supported.
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
-and time. Farstep's own servers (`memory`, `cards`, `files`, `project`) are always loaded; the tools of
-connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
+and time. Most tools of Farstep's own servers are always loaded. The ones that few messages
+need, such as automations and settings, wait until the agent looks for them (the list is in
+`lib/RareTools.ts`), and the tools of connected servers can wait too (`lib/ToolSearch.ts`).
 
-- Mode A: when the connected servers' definitions take more than 10% of the context window, or
-  more than 10,000 tokens, the agent gets their names and Pi's `tool_search`. A tool that it
-  loads stays loaded for the rest of the conversation. Below that size, all are loaded.
-- Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
-  Farstep's servers, so a quick question needs no search step.
-- Antigravity: gets the connected servers' tools with no search.
+- Mode A: the agent gets the names of the tools that wait and Pi's `tool_search`. A tool that it
+  loads stays loaded for the rest of the conversation. Connected servers wait when their
+  definitions take more than 10% of the context window, or more than 10,000 tokens. Below that
+  size, all of theirs are loaded.
+- Claude Code has its own tool search, on by default. A server of Farstep with no rare tools has
+  `alwaysLoad` in `mcp.json`; one with rare tools marks each of its others with `_meta`.
+- Antigravity: gets all tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.
 
@@ -198,8 +231,8 @@ connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
 
 The agent can write a small JavaScript program that calls tools, for work such as the same
 call over many items or a sum over long results. Only what the program returns enters the
-conversation (`lib/CodeMode.ts`). A chat gets it when it has a connected server; a chat
-without one keeps its short tool list.
+conversation (`lib/CodeMode.ts`). A project chat and its threads get it, and a plain
+chat that has a connected server.
 
 - The program runs in QuickJS, in a Durable Object of a Worker of its own (`Programs.ts`),
   with no network, secret or data binding. It is not in the Api Worker because a program that
@@ -209,8 +242,8 @@ without one keeps its short tool list.
   asks the owner at most one question; the agent runs it again after the answer.
 - Mode A uses Pi's `codemode`. A program that a restart interrupts goes on without making its
   finished calls again.
-- Claude Code gets `run_program` on the built-in `farstep` server, for connected tools only.
-  Its own tools (Bash, Edit) are not in the program.
+- Claude Code gets `run_program` on the built-in `farstep` server, for every MCP tool but
+  the cards. Its own tools (Bash, Edit) are not in the program.
 - Antigravity: does not get the `farstep` server, so no code mode.
 - The controls key is `code_mode`: off removes the tool, and ask puts each program to the
   owner first.
@@ -220,19 +253,29 @@ without one keeps its short tool list.
 Agents search and read the web in every run mode, and the thread shows each search with its
 sources (`@farstep/contract/Web` reads them from any agent's step).
 
-- Mode B: the vendor CLIs use their own tools. Claude Code `WebSearch` and Antigravity search run
-  at the vendor, over the vendor hosts. Page fetches (`WebFetch`) leave the container and pass
-  through `Egress` like any request.
-- Mode A: the `farstep.web` Pi extension, on Cloudflare only (`lib/Web.ts`). `web_search` calls the
-  provider's own server-side search on the thread's credential: OpenAI `web_search` on the Codex
-  backend, the OpenRouter `web` plugin for API keys. It writes Claude Code's `WebSearch` output
-  format. `web_fetch` sends a GET through the `Egress` loopback, one hop at a time.
-- Fetches in every mode follow the environment's network level and allowed hosts. Search runs at
-  the provider and is not an egress request.
-- Under the Limited level a chat can still read the pages it found: the thread keeps the hosts
-  that the owner's messages, search results and read pages name, and `Egress` allows GET and
-  HEAD to those hosts for that thread. Other methods, and hosts nobody named, stay refused.
-  The None level refuses them too.
+- Search runs at the provider and is not an egress request. Mode B: Claude Code `WebSearch` and
+  Antigravity search run at the vendor. Mode A: `web_search` (`lib/Web.ts`) calls the provider's own
+  search on the thread's credential: OpenAI `web_search` on the Codex backend, the OpenRouter `web`
+  plugin for API keys. It writes Claude Code's `WebSearch` output format.
+- Page reads have a tier of their own. Commands and the browser follow the environment's allowed
+  hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
+  command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own
+  `WebFetch` is denied, because it leaves from the container.
+- `web_fetch` opens the exact addresses that a person wrote, a search found, or a page it read
+  holds (`lib/Pages.ts`; the project keeps them), and any address that the network access allows.
+  Links of a page count only when no command can reach its host, because an agent could have
+  written that page. Redirects of a named address are followed. `webPages: false` turns this tier
+  off, and so does the None level.
+- A small model without tools reads the page and answers the agent's question (`readerPrompt`).
+  With no small model, the agent gets the page's text.
+
+### Blocked hosts
+
+`Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
+`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
+Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
+hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
 
@@ -266,22 +309,16 @@ baseline on 200+ labeled real examples, on accuracy and latency. See
 ## Memory
 
 Two scopes: **general memory** (about the owner, shared by every project and chat) and
-**project memory** (one project). Each has two layers.
+**project memory** (one project).
 
-- **Files in git.** Each scope is a Cloudflare Artifacts repository in the
-  `<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
-  `MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
-  so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
-  so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
-  token. Every change is one commit whose author is the owner or the thread that made it,
-  so the clients show history and restore any version. A new repository is seeded from
-  the memory stored in Durable Objects before this design.
-- **Agent Memory** (Cloudflare, private beta), for projects only. The turns of a quiet
-  thread are ingested into the project's profile, and `recall` answers a plain question
-  from what was learned. General memory has no such layer: raw chats filled it with
-  looked-up facts, such as scores and weather. It is called over the HTTP API with the optional
-  `AGENT_MEMORY_TOKEN` secret, because the Worker upload API has no `agent_memory`
-  binding yet. With no token the layer is off and memory uses the files alone.
+**Files in git.** Each scope is a Cloudflare Artifacts repository in the
+`<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
+`MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
+so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
+so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
+token. Every change is one commit whose author is the owner or the thread that made it,
+so the clients show history and restore any version. A new repository is seeded from
+the memory stored in Durable Objects before this design.
 
 **Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
 on it. Each finished turn waits in the `Project` object. When no turn of the thread ended for

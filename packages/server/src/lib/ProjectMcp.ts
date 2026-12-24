@@ -5,14 +5,17 @@ import { changesOf, THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/cont
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as Explain from "./Explain.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
@@ -121,8 +124,12 @@ export interface Caller {
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
   /** This worker checks the project's goal. */
   readonly checks?: boolean;
+  /** A CLI agent, which has no web fetch tool of Farstep's but this server's. */
+  readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
   readonly runs?: PreviewTools.Checked | null;
+  /** The thread that explains a change: its result is a page. */
+  readonly explains?: boolean;
 }
 
 /** A thread that was started, or why none was. */
@@ -149,12 +156,21 @@ export interface Deps {
   readonly submitProof: (
     result: Acceptance.Submission,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Check a page that explains code against that code, and save it. */
+  readonly explain: (
+    given: Explain.Submission,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
   /** Keep a worker's report until its turn ends. A string is why it was not taken. */
   readonly report: (
     report: Report.Submitted,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
   readonly refusal: (tool: string) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Answer a question about a web page, or say why the page cannot be read. */
+  readonly readPage: (
+    url: string,
+    question: string,
+  ) => Effect.Effect<string, never, RuntimeContext>;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   /** `wanted`: the model and effort that the project chat names for the thread. */
   readonly start: (
@@ -367,12 +383,33 @@ const PROJECT_TOOLS = [
   ...ChangeTools.TOOLS,
   ...PreviewTools.TOOLS,
   ...OwnerTools.PROJECT_TOOLS,
+  Explain.TOOL,
 ];
 
 /** For every chat, also one that belongs to no project. */
 const CHAT_TOOLS = [...OwnerTools.CHAT_TOOLS, ...AgentEdits.TOOLS];
 
 const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
+
+/**
+ * Reads a web page for the agent, outside its container. It takes the place of a vendor CLI's
+ * own tool, whose requests look the same to the proxy as those of any command.
+ */
+export const FETCH_TOOL = {
+  name: "web_fetch",
+  description:
+    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      url: { type: "string", description: "The page's full address, exactly as you got it." },
+      question: { type: "string", description: "What you want to know from the page." },
+    },
+    required: ["url", "question"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
@@ -390,26 +427,33 @@ const CHECK_TOOLS = ChangeTools.TOOLS.filter(
 
 /** The tools one caller sees and may call. */
 export const toolsFor = (caller: Caller) => {
+  if (caller.explains === true) return [Explain.TOOL];
+
   if (caller.kind === "reviewer")
     return (caller.runs ?? null) === null
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
       : [Acceptance.TOOL, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
 
-  if (caller.kind === "chat") return CHAT_TOOLS;
+  const web = caller.cli === true ? [FETCH_TOOL] : [];
+
+  if (caller.kind === "chat") return [...web, ...CHAT_TOOLS];
 
   return caller.kind === "worker"
     ? [
+        ...web,
         Report.TOOL,
         ...TOOLS,
         ...GoalTools.WORKER_TOOLS,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
-    : [...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
+    : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
       );
 };
+
+const FetchArgs = Schema.Struct({ url: Schema.String, question: Schema.String });
 
 const isOneOf = (tools: ReadonlyArray<{ readonly name: string }>, name: string) =>
   tools.some((tool) => tool.name === name);
@@ -800,9 +844,18 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
     if (tool === undefined) return fail(`No tool named ${call.name}.`);
 
-    const off = yield* deps.refusal(nameOf(tool.name));
+    // The controls know it by the name that every agent's web fetch has.
+    const off = yield* deps.refusal(tool === FETCH_TOOL ? FETCH_TOOL.name : nameOf(tool.name));
 
     if (off !== null) return fail(off);
+
+    if (call.name === FETCH_TOOL.name) {
+      const given = Schema.decodeUnknownOption(FetchArgs)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      return ok(yield* deps.readPage(given.value.url, given.value.question));
+    }
 
     if (call.name === ReviewAgents.SUBMIT_TOOL) {
       const given = Schema.decodeUnknownOption(ReviewAgents.Submission)(call.arguments ?? {});
@@ -822,6 +875,20 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.submitProof(given.value);
 
       return problem === null ? ok("The result is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === Explain.EXPLAIN_TOOL) {
+      // The content is deep, so the answer has to say which field is wrong.
+      const given = yield* Effect.result(
+        Schema.decodeUnknownEffect(Explain.Submission)(call.arguments ?? {}),
+      );
+
+      if (Result.isFailure(given))
+        return fail(`${WRONG_ARGS} ${given.failure.message.slice(0, 1500)}`);
+
+      const { ok: isSaved, text } = yield* deps.explain(given.success);
+
+      return isSaved ? ok(text) : fail(text);
     }
 
     if (call.name === Report.REPORT_TOOL) {
@@ -960,7 +1027,8 @@ const answer = (deps: Deps, caller: Caller, request: Request) =>
 
     if (request.method === "ping") return { ...reply, result: {} };
 
-    if (request.method === "tools/list") return { ...reply, result: { tools: toolsFor(caller) } };
+    if (request.method === "tools/list")
+      return { ...reply, result: { tools: RareTools.marked(PROJECT_SERVER, toolsFor(caller)) } };
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, caller, {

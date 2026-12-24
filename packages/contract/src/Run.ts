@@ -33,6 +33,8 @@ export const MessageSource = Schema.Literals([
   "reaction",
   /** An MCP tool result that arrived after its turn ended. */
   "tool-result",
+  /** The page of an MCP App wrote it, and a person agreed to send it. */
+  "app",
 ]);
 
 export type MessageSource = typeof MessageSource.Type;
@@ -70,6 +72,7 @@ export const TRIGGER_OF: Record<MessageSource, RunTrigger> = {
   answer: "message",
   reaction: "message",
   "tool-result": "tool-result",
+  app: "message",
 };
 
 export const RunOutcome = Schema.Literals(["completed", "stopped", "interrupted", "failed"]);

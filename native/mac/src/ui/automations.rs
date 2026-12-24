@@ -6,12 +6,14 @@ use rune::{El, PopupMenu, TextEdit, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::flat::{copy_row, more};
 use super::general::{field_box, select_box};
-use super::parts::{button, elevate, icon, label, link, list_box, quiet_button, underlined, window_head, window_page};
+use super::parts::{
+    button, elevate, icon, label, link, list_box, quiet_button, setting_head, underlined, window_head, window_page,
+};
 use crate::app::{Route, State, ago};
 use crate::automations::{self, Form, TARGETS, describe, target_label};
 use crate::cron::{self, REPEATS, Repeat};
 use crate::generated::contract::{
-    Automation, AutomationBy, AutomationList, AutomationRun, AutomationRunOutcome, Target, Trigger,
+    Automation, AutomationBy, AutomationList, AutomationRun, AutomationRunOutcome, Routine, Target, Trigger,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -59,8 +61,72 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
                 ),
         );
     }
+    if page.form.is_none() && !s.data.routines.is_empty() {
+        let rows = s.data.routines.iter().map(|routine| routine_row(s, p, routine, list));
+        children.push(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(setting_head(
+                    p,
+                    "Ready-made routines",
+                    "Upkeep that fits this project's code. Nothing runs until you turn it on. What an agent changes \
+                     follows this project's merge rule.",
+                ))
+                .child(list_box(p, rows)),
+        );
+    }
     children.push(log(s, p, project_id));
     window_page(children)
+}
+
+fn trigger_tile(p: &Palette, on: &Trigger) -> El {
+    let glyph = if matches!(on, Trigger::Schedule { .. }) { &icons::CLOCK } else { &icons::BOLT };
+    row().size(34.0, 34.0).center().radius(8.0).fill(p.sunken.c()).child(icon(glyph, 16.0, p.ink2.c()))
+}
+
+/// A ready-made automation (`routineRow`).
+fn routine_row(s: &State, p: &Palette, routine: &Routine, list: &AutomationList) -> El {
+    let Routine { id, about, draft, needs_setup } = routine;
+    let small = sans(12.0, 18.0, 400.0);
+    let customize = |element: El| {
+        let id = id.clone();
+        element.on_press(move |s: &mut State| automations::customize(s, &id))
+    };
+    let main = button(p, if *needs_setup { "Set up" } else { "Turn on" }, false, 32.0)
+        .key(format!("routine-on-{id}"))
+        .label(format!("{} {}", if *needs_setup { "Set up" } else { "Turn on" }, draft.title));
+    let main = if *needs_setup {
+        customize(main)
+    } else if s.automations.busy {
+        main.opacity(0.45)
+    } else {
+        let id = id.clone();
+        main.on_press(move |s: &mut State| automations::turn_on(s, &id))
+    };
+    let other = (!needs_setup).then(|| {
+        customize(quiet_button(p, "Customize"))
+            .key(format!("routine-customize-{id}"))
+            .label(format!("Customize {}", draft.title))
+    });
+    row()
+        .key(format!("routine-{id}"))
+        .w_full()
+        .py(14.0)
+        .px(16.0)
+        .gap(14.0)
+        .items_center()
+        .child(trigger_tile(p, &draft.on))
+        .child(
+            col()
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .child(label(&draft.title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+                .child(label(about, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap())
+                .child(label(describe(&automations::own_time(draft).on, list), small, p.ink3.c()).wrap()),
+        )
+        .child(row().gap(6.0).items_center().children(other).child(main))
 }
 
 /// A line that opens a thread when there is one.
@@ -248,21 +314,6 @@ fn form_view(s: &State, p: &Palette, form: &Form, list: &AutomationList) -> El {
     let problem = form.problem(s.now);
     let mut out =
         elevate(col().w_full().py(18.0).px(20.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group);
-    if form.id.is_none() && !list.ideas.is_empty() {
-        let ideas = list.ideas.iter().enumerate().map(|(index, idea)| {
-            row()
-                .key(format!("automation-idea-{index}"))
-                .py(5.0)
-                .px(11.0)
-                .radius(999.0)
-                .border(1.0, p.line.c())
-                .hover_fill(p.sunken.c())
-                .child(label(&idea.title, hint, p.ink.c()))
-                .on_press(move |s: &mut State| automations::start_from(s, index))
-        });
-        let line = row().w_full().gap(8.0).items_center().flex_wrap();
-        out = out.child(line.child(label("Start from", hint, p.ink3.c())).children(ideas));
-    }
     let title =
         input(p, &form.title, "automation-title", "Reproduce new bugs", false, 38.0, form_field(|f| &mut f.title));
     let starts = match &form.event {
@@ -463,8 +514,6 @@ fn automation_row(s: &State, p: &Palette, project_id: &str, item: &Automation, l
         (Some(at), Some(_)) => format!("Last run failed {} ago", ago(at.0, s.now)),
     };
     let last_ink = if item.last_error.is_some() { p.danger.c() } else { p.ink3.c() };
-    let glyph = if matches!(item.on, Trigger::Schedule { .. }) { &icons::CLOCK } else { &icons::BOLT };
-    let tile = row().size(34.0, 34.0).center().radius(8.0).fill(p.sunken.c()).child(icon(glyph, 16.0, p.ink2.c()));
     let title_ink = if item.enabled { p.ink.c() } else { p.ink3.c() };
     let name = col()
         .grow(1.5)
@@ -498,7 +547,7 @@ fn automation_row(s: &State, p: &Palette, project_id: &str, item: &Automation, l
                 .pl(16.0)
                 .gap(14.0)
                 .items_center()
-                .child(tile)
+                .child(trigger_tile(p, &item.on))
                 .child(name)
                 .child(status)
                 .on_press(move |s: &mut State| automations::toggle(s, open.clone())),

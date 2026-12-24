@@ -5024,6 +5024,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "closed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -5540,6 +5543,9 @@
                         },
                         "unanswered": {
                           "type": "boolean"
+                        },
+                        "relayed": {
+                          "type": "string"
                         },
                         "forwarded": {
                           "type": "object",
@@ -6596,6 +6602,9 @@
                         },
                         "input": {
                           "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -7047,6 +7056,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "closed": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -7548,6 +7560,9 @@
                             },
                             "unanswered": {
                               "type": "boolean"
+                            },
+                            "relayed": {
+                              "type": "string"
                             },
                             "forwarded": {
                               "type": "object",
@@ -8604,6 +8619,9 @@
                             },
                             "input": {
                               "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -9055,6 +9073,9 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "closed": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -9553,6 +9574,9 @@
                           },
                           "unanswered": {
                             "type": "boolean"
+                          },
+                          "relayed": {
+                            "type": "string"
                           },
                           "forwarded": {
                             "type": "object",
@@ -10609,6 +10633,9 @@
                           },
                           "input": {
                             "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -11060,6 +11087,9 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "closed": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -19791,6 +19821,19 @@
             "unlistedDeniedByProxy": {
               "type": "boolean"
             },
+            "pageTry": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "streamLagMs": {
               "anyOf": [
                 {
@@ -22260,6 +22303,579 @@
       }
     },
     {
+      "name": "ListRunNotes",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "byOwner": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "repository",
+              "text",
+              "byOwner",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SaveRunNotes",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "text",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "byOwner": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "repository",
+              "text",
+              "byOwner",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListExplanations",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "threadId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "threadId": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "guideId": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "done",
+                  "failed"
+                ]
+              },
+              "problem": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "page": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "artifactId": {
+                        "type": "string"
+                      },
+                      "version": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "head": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "artifactId",
+                      "version",
+                      "head"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "startedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "threadId",
+              "repository",
+              "guideId",
+              "head",
+              "state",
+              "problem",
+              "page",
+              "startedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "threadId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "threadId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ExplainChange",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GetExplainSettings",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "auto": {
+              "type": "boolean"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "credentialId": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "credentialId",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "auto",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SaveExplainSettings",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "settings",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "type": "boolean"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto",
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "auto": {
+              "type": "boolean"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "credentialId": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "credentialId",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "auto",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "type": "boolean"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "auto",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "projectId",
+          "settings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "SetAutoFix",
       "paramStructure": "by-name",
       "params": [
@@ -22564,6 +23180,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "closed": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -24041,6 +24660,119 @@
           "projectId",
           "threadId",
           "patch"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GetAutoNotice",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "everywhere": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tools",
+            "everywhere"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "AnswerAutoNotice",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "answer",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "keep"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "everywhere": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tools",
+            "everywhere"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "keep"
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "answer"
         ],
         "additionalProperties": false
       }
@@ -25883,7 +26615,8 @@
                   "approval",
                   "answer",
                   "reaction",
-                  "tool-result"
+                  "tool-result",
+                  "app"
                 ]
               },
               "author": {
@@ -26534,6 +27267,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "closed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -27536,6 +28272,37 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "explains": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "threadId": {
+                      "type": "string"
+                    },
+                    "repository": {
+                      "type": "string"
+                    },
+                    "old": {
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "threadId",
+                    "repository",
+                    "old",
+                    "running"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -29882,6 +30649,166 @@
       }
     },
     {
+      "name": "ListRoutines",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "about": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "on": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "_tag": {
+                            "type": "string",
+                            "enum": [
+                              "Schedule"
+                            ]
+                          },
+                          "cron": {
+                            "type": "string"
+                          },
+                          "timeZone": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "_tag",
+                          "cron",
+                          "timeZone"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "_tag": {
+                            "type": "string",
+                            "enum": [
+                              "Event"
+                            ]
+                          },
+                          "event": {
+                            "type": "string"
+                          },
+                          "where": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "fact": {
+                                  "type": "string"
+                                },
+                                "like": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "fact",
+                                "like"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "_tag",
+                          "event",
+                          "where"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "target": {
+                    "type": "string",
+                    "enum": [
+                      "thread",
+                      "chat",
+                      "same"
+                    ]
+                  },
+                  "maxPerDay": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "title",
+                  "prompt",
+                  "on",
+                  "target",
+                  "maxPerDay"
+                ],
+                "additionalProperties": false
+              },
+              "needsSetup": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "about",
+              "draft",
+              "needsSetup"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "SaveAutomation",
       "paramStructure": "by-name",
       "params": [
@@ -30017,6 +30944,20 @@
             "additionalProperties": false
           },
           "required": true
+        },
+        {
+          "name": "routine",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -30343,6 +31284,16 @@
               "maxPerDay"
             ],
             "additionalProperties": false
+          },
+          "routine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -33852,6 +34803,127 @@
       }
     },
     {
+      "name": "GetPrinciples",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "offer": {
+              "type": "boolean"
+            },
+            "threadId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "offer",
+            "threadId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "AnswerPrinciples",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "answer",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "no"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "offer": {
+              "type": "boolean"
+            },
+            "threadId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "offer",
+            "threadId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "no"
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "answer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "ListCredentials",
       "paramStructure": "by-name",
       "params": [],
@@ -35181,6 +36253,9 @@
                   "type": "string"
                 }
               },
+              "webPages": {
+                "type": "boolean"
+              },
               "secrets": {
                 "type": "array",
                 "items": {
@@ -35365,6 +36440,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "webPages",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -35413,6 +36502,9 @@
               "items": {
                 "type": "string"
               }
+            },
+            "webPages": {
+              "type": "boolean"
             },
             "secrets": {
               "type": "array",
@@ -35518,6 +36610,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "webPages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secrets": {
             "type": "array",
@@ -39960,6 +41062,70 @@
           "appId",
           "method",
           "paramsJson"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SendMcpAppMessage",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "appId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "text",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "requestId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "appId",
+          "text",
+          "requestId"
         ],
         "additionalProperties": false
       }

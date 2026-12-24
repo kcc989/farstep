@@ -23,6 +23,7 @@ import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
 import { FocusText } from "./Focus.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { ChangeExplanation } from "./Explain.ts";
 import { severityMark } from "./ReviewAgents.ts";
 
 /**
@@ -359,6 +360,9 @@ export const ReviewPanel = Html.component({
     repository: Schema.NullOr(Schema.String),
     /** Whether the thread has a change. Before that, only the last turn can show something. */
     pushed: Schema.Boolean,
+    /** The change is open, with its newest commit when that is known. */
+    open: Schema.Boolean,
+    head: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     scope: DiffScope,
@@ -591,6 +595,20 @@ export const ReviewPanel = Html.component({
               ),
             ),
         ),
+        h.props.pushed && model.scope !== "turn"
+          ? h.div.class("review-explanation").children(
+              ChangeExplanation(h, {
+                key: "explanation",
+                props: {
+                  projectId: h.props.projectId,
+                  threadId: h.props.threadId,
+                  repository: h.props.repository,
+                  open: h.props.open,
+                  head: h.props.head,
+                },
+              }),
+            )
+          : null,
         AsyncResult.match(h.queries.diff, {
           onInitial: () => h.div.class("review-empty").children("Reading the diff"),
           onFailure: () => h.div.class("review-empty").children("The diff could not be read."),

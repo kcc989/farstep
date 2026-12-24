@@ -3,9 +3,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as AgentMemory from "./AgentMemory.ts";
 import type * as Git from "./Git.ts";
 import * as Memory from "./Memory.ts";
+import * as RareTools from "./RareTools.ts";
 import type * as MemoryRepo from "./MemoryRepo.ts";
 
 /**
@@ -33,11 +33,6 @@ export interface Deps {
   ) => Effect.Effect<MemoryRepo.Repo, MemoryRepo.MemoryError, RuntimeContext>;
   readonly author: MemoryRepo.Author;
   readonly propose: (change: PendingMemory) => Effect.Effect<void, never, RuntimeContext>;
-  /** Agent Memory's answer from one scope's profile; null when it is off or has nothing. */
-  readonly recall: (
-    scope: Memory.MemoryScope,
-    query: string,
-  ) => Effect.Effect<AgentMemory.RecallResult | null>;
 }
 
 const scopeProperty: PropertySchema = {
@@ -91,7 +86,7 @@ export const TOOLS = [
   ),
   tool(
     "memory_recall",
-    'Ask memory a question in plain language, such as "how does the owner want pull requests?". Answers from what earlier threads learned, then from the files.',
+    'Ask memory a question in plain language, such as "how does the owner want pull requests?". Returns the lines that fit the question best.',
     {
       query: { type: "string" },
       scope: { ...scopeProperty, description: "Omit to ask both." },
@@ -304,19 +299,12 @@ const missing = (field: string) => fail(`Give ${field}.`);
 
 const RECALL_LIMIT = 12;
 
-/** Agent Memory's answer, then the file lines that fit the question best. */
+/** The file lines that fit the question best. */
 const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
     const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
 
     const parts: Array<string> = [];
-
-    for (const scope of scopes) {
-      const answer = yield* deps.recall(scope, query);
-
-      if (answer !== null && answer.answer.trim() !== "")
-        parts.push(`${scope} memory recalls: ${answer.answer.trim()}`);
-    }
 
     for (const scope of scopes) {
       const repo = yield* deps.open(scope);
@@ -463,7 +451,11 @@ const answer = (deps: Deps, request: Request) =>
     if (request.method === "ping") return { jsonrpc: "2.0", id, result: {} } satisfies Response;
 
     if (request.method === "tools/list")
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } } satisfies Response;
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: { tools: RareTools.marked(Memory.MEMORY_SERVER, TOOLS) },
+      } satisfies Response;
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, {

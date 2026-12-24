@@ -7,6 +7,7 @@
 mod account;
 mod app;
 mod audio;
+mod auto_notice;
 mod automations;
 mod beside;
 mod browser;
@@ -21,6 +22,7 @@ mod customize;
 mod deployments;
 mod drafts;
 mod edits;
+mod explain;
 mod export;
 mod files;
 mod generated;
@@ -33,9 +35,11 @@ mod mcp_app;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
 mod page;
 mod plugins;
+mod principles;
 mod projects;
 mod repos;
 mod reveal;
@@ -137,6 +141,11 @@ const SCENES: &[Scene] = &[
         review::show_now(s, &app::client(), DiffScope::Turn);
     }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
+    // The page that explains a change, beside the chat of the thread that made it.
+    ("explanation", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_guide".into()));
+        page::show_now(s, &app::client(), "explain-guide", None);
+    }),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
@@ -247,6 +256,11 @@ const SCENES: &[Scene] = &[
     ("mcp-app", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
         mcp_app::load_now(s);
+    }),
+    // The same App wants to send a message to the agent.
+    ("mcp-app-message", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
+        mcp_app::ask_now(s, "Plan the week for WEB-12, WEB-13 and WEB-14.");
     }),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {

@@ -75,8 +75,11 @@ import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
+import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
+import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
@@ -138,7 +141,14 @@ export interface PiHost {
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
   /** A fresh grant from the Credential DO; never a refresh token. */
   readonly grant: Effect.Effect<AccessGrant, AdapterError, RuntimeContext>;
-  /** Run a shell script in the thread's workspace container. Worker threads only. */
+  /**
+   * The project's code at a path, read without a container. Null when it has to come from the
+   * workspace: the agent has one of its own, or the repository does not fit here.
+   */
+  readonly code: (
+    path: string,
+  ) => Effect.Effect<CodeFiles.Reader<RuntimeContext> | null, never, RuntimeContext>;
+  /** Run a shell script in the thread's workspace container. */
   readonly sh: (
     script: string,
   ) => Effect.Effect<{ exitCode: number; output: string }, AdapterError, RuntimeContext>;
@@ -181,7 +191,7 @@ export interface PiHost {
   /** Web tools on Cloudflare: provider search on this credential, fetch through Egress. */
   readonly web: {
     readonly search: (query: string) => Effect.Effect<string, never, RuntimeContext>;
-    readonly fetch: (url: string) => Effect.Effect<string, never, RuntimeContext>;
+    readonly fetch: (url: string, question: string) => Effect.Effect<string, never, RuntimeContext>;
   };
   /** Run an Effect from a Pi tool callback. */
   readonly runPromise: <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) => Promise<A>;
@@ -353,7 +363,32 @@ export const partialPage = (live: ConversationView["docs"][string] | undefined):
   });
 };
 
-const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
+/** Pi Durable's compaction summary entry (`CompactionEntry`): its data says why it ran. */
+const COMPACTION_ENTRY = "pi.compaction";
+
+const decodeCompactionData = EffectSchema.decodeUnknownOption(
+  EffectSchema.Struct({ reason: EffectSchema.String }),
+);
+
+/** A compaction summary is a user message to the model, but news to the thread. */
+export const compactedOf = (record: Pick<EntryRecord, "kind" | "data">) => {
+  if (record.kind !== COMPACTION_ENTRY) return null;
+
+  const reason = Option.match(decodeCompactionData(record.data), {
+    onNone: () => null,
+    onSome: (data) => data.reason,
+  });
+
+  return AgentEvent.cases.Compacted.make({ auto: reason !== "manual" });
+};
+
+const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> => {
+  const compacted = compactedOf(record);
+
+  return compacted !== null ? [compacted] : modelEventsOf(record, window);
+};
+
+const modelEventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
     if (message.role === "assistant") {
       const usage = AgentEvent.cases.Usage.make({
@@ -597,6 +632,35 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
+/**
+ * Read the project's code without a container, or with `script` in the workspace when the code
+ * is not to be had here.
+ */
+const lookIn = <A>(
+  host: PiHost,
+  path: string,
+  here: (
+    code: CodeFiles.Reader<RuntimeContext>,
+  ) => Effect.Effect<A, CodeFiles.Unfit, RuntimeContext>,
+  script: string,
+) =>
+  host.runPromise(
+    Effect.gen(function* () {
+      const code = yield* host.code(path);
+
+      if (code !== null) {
+        const found = yield* here(code).pipe(
+          Effect.map((value) => ({ value })),
+          Effect.catchTag("Unfit", () => Effect.succeed(null)),
+        );
+
+        if (found !== null) return { here: found.value, shell: null };
+      }
+
+      return { here: null, shell: yield* host.sh(script) };
+    }),
+  );
+
 /** Search for agents that read code without a shell. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
@@ -612,13 +676,16 @@ const searchTools = (host: PiHost) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
             const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
 
-            const result = await host.runPromise(
-              host.sh(
-                `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
-              ),
+            const { here, shell } = await lookIn(
+              host,
+              args.path,
+              (code) => code.grep(args.pattern, args.path, args.glob),
+              `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
             );
 
-            return text(result.output === "" ? "No match." : result.output);
+            if (here !== null) return failedWhen(here.failed, text(here.text));
+
+            return text(shell.output === "" ? "No match." : shell.output);
           }),
       }),
       defineTool({
@@ -629,11 +696,16 @@ const searchTools = (host: PiHost) =>
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
-            const result = await host.runPromise(
-              host.sh(WorkspaceTools.globScript(args.pattern, args.path)),
+            const { here, shell } = await lookIn(
+              host,
+              args.path,
+              (code) => code.glob(args.pattern, args.path),
+              WorkspaceTools.globScript(args.pattern, args.path),
             );
 
-            return text(result.output === "" ? "No match." : result.output);
+            if (here !== null) return failedWhen(here.failed, text(here.text));
+
+            return text(shell.output === "" ? "No match." : shell.output);
           }),
       }),
     ],
@@ -655,7 +727,19 @@ const codingTools = (
   const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
     if (!sees) return text(WorkspaceTools.BLIND);
 
-    const { exitCode, output } = await shell(WorkspaceTools.imageScript(path));
+    const found = await lookIn(
+      host,
+      path,
+      (code) => code.bytes(path, IMAGE_INLINE_BYTES),
+      WorkspaceTools.imageScript(path),
+    );
+
+    if (found.here !== null)
+      return found.here instanceof Uint8Array
+        ? { output: [{ type: "image", data: Base64.encode(found.here), mimeType }] }
+        : failedWhen(true, text(found.here.text));
+
+    const { exitCode, output } = found.shell;
 
     return exitCode === 0
       ? { output: [{ type: "image", data: output.trim(), mimeType }] }
@@ -689,9 +773,16 @@ const codingTools = (
 
           if (picture !== null) return lookAt(args.path, picture);
 
-          const result = await shell(WorkspaceTools.readScript(args.path, args.offset, args.limit));
+          const { here, shell: result } = await lookIn(
+            host,
+            args.path,
+            (code) => code.read(args.path, args.offset, args.limit),
+            WorkspaceTools.readScript(args.path, args.offset, args.limit),
+          );
 
-          return failedWhen(result.exitCode !== 0, text(result.output));
+          return here === null
+            ? failedWhen(result.exitCode !== 0, text(result.output))
+            : failedWhen(here.failed, text(here.text));
         }),
     }),
     defineTool({
@@ -783,13 +874,12 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
       }),
       defineTool({
         name: "web_fetch",
-        description:
-          "Fetch one web page (https) and return it as text. Use it to read the pages a search found: search summaries are short and can be out of date. It reaches pages that a search result or the user named, and hosts the environment's network settings allow.",
-        parameters: obj({ url: str() }),
+        description: FETCH_TOOL.description,
+        parameters: obj({ url: str(), question: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "web_fetch", JSON.stringify(args), async () =>
-            text(await host.runPromise(host.web.fetch(args.url))),
+            text(await host.runPromise(host.web.fetch(args.url, args.question))),
           ),
       }),
     ].filter((tool) => offered(controls, tool.name)),
@@ -811,19 +901,19 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
 const mcpTools = (
   host: PiHost,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
-  deferred: ReadonlySet<string>,
+  deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
 ) =>
   defineExtension({
     name: "farstep.mcp",
     sections:
-      deferred.size === 0
+      deferred.length === 0
         ? []
         : [
             section(
               "searchable-tools",
               () =>
-                `These connected servers have tools that are not loaded yet. ${programs ? 'For one or two short calls, load the tool with tool_search, then call it. For the same call over many items, or to count, add up, compare or join results, do not load or call the tools one by one: write one codemode program, which calls them without loading (`await api("<server>")` in it shows them) and returns only the answer.' : "When one fits the task, load it with tool_search first, then call it."}\n${ToolSearch.deferredPrompt(groups, deferred)}`,
+                `These servers have tools that are not loaded yet. ${programs ? 'For one or two short calls, load the tool with tool_search, then call it. For the same call over many items, or to count, add up, compare or join results, do not load or call the tools one by one: write one codemode program, which calls them without loading (`await api("<server>")` in it shows them) and returns only the answer.' : "When one fits the task, load it with tool_search first, then call it."}\n${ToolSearch.deferredPrompt(deferred)}`,
             ),
           ],
     tools: [
@@ -861,7 +951,11 @@ const mcpTools = (
             callers: server === CARDS_SERVER ? (["model"] as const) : (["model", "tools"] as const),
           };
 
-          return deferred.has(server) ? { ...scripted, deferred: true as const } : scripted;
+          const waits = deferred.some(
+            (group) => group.server === server && group.tools.includes(tool),
+          );
+
+          return waits ? { ...scripted, deferred: true as const } : scripted;
         }),
       ),
       ...(host.mcp.servers.length === 0 ? [] : resourceTools(host)),
@@ -876,11 +970,12 @@ const codeMode = (
   host: PiHost,
   controls: EffectiveControls,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
+  kind: SessionContext["kind"],
 ) => {
   const connected = groups.flatMap(({ server, tools }) => (tools.length === 0 ? [] : [server]));
   const verdict = decide(controls, CodeMode.CODE_KEY);
 
-  if (!CodeMode.usefulWith(connected) || verdict === "deny") return null;
+  if (!CodeMode.usefulWith(connected, kind) || verdict === "deny") return null;
 
   const extension = createCodemodeExtension({ sandbox: host.sandbox, models: false });
 
@@ -1249,10 +1344,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
-      const deferred = ToolSearch.deferredServers(groups, window);
-      const code = codeMode(host, context.controls, groups);
+      const deferred = ToolSearch.deferredTools(groups, window);
+      const code = codeMode(host, context.controls, groups, context.kind);
       const mcp = mcpTools(host, groups, deferred, code !== null);
-      const search = deferred.size === 0 ? null : createToolSearchExtension();
+      const search = deferred.length === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
       // Hooks beyond tool events, and subagents, need the workspace: worker threads only.
@@ -1334,12 +1429,13 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       // The chat's effort, as the model's nearest thinking level.
       // The extensions too: a conversation keeps the list it was made with, and tool search
-      // comes and goes with the connected servers.
+      // comes and goes with the connected servers. And when it compacts, for this model's window.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
             {
               extensions,
+              compaction: ContextBudget.compactionFor(window, context.kind),
               thinkingLevel: thinkingOf(model, context.controls.effort),
             },
             ctx,
@@ -1575,6 +1671,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
             const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            // A new context for this turn. Only on the first delivery: a resubmit after eviction
+            // has the same request id, and the reset it would add could hide its own message.
+            if (fresh && input.newContext === true) await conversation.reset(undefined, ctx);
 
             const told =
               cut?.generation === context.generation ? afterStop(expanded, cut.text) : expanded;

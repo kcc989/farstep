@@ -86,3 +86,20 @@ it("gives a running turn each message once, and ends it after the last answer", 
   // The first answer is not the end of the turn.
   expect(lines.map((line) => eventsOfLine(line).length)).toEqual([0, 1]);
 }, 20_000);
+
+it("takes a prompt from stdin that is too long for an argument", async () => {
+  const long = "x".repeat(200_000);
+
+  spawnSync(process.execPath, [script, "--stdin", "t2", "", process.execPath, cli], {
+    env,
+    encoding: "utf8",
+    input: long,
+  });
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t2.exit")); tries++)
+    await sleep(100);
+
+  const line = readFileSync(join(dir, "turn-t2.jsonl"), "utf8").trim();
+
+  expect(JSON.parse(line).result).toBe(long);
+}, 20_000);

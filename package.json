@@ -37,6 +37,7 @@
     "@farstep/web": "workspace:*",
     "better-auth": "1.7.31",
     "effect": "4.2.1",
+    "re2js": "2.13.0",
     "sucrase": "3.35.1"
   },
   "devDependencies": {
@@ -44,6 +45,7 @@
     "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
     "@cloudflare/vitest-pool-workers": "0.23.0",
     "@cloudflare/workers-types": "5.20261217.1",
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
     "@effect/platform-bun": "4.2.1",
     "@effect/platform-node": "4.2.1",
     "@oxlint/plugins": "1.98.0",

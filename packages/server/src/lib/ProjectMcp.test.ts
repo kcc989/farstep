@@ -105,6 +105,7 @@ const ENVIRONMENT: Environment = {
   network: "limited",
   packageManagers: true,
   allowedHosts: ["api.example.com"],
+  webPages: true,
   secrets: [
     { name: "STRIPE_KEY", host: "api.stripe.com", header: "authorization", template: "{secret}" },
   ],
@@ -195,9 +196,13 @@ const setup = (caller: Caller, off = false) => {
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
+    explain: () => Effect.succeed({ ok: true, text: "Saved." }),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
-      Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
+      Effect.succeed(
+        ["mcp__project__issue_start", "web_fetch"].includes(tool) && off ? "Turned off." : null,
+      ),
+    readPage: (url, question) => Effect.succeed(`${url}: ${question}`),
     change,
     preview: {
       now: () => 0,
@@ -524,10 +529,26 @@ it("holds the chat's controls for an agent that asks no one, and gives a plain c
   expect(names).not.toContain("settings_update");
 });
 
+it("gives a CLI agent the web fetch tool, under the chat's web rule", async () => {
+  const caller = { threadId: "thr_a", kind: "worker", cli: true } as const;
+  const page = { url: "https://a.dev/", question: "What is it?" };
+
+  expect((await setup(caller).call("web_fetch", page)).text).toBe("https://a.dev/: What is it?");
+  expect((await setup(caller, true).call("web_fetch", page)).text).toBe("Turned off.");
+  expect(toolsFor({ ...caller, cli: false }).some((tool) => tool.name === "web_fetch")).toBe(false);
+});
+
 it("a reviewer can only read checks and give its result", () => {
   const names = toolsFor({ threadId: "thr_r", kind: "reviewer" }).map((tool) => tool.name);
 
   expect(names).toEqual(["review_submit", "ci_status", "ci_log"]);
+});
+
+it("a thread that explains a change can only make its page, and reads which field is wrong", async () => {
+  const caller = { threadId: "thr_g", kind: "reviewer", explains: true } as const;
+
+  expect(toolsFor(caller).map((tool) => tool.name)).toEqual(["explain_page"]);
+  expect((await setup(caller).call("explain_page", { title: "A" })).text).toContain("summary");
 });
 
 const verifierAt = (head: string) =>

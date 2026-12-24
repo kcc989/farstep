@@ -63,17 +63,31 @@ GitHub Enterprise Server and GitLab have no App. An admin gives each host an acc
 
 - The App's private key, webhook secret and client secret are sealed in the Owner
   Durable Object. The Api mints installation tokens (1 hour) and caches them per isolate.
+- The token for a project's threads reaches only the project's repositories. An agent that needs
+  another repository needs it in the project. Public data of others stays readable.
+- That token cannot change files in `.github/workflows`, because a workflow runs with the
+  repository's secrets when it is pushed, before anyone merges it. When GitHub refuses such a push,
+  the thread asks the owner with a card. A yes is good for that one commit: `Egress` then sends the
+  push with a token that may change workflows. A merge by Farstep uses such a token too. The tokens
+  of other Git hosts come from an admin and have the permissions that the admin gave.
 - Containers never hold a token. `gh` gets the placeholder `GH_TOKEN=farstep-egress`;
   Egress replaces the Authorization header on github.com, api.github.com and
-  uploads.github.com with the installation token for the repository owner in the
+  uploads.github.com with the token for the repository owner in the
   path (else the project's first repository's owner).
 - Without an installation for that owner, an environment `GITHUB_TOKEN` secret
   (a personal token) still works as before.
 - Agent controls: **Read GitHub** (`github`) off sends requests without a token;
   **Change GitHub** (`github_write`) not allowed refuses pushes, REST writes and
   GraphQL mutations with a 403. Without a rule, both are
-  allowed. An "ask" rule refuses writes (the proxy cannot wait for an answer). The thread's own steps
-  (clone, WIP push, open and merge its PR) carry a per-thread system key and pass.
+  allowed. An "ask" rule refuses writes (the proxy cannot wait for an answer). Farstep's own steps
+  (clone, push the thread's branch, open and merge its PR) pass (see [merging.md](merging.md)).
 - Webhooks: installation events refresh the installation list. A merged pull
   request starts the `merge` actions of its repository when the project has deploys on
-  (see [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).
+  (see [checks.md](checks.md)). A pull request that
+  someone merges, closes or opens again on GitHub changes its thread: the thread reads the
+  pull request from the host (`lookAtPulls`, `lib/PullNews.ts`). After a merge it is resolved.
+  After a close without a merge its change is "Closed", nothing offers to merge it, and the
+  agent reads that with its next message. New work then gets a new pull request.
+- A deployment without the App, GitLab and GitHub Enterprise send no webhook. So the project
+  also asks the hosts when someone looks at its threads, at most every 2 minutes, and a
+  thread asks when it is opened, at most every minute.

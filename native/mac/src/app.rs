@@ -189,10 +189,22 @@ pub struct Data {
     pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's automations, on that section of its settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
+    /// The ready-made automations that fit the project.
+    pub routines: Vec<crate::generated::contract::Routine>,
+    /// Whether Farstep offers to draft the principles, and the thread that did.
+    pub principles: Option<crate::generated::contract::Principles>,
+    /// The tools on Allow since before auto mode checked calls.
+    pub auto_notice: Option<crate::generated::contract::AutoNotice>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
+    /// The pages that explain the change of the thread on show.
+    pub explanations: Vec<crate::generated::contract::Explanation>,
+    /// Whether large changes get such a page, in the project's settings.
+    pub explain_settings: Option<crate::generated::contract::ExplainSettings>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
+    /// What the verifier knows about running each repository of the project.
+    pub run_notes: Vec<crate::generated::contract::RunNotes>,
     /// General memory files, on the Memory screen.
     pub general_memory: Vec<MemoryFile>,
     /// Every commit of the memory on show (general, or the project's), newest first.
@@ -342,6 +354,7 @@ pub struct State {
     pub env_vars: rune::TextEdit,
     pub env_network: NetworkAccess,
     pub env_package_managers: bool,
+    pub env_web_pages: bool,
     /// The package manager hosts are listed.
     pub show_hosts: bool,
     pub host_draft: rune::TextEdit,
@@ -402,6 +415,8 @@ pub struct State {
     pub tools_open: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
+    /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
+    pub model_menu: Option<crate::model_menu::Menu>,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -456,6 +471,8 @@ pub struct State {
     pub context: crate::context::Panel,
     /// The card of the project's goal, over the message box of its chat.
     pub goal: crate::goals::Card,
+    pub principles: crate::principles::Panel,
+    pub auto_notice: crate::auto_notice::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     pub merging: crate::merging::Panel,
@@ -467,6 +484,8 @@ pub struct State {
     pub review: Option<Box<crate::review::Pane>>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
+    /// The pages that explain a change.
+    pub explain: crate::explain::Card,
 }
 
 /// What a `farstep://connect?api=…&web=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -644,6 +663,7 @@ impl Default for State {
             env_vars: rune::TextEdit::default(),
             env_network: NetworkAccess::Limited,
             env_package_managers: true,
+            env_web_pages: true,
             show_hosts: false,
             host_draft: rune::TextEdit::default(),
             env_notice: None,
@@ -680,6 +700,8 @@ impl Default for State {
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
+            principles: crate::principles::Panel::default(),
+            auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
             merging: crate::merging::Panel::default(),
             page: crate::page::Panel::default(),
@@ -687,6 +709,7 @@ impl Default for State {
             reviews: crate::reviews::Card::default(),
             review: None,
             review_agents: crate::reviews::Agents::default(),
+            explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
             repo_picker: None,
             project_repos: Vec::new(),
@@ -696,6 +719,7 @@ impl Default for State {
             renaming: None,
             tools_open: false,
             usage_open: false,
+            model_menu: None,
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -757,6 +781,9 @@ pub enum Update {
     Context(String, crate::context::News),
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
+    Principles(String, crate::principles::News),
+    /// The answer to the notice about Auto came back, or null when it failed.
+    AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
@@ -768,6 +795,8 @@ pub enum Update {
     Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    /// What a job on the pages that explain a change brought back.
+    Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     /// The section Automations of the project's settings.
@@ -943,16 +972,20 @@ pub fn navigate(s: &mut State, route: Route) {
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
+        s.principles = crate::principles::Panel::default();
+        s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
         s.review_agents = crate::reviews::Agents::default();
+        s.explain = crate::explain::Card::default();
         s.automations = crate::automations::Page::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
+        s.model_menu = None;
         s.share = None;
         s.models.adding = None;
         s.models.notice = None;
@@ -970,6 +1003,7 @@ pub fn navigate(s: &mut State, route: Route) {
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
     s.data.reviews.clear();
+    s.data.explanations.clear();
     s.route = route.clone();
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
@@ -1074,6 +1108,11 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
                 && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
             {
                 send(Update::Reviews(crate::reviews::News::Listed(now)));
+            }
+            if let Some((project_id, thread_id)) = &shown
+                && let Some(now) = crate::explain::list(&client, project_id, thread_id)
+            {
+                send(Update::Explain(crate::explain::News::Listed(now)));
             }
         }
     });
@@ -1218,6 +1257,7 @@ pub fn fill_forms(s: &mut State) {
         s.env_vars = rune::TextEdit::new(env.and_then(|env| env.env_vars.clone()).unwrap_or_default());
         s.env_network = env.and_then(|env| env.network).unwrap_or(NetworkAccess::Limited);
         s.env_package_managers = env.and_then(|env| env.package_managers).unwrap_or(true);
+        s.env_web_pages = env.and_then(|env| env.web_pages).unwrap_or(true);
         s.host_draft = rune::TextEdit::default();
     }
 }
@@ -1265,6 +1305,7 @@ pub fn save_environment(s: &mut State) {
         env_vars: s.env_vars.text.clone(),
         network: s.env_network,
         package_managers: s.env_package_managers,
+        web_pages: Some(Some(s.env_web_pages)),
         secrets: existing.map(|env| env.secrets).unwrap_or_default(),
         secret_values: Default::default(),
     };
@@ -1416,19 +1457,14 @@ fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, fil
         .map_err(|_| "The message could not be sent.".to_owned())
 }
 
-/// A message with a request id of its own, so that a repeat of the call does not send it twice.
-pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
-    let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
-    SendMessagePayload { thread_id, text, request_id, attachments }
+/// An id for one message, so that a repeat of the call does not send it twice.
+pub fn request_id() -> String {
+    format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Sends a message that an MCP App wrote for the person to its thread.
-pub fn say(thread_id: String, text: String) {
-    crate::config::spawn(move || {
-        if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
-            eprintln!("Farstep: a message of an MCP App was not sent");
-        }
-    });
+/// A message with a request id of its own.
+pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
+    SendMessagePayload { thread_id, text, request_id: request_id(), attachments }
 }
 
 /// Sends a message that the person agreed to. Blocking: runs off the UI thread.
@@ -1697,6 +1733,16 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::goals::take(s, &id, news);
             continue;
         }
+        if let Update::Principles(id, news) = update {
+            changed = true;
+            crate::principles::take(s, id, news);
+            continue;
+        }
+        if let Update::AutoNotice(id, result) = update {
+            changed = true;
+            crate::auto_notice::take(s, &id, result);
+            continue;
+        }
         if let Update::Issues(id, news) = update {
             changed = true;
             crate::issues::take(s, &id, news);
@@ -1799,6 +1845,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -1820,6 +1867,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Goal(..)
+            | Update::Principles(..)
+            | Update::AutoNotice(..)
             | Update::Issues(..)
             | Update::Merges(..) => {}
             Update::GitHubStarted(started) => {
@@ -2157,6 +2206,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         if let Route::Project(_) = route {
             data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
             data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
+            data_out.auto_notice = crate::auto_notice::read(client, &project_id);
+        }
+        if let Route::Project(_) | Route::ProjectSettings(_) = route {
+            data_out.principles = crate::principles::read(client, &project_id);
         }
         data_out.project_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
@@ -2245,13 +2298,17 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     if let Route::Thread(project_id, thread_id) = route {
         data_out.reviews = crate::reviews::list(client, project_id, thread_id).unwrap_or_default();
+        data_out.explanations = crate::explain::list(client, project_id, thread_id).unwrap_or_default();
     }
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
+        data_out.run_notes = crate::reviews::run_notes(client, project_id);
+        data_out.explain_settings = crate::explain::settings(client, project_id);
     }
 
     if let Route::Automations(project_id) = route {
         data_out.automations = crate::automations::load(client, project_id);
+        data_out.routines = crate::automations::routines(client, project_id);
     }
 
     if let Route::Memory | Route::Preferences = route {

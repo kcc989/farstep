@@ -591,9 +591,8 @@ export const makeAuth = (
     // The session lasts only until it is traded for a device token.
     session: { expiresIn: 60 * 60, updateAge: 60 * 60 },
     rateLimit: { enabled: true, storage: "database", window: 60, max: 30 },
-    account: {
-      accountLinking: { enabled: true, trustedProviders: ["github", "google"] },
-    },
+    // An account is linked by an email that its provider verified. No provider is trusted without.
+    account: { accountLinking: { enabled: true } },
     advanced: {
       cookiePrefix: "farstep",
       useSecureCookies: site.origin.startsWith("https://"),

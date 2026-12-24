@@ -8,7 +8,7 @@ use crate::cron::{self, Repeat};
 use crate::generated::contract::{
     Automation, AutomationDraft, AutomationList, AutomationRun, DeleteAutomation, DeleteAutomationPayload, Filter,
     GetErrorAddress, GetErrorAddressPayload, GetProjectPayload, ListAutomationRuns, ListAutomations, ListProjectEvents,
-    ProjectEvent, RunAutomation, SaveAutomation, SaveAutomationPayload, SetAutomationEnabled,
+    ListRoutines, ProjectEvent, Routine, RunAutomation, SaveAutomation, SaveAutomationPayload, SetAutomationEnabled,
     SetAutomationEnabledPayload, Target, Trigger,
 };
 use crate::rpc::Client;
@@ -48,6 +48,7 @@ pub struct Changed {
     /// The form was saved, so it closes.
     saved: bool,
     list: Option<AutomationList>,
+    routines: Vec<Routine>,
     runs: Option<(String, Vec<AutomationRun>)>,
 }
 
@@ -55,6 +56,8 @@ pub struct Changed {
 pub struct Form {
     /// `None`: a new automation.
     pub id: Option<String>,
+    /// The routine that a new one starts from.
+    pub routine: Option<String>,
     pub title: TextEdit,
     pub prompt: TextEdit,
     /// The event that starts it; `None`: a schedule.
@@ -78,6 +81,7 @@ impl Form {
     fn new(list: &AutomationList) -> Self {
         let mut form = Self {
             id: None,
+            routine: None,
             title: TextEdit::default(),
             prompt: TextEdit::default(),
             event: None,
@@ -110,7 +114,7 @@ impl Form {
                 form.time = TextEdit::new(time);
                 form.weekday = weekday;
                 form.custom = TextEdit::new(cron.clone());
-                // An idea runs in the reader's own time.
+                // A routine runs in the reader's own time.
                 if id.is_some() {
                     form.time_zone = TextEdit::new(time_zone.clone());
                 }
@@ -212,6 +216,20 @@ pub fn load(client: &Client, project_id: &str) -> Option<AutomationList> {
     client.call::<ListAutomations>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()
 }
 
+/// The ready-made automations that fit the project's code. The server leaves out those in use.
+pub fn routines(client: &Client, project_id: &str) -> Vec<Routine> {
+    client.call::<ListRoutines>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
+}
+
+/// A routine as it is turned on in one press: in the reader's own time (`ownTime`).
+pub fn own_time(draft: &AutomationDraft) -> AutomationDraft {
+    let on = match &draft.on {
+        Trigger::Schedule { cron, .. } => Trigger::Schedule { cron: cron.clone(), time_zone: local_zone() },
+        event => event.clone(),
+    };
+    AutomationDraft { on, ..draft.clone() }
+}
+
 fn runs_of(client: &Client, project_id: &str, id: &str) -> Option<Vec<AutomationRun>> {
     let payload = DeleteAutomationPayload { project_id: project_id.to_owned(), automation_id: id.to_owned() };
     client.call::<ListAutomationRuns>(&payload).ok()
@@ -230,12 +248,17 @@ pub fn new_form(s: &mut State) {
     s.automations.notice = None;
 }
 
-/// Fills the form in with an idea.
-pub fn start_from(s: &mut State, index: usize) {
+/// Fills the form in with a routine.
+pub fn customize(s: &mut State, id: &str) {
     let Some(list) = &s.data.automations else { return };
-    let Some(idea) = list.ideas.get(index) else { return };
-    s.automations.form = Some(Form::of(None, idea, list));
+    let Some(routine) = s.data.routines.iter().find(|item| item.id == id) else { return };
+    s.automations.form = Some(Form { routine: Some(id.to_owned()), ..Form::of(None, &routine.draft, list) });
     s.automations.notice = None;
+}
+
+pub fn turn_on(s: &mut State, id: &str) {
+    let Some(routine) = s.data.routines.iter().find(|item| item.id == id) else { return };
+    store(s, false, None, own_time(&routine.draft), Some(id.to_owned()));
 }
 
 pub fn edit(s: &mut State, id: &str) {
@@ -267,7 +290,8 @@ fn change(s: &mut State, saved: bool, job: impl FnOnce(&Client, String) -> Resul
         let done = job(client, project_id.clone());
         let runs = shown.and_then(|id| runs_of(client, &project_id, &id).map(|runs| (id, runs)));
         let list = load(client, &project_id);
-        Update::Automations(News::Changed(Changed { done, saved, list, runs }))
+        let routines = routines(client, &project_id);
+        Update::Automations(News::Changed(Changed { done, saved, list, routines, runs }))
     });
 }
 
@@ -277,10 +301,25 @@ pub fn save(s: &mut State) {
         s.automations.notice = Some("Give the automation a title and a prompt.".into());
         return;
     }
-    let (automation_id, draft) = (form.id.clone(), form.draft());
-    change(s, true, move |client, project_id| {
+    let (id, draft, routine) = (form.id.clone(), form.draft(), form.routine.clone());
+    store(s, true, id, draft, routine);
+}
+
+fn store(
+    s: &mut State,
+    from_form: bool,
+    automation_id: Option<String>,
+    draft: AutomationDraft,
+    routine: Option<String>,
+) {
+    change(s, from_form, move |client, project_id| {
         client
-            .call::<SaveAutomation>(&SaveAutomationPayload { project_id, automation_id, draft })
+            .call::<SaveAutomation>(&SaveAutomationPayload {
+                project_id,
+                automation_id,
+                draft,
+                routine: routine.map(Some),
+            })
             .map(drop)
             .map_err(|_| "Could not save".into())
     });
@@ -348,11 +387,12 @@ pub fn ask_address(s: &mut State, reset: bool) {
 
 pub fn take(s: &mut State, news: News) {
     match news {
-        News::Changed(Changed { done, saved, list, runs }) => {
+        News::Changed(Changed { done, saved, list, routines, runs }) => {
             s.automations.busy = false;
             s.page_is_old = true;
             if let Some(list) = list {
                 s.data.automations = Some(list);
+                s.data.routines = routines;
             }
             if let Some((id, runs)) = runs {
                 take(s, News::Runs(id, Some(runs)));

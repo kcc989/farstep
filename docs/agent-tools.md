@@ -23,6 +23,10 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
 | `react`                                                                        | An emoji on the message that the agent answers.                                                                |
 
+Tools that few messages need are not in each model call: the agent finds them with tool search,
+or calls them from a program ([architecture.md](architecture.md), "Tool search" and "Code
+mode"). The list is `lib/RareTools.ts`. A tool that a prompt names as a routine stays out of it.
+
 ## One name for a change
 
 `change` is a thread id, or `owner/name#12` for a GitHub pull request. Without it, the tools
@@ -51,11 +55,11 @@ with the text from before, so Undo puts that back. Undo and Apply refuse when so
 the text since. The thread and the project chat show a card, and Plugins > Changes by agents
 lists them all.
 
-| Group            | What                                                                                                                                                                                                                                                                       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                                                                                            |
-| Waits for a yes  | Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
-| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                                                                |
+| Group            | What                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| At once          | Taking a button away.                                                                                                                                                                                                          |
+| Waits for a yes  | Skills, subagents and commands, also plain text and a delete, because later agents follow them. Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins and everything for all projects. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                    |
 
 What an agent does to an automation is recorded too (`automation:<id>`), with Undo; it takes
 effect at once. When an automation started the agent's work, no person asked for it, so every
@@ -70,6 +74,9 @@ owner dismissed or undid, so that it is not proposed again. A chat's rule for
 A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps the report with
 the running turn, and the last call counts. A message that joins the turn drops an earlier
 report. The tool is never asked about.
+
+The owner reads the report's summary in the project chat, so the tool asks for plain words about
+the result, not a record of the work. The project chat's agent reads the thread for details.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
@@ -94,6 +101,12 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 `ci_status` and `ci_log`. The verifier also gets `preview_read` and `app_errors`, for its own
 change only. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
+
+## Explain a change
+
+`explain_page` makes the page that explains a change or a part of the code
+([explanations.md](explanations.md)). It is the only tool of the thread that explains a large
+change; workers and the project chat have it for when a person asks.
 
 ## Limits
 

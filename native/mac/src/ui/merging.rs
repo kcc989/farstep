@@ -10,11 +10,12 @@ use super::parts::{button, icon, label, segmented, setting_head};
 use crate::app::{State, ago};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    AnswerBrokenMergePayloadAnswer, ChangeRequestState, MergeAllowed, MergeGrant, MergeRecord, MergeRecordAfter,
-    MergeRule, MergeRuleMode, QueuedMergeState, ThreadState, ThreadSummary,
+    AnswerBrokenMergePayloadAnswer, MergeAllowed, MergeGrant, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode,
+    QueuedMergeState, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::issues::has_open_change;
 use crate::merging;
 use crate::theme::{mono, sans};
 
@@ -201,16 +202,6 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
 }
 
 /* ---------- A thread's change ---------- */
-
-/// Whether one of the thread's changes is not merged yet (`changesOf`). An old thread has only the
-/// address of its pull request.
-fn has_open_change(thread: &ThreadSummary) -> bool {
-    match (&thread.changes, &thread.change) {
-        (Some(changes), _) => changes.iter().any(|change| change.state == ChangeRequestState::Open),
-        (None, Some(change)) => change.state == ChangeRequestState::Open,
-        (None, None) => thread.pr_url.is_some(),
-    }
-}
 
 /// "Merge when ready" on the change of a thread at rest, or the way out of the queue.
 pub fn when_ready(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {

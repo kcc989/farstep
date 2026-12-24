@@ -24,6 +24,7 @@ const cut = (text: string) => text.trim().slice(0, TEXT_LIMIT);
 const stateOf = (change: ThreadChange) => ({
   open: change.state === "open",
   merged: change.state === "merged",
+  closed: change.state === "closed",
   conflict: change.state === "open" && change.baseState === "conflict",
   head: change.head ?? "",
   line: change.url ?? `${change.repository}:${change.branch}`,
@@ -59,8 +60,13 @@ const ofChange = (
 
   const same = was !== null && was.line === now.line;
 
+  // A Git host can say this too, with a webhook: the key is the same.
+  if (now.open && same && was.closed)
+    out.push(
+      event("change.opened", `${now.line}@${now.head}:again`, `Change opened again: ${next.title}`),
+    );
   // The same change can open again under its name, so its first commit is in the key.
-  if (now.open && !(same && was.open))
+  else if (now.open && !(same && was.open))
     out.push(
       event(
         "change.opened",
@@ -80,9 +86,12 @@ const ofChange = (
       ),
     );
 
-  // A Git host can say this too, with a webhook: the key is the same.
+  // The same for these two.
   if (now.merged && !(same && was.merged))
     out.push(event("change.merged", `${now.line}@${now.head}`, `Merged: ${next.title}`));
+
+  if (now.closed && !(same && was.closed))
+    out.push(event("change.closed", `${now.line}@${now.head}`, `Closed: ${next.title}`));
 
   // A stored change has no close button: resolving its thread lets it go.
   if (

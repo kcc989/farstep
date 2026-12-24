@@ -31,6 +31,10 @@ it("follows the project's choice only where the repository allows it", () => {
   ).toBe("rebase");
 });
 
+/** From here on Git knows no author but the one it is given, as in the container of a merge. */
+const NO_AUTHOR =
+  "git config --unset user.name && git config --unset user.email && git config user.useConfigOnly true && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1";
+
 /** A repository whose `main` and `work` each have a commit since they parted. */
 const land = (way: "squash" | "merge" | "rebase", clash: boolean) => {
   const at = mkdtempSync(join(tmpdir(), "merge-"));
@@ -43,6 +47,7 @@ const land = (way: "squash" | "merge" | "rebase", clash: boolean) => {
     `echo c > ${clash ? "a" : "c"} && git add . && git commit -q -m two`,
     "git checkout -q main && echo d >> a && git commit -q -am other",
     "git fetch -q . work",
+    NO_AUTHOR,
     ...gitSteps(way, AS, "main", "'Land it'"),
     "git branch --show-current",
     "git log --first-parent --format=%s main",
@@ -68,6 +73,7 @@ it("squashes a branch that a rebase would make conflict again", () => {
     "git checkout -q main && echo theirs > a && git commit -q -am other",
     "git checkout -q work && git merge -q main >/dev/null; echo both > a && git commit -q -am fixed",
     "git checkout -q main && git fetch -q . work",
+    NO_AUTHOR,
     ...gitSteps("rebase", AS, "main", "'Land it'"),
     "cat a && git log --format=%s main",
   ].join("\n");

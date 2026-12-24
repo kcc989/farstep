@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
+import * as Routines from "./Routines.ts";
 
 /**
  * The automations of one project: the log of what happened, the work that each event or time
@@ -410,9 +411,12 @@ export const make = (deps: Deps) => {
       draft: AutomationDraft,
       by: Automation["by"],
       enabled: boolean,
+      /** The routine that a new one is made from. The project has each one once. */
+      routine?: string,
     ) =>
       Effect.gen(function* () {
-        const existing = id === null ? null : yield* read(id);
+        const known = routine === undefined ? id : Routines.automationIdOf(routine);
+        const existing = known === null ? null : yield* read(known);
 
         if (id !== null && existing === null) return null;
 
@@ -424,7 +428,7 @@ export const make = (deps: Deps) => {
 
         const automation = yield* write({
           ...fresh,
-          id: deps.newId(),
+          id: known ?? deps.newId(),
           enabled,
           by,
           createdAt: now(),
@@ -499,7 +503,25 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         const automation = yield* read(id);
 
-        if (automation !== null && automation.enabled) yield* runNow(automation, false);
+        if (automation === null || !automation.enabled) return;
+
+        const last = automation.lastThreadId;
+
+        const problem =
+          last === null || !Routines.isRoutine(id)
+            ? null
+            : Routines.waits(yield* deps.thread(last));
+
+        if (problem === null) return yield* Effect.asVoid(runNow(automation, false));
+
+        yield* record(automation, {
+          id: "time",
+          at: now(),
+          cause: "Its time came",
+          outcome: "skipped",
+          reason: problem,
+          threadId: null,
+        });
       }),
 
     chainOf,

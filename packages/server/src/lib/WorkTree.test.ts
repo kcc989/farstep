@@ -198,3 +198,13 @@ it("goes back to the files before a message, and keeps newer work of others", ()
   expect(ship(APP)).toMatchObject({ problem: null, change: { files: 0 } });
   expect(back("0123456789012345678901234567890123456789")).toBe("failed");
 });
+
+it("knows when GitHub refused a workflow file", () => {
+  expect(
+    WorkTree.refusedWorkflow(
+      " ! [remote rejected] HEAD -> x (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)",
+    ),
+  ).toBe(".github/workflows/ci.yml");
+  expect(WorkTree.refusedWorkflow("! [rejected] HEAD -> x (fetch first)")).toBeNull();
+  expect(WorkTree.refusedWorkflow(null)).toBeNull();
+});

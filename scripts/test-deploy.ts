@@ -9,10 +9,11 @@
  *
  * Each one is a stage of its own, so it shares nothing with production. The time at which it may
  * be removed is in its name: a sweep needs no list, and also finds what a killed run left.
- * Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+ * Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. In a job on GitHub, FARSTEP_TEST_GUARD is
+ * enough: the address of the Worker that sends the requests on (scripts/test-guard).
  */
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
 import {
   RESOURCE_PREFIX,
@@ -20,14 +21,101 @@ import {
   artifactsNamespace,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages } from "./cloud-build.ts";
+import { guarded } from "./test-guard/client.ts";
+import { AUDIENCE } from "./test-guard/keys.ts";
+import { KEY_HEADER, Looked, Started } from "./test-guard/protocol.ts";
+import { deleteSnapshots } from "./test-guard/snapshots.ts";
 import { TestConfig, expiryOf, isPartOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
-const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
-const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+let token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
+let accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+
+/** The Worker that holds the token for a test of code that nobody reviewed (scripts/test-guard). */
+const guard = process.env["FARSTEP_TEST_GUARD"] ?? "";
 const inCi = process.env["GITHUB_ENV"] !== undefined;
 
+globalThis.fetch = guarded;
+
 const say = (text: string) => console.log(text);
+
+/* ---------- the guard ---------- */
+
+const ask = async (path: string, body: Record<string, string | number>) => {
+  const response = await fetch(new URL(path, guard), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [KEY_HEADER]: process.env["FARSTEP_TEST_KEY"] ?? "",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok)
+    throw new Error(`The test guard answered HTTP ${response.status}: ${await response.text()}`);
+
+  return response.json();
+};
+
+/** GitHub signs who this job is. The job needs the permission `id-token: write`. */
+const jobToken = async () => {
+  const url = process.env["ACTIONS_ID_TOKEN_REQUEST_URL"] ?? "";
+  const bearer = process.env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] ?? "";
+
+  if (url === "" || bearer === "")
+    throw new Error("The test guard answers only a job on GitHub with `id-token: write`.");
+
+  const response = await fetch(`${url}&audience=${AUDIENCE}`, {
+    headers: { authorization: `Bearer ${bearer}` },
+  });
+
+  return Schema.decodeUnknownSync(Schema.Struct({ value: Schema.String }))(await response.json())
+    .value;
+};
+
+/** From here on, this process and those it starts send their Cloudflare requests to the guard. */
+const useGuard = (key: string, account: string) => {
+  // Alchemy wants a token. The guard does not read it.
+  token = "held-by-the-test-guard";
+  accountId = account;
+
+  Object.assign(process.env, {
+    FARSTEP_TEST_KEY: key,
+    CLOUDFLARE_API_TOKEN: token,
+    CLOUDFLARE_ACCOUNT_ID: accountId,
+    // The shared store has the secrets of other stacks. `down` finds all by its name.
+    FARSTEP_STATE: "local",
+    BUN_OPTIONS: `--preload=${import.meta.dirname}/test-guard/client.ts`,
+  });
+};
+
+const startWithGuard = async (hours: number) => {
+  const started = Schema.decodeUnknownSync(Started)(
+    await ask("/start", { hours, job: await jobToken() }),
+  );
+
+  if (started.prefix !== RESOURCE_PREFIX)
+    throw new Error(`The test guard is for "${started.prefix}", and this is "${RESOURCE_PREFIX}".`);
+
+  say(`::add-mask::${started.key}`);
+  useGuard(started.key, started.accountId);
+
+  // For the step that removes the deployment of a stopped run.
+  appendFileSync(
+    process.env["GITHUB_ENV"] ?? "",
+    `FARSTEP_TEST_KEY=${started.key}\nCLOUDFLARE_ACCOUNT_ID=${started.accountId}\n`,
+  );
+
+  return started.stage;
+};
+
+const stageFor = (hours: number) => (guard === "" ? newStage(hours) : startWithGuard(hours));
+
+const findImages = async (workspace: string, sandbox: string) => {
+  const found = Schema.decodeUnknownSync(Looked)(await ask("/images", { workspace, sandbox }));
+
+  return [found.workspace ?? undefined, found.sandbox ?? undefined] as const;
+};
 
 const KINDS = ["code", "memory"] as const;
 
@@ -64,31 +152,61 @@ const read = async <T>(path: string): Promise<T> => {
   return page.result;
 };
 
+/** A whole list. The guard takes out what is not the test's, so a short page is not the last. */
+const pages = async <T>(path: string) => {
+  const found: Array<T> = [];
+
+  for (let page = 1; ; page += 1) {
+    const response = await send(`${path}?per_page=50&page=${page}`);
+
+    const answer: Page<ReadonlyArray<T>> & {
+      readonly result_info?: { readonly total_count?: number };
+    } = JSON.parse(await response.text());
+
+    if (!answer.success) throw new Error(`Cloudflare refused ${path}: HTTP ${response.status}`);
+
+    found.push(...answer.result);
+
+    if (page * 50 >= (answer.result_info?.total_count ?? 0)) return found;
+  }
+};
+
 /** The names in the account that a deployment can own. */
 const namesInAccount = async () => {
-  const [workers, buckets, namespaces] = await Promise.all([
+  const [workers, buckets, namespaces, applications, workflows, gateways] = await Promise.all([
     read<ReadonlyArray<{ readonly id: string }>>("/workers/scripts"),
     read<{ readonly buckets: ReadonlyArray<{ readonly name: string }> }>(
       `/r2/buckets?per_page=1000&name_contains=${RESOURCE_PREFIX}-`,
     ),
     read<ReadonlyArray<{ readonly namespace: string }>>("/artifacts/namespaces?limit=200"),
+    read<ReadonlyArray<{ readonly id: string; readonly name: string }>>("/containers/applications"),
+    pages<{ readonly name: string }>("/workflows"),
+    pages<{ readonly id: string }>("/ai-gateway/gateways"),
   ]);
 
   return {
     workers: workers.map(({ id }) => id),
     buckets: buckets.buckets.map(({ name }) => name),
     namespaces: namespaces.map(({ namespace }) => namespace),
+    applications,
+    workflows: workflows.map(({ name }) => name),
+    gateways: gateways.map(({ id }) => id),
   };
 };
 
 const ownedBy = async (stage: string) => {
-  const { workers, buckets, namespaces } = await namesInAccount();
+  const { workers, buckets, namespaces, applications, workflows, gateways } =
+    await namesInAccount();
+
   const mine = (name: string) => isPartOf(RESOURCE_PREFIX, stage, name);
 
   return {
     workers: workers.filter(mine),
     buckets: buckets.filter(mine),
     namespaces: namespaces.filter(mine),
+    applications: applications.filter(({ name }) => mine(name)),
+    workflows: workflows.filter(mine),
+    gateways: gateways.filter(mine),
   };
 };
 
@@ -176,6 +294,10 @@ const down = async (stage: string) => {
   const destroy = async () => {
     await emptyBuckets(stage);
 
+    // The state was on the machine of the test, and Alchemy's removal needs more rights than the
+    // guard gives. All that a deployment has is removed by its name below.
+    if (guard !== "") return true;
+
     return bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
   };
 
@@ -187,7 +309,18 @@ const down = async (stage: string) => {
   // A deploy that was killed can have made things that Alchemy had not yet written down.
   const unknown = await ownedBy(stage);
 
+  for (const { id } of unknown.applications) {
+    // The guard does this itself.
+    if (guard === "") await deleteSnapshots(token, accountId, id);
+
+    await send(`/containers/applications/${id}`, "DELETE");
+  }
+
+  for (const name of unknown.workflows) await send(`/workflows/${name}`, "DELETE");
+
   for (const name of unknown.workers) await send(`/workers/scripts/${name}?force=true`, "DELETE");
+
+  for (const id of unknown.gateways) await send(`/ai-gateway/gateways/${id}`, "DELETE");
 
   // Now nothing writes any more: a workspace that was still up can have left a file.
   if (unknown.buckets.length > 0) await emptyBuckets(stage);
@@ -196,8 +329,8 @@ const down = async (stage: string) => {
 
   if (!destroyed) destroyed = await destroy();
 
-  const { workers, buckets, namespaces } = await ownedBy(stage);
-  const left = [...workers, ...buckets, ...namespaces];
+  const { applications, ...others } = await ownedBy(stage);
+  const left = [...Object.values(others).flat(), ...applications.map(({ name }) => name)];
 
   if (!destroyed || left.length > 0)
     throw new Error(`${stage} is not all removed. Still there: ${left.join(", ") || "see above"}`);
@@ -257,7 +390,7 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   const given = process.env["FARSTEP_TEST_TOKEN"] ?? "";
 
   if (inCi && config.keep && given === "")
-    throw new Error("To keep a deployment, add the repository secret FARSTEP_TEST_TOKEN first.");
+    throw new Error("To keep a deployment, add the secret FARSTEP_TEST_TOKEN first.");
 
   for (const [provider, name] of Object.entries(config.keys))
     if ((process.env[name] ?? "") === "")
@@ -273,7 +406,8 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   // The stage is known to the steps after this one even when the deploy fails.
   if (inCi) appendFileSync(process.env["GITHUB_ENV"] ?? "", `FARSTEP_TEST_STAGE=${stage}\n`);
 
-  const images = await buildImages({ token, accountId, stage, say });
+  const target = { token, accountId, stage, say };
+  const images = await buildImages(guard === "" ? target : { ...target, find: findImages });
 
   const deployEnv = {
     ...config.settings,
@@ -375,10 +509,19 @@ const removeOnStop = (stage: string) => {
 /** These use the web app in a browser. The others talk to the server. */
 const PLAYS = new Set(["scenarios", "search"]);
 
+/** The guard lets no test make a token. */
+const NEEDS_TOKEN = new Set(["preview"]);
+
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
+  const results: Record<string, boolean> = {};
 
   for (const { name, optional, only } of config.checks) {
+    if (guard !== "" && NEEDS_TOKEN.has(name)) {
+      say(`not run  ${name}: it makes a Cloudflare token, so it runs only on main`);
+      continue;
+    }
+
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
@@ -402,8 +545,13 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
 
     say(`${passed ? "passed" : optional ? "failed (optional)" : "FAILED"}  ${name}`);
 
+    results[name] = passed;
+
     if (!passed && !optional) failed.push(name);
   }
+
+  mkdirSync("test-results", { recursive: true });
+  writeFileSync("test-results/checks.json", JSON.stringify(results));
 
   return failed;
 };
@@ -425,9 +573,12 @@ const run = async (config: TestConfig, stage: string) => {
 /* ---------- list and sweep ---------- */
 
 const existing = async () => {
-  const { workers, buckets, namespaces } = await namesInAccount();
+  const { applications, ...others } = await namesInAccount();
 
-  return stagesIn(RESOURCE_PREFIX, [...workers, ...buckets, ...namespaces]);
+  return stagesIn(RESOURCE_PREFIX, [
+    ...Object.values(others).flat(),
+    ...applications.map(({ name }) => name),
+  ]);
 };
 
 const list = async () => {
@@ -479,7 +630,12 @@ const configOf = () => {
 const main = async () => {
   const [command = "help", argument = ""] = process.argv.slice(2);
 
-  if (command !== "help" && (token === "" || accountId === ""))
+  if (guard !== "" && command === "down")
+    useGuard(process.env["FARSTEP_TEST_KEY"] ?? "", accountId);
+  else if (guard !== "" && (command === "list" || command === "sweep"))
+    throw new Error("The test guard shows a test only its own deployment.");
+
+  if (guard === "" && command !== "help" && (token === "" || accountId === ""))
     throw new Error("Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.");
 
   // Cloudflare's names have 63 characters. A longer one is cut, and then does not say its stage.
@@ -490,7 +646,7 @@ const main = async () => {
     case "run": {
       const config = configOf();
 
-      const stage = newStage(config.hours);
+      const stage = await stageFor(config.hours);
 
       removeOnStop(stage);
 
@@ -500,7 +656,7 @@ const main = async () => {
     case "up": {
       const config = { ...configOf(), keep: true };
 
-      const stage = newStage(config.hours);
+      const stage = await stageFor(config.hours);
 
       removeOnStop(stage);
       await up(config, stage);
