@@ -139,6 +139,18 @@ export const ThreadChange = Schema.Struct({
    * apps refuse a state that they do not know: read a change with `changesOf`.
    */
   closed: Schema.optionalKey(Schema.Boolean),
+  /**
+   * What the checks of the commit `sha` said when Farstep last read them from the Git host.
+   * Missing for a repository stored in Farstep: read those with ListChecks.
+   */
+  checks: Schema.optionalKey(
+    Schema.Struct({
+      sha: Schema.String,
+      state: Schema.Literals(["none", "pending", "success", "failure"]),
+      /** When this state was first seen for this commit. */
+      at: Schema.Number,
+    }),
+  ),
 });
 
 type SentChange = typeof ThreadChange.Type;
@@ -211,6 +223,25 @@ export const WaitingMessage = Schema.Struct({
 
 export type WaitingMessage = typeof WaitingMessage.Type;
 
+/** What a waiting thread asks, with enough to answer it away from the thread. */
+export const ThreadAsk = Schema.Struct({
+  /** question: the agent's own. approval: may this call run? input: an MCP server's form. */
+  kind: Schema.Literals(["question", "approval", "input"]),
+  /** The `inputId` or the `approvalId` that the answer names. */
+  id: Schema.String,
+  text: Schema.String,
+  /** The answers to press, of a question that has some. */
+  options: Schema.Array(Schema.String),
+  /** The call that waits for a yes: a command, or its input. */
+  detail: Schema.NullOr(Schema.String),
+  /** Why auto mode stopped the call; null when a rule asks. */
+  reason: Schema.NullOr(Schema.String),
+  /** All that the person must read is here. False: they answer in the thread. */
+  whole: Schema.Boolean,
+});
+
+export type ThreadAsk = typeof ThreadAsk.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -248,6 +279,10 @@ export const ThreadSummary = Schema.Struct({
   starred: Schema.optionalKey(Schema.Boolean),
   /** Owner messages the agent has not taken yet, in order; missing when there are none. */
   waiting: Schema.optionalKey(Schema.Array(WaitingMessage)),
+  /** The question that the thread waits with. */
+  ask: Schema.optionalKey(ThreadAsk),
+  /** The task that the agent works on now, from its own task list. */
+  doing: Schema.optionalKey(Schema.String),
 });
 
 /** Longest thread title the owner can set. */

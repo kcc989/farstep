@@ -1,5 +1,6 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import { changeStatus } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import { hasOpenChange } from "@farstep/contract/Issue";
@@ -120,7 +121,6 @@ import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
-import { changeStatus } from "../client/ChangeStatus.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";

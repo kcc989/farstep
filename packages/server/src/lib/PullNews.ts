@@ -14,6 +14,23 @@ import type { Pull } from "./GitHost.ts";
 /** How long one look at the host counts for, when nothing says that something changed. */
 export const LOOK_MS = 60_000;
 
+/** How long checks that ended count for. They can run again, and not every host tells it. */
+const CHECKS_MS = 10 * 60_000;
+
+/** Whether to read the checks of the commit `sha` again. `told`: something changed at the host. */
+export const checksDue = (
+  known: ThreadChange["checks"],
+  sha: string,
+  told: boolean,
+  /** When something last happened in the thread: a new commit gets its checks a little later. */
+  activeAt: number,
+  now: number,
+) => {
+  if (told || known === undefined || known.sha !== sha || known.state === "pending") return true;
+
+  return now - known.at > CHECKS_MS || (known.state === "none" && now - activeAt < CHECKS_MS);
+};
+
 export interface News {
   readonly state: ThreadChange["state"];
   /** For the chat, and for the agent's next turn. */

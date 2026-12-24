@@ -1,11 +1,11 @@
-import type { CheckSummary } from "@farstep/contract/Checks";
-import { isRunning, openProblems, type Review } from "@farstep/contract/ReviewAgent";
-import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import type { CheckSummary } from "./Checks.ts";
+import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
+import { changesOf, type ThreadSummary } from "./Thread.ts";
 
 /**
- * What the Threads panel says after a thread's open change. The Mac app has the same rules
+ * What the Threads panel and the inbox say after a thread's open change. The Mac app has the same rules
  * (`status_of` in native/mac/src/changes.rs). "Ready to merge" is a promise: it needs checks that
- * passed. The checks of a pull request are on its Git host, and this list does not ask for them.
+ * passed. The checks of a pull request come with the change itself, as last read from its Git host.
  */
 export const changeStatus = (
   thread: ThreadSummary,
@@ -17,6 +17,7 @@ export const changeStatus = (
 
   const states = open.map(
     (change) =>
+      (change.checks?.sha === change.head ? change.checks?.state : undefined) ??
       checks.find((item) => item.repository === change.repository && item.sha === change.head)
         ?.state,
   );

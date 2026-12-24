@@ -48,6 +48,8 @@ const PendingApproval = Schema.Struct({
   app: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Auto mode stopped this call: the whole input, for later calls like it. */
   stopped: Schema.optionalKey(Schema.String),
+  /** Why auto mode stopped it. */
+  reason: Schema.optionalKey(Schema.String),
 });
 
 const AnsweredCall = Schema.Struct({ tool: Schema.String, input: Schema.String });
@@ -288,7 +290,7 @@ export const make = (deps: Deps) => {
       yield* deps.kv.put(
         PendingApproval,
         key(approvalId),
-        reason === null ? pending : { ...pending, stopped: input.slice(0, ANSWER_LIMIT) },
+        reason === null ? pending : { ...pending, stopped: input.slice(0, ANSWER_LIMIT), reason },
       );
       yield* deps.append(Entry.cases.Approval.make(reason === null ? entry : { ...entry, reason }));
 
@@ -585,10 +587,7 @@ export const make = (deps: Deps) => {
     }).pipe(Effect.orDie);
 
   /** The questions that the agent waits for. */
-  const open = waits.pipe(
-    Effect.map((items) => items.length),
-    Effect.orDie,
-  );
+  const open = waits.pipe(Effect.orDie);
 
   return { gate, gateApp, approve, answer, open };
 };

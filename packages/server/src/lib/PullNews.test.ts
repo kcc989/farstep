@@ -3,7 +3,7 @@ import { ThreadId, ProjectId } from "@farstep/contract/Ids";
 import { withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import * as Events from "./Events.ts";
-import { isOldWork, newsOf, nextOf } from "./PullNews.ts";
+import { checksDue, isOldWork, newsOf, nextOf } from "./PullNews.ts";
 
 const url = "https://github.com/acme/app/pull/7";
 
@@ -112,4 +112,21 @@ it("gives a close and a new opening the keys of the webhook, so each is one even
   expect(Events.ofThread(after, before)).toMatchObject([
     { name: "change.opened", key: hook("reopened") },
   ]);
+});
+
+it("reads the checks of a pull request again only when they can be different", () => {
+  const minute = 60_000;
+  const known = (state: "none" | "pending" | "success") => ({ sha: "a1", state, at: 0 });
+
+  const due = (state: "none" | "pending" | "success", sha = "a1", told = false, now = minute) =>
+    checksDue(known(state), sha, told, 0, now);
+
+  expect(due("success")).toBe(false);
+  expect(due("success", "a2")).toBe(true);
+  expect(due("success", "a1", true)).toBe(true);
+  expect(due("success", "a1", false, 11 * minute)).toBe(true);
+  expect(due("pending")).toBe(true);
+  // Right after a push the host has no checks yet.
+  expect(due("none")).toBe(true);
+  expect(checksDue(known("none"), "a1", false, -20 * minute, minute)).toBe(false);
 });
