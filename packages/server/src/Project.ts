@@ -812,7 +812,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           yield* thread.ask(
             `page:${id}:${version ?? newId("cut")}`,
             Artifacts.repairRequest(id, version, problems),
-            `${notice} The agent corrects it.`,
+            // The words of the browser are for the agent. People see the page that it corrects.
+            null,
           );
         });
 
@@ -2319,23 +2320,12 @@ This project is shared, so it has no general memory: use only the project scope,
                   Effect.logWarning(`memory: no pass over ${scope}`, cause).pipe(Effect.as(null)),
                 ),
                 Effect.map((found) => ({
-                  scope,
                   lessons: found?.lessons ?? null,
                   repeats: found?.repeats ?? [],
                 })),
               ),
             { concurrency: 2 },
           );
-
-          for (const { scope, lessons } of results)
-            if (lessons !== null && lessons.length > 0)
-              yield* threads.getByName(thread.id).note(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: Learn.noticeOf(scope, lessons),
-                }),
-              );
 
           const repeats = results.flatMap((result) => result.repeats);
 
