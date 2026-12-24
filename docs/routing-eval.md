@@ -20,7 +20,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 53 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 56 cases, about 120 short model calls.
 
 ## What is scored
 
@@ -38,25 +38,61 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | coordinate     | The owner asks threads to coordinate                                                |
 | worker-message | A worker messages another thread only when their work depends on each other         |
 
-A run passes when its set of routes equals one of the case's accepted sets, and
-every `mustMention` word appears in the handoff text (the forwarded message and the note), which
-checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
-sentence case and no end stop, and reported apart.
+The report has a column for each question:
 
-## Results with tool calls (2026-12-24, Sonnet 5.6, `claude` backend)
+- **Threads right**: the threads that got a message are one of the case's accepted sets.
+- **Parts right**, for a message with several asks (`parts` in a case): each ask has exactly one
+  owner. Each thread gets the owner's whole message, so only its note says which part is its own.
+  The scorer reads the note alone: the title does not go to the thread, so it does not repair a note.
+- **All right**: both, every `mustMention` word is in the message or a note, and no thread was
+  stopped or resolved unasked.
 
-| Categories                            | Runs | Right |
-| ------------------------------------- | ---- | ----- |
-| answer, new, followup, split          | 124  | 100%  |
-| coordinate (measured one step before) | 18   | 83%   |
-| worker-message (the same)             | 21   | 86%   |
+The scorer reads notes with a few word rules ("another thread owns Android" gives Android away).
+They are a first filter: a failed split prints its notes, so read them before you blame the model.
+These are reported apart: titles (3 to 6 words, sentence case, no end stop), one part for several
+threads, several messages to one thread, and unasked stops.
 
-Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
-chat stops the threads with a tool and sends no message. In `worker-needs-shape` the worker
-says in its report what it does not know, and does not ask the other thread.
+A stop counts as a pause in `coordinate-pause-both` (`stops` in the case). In Farstep, a stop ends
+the running turn, and a message that waits in the thread then runs. So in `coordinate-pause-waiting`
+one stop is no pause: the result of the call names the message, and the chat must stop the thread
+again or write to it.
 
-Farstep ends the project chat's turn after a call with `last: true`, so the eval drops what comes
-after one.
+A worker case can go on after the first turn (`answer` in a case): when the worker asks the other
+thread, it gets that thread's answer as its next message. The run passes when its report uses the
+answer, or when it asks the owner for a choice that only the owner has, and when it does not write
+back only to say thanks. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
+second turn starts from the text of the first, not from a kept session.
+
+`bunx vitest run scripts/route-eval` checks the scorer, with no model.
+
+## Where a turn ends
+
+The eval uses the server's rule (`lib/EndTurn.ts`) and drops what comes after the end of the turn.
+The harnesses differ when one step has several calls: Claude Code ends the turn when one of them
+asks for it, and Pi only when each of them does. The `claude` backend counts as the first and
+`openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
+come after the ending one in the same step.
+
+## Results (2026-12-24, Sonnet 5.6, `claude` backend)
+
+| Categories       | Runs | Threads right | All right |
+| ---------------- | ---- | ------------- | --------- |
+| split            | 28   | 100%          | 100%      |
+| coordinate       | 18   | 100%          | 100%      |
+| worker-message   | 27   | 100%          | 100%      |
+| from-thread      | 8    | 88%           | 88%       |
+| answer, ask, new | 17   | 100%          | 100%      |
+| followup         | 10   | 90%           | 90%       |
+
+It cost about $1.40, 1 to 2 cents a run. The two failures: once the chat asked a thread to look for a
+secret by itself, and once it asked the owner which search is slow, where the case wants a message.
+
+A person read the notes of all splits. The first version of the word rules failed 10 of the 28, and
+each of these notes was right, so the rules were corrected and the saved runs scored again. The
+same for the worker that tells the other thread "I ask the owner, you need not".
+
+**Tried and left out**: a longer rule for the note of a split ("give every thread its part, and say
+that another thread has the rest"). With it, 28 of 28 were right, as without it.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 

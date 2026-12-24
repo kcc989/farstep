@@ -6,6 +6,9 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
+/** Stands in a result in place of a picture, which an event does not hold. */
+export const PICTURE_NOTE = "[The model got the picture.]";
+
 /**
  * What an agent emits while a turn runs. Every adapter maps its provider's
  * output to these events; nothing outside an adapter knows a provider's format.

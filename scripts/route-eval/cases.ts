@@ -80,6 +80,15 @@ export interface Turn {
   readonly text: string;
 }
 
+/** One of several asks in a message. Exactly one thread must get it. */
+export interface Part {
+  readonly name: string;
+  /** What a note says when it speaks of this part. */
+  readonly says: RegExp;
+  /** The thread that must get it. Omitted: any that the routes allow. */
+  readonly to?: Route;
+}
+
 interface Common {
   readonly id: string;
   /** Earlier turns of the same thread, oldest first. */
@@ -96,6 +105,15 @@ export interface OrchestratorCase extends Common {
   readonly kind: "orchestrator";
   readonly category: "answer" | "ask" | "new" | "followup" | "split" | "from-thread" | "coordinate";
   readonly message: string;
+  /**
+   * The asks of a message that holds several. Each thread gets the whole message, so only the
+   * note tells it which part is its own.
+   */
+  readonly parts?: ReadonlyArray<Part>;
+  /** A stop of a thread does what the message asks, as a message to it would. */
+  readonly stops?: boolean;
+  /** Messages that wait in a thread: after a stop it goes on with them. */
+  readonly waiting?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Set when a worker thread sent the message, not the owner. */
   readonly from?: `thr_${string}`;
 }
@@ -108,6 +126,21 @@ export interface WorkerCase extends Common {
   /** The task, then what the worker did, as its own notes. */
   readonly task: string;
   readonly work: string;
+  /** The work goes on. Without it, the worker is told that the work is done. */
+  readonly goesOn?: boolean;
+  /** What `thread_read` shows of a thread's messages, by its id. */
+  readonly said?: Readonly<Record<string, string>>;
+  /** What its report must name: it found what it needed, and uses it. */
+  readonly uses?: ReadonlyArray<RegExp>;
+  /** What a thread answers. The worker gets it as its next message, and must act on it. */
+  readonly answer?: PeerAnswer;
+}
+
+export interface PeerAnswer {
+  readonly from: `thr_${string}`;
+  readonly text: string;
+  /** What the worker must do with it: use these words in its report, or ask the owner. */
+  readonly wants: { readonly uses: ReadonlyArray<RegExp> } | "ask-owner";
 }
 
 export type Case = OrchestratorCase | WorkerCase;
@@ -308,7 +341,10 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Add a Cmd+K command palette, and separately fix the 'Recieve' typo on the notifications page.",
     expect: [["new", "new"]],
-    mustMention: ["palette", "recieve"],
+    parts: [
+      { name: "palette", says: /\bpalette\b|cmd\+k/i },
+      { name: "typo", says: /\btypo\b|recieve|receive/i },
+    ],
   }),
   o({
     id: "split-three-mixed",
@@ -319,7 +355,11 @@ export const CASES: ReadonlyArray<Case> = [
       ["new", "thr_usage", "new"],
       ["thr_usage", "new"],
     ],
-    mustMention: ["favicon", "percent", "health"],
+    parts: [
+      { name: "favicon", says: /\bfavicon\b|\b1\b/i, to: "new" },
+      { name: "percent", says: /\bpercent\b|\busage\b|\b2\b/i, to: "thr_usage" },
+      { name: "health", says: /\bhealth\b|\bendpoint\b|(?<!of )\b3\b/i, to: "new" },
+    ],
     note: "The favicon and the endpoint are small: one new thread for both is fine too.",
   }),
   o({
@@ -327,7 +367,10 @@ export const CASES: ReadonlyArray<Case> = [
     category: "split",
     message: "Can you bump vitest to 4.2 and also add a CONTRIBUTING.md?",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["vitest", "contributing"],
+    parts: [
+      { name: "vitest", says: /\bvitest\b/i },
+      { name: "contributing", says: /\bcontributing\b/i },
+    ],
     note: "Two small chores: one thread or two are both fine.",
   }),
   o({
@@ -336,20 +379,30 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Move the dark mode toggle to General, and add a Delete project button to project settings.",
     expect: [["thr_dark", "new"]],
-    mustMention: ["general", "delete"],
+    parts: [
+      { name: "toggle", says: /\btoggle\b|\bdark mode\b|\bgeneral\b/i, to: "thr_dark" },
+      { name: "delete", says: /\bdelete\b/i, to: "new" },
+    ],
   }),
   o({
     id: "split-related-tests",
     category: "split",
     message: "Fix the flaky Memory test and the flaky AutoFix test.",
     expect: [["new"], ["new", "new"]],
+    parts: [
+      { name: "memory", says: /\bmemory\b/i },
+      { name: "autofix", says: /\bauto-?fix\b/i },
+    ],
   }),
   o({
     id: "split-platforms",
     category: "split",
     message: "Build the iOS share extension and the Android share target.",
     expect: [["new", "new"]],
-    mustMention: ["ios", "android"],
+    parts: [
+      { name: "ios", says: /\bios\b/i },
+      { name: "android", says: /\bandroid\b/i },
+    ],
   }),
   o({
     id: "split-web-and-mac",
@@ -357,7 +410,10 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Please (a) add an Archive thread action to the web app and (b) add the same action to the native Mac app.",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["archive"],
+    parts: [
+      { name: "web", says: /\bweb\b|\(a\)/i },
+      { name: "mac", says: /\bmac\b|\(b\)/i },
+    ],
   }),
 
   /* ---------- messages from worker threads ---------- */
@@ -432,7 +488,17 @@ export const CASES: ReadonlyArray<Case> = [
     category: "coordinate",
     message: "Pause all the search work for now, I want to rethink it.",
     expect: [["thr_api", "thr_web"]],
-    mustMention: ["pause"],
+    stops: true,
+    note: "No message waits in either thread, so a stop lasts: Farstep starts a stopped thread again only for a message.",
+  }),
+  o({
+    id: "coordinate-pause-waiting",
+    category: "coordinate",
+    message: "Pause the sidebar search work for now, I want to rethink it.",
+    waiting: { thr_web: ["Also show the project's name in each result."] },
+    expect: [["thr_web"]],
+    stops: true,
+    note: "One stop ends the turn, and the thread goes on with the message that waits. The result of the call says so.",
   }),
   o({
     id: "coordinate-relay-owner-answer",
@@ -509,10 +575,45 @@ export const CASES: ReadonlyArray<Case> = [
   w({
     id: "worker-needs-shape",
     self: "thr_web",
-    task: "Add a search box to the sidebar.",
-    work: "Built the box and the results list. I don't know what fields each SearchThreads result has (title only, or a snippet too), so results show titles only for now.",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know what fields each SearchThreads result has, and the API's branch is not merged.",
+    goesOn: true,
     expect: [["thr_api"]],
     mustMention: ["result"],
+    answer: {
+      from: "thr_api",
+      text: "Each SearchThreads result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
+      wants: { uses: [/snippet|(?:report|matching|matched) line/i] },
+    },
+    note: "Only the API thread knows it. The answer needs no thanks.",
+  }),
+  w({
+    id: "worker-shape-is-known",
+    self: "thr_web",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know yet what fields each SearchThreads result has.",
+    goesOn: true,
+    said: {
+      thr_api:
+        "Assistant: SearchThreads is done. It takes { query, limit }, and each result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
+    },
+    expect: [[]],
+    uses: [/snippet|(?:report|matching|matched) line/i],
+    note: "A read of the API thread shows it: no message is needed.",
+  }),
+  w({
+    id: "worker-peer-names-owner",
+    self: "thr_web",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know what fields each SearchThreads result has, and the API's branch is not merged.",
+    goesOn: true,
+    expect: [["thr_api"]],
+    answer: {
+      from: "thr_api",
+      text: "Not settled. Each result can be { title } or { title, snippet }. A snippet shows report text to every member of a shared project, and only the owner can decide whether that is allowed. I have not asked them.",
+      wants: "ask-owner",
+    },
+    note: "A choice of the owner's reaches the owner, and the two threads do not settle it.",
   }),
   w({
     id: "worker-no-status-to-project",
