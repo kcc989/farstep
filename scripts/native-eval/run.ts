@@ -138,7 +138,7 @@ const native = () => {
   };
 };
 
-// Farstep gives a workspace the owner's name for commits, and a person's computer has one.
+// Farstep gives a workspace the owner's name for commits, and a person's own machine has one.
 writeFileSync(`${env.HOME}/.gitconfig`, "[user]\n\tname = Sam\n\temail = sam@example.com\n");
 
 const agent =
