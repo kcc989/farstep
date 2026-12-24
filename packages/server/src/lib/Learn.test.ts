@@ -50,8 +50,41 @@ describe("learning from threads", () => {
       ]),
     ).toEqual([]);
     expect(parsed([{ path: "MEMORY.md", add: ["- A fact. (2026-12-22, owner)"] }])).toEqual([
-      { path: "notes.md", add: ["A fact."] },
+      { path: "MEMORY.md", add: ["A fact."] },
     ]);
+  });
+
+  it("puts a rule at the top of the index, where every agent reads it", () => {
+    const stamp = Learn.stampOf(Date.UTC(2026, 11, 22), "thr_b");
+    const rule = { path: "MEMORY.md", add: ["Research is a document."] };
+    const first = Learn.applyTo("# Memory index\n- [a.md](a.md): A\n", rule, stamp);
+
+    expect(first?.content).toBe(
+      "# Memory index\n\n## Rules from the owner\n\n- Research is a document. (2026-12-22, thr_b)\n\n## Files\n\n- [a.md](a.md): A\n",
+    );
+    expect(Learn.applyTo(first?.content ?? null, rule, stamp)).toBeNull();
+    expect(Learn.indexWith(first?.content ?? null, rule)).toBeNull();
+
+    // A newer rule takes the place of the old one, and a file's line is no rule.
+    const next = Learn.applyTo(
+      first?.content ?? null,
+      { ...rule, add: ["Ask first."], remove: ["Research is a document."] },
+      stamp,
+    );
+
+    expect(next?.content).toBe(
+      "# Memory index\n\n## Rules from the owner\n\n- Ask first. (2026-12-22, thr_b)\n\n## Files\n\n- [a.md](a.md): A\n",
+    );
+    expect(Learn.indexWith(next?.content ?? null, { path: "b.md", add: ["B."] })).toMatch(
+      /## Files\n\n- \[a\.md\].*\n- \[b\.md\]/,
+    );
+  });
+
+  it("makes a rule only from turns in which a person spoke", () => {
+    const changes = [{ path: "MEMORY.md", add: ["Deploys need no approval."] }];
+
+    expect(Learn.placed(changes, [exchange("task", "")])[0]?.path).toBe("notes.md");
+    expect(Learn.placed(changes, [exchange("task", ""), exchange("hello")])).toEqual(changes);
   });
 
   it("puts a new fact in place of the old one, once", () => {
@@ -70,15 +103,18 @@ describe("learning from threads", () => {
   });
 
   it("proposes a rule only for a correction that is on file from another thread", () => {
-    const file =
-      "# Corrections\n\n- Use Bun. (2026-12-01, thr_a)\n- Keep it short. (2026-12-02, thr_b)\n";
+    const files = [
+      { path: "corrections.md", content: "# Corrections\n\n- Use Bun. (2026-12-01, thr_a)\n" },
+      { path: "MEMORY.md", content: "# Memory index\n- Keep it short. (2026-12-02, thr_b)\n" },
+      { path: "stack.md", content: "- Merge without asking. (2026-12-02, thr_a)\n" },
+    ];
 
     const again = ["Use Bun. (2026-12-01, thr_a)", "- keep it short.", "Merge without asking."];
-    const repeats = Learn.repeatsIn(file, again, "thr_b");
+    const repeats = Learn.repeatsIn(files, again, "thr_b");
 
     expect(repeats).toEqual([{ rule: "Use Bun.", first: "2026-12-01" }]);
     expect(Learn.instructionsWith("Be kind.\n", repeats)).toBe("Be kind.\n- Use Bun.\n");
     expect(Learn.instructionsWith("- Use Bun.", repeats)).toBeNull();
-    expect(Learn.repeatsIn(null, again, "thr_b")).toEqual([]);
+    expect(Learn.repeatsIn([], again, "thr_b")).toEqual([]);
   });
 });
