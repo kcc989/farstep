@@ -92,13 +92,30 @@ agent writes the result one time and there is no model call only to say goodbye.
 the summary to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
 can have `last: true`: it ends the turn when the agent told the owner in the same step what it
-does. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
+does, or when the call passes a question on. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
 the hook `workspace/bin/end-turn` does it, and an older image without that file only takes one more
 model call. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
 An agent whose prompt is from before the tool may still write a `farstep-report` block.
+
+## Questions to a thread
+
+The owner asks in the project chat how a thread's work goes. The project chat does not answer for
+the thread: it calls `thread_message` with `question: true` and writes nothing. The thread gets the
+question between two steps of its running turn, or as a new turn when it is idle, with a line on how
+to answer (`forwardedText` in `lib/Routing.ts`). It calls `chat_answer`, and its turn goes on.
+
+- `Project.answerChat` puts the answer in the project chat as a message from the thread. It starts
+  no turn there. The thread's own chat shows it as a message to the project chat.
+- One question takes one answer. With no open question in the running turn, `chat_answer` fails.
+- A turn that was only answered questions needs no report: the thread goes back to the state and
+  report from before (`onlyAnswered`).
+- `thread_message` refuses a question to a resolved thread, to one that waits for the owner in the
+  middle of a turn, and to a busy one whose provider takes no message then (`Thread.canAnswer`). The
+  project chat then answers from the report and `thread_read`.
+- The agent reads the question only when its present step ends, so a long command delays the answer.
 
 ## Reactions
 

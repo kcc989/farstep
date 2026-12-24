@@ -6219,6 +6219,9 @@
                           "properties": {
                             "note": {
                               "type": "string"
+                            },
+                            "question": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -8267,6 +8270,9 @@
                               "properties": {
                                 "note": {
                                   "type": "string"
+                                },
+                                "question": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -10312,6 +10318,9 @@
                             "properties": {
                               "note": {
                                 "type": "string"
+                              },
+                              "question": {
+                                "type": "boolean"
                               }
                             },
                             "required": [

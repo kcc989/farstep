@@ -15,6 +15,8 @@ A thread starts with your own message and its files, marked **Forwarded from pro
 
 Small questions get an answer in the chat, with no thread.
 
+You can also ask how a thread's work goes, for example "How is the login fix going?". The thread answers in the project chat, under its own title, and goes on with its work. It answers after its current step, so a long command can delay the answer.
+
 ## Follow threads
 
 The **Threads** tab beside the project chat lists every open thread. Threads that need you come first, then threads that are ready to merge. Search by title, or filter by **Open**, **Needs you** and **Resolved**.

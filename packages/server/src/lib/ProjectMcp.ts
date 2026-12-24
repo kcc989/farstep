@@ -44,7 +44,7 @@ const NOTE = {
 const LAST = {
   type: "boolean",
   description:
-    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
+    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. With `question`, you tell the owner nothing. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
 };
 
 /**
@@ -89,6 +89,11 @@ const FOR_PROJECT_CHAT = new Map([
         properties: {
           to: { type: "string", description: "A thread id." },
           note: NOTE,
+          question: {
+            type: "boolean",
+            description:
+              "True when the owner asks about this thread's work. The thread then answers in this chat itself, also in the middle of its work, so you write no answer.",
+          },
           last: LAST,
         },
         required: ["to"],
@@ -99,6 +104,26 @@ const FOR_PROJECT_CHAT = new Map([
 ]);
 
 const UPDATE_TOOL = "thread_update";
+
+/** How a worker answers a question that the project chat passed to it. Its turn goes on. */
+const ANSWER_TOOL = {
+  name: "chat_answer",
+  description:
+    "Answer a question of the owner that the project chat passed to you. The answer shows in the project chat under this thread's title, at once, and your turn goes on. Use it only for such a question. The result says whether it was shown.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: {
+        type: "string",
+        description:
+          "The whole answer, for a person who has not seen your work: a few short, plain sentences. Start with the answer. For how it goes: what is done, what you do now, what comes next, and whether you need the owner. Say only what you know, and give no finish time that you cannot support.",
+      },
+    },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false },
+};
 
 /** Tools that only the project chat has: it keeps the project's threads in order. */
 const CHAT_ONLY_TOOLS = [
@@ -209,7 +234,11 @@ export interface Deps {
   readonly message: (
     to: string,
     text: string,
+    /** From the project chat: the owner asks about the thread's work, and it answers there. */
+    question: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Show a worker's answer in the project chat. A string is why it was not shown. */
+  readonly answerChat: (text: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly issues: Effect.Effect<ReadonlyArray<Issue>, never, RuntimeContext>;
   readonly createIssue: (
     draft: IssueDraft,
@@ -425,10 +454,11 @@ export const FETCH_TOOL = {
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
-/** Tools that change nothing, and the agent's own report: never asked about. */
+/** Tools that change nothing, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
   nameOf(Report.REPORT_TOOL),
+  nameOf(ANSWER_TOOL.name),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
@@ -454,6 +484,7 @@ export const toolsFor = (caller: Caller) => {
     ? [
         ...web,
         Report.TOOL,
+        ANSWER_TOOL,
         ...TOOLS,
         ...GoalTools.WORKER_TOOLS,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
@@ -477,6 +508,7 @@ const Args = Schema.Struct({
   to: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
+  question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
   model: Schema.optional(Schema.String),
@@ -987,9 +1019,24 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
       if (text === "" && !fromChat) return fail("Give text.");
 
-      const refused = yield* deps.message(args.to ?? "", text);
+      const question = fromChat && args.question === true;
+      const refused = yield* deps.message(args.to ?? "", text, question);
 
-      return refused === null ? ok("Sent.") : fail(`Not sent: ${refused}`);
+      if (refused !== null) return fail(`Not sent: ${refused}`);
+
+      return ok(question ? "Sent. The thread answers in this chat itself." : "Sent.");
+    }
+
+    if (call.name === ANSWER_TOOL.name) {
+      const text = (args.text ?? "").trim();
+
+      if (text === "") return fail("Give text.");
+
+      const refused = yield* deps.answerChat(text);
+
+      return refused === null
+        ? ok("Shown in the project chat. Go on with your work, if you had any.")
+        : fail(`Not shown: ${refused}`);
     }
 
     const wanted = (args.repository ?? "").trim();
