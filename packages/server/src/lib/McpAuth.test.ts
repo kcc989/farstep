@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as McpAuth from "./McpAuth.ts";
-import { headerParams } from "./McpModern.ts";
+import { headerParams } from "./McpClient.ts";
 
 const SERVER = "https://mcp.example.com/mcp";
 const ISSUER = "https://auth.example.com";

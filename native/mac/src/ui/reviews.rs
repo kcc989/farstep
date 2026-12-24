@@ -115,11 +115,6 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
     col().w_full().child(head).children(expanded.then(|| detail(s, p, review, finding)))
 }
 
-/// The newest commit of the thread's change to this repository, when it is known.
-fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
-    changes::of(thread).iter().find(|change| change.repository == repository)?.head.clone()
-}
-
 /// What the verifier did and saw for one scenario.
 fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -188,8 +183,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
 fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
-    let old = !proof.is_empty()
-        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(&head));
+    let old = reviews::is_old_proof(review, reviews::head_of(thread, &review.repository).as_deref());
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
@@ -375,8 +369,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         None => list_box(p, s.data.review_agents.iter().map(|agent| agent_row(p, agent))),
     };
     let failed = open.notice.as_ref().filter(|_| open.form.is_none()).map(|text| note(text, true, p));
-    let explain = open.form.is_none().then(|| super::explain::setting(s, p)).flatten();
-    window_page(head, [failed, Some(body), explain].into_iter().flatten())
+    window_page(head, [failed, Some(body)].into_iter().flatten())
 }
 
 /// `.review-agent-row`.

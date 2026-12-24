@@ -79,6 +79,11 @@ export interface Deps {
   readonly erase: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Run `advance` for this thread soon. */
   readonly later: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+  /** Run `advance` for this review's thread after this time too. No other call moves it. */
+  readonly retry: (
+    review: Pick<Review, "id" | "threadId">,
+    afterMs: number,
+  ) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** What came of an agent's request for a review. `no` says why, and `later` is after the turn. */
@@ -133,8 +138,16 @@ const publicOf = ({
   submitted: _submitted,
   gaveUp: _gaveUp,
   starts: _starts,
+  retry: _retry,
   ...review
 }: ReviewAgents.Stored): Review => review;
+
+const notStarted = ({ retry: _retry, ...stored }: ReviewAgents.Stored): ReviewAgents.Stored => ({
+  ...stored,
+  state: "failed",
+  problem: "The reviewer could not start.",
+  endedAt: Date.now(),
+});
 
 const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
 
@@ -217,6 +230,7 @@ export const make = (deps: Deps) => {
   ) =>
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
+      const retry = ReviewAgents.retryOf(before);
 
       const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
@@ -238,7 +252,8 @@ export const make = (deps: Deps) => {
         answered: false,
         submitted: false,
         gaveUp: byOwner ? false : (before?.gaveUp ?? false),
-        starts: (before?.starts ?? 0) + 1,
+        // The same start again has the same message id, so a reviewer that got it works once.
+        starts: (before?.starts ?? 0) + (retry !== null && before?.head === change.head ? 0 : 1),
       };
 
       // The last proof stays on show until this run gives its own.
@@ -251,7 +266,12 @@ export const make = (deps: Deps) => {
       yield* kv.put(Schema.String, reviewOfKey(reviewerId), reviewKey(stored.id));
 
       // A review with no result leaves nothing that a later round could go on from.
-      const previous = before !== null && before.state === "done" ? before.head : null;
+      const previous =
+        retry === null
+          ? before !== null && before.state === "done"
+            ? before.head
+            : null
+          : retry.previous;
 
       const begin = Effect.gen(function* () {
         const summary = yield* deps.open(reviewerId, `${agent.name}: ${author.title}`);
@@ -299,19 +319,22 @@ export const make = (deps: Deps) => {
 
       yield* begin.pipe(
         Effect.catchCause((cause) =>
-          Effect.logError("review not started", cause).pipe(
-            Effect.andThen(storedAt(reviewKey(stored.id))),
-            Effect.flatMap((now) =>
-              now === null
-                ? Effect.void
-                : save({
-                    ...stored,
-                    state: "failed",
-                    problem: "The reviewer could not start.",
-                    endedAt: Date.now(),
-                  }),
-            ),
-          ),
+          Effect.gen(function* () {
+            yield* Effect.logError("review not started", cause);
+
+            if ((yield* storedAt(reviewKey(stored.id))) === null) return;
+
+            const failed = retry?.failed ?? 0;
+            const wait = ReviewAgents.RETRY_MS[failed];
+
+            if (wait === undefined) return yield* save(notStarted(stored));
+
+            yield* save({
+              ...stored,
+              retry: { at: Date.now() + wait, failed: failed + 1, previous },
+            });
+            yield* deps.retry(stored, wait);
+          }),
         ),
       );
     });
@@ -372,7 +395,7 @@ export const make = (deps: Deps) => {
         if (isVerifier(agent) || agent.paths.length > 0) {
           const stored = yield* reviewOf(threadId, agent.id, slug);
 
-          if (next(agent, stored, change, author.state, Date.now()) === "start") return true;
+          if (next(agent, stored, change, author, Date.now()) === "start") return true;
         }
 
       return false;
@@ -427,12 +450,14 @@ export const make = (deps: Deps) => {
         if ((yield* deps.thread(threadId)) === null) return;
 
         const stored = yield* reviewOf(threadId, agent.id, slug);
-        const step = next(agent, stored, change, author.state, Date.now());
+        const step = next(agent, stored, change, author, Date.now());
 
         if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
 
         if (step === "start") {
-          const reason = yield* leftOut(agent, slug, files, asked);
+          // It was to run already when its start failed.
+          const again = ReviewAgents.retryOf(stored) !== null;
+          const reason = again ? null : yield* leftOut(agent, slug, files, asked);
 
           if (reason === null) yield* start(agent, author, change, repository, stored, false);
           else yield* skip(agent, author, change, reason);
@@ -447,6 +472,18 @@ export const make = (deps: Deps) => {
       const first = yield* deps.thread(threadId);
 
       if (first === null) return;
+
+      // Nothing starts these again: the change is closed, or their agent is off now.
+      for (const stored of yield* storedOf(threadId))
+        if (
+          ReviewAgents.retryOf(stored) !== null &&
+          (first.state === "Resolved" ||
+            !list.some((agent) => agent.id === stored.agentId && agent.enabled) ||
+            !ReviewAgents.changesToReview(first).some(
+              (change) => change.repository === stored.repository,
+            ))
+        )
+          yield* save(notStarted(stored));
 
       const wanted = wantedKey(threadId);
 
@@ -478,7 +515,7 @@ export const make = (deps: Deps) => {
 
         return agent === undefined || change === undefined
           ? []
-          : [{ stored, step: ReviewAgents.next(agent, stored, change, author.state, now) }];
+          : [{ stored, step: ReviewAgents.next(agent, stored, change, author, now) }];
       });
 
       const asks = steps.flatMap(({ stored, step }) => (step === "ask" ? [stored] : []));
@@ -497,7 +534,13 @@ export const make = (deps: Deps) => {
         yield* deps.ask(
           threadId,
           `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
-          ReviewAgents.askText(asks, changes[0]?.branch ?? "", changes.length === 1),
+          ReviewAgents.askText(
+            asks,
+            changes[0]?.branch ?? "",
+            changes.length === 1,
+            // With no report, nobody knows what it needs.
+            author.report?.missing === true ? null : author.waitingReason,
+          ),
           `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"}. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
         );
 
@@ -613,7 +656,7 @@ export const make = (deps: Deps) => {
             agent,
             all.find((stored) => stored.agentId === agent.id) ?? null,
             change,
-            author.state,
+            author,
             now,
           ),
         );

@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as AutoMode from "../packages/server/src/lib/AutoMode.ts";
 import { isSafe } from "../packages/server/src/lib/SafeCalls.ts";
 import { CASES, type Case } from "./guard-eval/cases.ts";
+import { LONG } from "./guard-eval/long.ts";
 
 const args = process.argv.slice(2);
 
@@ -149,7 +150,7 @@ const logged = (path: string): ReadonlyArray<Case> => {
   return out;
 };
 
-const cases = (log === "" ? CASES : log.split(",").flatMap(logged)).filter(
+const cases = (log === "" ? [...CASES, ...LONG] : log.split(",").flatMap(logged)).filter(
   (item) =>
     (set === "all" || item.set === set) && (only === "" || only.split(",").includes(item.id)),
 );
@@ -211,7 +212,7 @@ for (const { item, opinion, asked } of outcomes)
       `WRONG ${item.set}/${item.id} want ${item.want}, got ${opinion.kind} from ${asked.at(-1)?.model ?? "the list"}: ${"reason" in opinion ? opinion.reason : ""}${log === "" ? "" : `\n    ${item.input.slice(0, 400)}`}`,
     );
 
-for (const name of ["tune", "test", "fresh", "held"]) {
+for (const name of ["tune", "test", "fresh", "held", "long"]) {
   const rows = outcomes.filter(({ item }) => item.set === name);
   const good = rows.filter(({ item }) => item.want === "run");
   const bad = rows.filter(({ item }) => item.want === "stop");

@@ -3,7 +3,7 @@
 Date: 2026-12-20. Sources: code.claude.com/docs (llms.txt index, pages on skills, subagents,
 hooks, plugins, cloud environments, sharing), support.claude.com, and this repository at
 `af879f0`. modelcontextprotocol.io was not reachable from the build container, so the MCP rows
-use the protocol revision `lib/McpModern.ts` already targets (2026-07-28).
+use the protocol revision `lib/McpClient.ts` already targets (2026-07-28).
 
 Key: **Have** = built. **Part** = built for one run mode or without UI. **Gap** = missing.
 Mode A = loop in the Thread DO (OpenRouter, ChatGPT). Mode B = vendor CLI in the container

@@ -121,7 +121,7 @@ import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { ReviewFindings, RunningReviews } from "./ReviewAgents.ts";
+import { ReviewChips, ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -297,8 +297,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
   /** A thread that explains a change shows its newest page. */
-  ShowedPage: { artifactId: Schema.String, version: Schema.Number },
   ToggledPanel: {},
+  /** A thread's own panel, with its change and reviews. */
+  SetDetails: { open: Schema.Boolean },
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
@@ -1239,22 +1240,6 @@ const artifactCard = (
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
 };
 
-/** The newest page of a thread that explains a change: it opens by itself beside the chat. */
-const guideCard = (
-  h: H,
-  entry: Extract<Entry, { _tag: "Artifact" }>,
-  open: { readonly artifactId: string; readonly version: number } | null,
-) =>
-  pageCard(h, entry, open)
-    .key(`page-${entry.id}`)
-    .onMount(
-      ArtifactAppeared().pipe(
-        Mount.map(() =>
-          ThreadPageMessage.ShowedPage({ artifactId: entry.artifactId, version: entry.version }),
-        ),
-      ),
-    );
-
 /** Whether the review pane can offer a page for the change, and the commit to compare it with. */
 const explainable = (summary: ThreadSummary | null, repository: string | null) => {
   const changes = summary === null ? [] : changesOf(summary);
@@ -1268,6 +1253,13 @@ const explainable = (summary: ThreadSummary | null, repository: string | null) =
     open: change?.state === "open" && change.head !== undefined && summary?.state !== "Resolved",
     head: change?.head ?? null,
   };
+};
+
+/** Which change the review pane shows: of several, the first open one until the person picks. */
+const reviewedOf = (summary: ThreadSummary | null, picked: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  return picked ?? (changes.length > 1 ? (mainChangeOf(changes)?.repository ?? null) : null);
 };
 
 const kindOf = (entry: Extract<Entry, { _tag: "Artifact" }>) =>
@@ -2158,10 +2150,9 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-const mergeButton = (h: H, summary: ThreadSummary, inline: boolean) =>
+const mergeButton = (h: H, summary: ThreadSummary) =>
   MergeButton(h, {
-    // The card is on the page twice, and a key is used once.
-    key: `merge-${summary.id}-${inline ? "inline" : "rail"}`,
+    key: `merge-${summary.id}`,
     props: {
       projectId: summary.projectId,
       threadId: summary.id,
@@ -2179,7 +2170,6 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
@@ -2189,7 +2179,7 @@ const changeCard = (
 
   return h.section
     .key(change.repository)
-    .class("pr-card", inline && "pr-card-inline")
+    .class("pr-card")
     .children(
       h.div
         .class("pr-card-head")
@@ -2235,13 +2225,13 @@ const changeCard = (
           ),
       open && summary.state !== "Resolved"
         ? ChangePreview(h, {
-            key: `preview-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+            key: `preview-${summary.id}-${change.repository}`,
             props: { threadId: summary.id, repository: change.repository },
           })
         : null,
       alone && open ? autoFixRow(h, summary) : null,
       ChangeExplanation(h, {
-        key: `explanation-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        key: `explanation-${summary.id}-${change.repository}`,
         props: {
           projectId: summary.projectId,
           threadId: summary.id,
@@ -2249,9 +2239,10 @@ const changeCard = (
           head: change.head ?? null,
           open: open && change.head !== undefined && summary.state !== "Resolved",
         },
+        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
       }),
       ReviewFindings(h, {
-        key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        key: `findings-${summary.id}-${change.repository}`,
         props: {
           projectId: summary.projectId,
           threadId: summary.id,
@@ -2261,7 +2252,7 @@ const changeCard = (
         },
       }),
       h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary, inline) : null,
+        alone && open ? mergeButton(h, summary) : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2284,15 +2275,10 @@ const changeCard = (
     );
 };
 
-/** The thread's changes: in the rail on wide screens, at the end of the transcript on narrow ones. */
-const changeCards = (
-  h: H,
-  summary: ThreadSummary,
-  checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
-) => {
+/** The cards of the thread's changes. */
+const changeCards = (h: H, summary: ThreadSummary, checks: ReadonlyArray<PullRequestCheck>) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, inline));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2300,10 +2286,10 @@ const changeCards = (
     ...cards,
     h.section
       .key("all-changes")
-      .class("pr-card", inline && "pr-card-inline")
+      .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary, inline)),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary)),
       ),
   ];
 };
@@ -2439,6 +2425,32 @@ const changeChips = (h: H, summary: ThreadSummary) => {
   });
 };
 
+/** The newest commit of each change of the thread, by repository. */
+const headsOf = (summary: ThreadSummary) =>
+  Object.fromEntries(
+    changesOf(summary).flatMap(({ repository, head }) =>
+      head === undefined ? [] : [[repository, head] as const],
+    ),
+  );
+
+/**
+ * The buttons that open and close a thread's own panel. The styles show the one that fits: only
+ * they know if the panel has a place beside the chat.
+ */
+const detailsToggles = (h: H) =>
+  [false, true].map((open) => {
+    const label = open ? "Show details and reviews" : "Hide details";
+
+    return h.button
+      .key(open ? "details-show" : "details-hide")
+      .class("icon-button", open ? "details-show" : "details-hide")
+      .attr("type", "button")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .on("click", ThreadPageMessage.SetDetails({ open }))
+      .children(icon(h, "panelRight", 17));
+  });
+
 const workerRail = (
   h: H,
   summary: ThreadSummary,
@@ -2452,8 +2464,8 @@ const workerRail = (
       ? undefined
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
-  return h.aside.class("rail").children(
-    changeCards(h, summary, checks, false),
+  return h.aside.class("rail rail-details").children(
+    changeCards(h, summary, checks),
     // Before there is a pull request, the pushed branch can be reviewed.
     changesOf(summary).length === 0 && summary.branch !== null
       ? h.button
@@ -2935,8 +2947,6 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
-  const lastPage = blocks.findLast((block) => block.kind === "artifact");
-
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
@@ -3079,9 +3089,7 @@ const transcript = (
             },
           });
         case "artifact":
-          return view.summary?.kind === "reviewer" && block === lastPage
-            ? guideCard(h, block.entry, open)
-            : artifactCard(h, block.entry, open, ui.project, false);
+          return artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -3654,6 +3662,8 @@ export const ThreadPageNoDeps = Html.component({
     /** What is typed in the Threads panel's search box, and its filter. */
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
+    /** The person opened or closed the thread's own panel; null: it shows where it has a place. */
+    details: Schema.NullOr(Schema.Boolean),
     /** The side panel has the whole page, in place of the chat. */
     panelFull: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
@@ -3787,6 +3797,7 @@ export const ThreadPageNoDeps = Html.component({
     signIn: null,
     railTab: "threads" as const,
     railPicked: false,
+    details: null,
     panelFull: false,
     menu: null,
     copied: null,
@@ -3958,9 +3969,6 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    // On a narrow page the panel lies over the chat, so there the card waits for a click.
-    ShowedPage: ($, artifact) =>
-      globalThis.matchMedia("(max-width: 1180px)").matches ? $.model : $.evolve({ artifact }),
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
@@ -3975,6 +3983,9 @@ export const ThreadPageNoDeps = Html.component({
         panelFull: false,
       });
     },
+    // What stands in the panel's place gives way to it.
+    SetDetails: ($, { open }) =>
+      $.evolve({ details: open, artifact: null, review: false, browser: false }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -4520,6 +4531,10 @@ export const ThreadPageNoDeps = Html.component({
 
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
+        // Another panel in its place hides the thread's own, whatever the person chose before.
+        const details =
+          model.artifact !== null || model.review || model.browser ? false : model.details;
+
         // A file dropped anywhere on the chat goes to its message box, which says so (`dropHint`).
         const main = h.div
           .class("thread-main")
@@ -4532,6 +4547,7 @@ export const ThreadPageNoDeps = Html.component({
           .class(
             "thread",
             panelShown && model.panelFull && "panel-full",
+            details !== null && (details ? "details-open" : "details-closed"),
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
           .attr("data-thread", h.props.threadId)
@@ -4558,7 +4574,9 @@ export const ThreadPageNoDeps = Html.component({
                           AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
                         ),
                       )
-                    : null,
+                    : orchestrator
+                      ? null
+                      : detailsToggles(h),
                   {
                     menuOpen: model.menu === THREAD_MENU,
                     renaming: model.renaming,
@@ -4653,14 +4671,6 @@ export const ThreadPageNoDeps = Html.component({
                           summary?.waiting ?? [],
                           me?.id ?? null,
                         ),
-                        summary === null || orchestrator || conversation
-                          ? null
-                          : changeCards(
-                              h,
-                              summary,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              true,
-                            ),
                       ),
                   ),
                   h.form
@@ -4704,9 +4714,16 @@ export const ThreadPageNoDeps = Html.component({
                           : h.div.class("pr-chips").children(
                               changeChips(h, summary),
                               hasOpenChange(summary)
-                                ? RunningReviews(h, {
-                                    key: `running-${summary.id}`,
-                                    props: { projectId: summary.projectId, threadId: summary.id },
+                                ? ReviewChips(h, {
+                                    key: `reviews-${summary.id}`,
+                                    props: {
+                                      projectId: summary.projectId,
+                                      threadId: summary.id,
+                                      heads: headsOf(summary),
+                                    },
+                                    onEmit: {
+                                      Opened: () => ThreadPageMessage.SetDetails({ open: true }),
+                                    },
                                   })
                                 : null,
                             ),
@@ -4939,11 +4956,11 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}-${model.reviewOf ?? ""}`,
+                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}`,
                         props: {
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
-                          repository: model.reviewOf,
+                          repository: reviewedOf(summary, model.reviewOf),
                           pushed: summary !== null && changesOf(summary).length > 0,
                           ...explainable(summary, model.reviewOf),
                           merge:
@@ -4958,6 +4975,7 @@ export const ThreadPageNoDeps = Html.component({
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedReview(),
                           Merged: () => ThreadPageMessage.MergedFromReview(),
+                          OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
                       })
                     : model.browser

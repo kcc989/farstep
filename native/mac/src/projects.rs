@@ -1,7 +1,6 @@
 //! The New project dialog (`NewProject.ts`): what is typed in it, and the calls that make the
 //! project with its repositories, model, files and first message.
 
-use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -74,17 +73,10 @@ pub struct Form {
     pub creating: bool,
 }
 
-/// `prj_` and 20 hex digits, as the web app makes them (`newProjectId`).
-fn new_id() -> String {
-    // Each `RandomState` has fresh random keys.
-    let random = || RandomState::new().hash_one(crate::app::now_ms() as u64);
-    format!("prj_{:016x}{:04x}", random(), random() & 0xffff)
-}
-
 impl Form {
     fn new(picked: Option<String>) -> Self {
         Self {
-            id: new_id(),
+            id: crate::first::new_id(),
             name: TextEdit::default(),
             goal: TextEdit::default(),
             code: None,

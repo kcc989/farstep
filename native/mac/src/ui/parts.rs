@@ -201,16 +201,6 @@ pub fn model_field_options(s: &State, own: Option<&ModelChoice>) -> Options {
     Options::new(options.iter().map(|offer| (offer.value.clone(), offer_name(offer))), current)
 }
 
-/// `model_field_options` with a first row for no choice, whose id is "default".
-pub fn model_options_or(s: &State, own: Option<&ModelChoice>, none: &str) -> Options {
-    let mut options = model_field_options(s, own);
-    options.items.insert(0, ("default".to_owned(), none.to_owned()));
-    if own.is_none() {
-        options.selected = "default".to_owned();
-    }
-    options
-}
-
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
 /// list comes first, so the picker still shows it (`modelOptions`).
 pub fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
