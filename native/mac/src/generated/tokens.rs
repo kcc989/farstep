@@ -54,6 +54,7 @@ pub struct Palette {
     pub group: &'static [Shadow],
     pub control: &'static [Shadow],
     pub composer: &'static [Shadow],
+    pub lift: &'static [Shadow],
 }
 
 pub const LIGHT: Palette = Palette {
@@ -126,6 +127,10 @@ pub const LIGHT: Palette = Palette {
         Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x171716, 0.040), inset: false },
         Shadow { x: 0.0, y: 4.0, blur: 14.0, spread: -6.0, color: Rgba::hex(0x171716, 0.080), inset: false },
     ],
+    lift: &[
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0x171716, 0.050), inset: false },
+        Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: 0.0, color: Rgba::hex(0x171716, 0.120), inset: false },
+    ],
 };
 
 pub const DARK: Palette = Palette {
@@ -193,6 +198,10 @@ pub const DARK: Palette = Palette {
     composer: &[
         Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0xFFFFFF, 0.100), inset: false },
         Shadow { x: 0.0, y: 4.0, blur: 14.0, spread: -6.0, color: Rgba::hex(0x000000, 0.450), inset: false },
+    ],
+    lift: &[
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0xFFFFFF, 0.050), inset: false },
+        Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: 0.0, color: Rgba::hex(0x000000, 0.400), inset: false },
     ],
 };
 

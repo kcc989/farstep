@@ -1,3 +1,4 @@
+import type { AskCard } from "@farstep/contract/Ask";
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import {
   changesOf,
@@ -11,6 +12,7 @@ import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
@@ -49,7 +51,20 @@ export interface Deps {
     repository: string,
   ) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
-  readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  readonly approve: (
+    tool: string,
+    input: string,
+    about?: AskCard,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /**
+   * The words with which the owner asked for this merge in the caller's chat. Null: they did
+   * not, or a change like this needs their yes on a card.
+   */
+  readonly asked: (
+    thread: ThreadSummary,
+    repository: string,
+    input: string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Why the merge rule, or a grant, does not let this change in; null when it does. */
   readonly mergeProblem: (
     threadId: string,
@@ -108,7 +123,11 @@ export interface Properties {
     readonly type: string;
     readonly description?: string;
     readonly enum?: ReadonlyArray<string>;
-    readonly items?: { readonly type: string };
+    readonly items?: {
+      readonly type: string;
+      readonly properties?: Properties;
+      readonly required?: ReadonlyArray<string>;
+    };
     readonly additionalProperties?: { readonly type: string };
   };
 }
@@ -174,7 +193,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    "Merge a change. The project's merge rule or a grant of the owner can allow it; else the owner is asked, for exactly the commit that is at its tip now. It goes into the merge queue, which brings it up to date, runs its checks again and then merges it. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. Call this only when the owner wants the merge.",
+    `Merge a change. The owner's own words in this chat ("merge it", "merge it when it passes"), the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there, for exactly the commit that is at its tip now. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which waits for them, brings the change up to date, runs its checks again and then merges it. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card.`,
     { change },
     [],
     false,
@@ -553,7 +572,8 @@ const merge = (deps: Deps, target: Target) =>
 
     if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
 
-    const findings = mergeProblem(yield* reviewsOf(deps, target), Date.now());
+    const reviews = yield* reviewsOf(deps, target);
+    const findings = mergeProblem(reviews);
 
     if (findings !== null) return fail(findings);
 
@@ -583,16 +603,36 @@ const merge = (deps: Deps, target: Target) =>
     }
 
     // The commit is in what the owner approves: a later push asks again.
-    const verdict = yield* deps.approve(
-      MERGE_TOOL,
-      JSON.stringify({
-        change: refOf(target),
-        title: pull?.title ?? thread?.title ?? "",
-        commit: ci.sha,
-      }),
-    );
+    const input = JSON.stringify({
+      change: refOf(target),
+      title: pull?.title ?? thread?.title ?? "",
+      commit: ci.sha,
+    });
 
-    if (!verdict.ok) return fail(verdict.message);
+    // Only the queue waits for checks and reviews, so words are enough only for what goes in it.
+    const words = thread === undefined ? null : yield* deps.asked(thread, repository, input);
+
+    if (words === null) {
+      const card = ApprovalCards.mergeCard(
+        {
+          title: pull?.title ?? thread?.title ?? refOf(target),
+          link:
+            target.host === null || pull === null
+              ? null
+              : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
+          base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
+          commit: ci.sha,
+          checks: ci.state,
+          reviews,
+          queued: thread !== undefined,
+        },
+        Date.now(),
+      );
+
+      const verdict = yield* deps.approve(MERGE_TOOL, input, card);
+
+      if (!verdict.ok) return fail(verdict.message);
+    }
 
     if (thread !== undefined) {
       const problem = yield* deps.queueMerge(
@@ -606,10 +646,13 @@ const merge = (deps: Deps, target: Target) =>
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
 
+      const why =
+        words === null ? "Approved" : `The owner asked for this merge in words ("${words}")`;
+
       return ok(
         thread.id === deps.caller
-          ? "Approved. The change merges after this turn: end it now, and change nothing more."
-          : `Approved, and in the merge queue. The thread "${thread.title}" shows the result; read it with thread_read.`,
+          ? `${why}. The change merges after this turn, when its checks and reviews pass: end your turn now, and change nothing more.`
+          : `${why}. It is in the merge queue, which waits for its checks and reviews and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
     }
 

@@ -128,6 +128,7 @@ import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
@@ -171,6 +172,11 @@ const TAKEN_BACK =
 
 /** Moves the merge queue on; set once the queue exists. */
 interface MergeRunner {
+  run: Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Tells the project chat the news of its threads; set once the news exist. */
+interface NewsRunner {
   run: Effect.Effect<void, never, RuntimeContext>;
 }
 
@@ -814,7 +820,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           yield* thread.ask(
             `page:${id}:${version ?? newId("cut")}`,
             Artifacts.repairRequest(id, version, problems),
-            `${notice} The agent corrects it.`,
+            // The words of the browser are for the agent. People see the page that it corrects.
+            null,
           );
         });
 
@@ -2321,23 +2328,12 @@ This project is shared, so it has no general memory: use only the project scope,
                   Effect.logWarning(`memory: no pass over ${scope}`, cause).pipe(Effect.as(null)),
                 ),
                 Effect.map((found) => ({
-                  scope,
                   lessons: found?.lessons ?? null,
                   repeats: found?.repeats ?? [],
                 })),
               ),
             { concurrency: 2 },
           );
-
-          for (const { scope, lessons } of results)
-            if (lessons !== null && lessons.length > 0)
-              yield* threads.getByName(thread.id).note(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: Learn.noticeOf(scope, lessons),
-                }),
-              );
 
           const repeats = results.flatMap((result) => result.repeats);
 
@@ -2715,6 +2711,51 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       goalRunner.run = goals.advance;
+
+      /* ---------- news of the threads, for the project chat ---------- */
+
+      // The callback is made before the news that it tells, so it reads them here.
+      const newsRunner: NewsRunner = { run: Effect.void };
+
+      const newsTick = yield* Alchemy.makeCallback(
+        "news",
+        Effect.fn(function* () {
+          yield* newsRunner.run;
+        }),
+      );
+
+      const news = News.make({
+        kv,
+        now: () => Date.now(),
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        lookedAfter: (id) =>
+          Effect.gen(function* () {
+            return (yield* goals.holds(id)) || (yield* isChecker(id));
+          }),
+        checks: (id, repository, commit) =>
+          threads
+            .getByName(id)
+            .commitChecks(repository, commit)
+            .pipe(Effect.catchCause(() => Effect.succeed(null))),
+        reviews: reviews.standing,
+        merging: merges.standing,
+        authorOf,
+        wake: (requestId, text, author) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("thread", requestId, text, null, yield* contextFor("orchestrator", author));
+          }),
+        later: (after) =>
+          newsTick
+            // `progress`: a look that plans the next one is not a failed try, so no backoff.
+            .schedule("look", { after, payload: null, progress: Date.now() })
+            .pipe(Effect.orDie),
+      });
+
+      newsRunner.run = news.look;
 
       /** Whether this thread is the project chat, which plans the goal. */
       const isChat = (threadId: string) =>
@@ -3221,6 +3262,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* kv.remove(`thread:${threadId}`);
 
             yield* merges.forget(threadId);
+            yield* news.threadGone(threadId);
 
             if (gone !== undefined) yield* goals.threadGone(gone);
           }),
@@ -3253,6 +3295,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
+            yield* news.threadChanged(previous, next);
             yield* reviews.authorChanged(previous, next);
             yield* merges.threadChanged(next);
 
@@ -3282,6 +3325,9 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
 
+        mergeNeedsCard: (threadId: ThreadId, repository: string) =>
+          merges.needsCard(threadId, repository),
+
         leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
 
         mergePressed: (threadId: ThreadId, by: Author | null) => merges.pressed(threadId, by),
@@ -3295,7 +3341,16 @@ This project is shared, so it has no general memory: use only the project scope,
           ticket: string | null,
           head: string,
           result: MergeQueue.MergeResult,
-        ) => merges.ended(threadId, repository, ticket, head, result),
+        ) =>
+          merges
+            .ended(threadId, repository, ticket, head, result)
+            .pipe(
+              Effect.andThen(
+                ticket !== null && MergeQueue.MergeResult.guards.Merged(result)
+                  ? news.merged(threadId)
+                  : Effect.void,
+              ),
+            ),
 
         answerBrokenMerge: (recordId: string, answer: "revert" | "dismiss") =>
           merges.answerBroken(recordId, answer),
@@ -4214,6 +4269,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(Run, Runs.runKey(run), run);
             yield* goals.runEnded(run);
+            yield* news.runEnded(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;

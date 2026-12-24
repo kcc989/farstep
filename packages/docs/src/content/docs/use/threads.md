@@ -25,6 +25,16 @@ Press a thread to open it beside the chat. In a narrow window it opens as a page
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
+## Let the project chat keep you up to date
+
+You do not need to ask how the work stands. When a thread finishes, gets stuck or needs you, the project chat writes to you. For a finished change it waits until the checks and reviews ended, and then says what is ready.
+
+It also does the next step that you asked for. For example:
+
+> Fix the export bug and merge it when it passes. Then start on the import page.
+
+Tell the chat when you want less news, such as "only write when something needs me". When you talk with a thread directly, you get its answer there.
+
 ## See what needs you in all projects
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to review. An item goes away by itself when it is done.
@@ -38,8 +48,8 @@ Inside a thread you see each step the agent took. Press ⌘' to show more or les
 
 Write to a thread at any time. You do not need to stop it first: the agent reads your message after its current step and goes on with it. When a thread shows **Needs you**, it has one of these:
 
-- **A question.** Answer it in the thread.
-- **A tool to approve.** Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it and say what to do instead. See [Agent controls](/agents/controls/).
+- **A question.** Pick an answer, write your own, or skip it.
+- **A tool to approve.** Pick an answer or press its number. You can also write what to do instead. See [Agent controls](/agents/controls/).
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 

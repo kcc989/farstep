@@ -166,6 +166,8 @@ export const MAX_FIX_ROUNDS = 3;
 
 const RECORDS_KEPT = 30;
 
+const TAKEN_OUT = "You took it out of the merge queue.";
+
 const LOOK_MS = 60_000;
 
 /** The thread itself gives up after two hours: a ticket this old was lost. */
@@ -588,6 +590,39 @@ export const make = (deps: Deps) => {
           : null;
       }),
 
+    /** Where the changes of a thread are: in the queue, or left to a person and why. */
+    standing: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const kept = (yield* held).find((item) => item.threadId === threadId);
+
+        return {
+          queued: (yield* items).some((item) => item.threadId === threadId),
+          held: kept?.reason ?? null,
+        };
+      }),
+
+    /**
+     * Whether a person must look at this change on a card, also when they asked for its merge in
+     * words: it touches a path that always asks, or they took it out of the queue.
+     */
+    needsCard: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const change = changeOf(yield* deps.thread(threadId), repository);
+
+        if (change === undefined) return true;
+
+        const kept = Option.getOrNull(
+          yield* kv.get(HeldMerge, heldKey(idOf(threadId, repository))),
+        );
+
+        if (kept?.head === change.head && kept.reason === TAKEN_OUT) return true;
+
+        const rule = mergeRuleOf(yield* rules, repository);
+        const files = yield* deps.filesOf(threadId, repository);
+
+        return Rule.pathProblem(rule, files) !== null;
+      }),
+
     /** Put a thread's open changes in the queue. A string is why not. */
     queue: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
       Effect.gen(function* () {
@@ -617,11 +652,7 @@ export const make = (deps: Deps) => {
         const mine = (yield* items).filter((item) => item.threadId === threadId);
 
         for (const item of mine)
-          yield* hold(
-            item,
-            changeOf(thread, item.repository)?.head ?? "",
-            "You took it out of the merge queue.",
-          );
+          yield* hold(item, changeOf(thread, item.repository)?.head ?? "", TAKEN_OUT);
 
         if (mine.some((item) => item.ticket !== null)) yield* deps.look(threadId);
 

@@ -1,3 +1,4 @@
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   ALWAYS_ASKED_LABELS,
   PLAN_KEY,
@@ -60,8 +61,9 @@ export const ofApproval = (pending: {
   readonly tool: string;
   readonly input: string;
   readonly reason?: string;
+  readonly card?: AskCard;
 }): ThreadAsk => {
-  const { approvalId, tool, input, reason = null } = pending;
+  const { approvalId, card, tool, input, reason = null } = pending;
   const command = tool === "bash" ? Schema.decodeUnknownOption(Command)(input) : Option.none();
 
   const detail = Option.match(command, {
@@ -71,30 +73,35 @@ export const ofApproval = (pending: {
 
   const elsewhere = IN_THREAD.includes(tool);
 
-  return {
+  const ask: ThreadAsk = {
     kind: "approval",
     id: approvalId,
-    text: callText(tool),
+    text: card?.question ?? callText(tool),
     options: [],
     detail: elsewhere ? null : detail.slice(0, DETAIL_LIMIT),
     reason: reason === null ? null : reason.slice(0, TEXT_LIMIT),
     whole: !elsewhere && detail.length <= DETAIL_LIMIT && (reason ?? "").length <= TEXT_LIMIT,
   };
+
+  return card === undefined
+    ? ask
+    : { ...ask, card: { ...card, code: card.code?.slice(0, DETAIL_LIMIT) ?? null } };
 };
 
 export const ofQuestion = (question: {
   readonly inputId: string;
   readonly question: string;
   readonly options?: ReadonlyArray<string>;
+  readonly choices?: ReadonlyArray<AskChoice>;
 }): ThreadAsk => {
-  const options = question.options ?? [];
+  const { choices, options = [] } = question;
 
   const fits =
     options.length > 0 &&
     options.length <= OPTIONS_LIMIT &&
     options.every((option) => option.length <= OPTION_LIMIT);
 
-  return {
+  const ask: ThreadAsk = {
     kind: "question",
     id: question.inputId,
     text: question.question.slice(0, TEXT_LIMIT),
@@ -103,6 +110,8 @@ export const ofQuestion = (question: {
     reason: null,
     whole: fits && question.question.length <= TEXT_LIMIT,
   };
+
+  return fits && choices !== undefined ? { ...ask, choices } : ask;
 };
 
 /** The form of an MCP server, which only the thread can show. */

@@ -20,6 +20,7 @@ const setup = (
   const rows = new Map<string, string>();
   const asked: Array<typeof Entry.cases.Approval.Type> = [];
   const turns: Array<string> = [];
+  const done: Array<typeof Entry.cases.ApprovalDone.Type> = [];
   let grants: Approvals.Grants = { always: [], once: [] };
 
   const kv: Approvals.Deps["kv"] = {
@@ -74,9 +75,11 @@ const setup = (
       Effect.sync(() => {
         if (Entry.guards.Approval(entry)) asked.push(entry);
       }),
-    enqueue: (_id, text) =>
+    enqueue: (_id, text, shown) =>
       Effect.sync(() => {
         turns.push(text);
+
+        if (Entry.guards.ApprovalDone(shown)) done.push(shown);
       }),
   });
 
@@ -86,7 +89,7 @@ const setup = (
   const answer = (decision: Approvals.Decision, reason?: string) =>
     run(approvals.answer(asked.at(-1)?.approvalId ?? "", decision, reason));
 
-  return { answer, approvals, asked, judged, page, turns };
+  return { answer, approvals, asked, done, judged, page, turns };
 };
 
 const KEY = "mcp__linear__create_issue";
@@ -203,4 +206,16 @@ describe("auto mode", () => {
     expect((await run(approvals.gate("bash", '{"command":"git status"}'))).ok).toBe(true);
     expect(asked).toEqual([]);
   });
+});
+
+it("shows the answer in the words of the button, or in the person's own", async () => {
+  const { answer, approvals, done } = setup({ rules: { bash: "ask" } });
+  const command = (text: string) => run(approvals.gate("bash", JSON.stringify({ command: text })));
+
+  await command("ls");
+  await answer("once");
+  await command("pwd");
+  await answer("deny", " Use the other folder ");
+
+  expect(done.map((entry) => entry.said)).toEqual(["Run it", "Use the other folder"]);
 });

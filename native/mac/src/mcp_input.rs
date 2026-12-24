@@ -237,6 +237,7 @@ mod tests {
             mode: McpInputRequestMode::Form,
             message: "Which?".into(),
             url: None,
+            choices: None,
             schema: Some(
                 r#"{"properties":{
                     "team":{"type":"string","title":"Team","enum":["WEB","API"],"enumNames":["Web","Api"]},

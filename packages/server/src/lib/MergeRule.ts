@@ -26,7 +26,7 @@ export const open = (rule: MergeRule, grant: MergeGrant | null, now: number) =>
   rule.mode === "auto" || grantHolds(grant, now);
 
 /** Why the paths of a change need a person, or null. */
-const pathProblem = (rule: MergeRule, files: Facts["files"]) => {
+export const pathProblem = (rule: MergeRule, files: Facts["files"]) => {
   const patterns = rule.askPaths.filter((path) => path.trim() !== "");
 
   if (patterns.length === 0) return null;

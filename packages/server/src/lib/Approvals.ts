@@ -1,3 +1,4 @@
+import { AskCard } from "@farstep/contract/Ask";
 import {
   ALWAYS_ASKED,
   decide,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
+import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Answered, Opinion } from "./AutoMode.ts";
 import type * as Kv from "./Kv.ts";
 import { isSafe } from "./SafeCalls.ts";
@@ -50,6 +52,8 @@ const PendingApproval = Schema.Struct({
   stopped: Schema.optionalKey(Schema.String),
   /** Why auto mode stopped it. */
   reason: Schema.optionalKey(Schema.String),
+  /** The question in plain words. Missing in a question from before this field. */
+  card: Schema.optionalKey(AskCard),
 });
 
 const AnsweredCall = Schema.Struct({ tool: Schema.String, input: Schema.String });
@@ -279,13 +283,19 @@ export const make = (deps: Deps) => {
     grant: string,
     app: string | null = null,
     reason: string | null = null,
+    about?: AskCard,
   ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
       const shown = shownOf(input, limit);
 
-      const pending = { approvalId, tool, input: shown, grant, app };
-      const entry = { id: "", at: 0, approvalId, tool, input: shown };
+      const whole =
+        about ??
+        ApprovalCards.cardOf({ tool, input, stopped: reason !== null, page: app !== null });
+
+      const card = { ...whole, code: whole.code === null ? null : shownOf(whole.code, limit) };
+      const pending = { approvalId, tool, input: shown, grant, app, card };
+      const entry = { id: "", at: 0, approvalId, tool, input: shown, card };
 
       yield* deps.kv.put(
         PendingApproval,
@@ -295,7 +305,7 @@ export const make = (deps: Deps) => {
       yield* deps.append(Entry.cases.Approval.make(reason === null ? entry : { ...entry, reason }));
 
       return refuse(
-        "This call needs the owner's approval, and they have been asked. Do not retry it now: end your turn with one short line saying what you are waiting for. Their answer arrives as your next message.",
+        `The owner has a card with this question, and it shows them what the call does. Do not retry it now: end your turn. ${NOT_TWICE} Their answer arrives as your next message.`,
       );
     });
 
@@ -405,9 +415,10 @@ export const make = (deps: Deps) => {
   /**
    * Ask the owner about a tool in ALWAYS_ASKED, for every provider. One
    * yes is good for one call with exactly this input. With `mayAsk` false only a yes that
-   * is there counts: the owner had the question already.
+   * is there counts: the owner had the question already. `about` is a card that says more than
+   * the input does; the yes still holds for the input only.
    */
-  const approve = (tool: string, input: string, mayAsk = true) =>
+  const approve = (tool: string, input: string, mayAsk = true, about?: AskCard) =>
     Effect.gen(function* () {
       const off = refusal(yield* deps.controls, tool);
 
@@ -438,7 +449,7 @@ export const make = (deps: Deps) => {
           "The owner has several open questions from this chat. End your turn and wait.",
         );
 
-      return yield* ask(tool, input, PLAN_LIMIT, single);
+      return yield* ask(tool, input, PLAN_LIMIT, single, null, null, about);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /** File the question about a call of a page: one at a time for each App. */
@@ -519,15 +530,19 @@ export const make = (deps: Deps) => {
       const decision =
         given === "always" && ALWAYS_ASKED.includes(pending.tool) ? ("once" as const) : given;
 
+      const done = Entry.cases.ApprovalDone.make({
+        id: "",
+        at: 0,
+        approvalId,
+        decision,
+        said: saidOf(pending.card, decision, reason),
+      });
+
       yield* deps.kv.remove(key(approvalId));
 
       // A plan that already waited when plan mode was removed.
       if (pending.tool === PLAN_KEY)
-        return yield* deps.enqueue(
-          `appr-${approvalId}`,
-          planAnswer(decision, reason),
-          Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision }),
-        );
+        return yield* deps.enqueue(`appr-${approvalId}`, planAnswer(decision, reason), done);
 
       const grants = yield* deps.grants;
 
@@ -558,15 +573,13 @@ export const make = (deps: Deps) => {
       if (app !== null) {
         if (decision === "deny") appDenials.set(app, (appDenials.get(app) ?? 0) + 1);
 
-        const shown = Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision });
-
         // The page calls again by itself. Only words of the owner's are for the agent.
-        if (decision !== "deny" || reason.trim() === "") yield* deps.append(shown);
+        if (decision !== "deny" || reason.trim() === "") yield* deps.append(done);
         else
           yield* deps.enqueue(
             `appr-${approvalId}`,
             `The owner denied a ${pending.tool} call that the page of an MCP App wanted to make, not you. The owner says: ${reason.trim()}`,
-            shown,
+            done,
           );
 
         return;
@@ -579,22 +592,46 @@ export const make = (deps: Deps) => {
             ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
             : `The owner approved the ${pending.tool} call${decision === "always" ? (stopped === undefined ? ", and every later call of it in this chat" : ", and later calls like it in this chat") : ""}. Run it again now with the same input and go on with the task.`;
 
-      yield* deps.enqueue(
-        `appr-${approvalId}`,
-        text,
-        Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision }),
-      );
+      yield* deps.enqueue(`appr-${approvalId}`, text, done);
     }).pipe(Effect.orDie);
+
+  /** The owner said yes in words: close their cards about the same thing. */
+  const saidYes = (tool: string, same: (input: string) => boolean) =>
+    Effect.gen(function* () {
+      for (const { approvalId, ...item } of yield* waits) {
+        if (item.tool !== tool || !same(item.input)) continue;
+
+        yield* deps.kv.remove(key(approvalId));
+        yield* deps.append(
+          Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision: "once" }),
+        );
+      }
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /** The questions that the agent waits for. */
   const open = waits.pipe(Effect.orDie);
 
-  return { gate, gateApp, approve, answer, open };
+  return { gate, gateApp, approve, answer, saidYes, open };
 };
 
+/** The person reads the card and the agent's last words one after the other. */
+const NOT_TWICE =
+  "Do not say again what is on the card, or that you are waiting: write only what they must know and the card cannot tell, in one or two lines.";
+
 /** What an agent does after auto mode stopped a call. */
-const AFTER_STOP =
-  "Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn with one short line that says what you wait for: the owner's answer arrives as a message.";
+const AFTER_STOP = `Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn: the owner's answer arrives as a message. ${NOT_TWICE}`;
+
+const PLAIN_ANSWERS: Readonly<Record<Decision, string>> = {
+  once: "Allow it once",
+  always: "Allow it in this chat",
+  deny: "Don't allow it",
+};
+
+/** The answer as the chat shows it: the words on the button, or the person's own. */
+const saidOf = (card: AskCard | undefined, decision: Decision, reason: string) =>
+  decision === "deny" && reason.trim() !== ""
+    ? reason.trim()
+    : (card?.[decision]?.label ?? PLAIN_ANSWERS[decision]);
 
 const ONE_QUESTION =
   "This call needs the owner's approval too, but they already have a question about another call of this program. End your turn and wait for that answer, then run a program for the calls that are left.";

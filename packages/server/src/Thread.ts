@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   Controls,
   type ControlsPatch,
@@ -137,6 +138,7 @@ import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
+import { isAgentNote } from "./lib/AgentNotes.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as ToolSearch from "./lib/ToolSearch.ts";
@@ -159,6 +161,7 @@ import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import { type After, MergeResult, type Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
+import * as MergeWords from "./lib/MergeWords.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
@@ -2798,7 +2801,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
                     Notice: (value) => `notice: ${value.text}`,
                     McpInput: (value) => `${value.server} asked the owner for input`,
-                    McpInputDone: (value) => `owner input: ${value.action}`,
+                    McpInputDone: (value) => `owner input: ${value.said ?? value.action}`,
                     Approval: (value) => `asked the owner to approve ${value.tool}`,
                     ApprovalDone: (value) => `owner approval: ${value.decision}`,
                     McpApp: (value) => `${value.server} app shown for ${value.tool}`,
@@ -3740,7 +3743,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (approval !== undefined && idle) {
             yield* setState(
               "WaitingOnYou",
-              "A tool call is waiting for your approval.",
+              (approval.card?.question ?? "A tool call is waiting for your approval.").slice(
+                0,
+                300,
+              ),
               null,
               Asks.ofApproval(approval),
             );
@@ -3918,6 +3924,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kick;
         });
 
+      /** Runs the small models that check what an agent wants to do. */
+      const checkModel = Effect.gen(function* () {
+        const binding = yield* ai.raw;
+        const id = yield* ai.id;
+
+        const run: AutoMode.RunModel<never> = (model, body) =>
+          Effect.tryPromise(() =>
+            // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+            binding.run(model as Parameters<typeof binding.run>[0], body, { gateway: { id } }),
+          );
+
+        return run;
+      });
+
       /** What auto mode knows of this chat. A rewind empties it. */
       let chatRecord = AutoMode.EMPTY;
 
@@ -3931,8 +3951,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         unattended: meta.pipe(Effect.map(({ summary }) => summary.kind === "reviewer")),
         judge: (tool, input, answers, app) =>
           Effect.gen(function* () {
-            const binding = yield* ai.raw;
-            const id = yield* ai.id;
+            const run = yield* checkModel;
             const current = yield* meta;
 
             // Read only what is new: a long chat has thousands of entries.
@@ -3953,13 +3972,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : [{ from: sourceOf(turn), text: turn.text }];
 
             return yield* AutoMode.judge(
-              (model, body) =>
-                Effect.tryPromise(() =>
-                  // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
-                  binding.run(model as Parameters<typeof binding.run>[0], body, {
-                    gateway: { id },
-                  }),
-                ),
+              run,
               {
                 repositories: (current.context?.repositories ?? []).map(
                   (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
@@ -5840,7 +5853,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           source: MessageSource,
           requestId: string,
           text: string,
-          notice: string,
+          /** The line that the chat shows of it. Null: only the answer shows. */
+          notice: string | null,
           context: TurnContext,
         ) =>
           Effect.gen(function* () {
@@ -5849,7 +5863,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               source,
               requestId,
               text,
-              Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+              notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
             );
           }),
 
@@ -5896,13 +5910,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(draft);
           }),
 
-        /** Queue what a review agent found, shown as a notice. Once for each id. */
-        ask: (requestId: string, text: string, notice: string) =>
+        /** Queue what a review or a check of a page found. With no notice, the chat shows only the answer. */
+        ask: (requestId: string, text: string, notice: string | null) =>
           enqueue(
             "review",
             requestId,
             text,
-            Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+            notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
           ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
@@ -5962,7 +5976,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return Stream.fromIterable(head).pipe(
                 Stream.concat(
                   allAfter(entriesAfter, after).pipe(
-                    Stream.filter((entry) => !SelfWake.isReminderLine(entry)),
+                    Stream.filter((entry) => !isAgentNote(entry)),
                     Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
                   ),
                 ),
@@ -6643,7 +6657,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
-        approveCall: (tool: string, input: string) => approvals.approve(tool, input),
+        approveCall: (tool: string, input: string, about?: AskCard) =>
+          approvals.approve(tool, input, true, about),
+
+        /**
+         * The words with which a person asked in this chat for the merge that `input` names, or
+         * null. Their open cards about it are answered then.
+         */
+        mergeWords: (tool: string, input: string, thread: string, task: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (Approvals.refusal(controlsOf(current), tool) !== null) return null;
+
+            // A newer message that the agent has not read can say something else.
+            if (current.queue.some((item) => sourceOf(item) === "person")) return null;
+
+            const entries: Array<Entry> = [];
+
+            for (let page = 0, end = current.seq; page < READ_PAGES && end > 0; page += 1) {
+              const start = Math.max(0, end - READ_PAGE);
+
+              entries.unshift(...(yield* entriesAfter(start, end - start)));
+              end = start;
+            }
+
+            const words = yield* MergeWords.wordsFor(
+              yield* checkModel,
+              MergeWords.linesOf(entries, tool, input),
+              { input, thread, task },
+              Date.now(),
+            );
+
+            if (words !== null)
+              yield* approvals.saidYes(tool, (other) => MergeWords.sameChange(other, input));
+
+            return words;
+          }),
 
         /** Why this chat's controls turn a tool off, or null. */
         refusalOf: (tool: string) =>
@@ -6653,7 +6703,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         watchCi: (change: string) => selfWake.watch(change),
 
-        askOwner: (question: string, options: ReadonlyArray<string>) =>
+        askOwner: (question: string, options: ReadonlyArray<AskChoice>) =>
           selfWake.ask(question, options),
 
         /** Turn auto-fix on or off for the thread's pull request. */
@@ -6700,8 +6750,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   at: 0,
                   text:
                     controller === "human"
-                      ? "The user took over the browser. The agent's browser commands wait until it is handed back."
-                      : "The user handed the browser back to the agent.",
+                      ? "The browser is under a person's control. The agent waits until it is handed back."
+                      : "The agent has the browser again.",
                 }),
               );
             }

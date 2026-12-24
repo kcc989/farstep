@@ -27,6 +27,10 @@ const quoted = (text: string) =>
 
 const stamp = (at: number) => new Date(at).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 
+/** What a person answered on a card, or null. */
+const answer = ({ at, said }: { readonly at: number; readonly said?: string }) =>
+  said === undefined ? null : `## You · ${stamp(at)}\n\n${said}`;
+
 /** One entry as Markdown, or null when the export leaves it out. */
 const entryMarkdown = (entry: Entry, detail: ExportDetail): string | null => {
   const full = detail === "full";
@@ -54,9 +58,9 @@ const entryMarkdown = (entry: Entry, detail: ExportDetail): string | null => {
     Artifact: (value) => `_Artifact: ${value.title} (version ${value.version})_`,
     Notice: (value) => quoted(value.text),
     McpInput: (value) => (full ? `_${value.server} asked for input for ${value.tool}_` : null),
-    McpInputDone: () => null,
+    McpInputDone: (value) => answer(value),
     Approval: (value) => (full ? `_Approval asked for ${value.tool}_` : null),
-    ApprovalDone: (value) => (full ? `_Approval: ${value.decision}_` : null),
+    ApprovalDone: (value) => answer(value) ?? (full ? `_Approval: ${value.decision}_` : null),
     McpApp: () => null,
   });
 };

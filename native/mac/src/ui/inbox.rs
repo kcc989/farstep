@@ -2,6 +2,7 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
+use super::ask;
 use super::look::project_icon;
 use super::parts::{button, icon, icon_button, label};
 use super::threads::change_line;
@@ -71,13 +72,12 @@ fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Ve
         };
         return ask.options.iter().enumerate().map(answer).collect();
     }
+    let card = ask.card.as_ref();
+    let (deny, once) = card.map_or(("Deny", "Allow once"), |card| (card.deny.label.as_str(), card.once.label.as_str()));
     let decide = |name: &str, text: &str, decision: EntryApprovalDoneDecision| {
         act(p, item, (name, text, false), move |s, _, item| inbox::decide(s, item, decision))
     };
-    vec![
-        decide("deny", "Deny", EntryApprovalDoneDecision::Deny),
-        decide("once", "Allow once", EntryApprovalDoneDecision::Once),
-    ]
+    vec![decide("deny", deny, EntryApprovalDoneDecision::Deny), decide("once", once, EntryApprovalDoneDecision::Once)]
 }
 
 /// What the person can do here. All other items open.
@@ -124,6 +124,24 @@ fn lead(p: &Palette, item: &InboxItem, project: Option<&Project>) -> El {
     el().size(18.0, 21.0).center().child(glyph)
 }
 
+/// What each choice of a question leads to.
+fn choice_lines(p: &Palette, ask: &ThreadAsk) -> Vec<El> {
+    let style = |weight| sans(tokens::TYPE_CONTROL, 19.5, weight);
+    let choices = ask.choices.as_deref().unwrap_or_default();
+    choices
+        .iter()
+        .filter(|choice| !choice.says.is_empty())
+        .map(|choice| {
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_start()
+                .child(label(&choice.label, style(500.0), p.ink2.c()))
+                .child(label(&choice.says, style(400.0), p.ink3.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        })
+        .collect()
+}
+
 /// The words of an item: its title and place, what it asks, and its change.
 fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, opened: bool) -> El {
     let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
@@ -145,7 +163,14 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
     let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
-    let detail = ask.and_then(|ask| Some((ask.detail.as_ref()?, ask.whole))).map(|(detail, whole)| {
+    let card = ask.and_then(|ask| ask.card.as_ref());
+    // What runs, word for word, when the card does not say all of it.
+    let detail = match card {
+        Some(card) if card.code.is_some() => card.code.as_ref(),
+        Some(card) if card.covered => None,
+        _ => ask.and_then(|ask| ask.detail.as_ref()),
+    };
+    let detail = detail.zip(ask).map(|(detail, ask)| (detail, ask.whole)).map(|(detail, whole)| {
         let shown = if whole { detail.clone() } else { format!("{detail}…") };
         col()
             .w_full()
@@ -166,8 +191,17 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
         .child(head)
         .children(item.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(lines)))
         .children(item.note.as_ref().map(|words| text(words, p.ink2.c())))
+        .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
+            let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
+            text(&words, p.danger.c())
+        }))
         .children(detail)
-        .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| text(reason, p.danger.c())))
+        .children(card.and_then(|card| ask::facts(p, &card.facts)))
+        .children(
+            card.and_then(|card| card.link.as_ref())
+                .map(|to| ask::link(p, format!("inbox-{}-link", item.id), &to.label, &to.url)),
+        )
+        .children(ask.into_iter().flat_map(|ask| choice_lines(p, ask)))
         .children(item.change.as_ref().map(|change| change_line(p, &format!("inbox-{}", item.id), change)))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())))
 }

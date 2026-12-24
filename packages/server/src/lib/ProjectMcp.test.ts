@@ -111,7 +111,7 @@ const ENVIRONMENT: Environment = {
   ],
 };
 
-const setup = (caller: Caller, off = false) => {
+const setup = (caller: Caller, off = false, words: string | null = null) => {
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -175,6 +175,7 @@ const setup = (caller: Caller, off = false) => {
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
+    asked: () => Effect.succeed(words),
     mergeProblem: () => Effect.succeed("The merge rule asks each time."),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
@@ -501,6 +502,20 @@ it("merges only after the owner approved exactly the commit that has green check
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
   expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+});
+
+it("merges with no card when the owner asked for it in words", async () => {
+  const { approvals, call, landed } = setup(
+    { threadId: "thr_a", kind: "worker" },
+    false,
+    "merge it when it passes",
+  );
+
+  const said = await call("change_merge", { change: "acme/app#9" });
+
+  expect(said.text).toContain("merge it when it passes");
+  expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+  expect(approvals).toEqual([]);
 });
 
 it("asks which change is meant when a thread has several", async () => {

@@ -64,6 +64,7 @@ export const color = {
     control: "0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.05)",
     composer:
       "0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.04), 0 4px 14px -6px rgba(23,23,22,.08)",
+    lift: "0 0 0 1px rgba(23,23,22,.05), 0 2px 10px rgba(23,23,22,.12)",
   },
   dark: {
     canvas: "#131413",
@@ -113,6 +114,7 @@ export const color = {
     group: "0 0 0 1px rgba(255,255,255,.08)",
     control: "inset 0 1px 0 rgba(255,255,255,.06), 0 0 0 1px rgba(255,255,255,.12)",
     composer: "0 0 0 1px rgba(255,255,255,.10), 0 4px 14px -6px rgba(0,0,0,.45)",
+    lift: "0 0 0 1px rgba(255,255,255,.05), 0 2px 10px rgba(0,0,0,.40)",
   },
 } as const;
 
@@ -247,6 +249,7 @@ const vars = (palette: Palette) =>
     `--shadow-group: ${palette.group};`,
     `--shadow-control: ${palette.control};`,
     `--shadow-composer: ${palette.composer};`,
+    `--shadow-lift: ${palette.lift};`,
   ].join(" ");
 
 /**
