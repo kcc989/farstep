@@ -3308,13 +3308,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (UpcallBody.guards.Route(body))
           return HttpServerResponse.text(
-            (yield* project.routeAlone(
-              body.threadId,
-              body.requestId,
-              body.message,
-              body.before,
-              body.on,
-            )) ?? "",
+            (yield* project.routeAlone(body.threadId, body.requestId, body.message, body.before)) ??
+              "",
           );
 
         yield* UpcallBody.match(body, {
@@ -3339,13 +3334,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.andThen(noteTeamSpend(value.threadId, value.author ?? null, value.costUsd)),
               ),
           Run: (value) => project.recordRun(value.run),
-          Routed: (value) =>
-            project.compareRoutes(
-              value.threadId,
-              value.requestId,
-              value.message,
-              value.failed === true,
-            ),
+          Routed: (value) => project.forgetRoutes(value.threadId, value.requestId),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
@@ -7392,21 +7381,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListNotifications: () => owner().recentNotifications(),
 
-          ListTrials: () => owner().trials(),
+          GetFastDecisions: () => owner().fastDecisions(),
 
-          SetTrial: ({ part, mode }) =>
-            owner()
-              .setTrial(part, mode)
-              .pipe(
-                Effect.flatMap((set) =>
-                  set
-                    ? owner().trials()
-                    : Effect.fail(new Invalid({ message: "The trial has not passed yet." })),
-                ),
-              ),
-
-          JudgeTrial: ({ key, right }) =>
-            owner().judgeTrial(key, right).pipe(Effect.andThen(owner().trials())),
+          SetFastDecision: ({ part, on }) => owner().setFastDecision(part, on),
 
           /* ---------- people ---------- */
 

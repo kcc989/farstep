@@ -1,16 +1,19 @@
 #!/usr/bin/env bun
 /**
- * Measures System One on written cases (scripts/system-one-eval/cases.ts): how often it decides by
- * itself, and how often that is wrong.
+ * Measures System One on written cases (scripts/system-one-eval/cases.ts), or on real sessions
+ * (scripts/system-one-eval/sessions.py): how often it decides by itself, and how often that is wrong.
  *
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... bun scripts/system-one-eval.ts
  *   bun scripts/system-one-eval.ts --set held --all     # shows each case
+ *   bun scripts/system-one-eval.ts --sessions cases.json  # real sessions
  *
  * Runs on demand only: never in CI.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { readFileSync } from "node:fs";
 import type { RunModel } from "../packages/server/src/lib/AutoMode.ts";
+import { TITLE_SYSTEM } from "../packages/server/src/lib/ChatTitle.ts";
 import * as SystemOne from "../packages/server/src/lib/SystemOne.ts";
 import { CASES, THREADS } from "./route-eval/cases.ts";
 import { ENDS, ROUTES, type RouteCase } from "./system-one-eval/cases.ts";
@@ -19,6 +22,8 @@ const args = process.argv.slice(2);
 const at = args.indexOf("--set");
 const set = at === -1 ? "all" : (args[at + 1] ?? "all");
 const all = args.includes("--all");
+const sessionsAt = args.indexOf("--sessions");
+const sessions = sessionsAt === -1 ? undefined : args[sessionsAt + 1];
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
 const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
 
@@ -75,9 +80,9 @@ interface Tried {
 }
 
 /** Six at a time: more would make each answer slower than it is for one person. */
-const each = <A>(items: ReadonlyArray<A>, look: (item: A) => Promise<Tried>) =>
+const each = <A, B>(items: ReadonlyArray<A>, look: (item: A) => Promise<B>, width = 6) =>
   Effect.runPromise(
-    Effect.forEach(items, (item) => Effect.promise(() => look(item)), { concurrency: 6 }),
+    Effect.forEach(items, (item) => Effect.promise(() => look(item)), { concurrency: width }),
   );
 
 const timed = async <A>(effect: Effect.Effect<A>) => {
@@ -100,7 +105,117 @@ const show = (title: string, tried: ReadonlyArray<Tried>) => {
     console.log(`  ${right ? " " : "x"} ${got ?? "-"}  ${name}`);
 };
 
-for (const name of set === "all" ? ["tune", "held"] : [set]) {
+const Sessions = Schema.fromJsonString(
+  Schema.Struct({
+    messages: Schema.Array(
+      Schema.Struct({
+        message: Schema.String,
+        /** The session where the person wrote it, or "new". */
+        truth: Schema.String,
+        threads: Schema.Array(
+          Schema.Struct({ id: Schema.String, first: Schema.String, last: Schema.String }),
+        ),
+        before: Schema.Array(Schema.String),
+      }),
+    ),
+    ends: Schema.Array(
+      Schema.Struct({
+        asked: Schema.String,
+        last: Schema.String,
+        /** Whether all the work was done. */
+        finished: Schema.Boolean,
+        /** The outcomes that are right. */
+        may: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
+);
+
+const TITLE_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+
+const Title = Schema.Struct({ response: Schema.String });
+
+/** A title as Farstep gives one, from the first message of a session. */
+const titled = (first: string) =>
+  Effect.runPromise(
+    run(TITLE_MODEL, {
+      messages: [
+        { role: "system", content: TITLE_SYSTEM },
+        { role: "user", content: `First message:\n\n${first}` },
+      ],
+      max_tokens: 64,
+    }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Title)),
+      Effect.map(({ response }) => response.trim().split("\n")[0]?.slice(0, 60) ?? ""),
+      Effect.retry({ times: 4 }),
+      Effect.orElseSucceed(() => first.slice(0, 60)),
+    ),
+  );
+
+const onSessions = async (path: string) => {
+  const { messages, ends } = Schema.decodeUnknownSync(Sessions)(readFileSync(path, "utf8"));
+
+  const firsts = new Map(
+    messages.flatMap(({ threads }) => threads.map((one) => [one.id, one.first])),
+  );
+
+  const titles = new Map(
+    await each([...firsts], async ([id, first]) => [id, await titled(first)] as const, 24),
+  );
+
+  const named = (id: string) => titles.get(id) ?? id;
+
+  const routes = await each(
+    messages,
+    async ({ message, truth, threads, before }) => {
+      const { value, ms } = await timed(
+        SystemOne.route(
+          run,
+          message,
+          threads.map(({ id, last }) => ({
+            id,
+            title: titles.get(id) ?? "",
+            state: "ReadyForReview",
+            summary: last.replaceAll(/\s+/g, " ").slice(0, 300),
+          })),
+          before.map((text) => ({ from: "person", text })),
+        ),
+      );
+
+      const got = value === null ? null : (value.threadId ?? "new");
+
+      return {
+        name: `[was: ${named(truth)}] ${message.slice(0, 160).replaceAll("\n", " ")}`,
+        got: got === null ? null : named(got),
+        right: got === null || got === truth,
+        could: true,
+        ms,
+      };
+    },
+    16,
+  );
+
+  show("sessions, messages", routes);
+
+  const read = await each(ends, async ({ asked, last, finished, may }) => {
+    const { value, ms } = await timed(SystemOne.result(run, asked, last));
+    const outcome = value?.outcome ?? null;
+
+    return {
+      name: `${finished ? "finished" : "not finished"}: ${last.slice(-160).replaceAll("\n", " ")}`,
+      got: outcome,
+      right: outcome === null || may.includes(outcome),
+      could: may.length > 0,
+      ms,
+    };
+  });
+
+  show("sessions, ends of turns", read);
+};
+
+if (sessions !== undefined) await onSessions(sessions);
+
+for (const name of sessions !== undefined ? [] : set === "all" ? ["tune", "held"] : [set]) {
   const messages = [...fromRouteEval, ...ROUTES].filter((one) => one.set === name);
 
   const routes = await each(messages, async (item) => {

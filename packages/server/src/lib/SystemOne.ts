@@ -9,11 +9,11 @@ import { FAST_MODEL, type RunModel } from "./AutoMode.ts";
 /**
  * System One: small models on Workers AI that decide in about 0.2 s what an agent's turn decides
  * otherwise. Clef 2 routes a message of the project chat and reads how a turn ended. Clairic reads
- * the test counts. Each answers only when it is sure: null leaves the decision as it was. What
- * turns a part on is in lib/Trial.ts. See docs/system-one.md.
+ * the test counts. Each answers only when it is sure: null leaves the decision as it was. A
+ * person can turn each part off. See docs/system-one.md.
  */
 
-/** No gateway logs: the text of a turn stays in the space of the person who turned the trial on. */
+/** No gateway logs: the text of a turn is kept nowhere else. */
 export const Gateway = Cloudflare.AI.Gateway("SystemOne", { collectLogs: false });
 
 export const AiBinding = Cloudflare.AI.QueryGateway(Gateway);
