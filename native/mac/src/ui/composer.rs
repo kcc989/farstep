@@ -256,7 +256,7 @@ fn foot(s: &State, p: &Palette) -> El {
     if s.route == Route::Home {
         return foot.child(home_model_picker(s, p));
     }
-    if s.data.thread.is_none() {
+    if s.data.thread.is_none() && !crate::first::waits(s) {
         return foot;
     }
     foot.child(model_picker(s, p)).child(usage_ring(s, p))
