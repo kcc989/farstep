@@ -62,6 +62,16 @@ pub fn follow(s: &mut State) {
     }
 }
 
+/// Files from another app are dragged over the window, or no more.
+pub fn files_near(s: &mut State, near: bool) {
+    // Under a layer no message box takes them.
+    let near = near && s.layer.is_none();
+    (s.files_near, s.files_over) = (near, false);
+    if let Some(other) = s.beside.as_deref_mut() {
+        (other.files_near, other.files_over) = (near, false);
+    }
+}
+
 /// The side the keys go to: the one whose message box has the focus, else the one in use.
 pub fn keys_side(s: &State) -> bool {
     let other = s.beside.as_ref().is_some_and(|other| other.draft.focused) && !s.draft.focused;

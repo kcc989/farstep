@@ -39,6 +39,7 @@ mod model_menu;
 mod models;
 mod page;
 mod plugins;
+mod preview;
 mod principles;
 mod projects;
 mod repos;
@@ -336,6 +337,7 @@ fn main() -> std::process::ExitCode {
     .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
+    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
         beside::go(s, Route::General);

@@ -191,14 +191,15 @@ pub fn matching<'a>(files: &'a [ProjectFile], folder: &str, query: &str, sort: S
     entries
 }
 
-pub fn kind_of(file: &ProjectFile) -> Kind {
-    let extension = file.path.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
-    if files::IMAGE_TYPES.contains(&file.content_type.as_str()) {
-        return if file.size.0 > files::MAX_ATTACHMENT_BYTES as f64 { Kind::Other } else { Kind::Image };
+/// How a file shows, from its name, type and size.
+pub fn kind_of(path: &str, content_type: &str, size: f64) -> Kind {
+    let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
+    if files::IMAGE_TYPES.contains(&content_type) {
+        return if size > files::MAX_ATTACHMENT_BYTES as f64 { Kind::Other } else { Kind::Image };
     }
-    if file.size.0 > TEXT_LIMIT
-        || !(file.content_type.starts_with("text/")
-            || file.content_type == "application/json"
+    if size > TEXT_LIMIT
+        || !(content_type.starts_with("text/")
+            || content_type == "application/json"
             || TEXT.contains(&extension.as_str()))
     {
         return Kind::Other;
@@ -333,7 +334,7 @@ pub fn open(s: &mut State, path: String) {
 fn load(s: &mut State) {
     let Some(id) = project(s) else { return };
     let Some(file) = open_file(&s.context).cloned() else { return };
-    match kind_of(&file) {
+    match kind_of(&file.path, &file.content_type, file.size.0) {
         Kind::Other => {}
         Kind::Image => {
             let key = image_key(&file);

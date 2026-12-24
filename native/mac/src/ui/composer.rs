@@ -7,7 +7,7 @@ use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, co
 use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, spinner, staged_files};
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
-    stage_files, start_voice, stop_thread,
+    start_voice, stop_thread,
 };
 use crate::beside::on_side;
 use crate::generated::contract::{ContextUsage, ThreadKind, ThreadState};
@@ -321,6 +321,28 @@ fn voice_bar(s: &State, p: &Palette) -> El {
         .child(act)
 }
 
+/// `.drop-hint`: while files are dragged over the window, the message box says that they go here.
+fn drop_hint(s: &State, p: &Palette) -> Option<El> {
+    let over = s.files_over;
+    if !over && !s.files_near {
+        return None;
+    }
+    let (text, ink) =
+        if over { ("Drop to add to your message", p.ink.c()) } else { ("Drop files here to add them", p.ink2.c()) };
+    let hint = row()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .gap(8.0)
+        .radius(tokens::RADIUS_COMPOSER)
+        .child(icon(&icons::PLUS_W2, 16.0, ink))
+        .child(label(text, sans(14.0, 16.0, 500.0), ink));
+    Some(if over {
+        hint.fill(p.sunken.c()).border(2.0, p.ink.c())
+    } else {
+        hint.fill(p.raised.c()).border(2.0, p.ink3.c()).border_dash(6.0, 5.0)
+    })
+}
+
 /// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let suggestion = crate::layer::suggested(s);
@@ -385,11 +407,11 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .gap(10.0)
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
-            .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| stage_files(s, paths))
             .children(super::slash::view(s, p))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
-            .child(line.key("composer-line")),
+            .child(line.key("composer-line"))
+            .children(drop_hint(s, p)),
         p.composer,
     )
     .key(s.at("composer-box"));

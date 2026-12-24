@@ -34,6 +34,8 @@ pub enum Layer {
     },
     /// The icon and color of a project, by id.
     Look(String),
+    /// A file of a message.
+    File(Box<crate::preview::Preview>),
 }
 
 /// How far a side question is.
