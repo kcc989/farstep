@@ -64,7 +64,7 @@ const RARE_FOR_WORKER: Lists = new Map([
   ],
   // page_guide stays: it is what a page starts with.
   ["artifacts", new Set(["page_edit", "page_open", "page_read", "page_write"])],
-  ["cards", new Set(["map", "scores", "weather"])],
+  ["cards", new Set(["map", "scores", "standings", "weather"])],
 ]);
 
 /** The project chat hands out work and answers questions. */

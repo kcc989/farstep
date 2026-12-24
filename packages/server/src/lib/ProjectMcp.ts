@@ -410,7 +410,7 @@ const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
 export const FETCH_TOOL = {
   name: "web_fetch",
   description:
-    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next.",
+    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next. When a page is refused or does not have the answer, open another one that the search found, or search again in other words. Only when that fails too, tell the owner what you could not confirm, and still give what the search said, with its date.",
   inputSchema: {
     type: "object",
     properties: {
