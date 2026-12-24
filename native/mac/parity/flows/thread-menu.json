@@ -1,0 +1,14 @@
+[
+  { "t": 0.4, "type": "secondary-click", "key": "panel-thr_perm" },
+  { "t": 0.8, "type": "key", "name": "r" },
+  { "t": 1.2, "type": "type", "text": "Old builds" },
+  { "t": 1.6, "type": "key", "name": "Enter" },
+  { "t": 2.6, "type": "secondary-click", "key": "panel-thr_perm" },
+  { "t": 3.0, "type": "tap", "key": "thread-menu-4" },
+  { "t": 3.4, "type": "tap", "key": "thread-menu-side-1" },
+  { "t": 4.0, "type": "scroll", "x": 1060, "y": 600, "dy": -2000 },
+  { "t": 4.6, "type": "tap", "key": "threads-aside" },
+  { "t": 5.0, "type": "secondary-click", "key": "panel-thr_perm" },
+  { "t": 5.4, "type": "tap", "key": "thread-menu-4" },
+  { "t": 6.0, "type": "mark", "name": "end" }
+]

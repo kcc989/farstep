@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { AnswerPrinciples, GetPrinciples, GetPrinciplesFiles } from "../client/Rpc.ts";
+import { AnswerPrinciples, GetPrinciples } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 
 /**
@@ -130,7 +130,14 @@ export const PrinciplesSetting = Html.component({
   ...parts,
   queries: {
     ...parts.queries,
-    files: { ...parts.queries.principles, query: GetPrinciplesFiles },
+    // Apart from the thread: a Git host can be slow to say what a repository has.
+    files: {
+      query: GetPrinciples,
+      args: ({ props }: { readonly props: { readonly projectId: string } }) => ({
+        projectId: ProjectId.make(props.projectId),
+        files: true,
+      }),
+    },
   },
 })
   .make({
@@ -172,4 +179,4 @@ export const PrinciplesSetting = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetPrinciples.layer, GetPrinciplesFiles.layer, AnswerPrinciples.layer]));
+  .pipe(Component.provide([GetPrinciples.layer, AnswerPrinciples.layer]));

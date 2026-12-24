@@ -47,9 +47,6 @@ export const KEPT = 100;
 /** Edits by all agents of a project in one hour. */
 export const HOUR_LIMIT = 20;
 
-/** Blocked hosts that a project's owner is asked about in one hour. */
-export const HOST_LIMIT = 10;
-
 const PATCH_LIMIT = 40_000;
 
 const SKILL_FILE = /^\.claude\/skills\/([^/]+)\/(.+)$/;

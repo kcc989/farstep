@@ -41,6 +41,12 @@ export const questions = [
   { id: "install", title: "How do I install it?" },
 ] as const;
 
+/** What the sample thread "Fix sign-in on Safari" asks. */
+export const safariChoices = [
+  { label: "7 days", says: "Safer on a shared device. People sign in each week." },
+  { label: "30 days", says: "Fewer sign-ins. Most shops do this.", best: true },
+] as const;
+
 /** The change in the sample thread "Make search faster". */
 export const diff = [
   {

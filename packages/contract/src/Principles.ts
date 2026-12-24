@@ -17,16 +17,14 @@ export const Principles = Schema.Struct({
   offer: Schema.Boolean,
   /** The thread that drafts them or did, while it exists. */
   threadId: Schema.NullOr(ThreadId),
+  /**
+   * The files that the project's first repository has, when the call asked for them. Null: Farstep
+   * could not read it.
+   */
+  present: Schema.optional(Schema.NullOr(Schema.Array(PrinciplesFile))),
 });
 
 export type Principles = typeof Principles.Type;
-
-/** The files that the project's first repository has. Null: Farstep could not read it. */
-export const PrinciplesFiles = Schema.Struct({
-  present: Schema.NullOr(Schema.Array(PrinciplesFile)),
-});
-
-export type PrinciplesFiles = typeof PrinciplesFiles.Type;
 
 export const PrinciplesAnswer = Schema.Literals(["draft", "no"]);
 

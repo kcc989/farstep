@@ -50,6 +50,16 @@ export const UpdateRun = Schema.Struct({
 
 export type UpdateRun = typeof UpdateRun.Type;
 
+/**
+ * How an update gets into the Cloudflare account:
+ * - each: a person approves each one on Cloudflare
+ * - next: a person approves the next one, and Farstep keeps that sign-in
+ * - kept: an update starts at once, with the sign-in that Farstep has
+ */
+export const UpdateSignIn = Schema.Literals(["each", "next", "kept"]);
+
+export type UpdateSignIn = typeof UpdateSignIn.Type;
+
 export const DeploymentUpdate = Schema.Struct({
   /** The commit that runs. Null: this copy cannot update itself (GitHub Actions deploys it). */
   version: Schema.NullOr(Schema.String),
@@ -63,6 +73,8 @@ export const DeploymentUpdate = Schema.Struct({
   /** Why it could not look for a newer version. */
   problem: Schema.NullOr(Schema.String),
   run: Schema.NullOr(UpdateRun),
+  /** Missing: a server from before this, or a copy that cannot update itself. */
+  signIn: Schema.optional(UpdateSignIn),
 });
 
 export type DeploymentUpdate = typeof DeploymentUpdate.Type;
@@ -72,6 +84,19 @@ export const behindText = ({ changes, more }: DeploymentUpdate) =>
   changes.length === 1
     ? "1 change since your version."
     : `${more ? "More than " : ""}${changes.length} changes since your version.`;
+
+/** What "Stay signed in to Cloudflare" means now, and what it costs. */
+export const signInText = {
+  each: "You approve each update on Cloudflare. Turn this on, and Farstep keeps a sign-in that can change your Cloudflare account.",
+  next: "You approve the next update on Cloudflare. The ones after it start at once.",
+  kept: "An update starts at once. Farstep keeps a sign-in that can change your Cloudflare account. Turn this off to remove it.",
+} satisfies Record<UpdateSignIn, string>;
+
+/** What happens to the access that the person approves on Cloudflare now. */
+export const approveText = ({ signIn }: DeploymentUpdate) =>
+  signIn === "next"
+    ? "Farstep keeps this sign-in for the next updates."
+    : "Farstep gives this access back when the update ends.";
 
 const KINDS = [
   ["new", "New"],

@@ -47,6 +47,8 @@ import {
   ArtifactId,
   type ArtifactTool,
   type ArtifactToolGrant,
+  type CommentChange,
+  type DocumentComment,
   parseArtifactTools,
 } from "@farstep/contract/Artifact";
 import { AgentEdit, AUTOMATION_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
@@ -91,6 +93,7 @@ import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Documents from "./lib/Documents.ts";
 import * as Explain from "./lib/Explain.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import { ROLE as EXPLAIN_ROLE } from "./lib/ExplainRole.ts";
@@ -126,6 +129,7 @@ import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
@@ -163,6 +167,11 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** The worker that waits for a thread, and what it heard of it last (lib/HandBack.ts). */
+const Awaited = Schema.Struct({ by: ThreadId, told: Schema.NullOr(Schema.String) });
+
+const awaitedKey = (threadId: string) => `awaited:${threadId}`;
 
 /** In a failure that the merge queue deals with, so that no second agent starts on it. */
 const TAKEN_BACK =
@@ -678,6 +687,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const artifacts = ArtifactStore.make(kv);
       const artifactData = ArtifactData.make(kv);
+      const comments = Documents.make(kv);
 
       /**
        * Save a version of a page, with a card in the thread that made it. A tool that the new
@@ -715,6 +725,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             artifactId: summary.id,
             title: summary.title,
             version: summary.version,
+            ...(summary.format === undefined ? undefined : { format: summary.format }),
           };
 
           yield* thread.note(
@@ -753,7 +764,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           ),
         );
 
-      /** Save a page for a tool call, and say what a browser made of it. */
+      /** Save a page or a document for a tool call, and say what a browser made of a page. */
       const saveAndOpen = (threadId: string, block: Artifacts.ArtifactBlock) =>
         Effect.gen(function* () {
           const all = yield* summaries;
@@ -765,7 +776,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           if ("refused" in saved) return { ok: false, text: saved.refused };
 
-          if (!saved.changed) return { ok: true, text: "The page is the same as before." };
+          if (!saved.changed) return { ok: true, text: "It is the same as before." };
+
+          if (block.markdown !== undefined)
+            return { ok: true, text: `Saved version ${saved.summary.version}.` };
 
           const views = yield* openPage(block.id, block.html);
 
@@ -1081,7 +1095,6 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** Hosts that this object asked about, or found asked before. */
-      const hostsAsked = new Set<string>();
 
       /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
       const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
@@ -1509,6 +1522,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
+          if (next.reminder?.due === true && previous?.reminder?.due !== true)
+            return yield* tell({
+              id: newId("ntf"),
+              // Clients know only these two kinds, and this one says that it is the person's turn.
+              kind: "WaitingOnYou",
+              projectId: next.projectId,
+              threadId: next.id,
+              title: next.title,
+              body: "You asked to be reminded.",
+              at: Date.now(),
+            });
+
           if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
@@ -1564,6 +1589,41 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: shown,
             }),
           );
+        });
+
+      /** Give a thread's result to the worker that waits for it. False when none does. */
+      const handBack = (next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const key = awaitedKey(next.id);
+          const link = Option.getOrNull(yield* kv.get(Awaited, key));
+
+          if (link === null) return false;
+
+          const stopped = next.state === "Idle" && (yield* threads.getByName(next.id).atRest());
+          const found = HandBack.handBackOf(next, stopped);
+
+          if (found === null || found.mark === link.told) return false;
+
+          const heard = yield* threads.getByName(link.by).handedBack(
+            next.id,
+            `${HandBack.HAND_BACK}${next.id}:${next.updatedAt}`,
+            HandBack.handBackText(next, found),
+            Entry.cases.Message.make({
+              id: "",
+              at: 0,
+              direction: "in",
+              threadId: next.id,
+              title: next.title,
+              text: found.text,
+            }),
+            found.final,
+            yield* contextOfThread(link.by, yield* authorOf(link.by)),
+          );
+
+          if (found.final || !heard) yield* kv.remove(key);
+          else yield* kv.put(Awaited, key, { ...link, told: found.mark });
+
+          return heard;
         });
 
       /* ---------- test keys for previews ---------- */
@@ -2979,7 +3039,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return {
               threads: all.filter(
-                (thread) => shown.has(thread.id) || thread.state === "WaitingOnYou",
+                (thread) =>
+                  shown.has(thread.id) ||
+                  thread.state === "WaitingOnYou" ||
+                  thread.reminder?.due === true,
               ),
               working: all.filter(Inbox.isWorking).length,
               merges: parts,
@@ -3257,6 +3320,10 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* merges.forget(threadId);
             yield* news.threadGone(threadId);
 
+            if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
+
+            yield* kv.remove(awaitedKey(threadId));
+
             if (gone !== undefined) yield* goals.threadGone(gone);
           }),
 
@@ -3288,7 +3355,11 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
-            yield* news.threadChanged(previous, next);
+
+            // The thread that waited goes on from a result that needs nobody else.
+            if (!(yield* handBack(next)) || next.state !== "Idle")
+              yield* news.threadChanged(previous, next);
+
             yield* reviews.authorChanged(previous, next);
             yield* merges.threadChanged(next);
 
@@ -3757,7 +3828,9 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* automations.chainOf(sender.id),
             );
 
-            yield* threads.getByName(sender.id).note(
+            const starter = threads.getByName(sender.id);
+
+            yield* starter.note(
               Entry.cases.Routed.make({
                 id: "",
                 at: 0,
@@ -3768,7 +3841,28 @@ This project is shared, so it has no general memory: use only the project scope,
               requestId,
             );
 
-            return { ok: true as const, id: summary.id, title: summary.title };
+            if (wanted.wait !== true)
+              return { ok: true as const, id: summary.id, title: summary.title };
+
+            const noWait = yield* starter.awaitThread(summary.id);
+
+            if (noWait === null) {
+              yield* kv.put(Awaited, awaitedKey(summary.id), { by: sender.id, told: null });
+              // The same start again can find a thread that ended already.
+              yield* handBack(
+                Option.getOrElse(
+                  yield* kv.get(ThreadSummary, `thread:${summary.id}`),
+                  () => summary,
+                ),
+              );
+            }
+
+            return {
+              ok: true as const,
+              id: summary.id,
+              title: summary.title,
+              ...(noWait === null ? undefined : { noWait }),
+            };
           }),
 
         /**
@@ -4386,35 +4480,6 @@ This project is shared, so it has no general memory: use only the project scope,
 
         addAgentEdit,
 
-        /**
-         * Ask the owner about a host that was blocked, with a card in the thread and the project
-         * chat: once for each host, and not again after a no.
-         */
-        askForHost: (edit: AgentEdit, host: string) =>
-          Effect.gen(function* () {
-            if (hostsAsked.has(host)) return;
-
-            // Before the first read: requests to one host come many at a time.
-            hostsAsked.add(host);
-
-            const edits = yield* agentEdits;
-
-            if (edits.some((item) => item.target === edit.target && item.state !== "applied"))
-              return;
-
-            const now = Date.now();
-            const asked = yield* lastHour("hosts-asked", now);
-
-            if (asked.length >= AgentEdits.HOST_LIMIT) {
-              hostsAsked.delete(host);
-
-              return;
-            }
-
-            yield* kv.put(RelayLog, "hosts-asked", { at: [...asked, now] });
-            yield* recordEdit(edit, { before: null, after: host }, `Blocked: ${host}`);
-          }),
-
         /** Addresses that a person, a search or a page named: agents may read them (Pages.ts). */
         notePages: (urls: ReadonlyArray<string>) => notePages(urls),
 
@@ -4510,6 +4575,7 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             yield* artifacts.remove(id);
             yield* artifactData.clear(id);
+            yield* comments.clear(id);
             yield* artifactTools.clear(id);
             yield* kv.remove(`artfix:${id}`);
             yield* saveTab(id, null);
@@ -4573,6 +4639,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   artifactId: id,
                   title: page.title,
                   version: page.version,
+                  ...(page.format === undefined ? undefined : { format: page.format }),
                   tab: {
                     change: tab === null ? "removed" : "added",
                     name: shown.name,
@@ -4594,17 +4661,85 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** The page as it is now, for an agent. Null: no such artifact. */
         artifactPage: (id: string) =>
-          artifacts.view(ArtifactId.make(id), null).pipe(
-            Effect.map((view) =>
-              view === null
-                ? null
-                : {
-                    title: view.current.title,
-                    version: view.current.version,
-                    html: view.current.html,
-                  },
-            ),
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(id), null);
+
+            if (view === null) return null;
+
+            const { title, version, html, markdown } = view.current;
+
+            return markdown === undefined
+              ? { title, version, html }
+              : {
+                  title,
+                  version,
+                  html,
+                  markdown,
+                  comments: Documents.commentsText(yield* comments.list(id)),
+                };
+          }),
+
+        /**
+         * An agent saves a whole document. When a person edited it, the agent must have read
+         * their version, so that their words do not disappear unseen.
+         */
+        writeDocument: (
+          threadId: string,
+          block: Artifacts.ArtifactBlock,
+          read: number | undefined,
+        ) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(block.id), null);
+
+            if (view?.current.edited !== undefined && read !== view.current.version)
+              return {
+                ok: false,
+                text: `Nothing was saved: the owner edited ${block.id} (version ${view.current.version}). Read it with page_read, keep their changes, and give version ${view.current.version} in the call, or change parts of it with page_edit.`,
+              };
+
+            return yield* saveAndOpen(threadId, block);
+          }),
+
+        /** An agent answers a comment on a document. */
+        replyToComment: (id: string, reply: ArtifactsMcp.CommentReply) =>
+          Effect.gen(function* () {
+            const changed = yield* comments.change(id, (list) =>
+              Documents.agentReply(
+                list,
+                reply.comment,
+                reply.text,
+                reply.resolve === true,
+                Date.now(),
+              ),
+            );
+
+            return "error" in changed
+              ? { ok: false, text: changed.error }
+              : { ok: true, text: reply.resolve === true ? "Answered and resolved." : "Answered." };
+          }),
+
+        /** A person saves their edit of a document. Null: no such document. */
+        editDocument: (
+          id: ArtifactId,
+          markdown: string,
+          base: number,
+          author: Author | undefined,
+        ) => artifacts.edit(id, markdown, base, author),
+
+        documentComments: (id: ArtifactId) => comments.list(id),
+
+        changeComment: (id: ArtifactId, change: CommentChange, author: Author | undefined) =>
+          comments.change(id, (list) =>
+            Documents.changeComments(list, change, Documents.stamp(Date.now(), author)),
           ),
+
+        /** The agent has got these comments. */
+        commentsSent: (id: ArtifactId, sent: ReadonlyArray<DocumentComment>) =>
+          Effect.gen(function* () {
+            yield* comments.change(id, (list) => ({ comments: Documents.markSent(list, sent) }));
+
+            return yield* comments.list(id);
+          }),
 
         /** An agent looks at a page. */
         openArtifact: (id: string) =>
@@ -4612,6 +4747,9 @@ This project is shared, so it has no general memory: use only the project scope,
             const view = yield* artifacts.view(ArtifactId.make(id), null);
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            if (view.current.markdown !== undefined)
+              return { ok: false, text: Artifacts.wrongKind(id, true) };
 
             const views = yield* openPage(id, view.current.html);
 
@@ -4626,6 +4764,9 @@ This project is shared, so it has no general memory: use only the project scope,
             const view = yield* artifacts.view(ArtifactId.make(id), null);
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            if (view.current.markdown !== undefined)
+              return { ok: false, text: Artifacts.wrongKind(id, true) };
 
             const views = yield* openPage(id, view.current.html, {
               steps: request.steps ?? [],
@@ -4664,9 +4805,19 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
 
-            const edited = Artifacts.editPage(view.current.html, change.edits);
+            const { html, markdown } = view.current;
+            const edited = Artifacts.editPage(markdown ?? html, change.edits);
 
             if ("error" in edited) return { ok: false, text: edited.error };
+
+            if (markdown !== undefined)
+              return yield* saveAndOpen(threadId, {
+                id,
+                title: change.title?.trim() || view.current.title,
+                html: "",
+                markdown: edited.html,
+                tools: [],
+              });
 
             return yield* saveAndOpen(threadId, {
               id,

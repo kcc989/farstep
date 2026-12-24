@@ -243,7 +243,15 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
-      approve: () => unused,
+      allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
+      approve: (_tool, input, about) =>
+        Effect.sync(() => {
+          acts.push(`ask ${input}`);
+
+          return about === undefined || !about.facts[0]?.text.includes("yes")
+            ? { ok: false, message: "Asked." }
+            : { ok: true };
+        }),
       ask: () => unused,
       react: () => unused,
       share: (paths) =>
@@ -402,6 +410,17 @@ it("passes on the model and effort only for the project chat", async () => {
   expect(worker.started).toEqual(["Fix login"]);
 });
 
+it("tells a worker that its thread's result comes back, only when it waits for it", async () => {
+  const task = { title: "Fix login", task: "Do it." };
+  const waits = setup({ threadId: "thr_a", kind: "worker" });
+  const leaves = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await waits.call("thread_start", { ...task, wait: true })).text).toContain(
+    "comes to you as your next message",
+  );
+  expect((await leaves.call("thread_start", task)).text).toContain("reports to the project chat");
+});
+
 it("reads what was written in another thread, in pieces", async () => {
   const { call } = setup({ threadId: "thr_a", kind: "worker" });
   const first = await call("thread_read", { threadId: "thr_pr" });
@@ -551,6 +570,25 @@ it("adds variables whose values read back as they were", () => {
     Object.entries(values).map(([name, value]) => ({ name, value })),
   );
   expect(changed(ENVIRONMENT, { setVariables: { BOTH: `'"` } })).toContain("quotes");
+});
+
+it("asks once for all blocked hosts, and opens them only after a yes", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "chat" });
+  const hosts = ["files.example.org", "api.example.org", "github.com"];
+  const input = '{"hosts":["api.example.org","files.example.org"],"environment":"Default"}';
+
+  await call("network_request", { hosts, reason: "The invoices are there." });
+  expect(acts).toEqual([`ask ${input}`]);
+
+  await call("network_request", { hosts, reason: "In other words, with a yes." });
+  expect(acts.slice(1)).toEqual([`ask ${input}`, "allow api.example.org files.example.org"]);
+
+  for (const wrong of [["*.example.com"], ["https://a.dev/"], []])
+    await call("network_request", { hosts: wrong, reason: "yes" });
+
+  await call("network_request", { hosts });
+  await call("network_request", { hosts: ["github.com"], reason: "yes" });
+  expect(acts).toHaveLength(3);
 });
 
 it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {

@@ -163,6 +163,10 @@ export class Updater extends DurableObject<Env> {
         return new Response(updateText(await this.updates.view(true)));
       case "/update/start":
         return new Response(updateText(await this.updates.start()));
+      case "/update/keep":
+        return new Response(updateText(await this.updates.keep(true)));
+      case "/update/forget":
+        return new Response(updateText(await this.updates.keep(false)));
       case "/update/cancel":
         return new Response(updateText(await this.updates.cancel()));
       default:
@@ -313,6 +317,8 @@ export default {
       case "/update":
       case "/update/look":
       case "/update/start":
+      case "/update/keep":
+      case "/update/forget":
       case "/update/cancel":
         return askUpdater(request, env);
       case "/forward":

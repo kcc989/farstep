@@ -91,7 +91,7 @@ fn layer_of(view: &ControlsView, scope: ControlsScope) -> Option<&Controls> {
 }
 
 fn empty_patch() -> ControlsPatch {
-    ControlsPatch { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None }
+    ControlsPatch { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None }
 }
 
 fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>> {
@@ -302,7 +302,8 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     let (Some(view), Some((scope, ..))) = (s.data.controls.as_ref(), controls_target(s)) else {
         return label("Loading controls", sans(14.0, 21.0, 400.0), p.ink3.c());
     };
-    let empty = Controls { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None };
+    let empty =
+        Controls { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None };
     let own = layer_of(view, scope).unwrap_or(&empty);
     let effective = resolve_controls(view);
     let general = scope == ControlsScope::General;
@@ -329,7 +330,21 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             patch.skills = Some(Some(!skills_on));
             save_controls(s, patch);
         }));
-    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(skills);
+    let goes_on = effective.go_on;
+    let go_on = control_row(p, compact)
+        .child(row_text(
+            p,
+            "Go on after a usage limit",
+            (!compact).then_some("Work that a limit stopped goes on by itself when it resets."),
+            false,
+        ))
+        .children(from_note(p, scope, source_of(view, |l| l.go_on.is_some())))
+        .child(switch(p, goes_on).key("controls-go-on").on_press(move |s: &mut State| {
+            let mut patch = empty_patch();
+            patch.go_on = Some(Some(!goes_on));
+            save_controls(s, patch);
+        }));
+    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(go_on).child(skills);
 
     let mut sections = Vec::new();
     // A project sets effort beside each model, in General.
@@ -448,6 +463,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
                     let patch = ControlsPatch {
                         effort: (scope != ControlsScope::Project).then_some(None),
                         web_search: Some(None),
+                        go_on: Some(None),
                         skills: Some(None),
                         skill: Some(skill.iter().map(|k| (k.clone(), None)).collect()),
                         servers: Some(servers.iter().map(|k| (k.clone(), None)).collect()),
@@ -471,6 +487,7 @@ fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
 fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
     (layer.effort.is_none() || scope == ControlsScope::Project)
         && layer.web_search.is_none()
+        && layer.go_on.is_none()
         && layer.skills.is_none()
         && layer.skill.is_none()
         && layer.servers.is_none()

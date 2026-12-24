@@ -19,6 +19,7 @@ use crate::generated::tokens::{self, Palette};
 use crate::merging;
 use crate::select::Options;
 use crate::theme::sans;
+use crate::thread_menu::{self, is_aside, is_due, reminder_text};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
@@ -26,13 +27,15 @@ enum Group {
     Review,
     Working,
     Idle,
+    Aside,
 }
 
-const GROUPS: [(Group, &str); 4] = [
+const GROUPS: [(Group, &str); 5] = [
     (Group::Waiting, "Waiting on you"),
     (Group::Review, "Ready for review"),
     (Group::Working, "Working"),
     (Group::Idle, "Idle"),
+    (Group::Aside, "Reminder set"),
 ];
 
 fn queued<'a>(s: &'a State, thread: &ThreadSummary) -> Option<&'a QueuedMerge> {
@@ -41,8 +44,10 @@ fn queued<'a>(s: &'a State, thread: &ThreadSummary) -> Option<&'a QueuedMerge> {
 
 fn group_of(s: &State, thread: &ThreadSummary) -> Group {
     match thread.state {
+        _ if is_aside(thread) => Group::Aside,
         ThreadState::WaitingOnYou => Group::Waiting,
         _ if changes::is_for_review(thread, s.data.merges.as_ref()) => Group::Review,
+        _ if is_due(thread) => Group::Waiting,
         ThreadState::Working | ThreadState::Landing => Group::Working,
         _ if queued(s, thread).is_some() => Group::Working,
         _ => Group::Idle,
@@ -64,7 +69,9 @@ fn workers(s: &State) -> Vec<&ThreadSummary> {
 
 /// How many things in this project wait for the person: the rule of the inbox (`needYou`).
 pub fn need_you(s: &State) -> usize {
-    let theirs = |thread: &&&ThreadSummary| matches!(group_of(s, thread), Group::Waiting | Group::Review);
+    let theirs = |thread: &&&ThreadSummary| {
+        thread.state != ThreadState::Resolved && matches!(group_of(s, thread), Group::Waiting | Group::Review)
+    };
     workers(s).iter().filter(theirs).count() + broken(s).len()
 }
 
@@ -212,6 +219,9 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
     if thread.state == ThreadState::WaitingOnYou {
         return thread.ask.as_ref().map(|ask| ask.text.clone()).or_else(|| thread.waiting_reason.clone());
     }
+    if is_due(thread) {
+        return Some("You asked to be reminded.".into());
+    }
     let held = || s.data.merges.as_ref()?.held.iter().find(|held| held.thread_id == thread.id);
     queued(s, thread)
         .map(|entry| entry.note.clone())
@@ -237,6 +247,31 @@ fn page_chip(p: &Palette, page: &ArtifactSummary) -> El {
         .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
 }
 
+/// The thread's row while the person types a new name for it.
+fn name_row(p: &Palette, glyph: El, name: &rune::TextEdit) -> El {
+    let field = text_input(name, sans(tokens::TYPE_UI, 21.0, 400.0))
+        .key("thread-name")
+        .label("Thread name")
+        .grow(1.0)
+        .h(28.0)
+        .py(3.5)
+        .px(8.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.raised.c())
+        .border(1.0, p.line.c())
+        .color(p.ink.c())
+        .on_edit(|s: &mut State| &mut s.thread_name.get_or_insert_with(Default::default).1)
+        .on_submit(|s: &mut State, _| thread_menu::rename(s));
+    row()
+        .w_full()
+        .py(4.0)
+        .px(10.0)
+        .gap(9.0)
+        .items_center()
+        .child(el().size(15.0, 21.0).center().child(glyph))
+        .child(field)
+}
+
 fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
     let entry = queued(s, thread);
@@ -245,22 +280,29 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
         Some(_) => icon(&icons::CLOCK_W2, 15.0, p.ink2.c()),
         None => state_glyph(thread.state, sign_in, p, p.ink2.c()),
     };
+    if let Some((_, name)) = s.thread_name.as_ref().filter(|(id, _)| *id == thread.id) {
+        return name_row(p, glyph, name);
+    }
     let here = Route::Thread(thread.project_id.clone(), thread.id.clone());
-    let when = if sign_in {
+    let aside = thread.reminder.as_ref().filter(|reminder| !reminder.due);
+    let when = if let Some(reminder) = aside {
+        small(&reminder_text(reminder.at.0, s.now), p.ink3.c())
+    } else if sign_in {
         small("Sign in", p.signal.c())
     } else if crate::drafts::waits(s, &here) {
         small("Draft", p.ink3.c())
     } else {
         small(&ago(thread.updated_at.0, s.now), p.ink3.c())
     };
-    let star = (thread.starred == Some(true)).then(|| icon(&icons::STAR, 13.0, p.ink3.c()));
+    let pin = (thread.starred == Some(true)).then(|| icon(&icons::PIN, 13.0, p.ink3.c()));
     let key = format!("panel-{}", thread.id);
     let change = Some(thread)
         .filter(|thread| changes::has_open(thread))
         .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now));
     // The list of pages has the newest first.
     let page = s.context.pages.iter().find(|page| page.thread_id == thread.id);
-    let foot = (change.is_some() || page.is_some()).then(|| {
+    let hidden = thread.attachments_hidden == Some(true);
+    let foot = (!hidden && (change.is_some() || page.is_some())).then(|| {
         row()
             .gap(9.0)
             .flex_wrap()
@@ -277,15 +319,25 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
     let act = match &change {
         _ if entry.is_some() => Some(press("Take out", false)),
         Some(change) if change.ready => Some(press("Merge", true)),
+        _ if is_due(thread) => {
+            let id = thread.id.clone();
+            let done = button(p, "Done", false, 28.0).key(format!("{key}-done"));
+            Some(done.on_press(move |s: &mut State| thread_menu::remind(s, id.clone(), None)))
+        }
         _ => None,
     };
-    let meta = star.into_iter().chain([when]).collect();
-    line(
+    let meta = pin.into_iter().chain([when]).collect();
+    let row = line(
         s,
         p,
         room,
         Line { key, glyph, thread_id: &thread.id, title: &thread.title, meta, says: says(s, thread), foot, act },
-    )
+    );
+    // The row stays lit while its menu is open.
+    let lit = s.thread_menu.as_ref().is_some_and(|menu| menu.thread_id == thread.id);
+    let row = if lit { row.fill(p.sunken.c()) } else { row };
+    let id = thread.id.clone();
+    row.on_secondary_press(move |s: &mut State, at, _: &mut Tx| thread_menu::open(s, id.clone(), (at.x, at.y)))
 }
 
 fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
@@ -385,11 +437,16 @@ fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
         }
         let text = format!("{title} · {total}");
         // Open when nothing else is there.
-        let shows = group != Group::Idle || s.idle_open.unwrap_or(parts.is_empty());
-        let head = if group == Group::Idle {
-            fold(p, text, shows, "threads-idle", move |s| s.idle_open = Some(!shows))
-        } else {
-            group_label(p, text)
+        let (shows, head) = match group {
+            Group::Idle => {
+                let shows = s.idle_open.unwrap_or(parts.is_empty());
+                (shows, fold(p, text, shows, "threads-idle", move |s| s.idle_open = Some(!shows)))
+            }
+            Group::Aside => {
+                let shows = s.aside_open.unwrap_or(parts.is_empty());
+                (shows, fold(p, text, shows, "threads-aside", move |s| s.aside_open = Some(!shows)))
+            }
+            _ => (true, group_label(p, text)),
         };
         let mut rows: Vec<El> = extra.iter().map(|record| broken_row(s, p, record, room)).collect();
         if shows {

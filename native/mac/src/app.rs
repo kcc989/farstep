@@ -69,6 +69,8 @@ pub enum Route {
     Memory,
     /// `/settings/usage`: plan limits, then tokens and cost by day, project and model.
     Usage,
+    /// `/settings/shortcuts`: what the keys do.
+    Shortcuts,
     /// `/settings/preferences`: what every agent should know about the owner.
     Preferences,
     /// `/p/:projectId/automations`: work that starts at a time or on an event.
@@ -116,6 +118,7 @@ impl Route {
             | Route::Plugins(None, _)
             | Route::Models
             | Route::Usage
+            | Route::Shortcuts
             | Route::Tools
             | Route::Account
             | Route::Team
@@ -146,7 +149,9 @@ impl Route {
                 | Route::Memory
                 | Route::Models
                 | Route::Tools
+                | Route::Shortcuts
                 | Route::Account
+                | Route::Usage
                 | Route::Team
         )
     }
@@ -340,6 +345,8 @@ pub struct State {
     pub thread_filter: Filter,
     /// The threads at rest are on show. `None` until the person folds or opens them.
     pub idle_open: Option<bool>,
+    /// The same for the threads that wait for their reminder.
+    pub aside_open: Option<bool>,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) in Connection details.
@@ -434,6 +441,12 @@ pub struct State {
     pub model_menu: Option<crate::model_menu::Menu>,
     /// The open menu of a select field.
     pub select: Option<crate::select::Menu>,
+    /// The menu of a thread in the Threads panel.
+    pub thread_menu: Option<crate::thread_menu::Menu>,
+    /// The thread that gets a new name in the panel, and what is typed.
+    pub thread_name: Option<(String, rune::TextEdit)>,
+    /// The thread that a window of its own was opened for (`thread_window.rs`).
+    pub alone: Option<Route>,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -666,6 +679,7 @@ impl Default for State {
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
             idle_open: None,
+            aside_open: None,
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -743,6 +757,9 @@ impl Default for State {
             usage_open: false,
             model_menu: None,
             select: None,
+            thread_menu: None,
+            thread_name: None,
+            alone: None,
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -818,6 +835,8 @@ pub enum Update {
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
+    /// What a job of the document on show brought back, by its id.
+    Document(String, crate::document::News),
     Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
@@ -928,6 +947,11 @@ impl Live {
         self.waker.clone()
     }
 
+    /// Gives the loaders the waker of a new window.
+    pub fn wake_with(&mut self, waker: Waker) {
+        self.waker = Some(waker);
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -1009,6 +1033,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.thread_query = rune::TextEdit::default();
         s.thread_filter = Filter::Open;
         s.idle_open = None;
+        s.aside_open = None;
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
@@ -1036,6 +1061,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
+        crate::document::keep(s);
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
@@ -1047,6 +1073,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.usage_open = false;
         s.model_menu = None;
         s.select = None;
+        s.thread_menu = None;
+        s.thread_name = None;
         s.share = None;
         s.form_save = FormSave::Idle;
         s.models.adding = None;
@@ -2028,6 +2056,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
             }
             Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
@@ -2764,15 +2793,18 @@ pub fn entry_at(entry: &Entry) -> f64 {
 pub struct Effective {
     /// `None`: the model's default.
     pub effort: Option<Effort>,
+    pub go_on: bool,
     pub skills: bool,
     pub skill: BTreeMap<String, bool>,
     pub servers: BTreeMap<String, bool>,
 }
 
 pub fn resolve_controls(view: &ControlsView) -> Effective {
-    let mut out = Effective { effort: None, skills: true, skill: BTreeMap::new(), servers: BTreeMap::new() };
+    let mut out =
+        Effective { effort: None, go_on: true, skills: true, skill: BTreeMap::new(), servers: BTreeMap::new() };
     for layer in [Some(&view.general), view.project.as_ref(), view.chat.as_ref()].into_iter().flatten() {
         out.effort = layer.effort.or(out.effort);
+        out.go_on = layer.go_on.unwrap_or(out.go_on);
         out.skills = layer.skills.unwrap_or(out.skills);
         out.skill.extend(layer.skill.clone().unwrap_or_default());
         out.servers.extend(layer.servers.clone().unwrap_or_default());
@@ -2822,7 +2854,7 @@ pub fn effort_label(effort: Effort) -> &'static str {
     }
 }
 
-/// Stars or unstars the thread on show.
+/// Pins or unpins the thread on show.
 pub fn star_thread(s: &mut State, starred: bool) {
     let Route::Thread(_, thread_id) = s.route.clone() else { return };
     if let Some(thread) = s.data.thread.as_mut() {
@@ -3138,6 +3170,8 @@ mod tests {
 /// The Share or export sheet (`shareSheet`).
 #[derive(Debug, Clone, Default)]
 pub struct ShareSheet {
+    /// The thread in a list that it was opened for; `None` for the thread on show.
+    pub of: Option<String>,
     pub loading: bool,
     pub link: Option<ThreadShare>,
     pub copied: bool,
@@ -3149,7 +3183,8 @@ pub struct ShareSheet {
 
 /// Runs one share call off the UI thread; `Update::Shared` brings back the link.
 fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<ThreadShare>, ()> + Send + 'static) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let of = s.share.as_ref().and_then(|sheet| sheet.of.clone());
+    let Some(thread_id) = of.or_else(|| thread_on_show(s)) else { return };
     if let Some(sheet) = s.share.as_mut() {
         sheet.loading = sheet.link.is_none();
     }
@@ -3167,7 +3202,16 @@ fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<T
 
 /// Opens the sheet and loads the thread's link, if it has one.
 pub fn open_share(s: &mut State) {
-    s.share = Some(ShareSheet { loading: true, ..ShareSheet::default() });
+    show_share(s, None);
+}
+
+/// The same for a thread in a list, whose messages are not here to export.
+pub fn open_share_of(s: &mut State, thread_id: String) {
+    show_share(s, Some(thread_id));
+}
+
+fn show_share(s: &mut State, of: Option<String>) {
+    s.share = Some(ShareSheet { of, loading: true, ..ShareSheet::default() });
     share_job(s, |client, thread_id| client.call::<GetThreadShare>(&WatchThreadPayload { thread_id }).map_err(drop));
 }
 

@@ -5342,6 +5342,37 @@
               "starred": {
                 "type": "boolean"
               },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
+                "type": "boolean"
+              },
               "waiting": {
                 "type": "array",
                 "items": {
@@ -6296,6 +6327,37 @@
               "starred": {
                 "type": "boolean"
               },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
+                "type": "boolean"
+              },
               "waiting": {
                 "type": "array",
                 "items": {
@@ -6664,6 +6726,7 @@
                       "stopped",
                       "broken",
                       "change",
+                      "reminder",
                       "edit"
                     ]
                   },
@@ -8114,6 +8177,13 @@
                             }
                           ]
                         },
+                        "format": {
+                          "type": "string",
+                          "enum": [
+                            "html",
+                            "markdown"
+                          ]
+                        },
                         "tab": {
                           "type": "object",
                           "properties": {
@@ -8234,6 +8304,21 @@
                             },
                             "retry": {
                               "type": "boolean"
+                            },
+                            "resetsAt": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -9386,6 +9471,37 @@
                       "type": "boolean"
                     },
                     "starred": {
+                      "type": "boolean"
+                    },
+                    "reminder": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "due": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "due"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "attachmentsHidden": {
                       "type": "boolean"
                     },
                     "waiting": {
@@ -10622,6 +10738,13 @@
                                 }
                               ]
                             },
+                            "format": {
+                              "type": "string",
+                              "enum": [
+                                "html",
+                                "markdown"
+                              ]
+                            },
                             "tab": {
                               "type": "object",
                               "properties": {
@@ -10742,6 +10865,21 @@
                                 },
                                 "retry": {
                                   "type": "boolean"
+                                },
+                                "resetsAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -11894,6 +12032,37 @@
                           "type": "boolean"
                         },
                         "starred": {
+                          "type": "boolean"
+                        },
+                        "reminder": {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "due": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "at",
+                            "due"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "attachmentsHidden": {
                           "type": "boolean"
                         },
                         "waiting": {
@@ -13127,6 +13296,13 @@
                               }
                             ]
                           },
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "html",
+                              "markdown"
+                            ]
+                          },
                           "tab": {
                             "type": "object",
                             "properties": {
@@ -13247,6 +13423,21 @@
                               },
                               "retry": {
                                 "type": "boolean"
+                              },
+                              "resetsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -14401,6 +14592,37 @@
                       "starred": {
                         "type": "boolean"
                       },
+                      "reminder": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "due": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "due"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "attachmentsHidden": {
+                        "type": "boolean"
+                      },
                       "waiting": {
                         "type": "array",
                         "items": {
@@ -15442,6 +15664,120 @@
         "required": [
           "threadId",
           "starred"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "RemindThread",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "at",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "HideAttachments",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "hidden",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "threadId",
+          "hidden"
         ],
         "additionalProperties": false
       }
@@ -26769,6 +27105,37 @@
             "starred": {
               "type": "boolean"
             },
+            "reminder": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "due": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "due"
+              ],
+              "additionalProperties": false
+            },
+            "attachmentsHidden": {
+              "type": "boolean"
+            },
             "waiting": {
               "type": "array",
               "items": {
@@ -27603,6 +27970,9 @@
                 "webSearch": {
                   "type": "boolean"
                 },
+                "goOn": {
+                  "type": "boolean"
+                },
                 "skills": {
                   "type": "boolean"
                 },
@@ -27649,6 +28019,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -27702,6 +28075,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -27855,6 +28231,16 @@
                   }
                 ]
               },
+              "goOn": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "skills": {
                 "anyOf": [
                   {
@@ -27937,6 +28323,9 @@
                 "webSearch": {
                   "type": "boolean"
                 },
+                "goOn": {
+                  "type": "boolean"
+                },
                 "skills": {
                   "type": "boolean"
                 },
@@ -27983,6 +28372,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -28036,6 +28428,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -28134,6 +28529,16 @@
                 ]
               },
               "webSearch": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "goOn": {
                 "anyOf": [
                   {
                     "type": "boolean"
@@ -31131,6 +31536,37 @@
               "starred": {
                 "type": "boolean"
               },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
+                "type": "boolean"
+              },
               "waiting": {
                 "type": "array",
                 "items": {
@@ -31757,6 +32193,13 @@
               "title": {
                 "type": "string"
               },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "markdown"
+                ]
+              },
               "tools": {
                 "type": "array",
                 "items": {
@@ -31909,6 +32352,13 @@
                 "title": {
                   "type": "string"
                 },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "html",
+                    "markdown"
+                  ]
+                },
                 "tools": {
                   "type": "array",
                   "items": {
@@ -32015,8 +32465,33 @@
                 "html": {
                   "type": "string"
                 },
+                "markdown": {
+                  "type": "string"
+                },
                 "threadId": {
                   "type": "string"
+                },
+                "edited": {
+                  "type": "object",
+                  "properties": {
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
                 },
                 "at": {
                   "anyOf": [
@@ -32944,6 +33419,1036 @@
           "projectId",
           "artifactId",
           "tab"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SaveDocument",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "markdown",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "base",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "type": "boolean"
+            },
+            "summary": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "html",
+                    "markdown"
+                  ]
+                },
+                "tools": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "server": {
+                        "type": "string"
+                      },
+                      "tool": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "server",
+                      "tool"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "version": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "threadId": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "updatedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "projectId",
+                "title",
+                "version",
+                "threadId",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "saved",
+            "summary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId",
+          "markdown",
+          "base"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListDocumentComments",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "nth": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "userId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "person",
+                        "agent"
+                      ]
+                    },
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "text",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "waiting": {
+                "type": "boolean"
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "quote",
+              "nth",
+              "text",
+              "version",
+              "at",
+              "replies",
+              "waiting",
+              "resolved"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ChangeDocumentComment",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "change",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "add"
+                    ]
+                  },
+                  "quote": {
+                    "type": "string"
+                  },
+                  "nth": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "quote",
+                  "nth",
+                  "text",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "reply"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "resolve"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id",
+                  "resolved"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "delete"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "nth": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "userId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "person",
+                        "agent"
+                      ]
+                    },
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "text",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "waiting": {
+                "type": "boolean"
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "quote",
+              "nth",
+              "text",
+              "version",
+              "at",
+              "replies",
+              "waiting",
+              "resolved"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "add"
+                    ]
+                  },
+                  "quote": {
+                    "type": "string"
+                  },
+                  "nth": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "quote",
+                  "nth",
+                  "text",
+                  "version"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "reply"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "resolve"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "resolved": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id",
+                  "resolved"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "delete"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId",
+          "change"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SendDocumentComments",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "requestId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "nth": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "userId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "person",
+                        "agent"
+                      ]
+                    },
+                    "author": {
+                      "type": "object",
+                      "properties": {
+                        "userId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "text",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "waiting": {
+                "type": "boolean"
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "quote",
+              "nth",
+              "text",
+              "version",
+              "at",
+              "replies",
+              "waiting",
+              "resolved"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId",
+          "requestId"
         ],
         "additionalProperties": false
       }
@@ -38633,6 +40138,20 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "files",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -38652,45 +40171,7 @@
                   "type": "null"
                 }
               ]
-            }
-          },
-          "required": [
-            "offer",
-            "threadId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "x-effect-params-schema": {
-        "type": "object",
-        "properties": {
-          "projectId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "projectId"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "GetPrinciplesFiles",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "projectId",
-          "schema": {
-            "type": "string"
-          },
-          "required": true
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "object",
-          "properties": {
+            },
             "present": {
               "anyOf": [
                 {
@@ -38706,12 +40187,16 @@
                 },
                 {
                   "type": "null"
+                },
+                {
+                  "type": "null"
                 }
               ]
             }
           },
           "required": [
-            "present"
+            "offer",
+            "threadId"
           ],
           "additionalProperties": false
         }
@@ -38721,6 +40206,16 @@
         "properties": {
           "projectId": {
             "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -38764,6 +40259,27 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "present": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "PRODUCT.md",
+                      "DESIGN.md",
+                      "SECURITY.md"
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -44875,6 +46391,21 @@
                   "type": "null"
                 }
               ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "each",
+                    "next",
+                    "kept"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -45170,6 +46701,21 @@
                   "type": "null"
                 }
               ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "each",
+                    "next",
+                    "kept"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -45187,6 +46733,324 @@
         "not": {
           "type": "null"
         }
+      }
+    },
+    {
+      "name": "KeepUpdateSignIn",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "keep",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "new",
+                          "better",
+                          "fixed"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "title",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "more": {
+              "type": "boolean"
+            },
+            "recent": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "kind": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "new",
+                              "better",
+                              "fixed"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "text": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "checkedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "working",
+                        "done",
+                        "failed"
+                      ]
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "problem": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version",
+                    "code",
+                    "url",
+                    "steps",
+                    "startedAt",
+                    "finishedAt",
+                    "problem",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "each",
+                    "next",
+                    "kept"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "changes",
+            "more",
+            "checkedAt",
+            "problem",
+            "run"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "keep": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "keep"
+        ],
+        "additionalProperties": false
       }
     },
     {
@@ -45453,6 +47317,21 @@
                     "detail"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "each",
+                    "next",
+                    "kept"
+                  ]
                 },
                 {
                   "type": "null"

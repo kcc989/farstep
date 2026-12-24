@@ -17,6 +17,7 @@ import {
   GetInbox,
   ListProjects,
   QueueMerge,
+  RemindThread,
   SetInboxLater,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
@@ -52,6 +53,7 @@ const InboxMessage = UiSchema.TaggedEnum({
     editId: Schema.String,
     action: Schema.Literals(["apply", "dismiss"]),
   },
+  FinishedReminder: { ...Item, threadId: Schema.String },
   ClickedLater: { ...Item, later: Schema.Boolean },
   ToggledSuggested: {},
   ToggledLater: {},
@@ -223,6 +225,13 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
         ...(item.change?.ready === true && threadId !== null
           ? [button(h, "Merge", InboxMessage.ClickedMerge({ id, version, threadId }))]
           : []),
+      ];
+    case "reminder":
+      return [
+        openButton(h, item, "Open"),
+        ...(threadId === null
+          ? []
+          : [button(h, "Done", InboxMessage.FinishedReminder({ id, version, threadId }))]),
       ];
     case "broken": {
       if (ref === null) return [];
@@ -406,6 +415,10 @@ export const InboxPage = Html.component({
             action,
           }).pipe(settled(id)),
         ),
+      FinishedReminder: ($, { id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          RemindThread.make({ threadId: ThreadId.make(threadId), at: null }).pipe(settled(id)),
+        ),
       ClickedLater: ($, { id, later, version }) =>
         $.evolve({ error: null }).run(SetInboxLater.make({ id, version, later }).pipe(settled(id))),
       ToggledSuggested: ($) => $.evolve({ suggested: (open) => !open }),
@@ -527,5 +540,6 @@ export const InboxPage = Html.component({
       AnswerBrokenMerge.layer,
       DecideAgentEdit.layer,
       SetInboxLater.layer,
+      RemindThread.layer,
     ]),
   );

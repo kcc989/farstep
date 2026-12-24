@@ -209,11 +209,21 @@ Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on t
 and in the review pane opens the thread that made the page, with the page in place of the rail
 (`--scene explanation`). Project settings, Review agents, has the switch and the model.
 
+Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, not in a web view: one
+rich text field, a field for each cell of a table, a bar with the formats, and the comments under
+the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
+saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
+check, and `--scene document` renders one beside its thread.
+
 Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
 `src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.
 The Threads panel has groups by whose turn it is, and the merge queue stands on the rows of its
 threads (`src/ui/threads.rs`). `parity/flows/inbox.json` and `parity/flows/threads.json` are the
 scripted checks; they answer an approval and put a change in the queue.
+
+A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `src/ui/thread_menu.rs`,
+`parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
+(`src/thread_window.rs`): `--window thread-<id>` draws that one.
 
 Merging: the merge rule and a grant are in Project settings, and a change has Merge when ready
 (`src/merging.rs`, `src/ui/merging.rs`).

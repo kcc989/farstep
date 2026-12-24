@@ -41,7 +41,6 @@ import {
   isPackageHost,
   isRead,
   requestAllowed,
-  worthAsking,
 } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
@@ -164,7 +163,14 @@ import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
-import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
+import {
+  ARTIFACT_HTML_LIMIT,
+  ArtifactId,
+  commentsMessage,
+  isArtifactId,
+  type PageChecks,
+  waitingComments,
+} from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
@@ -198,6 +204,7 @@ import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -311,14 +318,18 @@ const forward = (
   headers: Headers,
   /** What a check already read from the request's body, and has to be sent in its place. */
   body: BodyInit | null = request.body,
+  /** What to give back in place of the answer. */
+  then: (answer: Response) => Promise<Response> = (answer) => Promise.resolve(answer),
 ) =>
-  Effect.tryPromise(() =>
-    fetch(request.url, {
-      method: request.method,
-      headers,
-      body: request.method === "GET" || request.method === "HEAD" ? null : body,
-      redirect: "manual",
-    }),
+  Effect.tryPromise(async () =>
+    then(
+      await fetch(request.url, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? null : body,
+        redirect: "manual",
+      }),
+    ),
   ).pipe(
     Effect.map((response) => HttpServerResponse.fromWeb(response)),
     Effect.orElseSucceed(() =>
@@ -332,6 +343,9 @@ const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-ove
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
 /** How long after an answer the owner may want a suggested next message. */
 const SUGGEST_WITHIN_MS = 60 * 60 * 1000;
+
+/** The longest time a person can set a thread aside for. */
+const REMINDER_LIMIT_MS = 366 * 24 * 60 * 60 * 1000;
 
 const MCP_CALLBACK = "/mcp/callback";
 
@@ -749,7 +763,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- artifacts for workspaces ---------- */
 
-    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page. */
+    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page or a document. */
     const artifactRead = (props: Extract<InterceptProps, { _tag: "Egress" }>, url: URL) =>
       Effect.gen(function* () {
         if (props.projectId === null) return denied("no artifacts here");
@@ -770,8 +784,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return view === null
           ? HttpServerResponse.text(`no artifact ${id}\n`, { status: 404 })
-          : HttpServerResponse.text(view.current.html, {
-              headers: { "content-type": "text/html; charset=utf-8" },
+          : HttpServerResponse.text(view.current.markdown ?? view.current.html, {
+              headers: {
+                "content-type": `text/${view.current.markdown === undefined ? "html" : "markdown"}; charset=utf-8`,
+              },
             });
       });
 
@@ -1879,29 +1895,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only. Tell the owner which host you need. Do not guess what the page holds`,
             );
 
-          const { projectId, threadId } = props;
-
-          const asks =
-            projectId !== null &&
-            threadId !== null &&
-            props.ci === undefined &&
-            props.reviewer !== true &&
-            worthAsking(url.hostname, request.headers.get("sec-fetch-dest"));
-
-          // Before the answer: work that is left when a request ends is dropped.
-          if (asks) yield* askForHost(projectId, threadId, url.hostname, environment?.name ?? null);
+          const mayAsk =
+            props.threadId !== null && props.ci === undefined && props.reviewer !== true;
 
           return denied(
             `${
               isPackageHost(policy, url.hostname)
                 ? `host ${url.hostname} is for downloads only: to send to it, the environment must list it`
                 : `host ${url.hostname} is not in the environment's allowed hosts`
-            }${asks ? ". The owner can allow it, on a card in the chat or in the environment's settings. Say in your answer that you need this host, and go on with what does not need it" : ""}`,
+            }${mayAsk ? ". Go on without it if you can. Only if the work cannot be finished without it, ask the owner with the network_request tool" : ""}`,
           );
         }
 
         const headers = new Headers(request.headers);
         let body: BodyInit | null = request.body;
+        let download = false;
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
@@ -1964,6 +1972,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           let workflows = true;
 
           if (server != null) {
+            download = GitHubDownloads.isDownload(server, request.method, url);
+
             const asked =
               props.system === true || props.threadId === null
                 ? null
@@ -2021,7 +2031,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
         }
 
-        const answered = yield* forward(request, headers, body);
+        const answered = yield* forward(
+          request,
+          headers,
+          body,
+          download ? GitHubDownloads.open : undefined,
+        );
 
         // Only this proxy says where a page is from, never the page's own server.
         const response =
@@ -2192,6 +2207,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               threadId === undefined
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
                 : projects.getByName(projectId).editArtifact(threadId, id, change),
+            writeDocument: (block, read) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can save a document." })
+                : projects.getByName(projectId).writeDocument(threadId, block, read),
+            reply: (id, words) => projects.getByName(projectId).replyToComment(id, words),
             open: (id) => projects.getByName(projectId).openArtifact(id),
             use: (id, wanted) => projects.getByName(projectId).useArtifact(id, wanted),
             run: (id, data) => projects.getByName(projectId).artifactData(id, data),
@@ -2426,6 +2446,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           // The person answered a card a moment ago; the card does not say who.
           grantMerges: (until, allPaths) =>
@@ -3498,8 +3519,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
           );
 
-    /** The environment's hosts with this one or without it. A project with none gets one. */
-    const setHost = (scope: string, host: string, on: boolean) =>
+    /** The environment's hosts with these or without them. A project with none gets one. */
+    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
       Effect.gen(function* () {
         const project = projects.getByName(scope);
         const { environmentId, name } = yield* project.get();
@@ -3517,10 +3538,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           envVars: "",
         };
 
-        const others = environment.allowedHosts.filter((item) => item !== host);
+        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
 
         yield* owner().saveEnvironment(
-          { ...environment, allowedHosts: on ? [...others, host] : others },
+          { ...environment, allowedHosts: on ? [...others, ...hosts] : others },
           {},
         );
 
@@ -3528,42 +3549,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return null;
       });
-
-    /** An agent wanted a host that is not allowed: the owner gets a card. */
-    const askForHost = (
-      projectId: string,
-      threadId: string,
-      host: string,
-      environment: string | null,
-    ) =>
-      Effect.gen(function* () {
-        const summary = yield* threads.getByName(threadId).summary();
-
-        if (summary === null || summary.projectId !== projectId) return;
-
-        const target = `${HOST_TARGET}${host}`;
-
-        yield* projects.getByName(projectId).askForHost(
-          {
-            id: newId("edt"),
-            at: Date.now(),
-            threadId,
-            threadTitle: summary.title,
-            title: AgentEdits.titleOf(target),
-            target,
-            reason: `An agent tried to reach ${host}, and the network access blocked it.`,
-            asks: `Commands and the browser can then read from ${host} and send data to it${
-              environment === null ? "" : `, in each project with the environment “${environment}”`
-            }.`,
-            state: "proposed",
-            patch: AgentEdits.patchOf(null, host),
-          },
-          host,
-        );
-      }).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.catchCause((cause) => Effect.logWarning("host not asked for", cause)),
-      );
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
@@ -3652,7 +3637,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Put `text` there. A string is why it was refused. */
     const writeTarget = (scope: string, target: string, text: string | null) =>
       target.startsWith(HOST_TARGET)
-        ? setHost(scope, target.slice(HOST_TARGET.length), text !== null)
+        ? setHosts(scope, [target.slice(HOST_TARGET.length)], text !== null)
         : target.startsWith(AUTOMATION_TARGET)
           ? projects
               .getByName(scope)
@@ -4280,6 +4265,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "DisconnectCloudflareCost",
       "GetUpdate",
       "StartUpdate",
+      "KeepUpdateSignIn",
       "CancelUpdate",
       "ListMembers",
       "GetTeamSpend",
@@ -4515,6 +4501,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly requestId: string;
         readonly attachments: ReadonlyArray<Attachment>;
         readonly source: "person" | "app";
+        /** The person pressed a button that is for the agent, so nobody has to judge the text. */
+        readonly forAgent?: true;
       },
     ) =>
       Effect.gen(function* () {
@@ -4532,7 +4520,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const who = yield* currentCaller;
           const author = { userId: who.userId, name: who.name };
 
-          if (yield* isForFarstep(summary, sharing, text, author))
+          if (message.forAgent === true || (yield* isForFarstep(summary, sharing, text, author)))
             yield* project.send(
               summary.id,
               text,
@@ -4547,6 +4535,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // The reply does not wait for the title.
         if (summary.kind === "orchestrator")
           yield* exec.waitUntil(writeChatTitle(summary.projectId));
+      });
+
+    const documentOf = (ref: { readonly projectId: ProjectId; readonly artifactId: ArtifactId }) =>
+      Effect.gen(function* () {
+        const all = yield* (yield* projectOf(ref.projectId)).artifacts();
+
+        const found = all.find((item) => item.id === ref.artifactId && item.format === "markdown");
+
+        return found ?? (yield* notFound("document", ref.artifactId));
       });
 
     /** The person a request came from, as Me. */
@@ -5175,6 +5172,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
             ),
 
+          RemindThread: ({ at, threadId }) =>
+            Effect.gen(function* () {
+              const now = Date.now();
+
+              if (at !== null && !(at > now && at < now + REMINDER_LIMIT_MS))
+                return yield* new Invalid({ message: "Choose a time in the next 12 months." });
+
+              const { stub, summary } = yield* threadOf(threadId);
+
+              if (summary.kind !== "worker" || (at !== null && summary.state === "Resolved"))
+                return yield* new Invalid({ message: "This thread cannot have a reminder." });
+
+              yield* stub.remindAt(at);
+            }),
+
+          HideAttachments: ({ hidden, threadId }) =>
+            threadOf(threadId).pipe(Effect.flatMap(({ stub }) => stub.hideAttachments(hidden))),
+
           DeleteThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
@@ -5515,6 +5530,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
               Effect.catchTags({
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
+                CommandTimeout: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
             ),
@@ -6039,6 +6055,67 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
 
+          SaveDocument: (payload) =>
+            Effect.gen(function* () {
+              if (payload.markdown.length > ARTIFACT_HTML_LIMIT)
+                return yield* new Invalid({
+                  message: `A document has at most ${ARTIFACT_HTML_LIMIT} characters.`,
+                });
+
+              const project = yield* projectOf(payload.projectId);
+
+              const done = yield* project.editDocument(
+                payload.artifactId,
+                payload.markdown,
+                payload.base,
+                yield* teamAuthor,
+              );
+
+              return done ?? (yield* notFound("document", payload.artifactId));
+            }).pipe(asApiError),
+
+          ListDocumentComments: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) => project.documentComments(payload.artifactId)),
+            ),
+
+          ChangeDocumentComment: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              yield* documentOf(payload);
+
+              const changed = yield* project.changeComment(
+                payload.artifactId,
+                payload.change,
+                yield* teamAuthor,
+              );
+
+              if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+              return changed.comments;
+            }).pipe(asApiError),
+
+          SendDocumentComments: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const document = yield* documentOf(payload);
+              const waiting = waitingComments(yield* project.documentComments(payload.artifactId));
+
+              if (waiting.length === 0)
+                return yield* new Invalid({ message: "There are no comments to send." });
+
+              yield* deliver(yield* threadOf(document.threadId), {
+                text: commentsMessage(document, waiting),
+                requestId: payload.requestId,
+                attachments: [],
+                source: "person",
+                forAgent: true,
+              });
+
+              return yield* project.commentsSent(payload.artifactId, waiting);
+            }).pipe(asApiError),
+
           CallArtifactTool: (payload) =>
             Effect.gen(function* () {
               const project = yield* projectOf(payload.projectId);
@@ -6436,6 +6513,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const stub = yield* projectOf(payload.projectId);
               const { ask, threadId } = yield* stub.principles();
 
+              // The settings ask what is there. Only the project chat makes the offer.
+              if (payload.files === true)
+                return { offer: false, threadId, present: yield* principlesIn(yield* stub.get()) };
+
               if (!ask) return { offer: false, threadId };
 
               // Read only when it is time, and not again once the files are found.
@@ -6448,13 +6529,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               }
 
               return { offer: files.length > 0, threadId };
-            }),
-
-          GetPrinciplesFiles: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-
-              return { present: yield* principlesIn(yield* stub.get()) };
             }),
 
           AnswerPrinciples: (payload) =>
@@ -7223,6 +7297,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           GetUpdate: ({ refresh }) => vault.update(refresh),
 
           StartUpdate: () => vault.startUpdate,
+
+          KeepUpdateSignIn: ({ keep }) => vault.keepUpdateSignIn(keep),
 
           CancelUpdate: () => vault.cancelUpdate,
 

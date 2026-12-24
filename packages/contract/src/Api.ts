@@ -10,6 +10,8 @@ import {
   ArtifactToolGrant,
   ArtifactToolReply,
   ArtifactView,
+  CommentChange,
+  DocumentComment,
 } from "./Artifact.ts";
 import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
@@ -98,7 +100,7 @@ import {
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
-import { Principles, PrinciplesAnswer, PrinciplesFiles } from "./Principles.ts";
+import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -339,9 +341,23 @@ const RenameThread = Rpc.make("RenameThread", {
   error: ApiError,
 });
 
-/** Star or unstar a thread. Starred threads sort first. */
+/** Pin or unpin a thread. Pinned threads sort first. */
 const StarThread = Rpc.make("StarThread", {
   payload: { threadId: ThreadId, starred: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Set a worker thread aside until `at`. Null: no reminder, or done with the one that is due. */
+const RemindThread = Rpc.make("RemindThread", {
+  payload: { threadId: ThreadId, at: Schema.NullOr(Schema.Number) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Show a thread in lists with or without its changes and pages. */
+const HideAttachments = Rpc.make("HideAttachments", {
+  payload: { threadId: ThreadId, hidden: Schema.Boolean },
   success: Schema.Void,
   error: ApiError,
 });
@@ -1368,16 +1384,10 @@ const ActOnGoal = Rpc.make("ActOnGoal", {
 
 // Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
 
+/** `files` reads the repository, so the project chat, which opens often, does not ask for it. */
 const GetPrinciples = Rpc.make("GetPrinciples", {
-  payload: { projectId: ProjectId },
+  payload: { projectId: ProjectId, files: Schema.optional(Schema.Boolean) },
   success: Principles,
-  error: ApiError,
-});
-
-/** Apart from `GetPrinciples`, which each project chat reads: this one reads the repository. */
-const GetPrinciplesFiles = Rpc.make("GetPrinciplesFiles", {
-  payload: { projectId: ProjectId },
-  success: PrinciplesFiles,
   error: ApiError,
 });
 
@@ -1409,7 +1419,7 @@ const RunScheduledTask = Rpc.make("RunScheduledTask", {
   error: ApiError,
 });
 
-// Artifacts: HTML pages agents make. Each keeps its versions; null version is the latest.
+// Artifacts: HTML pages and documents agents make. Each keeps its versions; null version is the latest.
 
 const ListArtifacts = Rpc.make("ListArtifacts", {
   payload: { projectId: ProjectId },
@@ -1440,6 +1450,42 @@ const SetArtifactTab = Rpc.make("SetArtifactTab", {
     tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
   },
   success: Project,
+  error: ApiError,
+});
+
+/**
+ * A person's edit of a document: a new version with this text. `base` is the version that they
+ * edited. When there is a newer one, nothing is saved, and the answer has that one's summary:
+ * the person looks at it, or saves again over it.
+ */
+const SaveDocument = Rpc.make("SaveDocument", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    markdown: Schema.String,
+    base: Schema.Number,
+  },
+  success: Schema.Struct({ saved: Schema.Boolean, summary: ArtifactSummary }),
+  error: ApiError,
+});
+
+/** The comments of a document, the oldest first. */
+const ListDocumentComments = Rpc.make("ListDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+const ChangeDocumentComment = Rpc.make("ChangeDocumentComment", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, change: CommentChange },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+/** Send the comments that wait to the thread that wrote the document, as one message. */
+const SendDocumentComments = Rpc.make("SendDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, requestId: Schema.String },
+  success: Schema.Array(DocumentComment),
   error: ApiError,
 });
 
@@ -1830,6 +1876,13 @@ const StartUpdate = Rpc.make("StartUpdate", {
   error: ApiError,
 });
 
+/** Admin: keep the sign-in to Cloudflare for the next updates, or remove it. Not during an update. */
+const KeepUpdateSignIn = Rpc.make("KeepUpdateSignIn", {
+  payload: { keep: Schema.Boolean },
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
 /** Admin: stop waiting for the approval, or close the message of an update that ended. */
 const CancelUpdate = Rpc.make("CancelUpdate", {
   payload: {},
@@ -2107,6 +2160,8 @@ export class Api extends RpcGroup.make(
   ResolveThread,
   RenameThread,
   StarThread,
+  RemindThread,
+  HideAttachments,
   DeleteThread,
   LandThread,
   GetMerges,
@@ -2193,6 +2248,10 @@ export class Api extends RpcGroup.make(
   GetArtifact,
   DeleteArtifact,
   SetArtifactTab,
+  SaveDocument,
+  ListDocumentComments,
+  ChangeDocumentComment,
+  SendDocumentComments,
   ArtifactData,
   CallArtifactTool,
   ForgetArtifactTool,
@@ -2226,7 +2285,6 @@ export class Api extends RpcGroup.make(
   SaveGoal,
   ActOnGoal,
   GetPrinciples,
-  GetPrinciplesFiles,
   AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,
@@ -2269,6 +2327,7 @@ export class Api extends RpcGroup.make(
   DisconnectCloudflareCost,
   GetUpdate,
   StartUpdate,
+  KeepUpdateSignIn,
   CancelUpdate,
   AnswerMcpInput,
   GetMcpApp,

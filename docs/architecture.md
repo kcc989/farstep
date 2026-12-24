@@ -49,12 +49,16 @@ file is silent, the Claude Code Projects design applies.
   The project chat's Threads panel lists threads by whose turn it is: the person's first.
 - A thread's summary also holds what it asks (`ask`) and what it does now (`doing`, from the
   agent's own task list), so a list can show them, and an answer needs no visit to the thread.
+- **Reminder**: a person sets a thread aside until a time (`RemindThread`, `reminder`). Until then it is
+  in no list of what needs them, and has its own group in the Threads panel. At that time the thread's
+  alarm makes it `due`: it is back in the lists, with a notification, until the person is done with it or
+  writes in the thread. A thread that starts to wait for the person comes back early.
 
 ## Inbox
 
 `GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
-sign-ins, stopped threads, merges that broke the default branch, finished changes and proposals
-of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
+sign-ins, stopped threads, merges that broke the default branch, finished changes, reminders that are
+due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
 threads, merges, reviews and checks that are there, so an item goes away when its cause does.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
@@ -114,7 +118,14 @@ The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot 
 there the project chat starts each turn in a new context with the recent conversation
 (`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
-conversation as text.
+conversation as text. When that text is too long, it has the first and the last request, the last
+answer, the last result and then the newest messages (`carried` in `lib/Recent.ts`). It says where
+something is left out, and the agent reads that with `thread_read`.
+
+Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
+resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
+thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
+in between, `goOn` in the agent controls is off, or it did so 20 times with no turn that ended well.
 
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
@@ -322,9 +333,16 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
 ### Blocked hosts
 
 `Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
-`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
-Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
-hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+A refusal alone asks nobody: many programs try hosts that the work does not need. The agent goes on
+without the host, or asks with `network_request`: all hosts in one call, with a reason. The card
+(`hostsCard`) shows that reason as the agent's words, and beside each host what Farstep itself knows
+about its owner (`lib/HostOwner.ts`). The yes is for these hosts, whatever the reason says when the
+agent calls again. Cards from before are agent edits with the target `host:<name>`; Apply and Undo
+still work on them, and `customize` refuses the target.
+GitHub answers a request for an Actions log or artifact with a link to storage on
+`blob.core.windows.net`, where anyone can rent an address. `Egress` opens that link itself and gives
+back what is there (`lib/GitHubDownloads.ts`), so `gh run view --log-failed` works and the storage
+stays closed.
 Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
@@ -489,6 +507,41 @@ versions, opens in a panel beside the chat, and has its own link
   Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
 - **Shared links** show an artifact's title only: no page, no data, no tools.
+
+### Documents
+
+A document is an artifact with `format: "markdown"`, for text that people read, correct and
+comment on: a plan, a report, a spec. It has the versions, link, tab and card of a page. Its
+version holds the text in `markdown`. `html` then holds a plain page with the same text, for an
+app from before documents. An artifact never changes its format.
+
+- **Writing one.** `document_write` of the `artifacts` MCP server saves a whole document, and
+  `page_read` and `page_edit` read and change it as they do a page. No browser checks it.
+- **A person's edit** (`SaveDocument`) is a new version with `edited`. It names the version that
+  the person started from. When that is not the newest one, nothing is saved: the app says that
+  there is a newer version, and the person takes it or saves theirs over it. The other way round,
+  an agent that did not read a person's edit cannot write over it: the tool tells it to read first.
+  Text that is not saved stays on the device.
+- **The web editor** (`components/DocumentEditor.ts`, ProseMirror) edits the text as it looks.
+  `client/DocumentText.ts` turns Markdown into its tree and back. A block that the person did not
+  change keeps its Markdown letter for letter, so an edit makes a small difference. Markdown that
+  the editor has no form for stays as text. The commands of its bar are in
+  `components/DocumentCommands.ts`. No app shows the Markdown.
+- **Comments** (`contract/Document.ts`, `lib/Documents.ts`) are records of their own,
+  `artm:<document>:<comment>`. A comment holds the passage as it reads, and which one it is when the
+  same words are there more than once. It is not in the text, so a comment never changes the
+  document. When the passage goes away, the comment stays and says so.
+- **Sending them.** A comment waits until the person presses Send. `SendDocumentComments` then
+  gives all that wait to the thread that wrote the document, as one message. The agent changes the
+  text, answers each comment with `comment_reply`, and can resolve it. A new answer of the person
+  opens the comment again and waits for the next send.
+- **The Mac app** has an editor of its own with the same bar, not a web view (`src/document.rs`,
+  `src/ui/document.rs`). The document is one rich text field of Rune, and `src/doc_text.rs` turns
+  Markdown into it and back by the same rule: a block that did not change keeps its source. A table
+  is a line of its own with a grid of fields under it. What the field has no form for, such as a
+  block of HTML or a quote with a list in it, shows as it reads and keeps its source.
+- **One reading of the text.** `flatText` (web) and `Doc::flat` (Mac) must give the same words, or a
+  comment made in one app loses its passage in the other.
 
 ## Cards
 

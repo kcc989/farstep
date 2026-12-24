@@ -332,28 +332,3 @@ export const requestAllowed = (
 /** Whether this policy opens the host for downloads. */
 export const isPackageHost = (policy: NetworkPolicy, host: string) =>
   policy.packageManagers && PACKAGE_MANAGER_HOSTS.some((group) => matches(host, group.hosts));
-
-/** Hosts that programs report to by themselves. A refusal is no question for the owner. */
-const REPORT_HOSTS: ReadonlyArray<string> = [
-  "*.sentry.io",
-  "*.datadoghq.com",
-  "*.datadoghq.eu",
-  "statsig.anthropic.com",
-  "statsig.com",
-  "*.statsig.com",
-  "*.google-analytics.com",
-  "telemetry.nextjs.org",
-  "telemetry.astro.build",
-  "update.googleapis.com",
-  "clients2.google.com",
-];
-
-/**
- * Whether the owner is asked about a refused request. Not for reports, nor for the parts of a
- * page in the browser (`dest` is Sec-Fetch-Dest): only for the page itself.
- */
-export const worthAsking = (host: string, dest: string | null) =>
-  host.includes(".") &&
-  !/^[\d.]+$/.test(host) &&
-  !matches(host, REPORT_HOSTS) &&
-  (dest === null || dest === "document");

@@ -48,6 +48,10 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
         return label(format!("{text}{times}"), style, p.ink3.c()).wrap_anywhere().w_full().selectable(true);
     };
     let hint = sans(14.0, 21.0, 400.0);
+    let said = match fault.resets_at {
+        Some(at) => format!("It resets at {}. {}", super::merging::clock_of(at.0), fault.hint),
+        None => fault.hint.clone(),
+    };
     let key = format!("fault-{id}");
     let open = s.step_open(&key);
     let details = fault.detail.as_ref().map(|detail| {
@@ -66,7 +70,7 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(format!("{}{times}", fault.title), sans(14.0, 21.0, 500.0), p.ink.c()).wrap().w_full())
-        .child(label(&fault.hint, hint, p.ink2.c()).wrap_anywhere().w_full().selectable(true))
+        .child(label(said, hint, p.ink2.c()).wrap_anywhere().w_full().selectable(true))
         .children(details);
     row()
         .w_full()

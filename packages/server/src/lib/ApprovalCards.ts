@@ -11,6 +11,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
+import { ownerOf } from "./HostOwner.ts";
 
 /**
  * The words on the card that asks the person about one call: what the agent wants, what to know
@@ -275,6 +276,37 @@ const workflowCard = (fields: Fields): AskCard => ({
   always: null,
   deny: choice("Don't push it", "The change to these files stays out of GitHub."),
 });
+
+/** Hosts that an agent asks for. The environment is null while the project has none. */
+export interface HostsRequest {
+  readonly hosts: ReadonlyArray<string>;
+  readonly environment: string | null;
+}
+
+/** The card for blocked hosts: why, whose they are, and what a yes opens. */
+export const hostsCard = ({ environment, hosts }: HostsRequest, reason: string): AskCard => {
+  const [first = ""] = hosts;
+  const it = hosts.length === 1 ? "it" : "them";
+
+  return {
+    question:
+      hosts.length === 1
+        ? `Let agents reach ${first}?`
+        : `Let agents reach ${hosts.length} addresses?`,
+    link: null,
+    facts: [fact("The agent says", reason), ...hosts.map((host) => fact(host, ownerOf(host)))],
+    code: null,
+    covered: true,
+    once: choice(
+      `Allow ${it}`,
+      `From now on, agents can read from ${it} and send data to ${it}, in ${
+        environment === null ? "this project" : `each project with the environment “${environment}”`
+      }.`,
+    ),
+    always: null,
+    deny: choice(`Keep ${it} blocked`, `The agent goes on without ${it}.`),
+  };
+};
 
 /** The apps add until when, in the person's own time. */
 const grantCard: AskCard = {

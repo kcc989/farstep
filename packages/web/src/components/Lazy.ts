@@ -16,6 +16,11 @@ export const ArtifactPage = Component.lazy("ArtifactPage", () =>
   import("./Artifact.ts").then((module) => module.ArtifactPage),
 );
 
+/** Only a document needs the editor, which is large. */
+export const DocumentBody = Component.lazy("DocumentBody", () =>
+  import("./Document.ts").then((module) => module.DocumentBody),
+);
+
 export const ChecksPage = Component.lazy("ChecksPage", () =>
   import("./Checks.ts").then((module) => module.ChecksPage),
 );
@@ -30,10 +35,6 @@ export const RunsPage = Component.lazy("RunsPage", () =>
 
 export const SharedPage = Component.lazy("SharedPage", () =>
   import("./Shared.ts").then((module) => module.SharedPage),
-);
-
-export const UsagePage = Component.lazy("UsagePage", () =>
-  import("./Usage.ts").then((module) => module.UsagePage),
 );
 
 export const WelcomePage = Component.lazy("WelcomePage", () =>
@@ -59,10 +60,10 @@ const REST = [
   ProjectSettingsWindow,
   NewProjectDialog,
   PluginsPage,
-  UsagePage,
   RunsPage,
   ChecksPage,
   ArtifactPage,
+  DocumentBody,
   WelcomePage,
 ];
 

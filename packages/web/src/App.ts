@@ -19,7 +19,6 @@ import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/P
 import { InboxPage } from "./components/Inbox.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
-import { KeysSheet } from "./components/Keys.ts";
 import {
   ThreadPage,
   ArtifactPage,
@@ -27,7 +26,6 @@ import {
   PluginsPage,
   RunsPage,
   SharedPage,
-  UsagePage,
   WelcomePage,
   NewProjectDialog,
   AccountSettingsWindow,
@@ -60,11 +58,12 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledCollapsed: {},
   OpenedSearch: {},
   ClosedWindow: {},
-  LeftWindow: {},
+  Navigated: {},
   ClosedSearch: {},
   ToggledKeys: {},
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
   ClosedBeside: {},
+  DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
@@ -106,6 +105,8 @@ const pressed = (
   key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
 ) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
 
+const Navigation = Router.navigable(AppRoute);
+
 const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
 
 /** New project and all settings are windows: they stand over the page before them. */
@@ -140,8 +141,6 @@ export const App = Html.component({
     search: Schema.Boolean,
     /** A second thread, shown beside the page. */
     beside: Schema.NullOr(Schema.Struct({ projectId: Schema.String, threadId: Schema.String })),
-    /** The list of keyboard shortcuts is open. */
-    keys: Schema.Boolean,
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
@@ -176,7 +175,6 @@ export const App = Html.component({
         collapsed: false,
         search: false,
         beside: null,
-        keys: false,
         token: "",
         tokenError: null,
         server: apiUrl(),
@@ -220,14 +218,29 @@ export const App = Html.component({
           beside: { projectId: beside.projectId, threadId: beside.threadId },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
-      ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
+      DeletedThread: ($, { threadId }) =>
+        $.evolve({ beside: (beside) => (beside?.threadId === threadId ? null : beside) }),
+      ToggledKeys: ($) => {
+        const { route, shown } = $.model;
+        const next = $.evolve({ search: false });
+        const navigated = Command.map(() => AppMessage.Navigated());
+
+        if (AppRoute.guards.Shortcuts(route))
+          return next.run(Router.replace(AppRoute, shown).pipe(navigated));
+
+        if (accountSettingsOf(route) !== null)
+          return next.run(Navigation.Shortcuts.replace({}).pipe(navigated));
+
+        // Another window can hold a form that is not saved: it stays.
+        return isWindow(route) ? $.model : next.run(Navigation.Shortcuts.push({}).pipe(navigated));
+      },
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
       // Back to the page under the window. Opened by its address, there is none in the history.
       ClosedWindow: ($) =>
         $.run(
-          Router.replace(AppRoute, $.model.shown).pipe(Command.map(() => AppMessage.LeftWindow())),
+          Router.replace(AppRoute, $.model.shown).pipe(Command.map(() => AppMessage.Navigated())),
         ),
-      LeftWindow: ($) => $.model,
+      Navigated: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice }) => {
@@ -591,7 +604,8 @@ export const App = Html.component({
         Controls: () => null,
         Preferences: () => null,
         Models: () => null,
-        Usage: () => UsagePage(h, { fallback: untilLoaded(h), key: "usage" }),
+        Usage: () => null,
+        Shortcuts: () => null,
         Runs: () =>
           RunsPage(h, {
             fallback: untilLoaded(h),
@@ -618,6 +632,7 @@ export const App = Html.component({
             props: { projectId: params.projectId },
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
             },
           }),
         Thread: ({ params }) =>
@@ -677,7 +692,6 @@ export const App = Html.component({
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
                 Searched: () => AppMessage.OpenedSearch(),
-                AskedKeys: () => AppMessage.ToggledKeys(),
               },
             }),
           ),
@@ -745,13 +759,6 @@ export const App = Html.component({
                 key: "search",
                 props: { projectId: focus.projectId },
                 onEmit: { Closed: () => AppMessage.ClosedSearch() },
-              })
-            : null,
-          model.keys
-            ? KeysSheet(h, {
-                key: "keys",
-                props: {},
-                onEmit: { Closed: () => AppMessage.ToggledKeys() },
               })
             : null,
         );

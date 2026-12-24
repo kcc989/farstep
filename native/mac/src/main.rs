@@ -21,6 +21,8 @@ mod context;
 mod cron;
 mod customize;
 mod deployments;
+mod doc_text;
+mod document;
 mod drafts;
 mod edits;
 mod explain;
@@ -54,6 +56,8 @@ mod sizes;
 mod slash;
 mod tasks;
 mod theme;
+mod thread_menu;
+mod thread_window;
 mod transcripts;
 mod ui;
 mod update;
@@ -66,7 +70,7 @@ use app::{Route, State};
 use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
-use rune::{AppSpec, MenuItem};
+use rune::{App, AppSpec, MenuItem};
 
 /// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -189,9 +193,11 @@ const SCENES: &[Scene] = &[
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
+    ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),
     ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
     ("models", |s| open_settings(s, Route::Models)),
-    ("usage", |s| open(s, Route::Usage)),
+    ("usage", |s| open_settings(s, Route::Usage)),
+    ("shortcuts", |s| open_settings(s, Route::Shortcuts)),
     // A connect link that waits for a yes.
     ("connect-link", |s| {
         open(s, Route::Home);
@@ -233,6 +239,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
+    // A document beside the thread that wrote it: its text, and the field that edits it.
+    ("document", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
+    ("document-tab", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
@@ -245,6 +260,8 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
         s.open_steps.insert("fault-f10".into());
     }),
+    // A thread that a usage limit stopped: it goes on by itself.
+    ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
     // The project chat with its usage panel open.
@@ -314,6 +331,22 @@ fn probe(url: &str, token: Option<String>) -> std::process::ExitCode {
     }
 }
 
+/// The fonts, the frame and the keys that all windows of the app have.
+fn with_look(spec: AppSpec<State>) -> App<State> {
+    App::new(AppSpec {
+        fonts: FONTS,
+        families: (tokens::FONT_SANS, tokens::FONT_MONO),
+        on_key: Some(keys::rest),
+        ..spec
+    })
+    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
+    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
+    .font_smoothing(rune::FontSmoothing::Off)
+    .on_key_capture(keys::first)
+    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if let Some(index) = args.iter().position(|arg| arg == "--probe") {
@@ -342,22 +375,13 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         };
     }
-    let app = rune::App::new(AppSpec {
+    let app = with_look(AppSpec {
         scenes: SCENES,
-        fonts: FONTS,
-        families: (tokens::FONT_SANS, tokens::FONT_MONO),
         setup: Some(app::setup),
         poll: Some(app::poll),
-        on_key: Some(keys::rest),
         ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
     })
-    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
-    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
-    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
-    .font_smoothing(rune::FontSmoothing::Off)
-    .on_key_capture(keys::first)
     .on_open_url(app::open_url)
-    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
         beside::go(s, Route::General);

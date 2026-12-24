@@ -1,0 +1,121 @@
+import { ArtifactId, type CommentChange, type DocumentComment } from "@farstep/contract/Artifact";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { expect, it } from "vitest";
+import * as ArtifactStore from "./ArtifactStore.ts";
+import { refusal } from "./Artifacts.ts";
+import { agentReply, changeComments, type Changed, markSent } from "./Documents.ts";
+
+const at = (id: string) => ({ id, at: 1, author: undefined });
+
+const after = (changed: Changed) => {
+  if ("error" in changed) throw new Error(changed.error);
+
+  return changed.comments;
+};
+
+const person = (comments: ReadonlyArray<DocumentComment>, change: CommentChange, id = "new") =>
+  after(changeComments(comments, change, at(id)));
+
+const add = (text: string): CommentChange => ({
+  op: "add",
+  quote: "one",
+  nth: 0,
+  text,
+  version: 1,
+});
+
+it("keeps a comment waiting until the agent has all of it", () => {
+  const first = person([], add("Why?"), "a");
+  const sent = markSent(first, first);
+
+  expect([first[0]?.waiting, sent[0]?.waiting]).toEqual([true, false]);
+
+  // The person wrote more while the first message was on its way.
+  const more = person(first, { op: "reply", id: "a", text: "And when?" });
+
+  expect(markSent(more, first)[0]?.waiting).toBe(true);
+});
+
+it("lets the agent close only what the person sent, and the person open it again", () => {
+  const waiting = person([], add("Why?"), "a");
+
+  expect(after(agentReply(waiting, "a", "Done.", true, 2))[0]?.resolved).toBe(false);
+
+  const closed = after(agentReply(markSent(waiting, waiting), "a", "Done.", true, 2));
+
+  expect(closed[0]).toMatchObject({ resolved: true, waiting: false });
+
+  const again = person(closed, { op: "reply", id: "a", text: "Not yet." });
+
+  expect(again[0]).toMatchObject({ resolved: false, waiting: true });
+});
+
+const testContext = {
+  Type: "test",
+  id: "test",
+  env: {},
+  get: () => Effect.succeed(undefined),
+  set: (id: string) => Effect.succeed(id),
+};
+
+const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
+  Effect.runPromise(Effect.provideService(effect, RuntimeContext, testContext));
+
+const read = <S extends Schema.Codec<unknown, unknown>>(schema: S, raw: string | undefined) =>
+  Schema.decodeUnknownOption(Schema.fromJsonString(schema))(raw);
+
+/** Storage as `Kv.ts` has it: each value is JSON. */
+const memory = () => {
+  const rows = new Map<string, string>();
+
+  return ArtifactStore.make({
+    get: (schema, key) => Effect.sync(() => read(schema, rows.get(key))),
+    put: (schema, key, value) =>
+      Schema.encodeEffect(Schema.fromJsonString(schema))(value).pipe(
+        Effect.map((raw) => void rows.set(key, raw)),
+        Effect.orDie,
+      ),
+    list: (schema, prefix) =>
+      Effect.sync(() =>
+        [...rows].flatMap(([key, raw]) =>
+          key.startsWith(prefix)
+            ? Option.toArray(Option.map(read(schema, raw), (value) => [key, value] as const))
+            : [],
+        ),
+      ),
+    remove: (key) => Effect.sync(() => void rows.delete(key)),
+  });
+};
+
+it("saves an edit only over the version that the person read", async () => {
+  const store = memory();
+  const project = ProjectId.make("p");
+  const thread = ThreadId.make("t");
+  const text = { id: ArtifactId.make("plan"), title: "Plan", html: "", tools: [] };
+
+  const write = (markdown: string) => run(store.save({ ...text, markdown }, project, thread));
+
+  const edit = (markdown: string, base: number) =>
+    run(store.edit("plan", markdown, base, undefined));
+
+  await write("One");
+  await write("Two");
+
+  expect(await edit("Mine", 1)).toMatchObject({ saved: false, summary: { version: 2 } });
+  expect(await edit("Two", 2)).toMatchObject({ saved: true, summary: { version: 2 } });
+  expect(await edit("Mine", 2)).toMatchObject({ saved: true, summary: { version: 3 } });
+
+  const view = await run(store.view(text.id, null));
+
+  expect(view?.current).toMatchObject({ markdown: "Mine", edited: {}, threadId: "t" });
+  // An app from before documents still has a page to show.
+  expect(view?.current.html).toContain("Mine");
+
+  const known = await run(store.list);
+
+  expect(refusal(known, { ...text, html: "<p>Hi</p>" })).toContain("is a document");
+});

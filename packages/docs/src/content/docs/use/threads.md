@@ -19,9 +19,13 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working** and **Idle**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge-when-ready). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge-when-ready). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
+
+Right-click a thread in the list for its menu. You can open it in a new window, share it, hide its attachments, rename it, pin it to the top, resolve it or delete it. The letter beside a row picks it while the menu is open.
+
+**Add a reminder** sets a thread aside for some hours or days. It moves to **Reminder set** and is out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Done** or write to it. A thread that needs an answer before that comes back early.
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
@@ -53,7 +57,7 @@ Write to a thread at any time. You do not need to stop it first: the agent reads
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
-Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project.
+Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project. When an agent needs the result of a thread that it started, it goes on by itself as soon as that thread ends.
 
 ## Choose a model for a thread
 

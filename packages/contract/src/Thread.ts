@@ -247,6 +247,11 @@ export const ThreadAsk = Schema.Struct({
 
 export type ThreadAsk = typeof ThreadAsk.Type;
 
+/** A person set the thread aside until `at`. Then it is `due`, until they are done with it. */
+export const ThreadReminder = Schema.Struct({ at: Schema.Number, due: Schema.Boolean });
+
+export type ThreadReminder = typeof ThreadReminder.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -280,8 +285,11 @@ export const ThreadSummary = Schema.Struct({
    * Missing: see `autoFixes`.
    */
   autoFix: Schema.optionalKey(Schema.Boolean),
-  /** Starred threads sort first in lists. */
+  /** Pinned threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
+  reminder: Schema.optionalKey(ThreadReminder),
+  /** Lists show the thread without its changes and pages. */
+  attachmentsHidden: Schema.optionalKey(Schema.Boolean),
   /** Owner messages the agent has not taken yet, in order; missing when there are none. */
   waiting: Schema.optionalKey(Schema.Array(WaitingMessage)),
   /** The question that the thread waits with. */
@@ -294,6 +302,9 @@ export const ThreadSummary = Schema.Struct({
 export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
+
+/** Set aside by a person: it needs nobody until its reminder is due. */
+export const isAside = (thread: Pick<ThreadSummary, "reminder">) => thread.reminder?.due === false;
 
 const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
 
@@ -380,6 +391,8 @@ export const Fault = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The message can go to the agent again (`ResumeThread`), while this is the newest entry. */
   retry: Schema.Boolean,
+  /** When the usage limit that stopped the agent resets, in Unix milliseconds. */
+  resetsAt: Schema.optionalKey(Schema.Number),
 });
 
 export type Fault = typeof Fault.Type;
@@ -609,6 +622,8 @@ export const Entry = Schema.TaggedUnion({
     artifactId: Schema.String,
     title: Schema.String,
     version: Schema.Number,
+    /** Missing: a page. */
+    format: Schema.optionalKey(Schema.Literals(["html", "markdown"])),
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },

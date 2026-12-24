@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::app::State;
 use crate::generated::contract::{
-    CancelUpdate, DeploymentUpdate, EmptyPayload, GetUpdate, GetUpdatePayload, Role, StartUpdate, UpdateState,
+    CancelUpdate, DeploymentUpdate, EmptyPayload, GetUpdate, GetUpdatePayload, KeepUpdateSignIn,
+    KeepUpdateSignInPayload, Role, StartUpdate, UpdateState,
 };
 use crate::rpc::{Client, RpcError};
 
@@ -164,6 +165,16 @@ fn press(s: &mut State, failed: &'static str, call: fn(&Client) -> Result<Deploy
 /// Update: asks Cloudflare for the approval page. Nothing changes before the approval.
 pub fn start(s: &mut State) {
     press(s, "Could not start. Try again.", |client| client.call::<StartUpdate>(&EmptyPayload {}));
+}
+
+/// Keeps the sign-in to Cloudflare for the next updates, or removes it.
+pub fn keep_sign_in(s: &mut State, keep: bool) {
+    let failed = "Could not save. Try again.";
+    if keep {
+        press(s, failed, |client| client.call::<KeepUpdateSignIn>(&KeepUpdateSignInPayload { keep: true }));
+    } else {
+        press(s, failed, |client| client.call::<KeepUpdateSignIn>(&KeepUpdateSignInPayload { keep: false }));
+    }
 }
 
 /// Stops the wait for the approval, or closes the message of an update that ended.

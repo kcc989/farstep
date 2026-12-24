@@ -38,12 +38,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import {
-  type AgentEdit,
-  BUTTONS_TARGET,
-  HOST_TARGET,
-  INSTRUCTIONS_TARGET,
-} from "@farstep/contract/AgentEdit";
+import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -70,6 +65,8 @@ import {
   type ArtifactSummary,
   type ArtifactTool,
   type ArtifactVersion,
+  type DocumentComment,
+  waitingComments,
   type PageChecks,
 } from "@farstep/contract/Artifact";
 import {
@@ -111,7 +108,7 @@ import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
-import type { DeploymentUpdate } from "@farstep/contract/Update";
+import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
@@ -138,6 +135,7 @@ import * as Goals from "../packages/server/src/lib/Goals.ts";
 import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
+import * as Documents from "../packages/server/src/lib/Documents.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
@@ -584,6 +582,7 @@ const saveArtifact = (
   threadId: string,
   at: number,
   tools: ReadonlyArray<ArtifactTool> = [],
+  document: Pick<ArtifactVersion, "markdown" | "edited"> = {},
 ) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
@@ -591,12 +590,13 @@ const saveArtifact = (
 
   artifactVersions.set(key, [
     ...list,
-    { artifactId, version, title, html, threadId: ThreadId.make(threadId), at },
+    { artifactId, version, title, html, ...document, threadId: ThreadId.make(threadId), at },
   ]);
   artifactSummaries.set(key, {
     id: artifactId,
     projectId,
     title,
+    ...(document.markdown === undefined ? undefined : { format: "markdown" as const }),
     tools,
     version,
     threadId: ThreadId.make(threadId),
@@ -632,6 +632,68 @@ saveArtifact(
   now - 2 * MINUTE,
   [{ server: "sentry", tool: "list_issues" }],
 );
+
+/* A document, with a comment that the agent answered and one that waits to be sent. */
+const saveDocument = (
+  key: string,
+  title: string,
+  markdown: string,
+  threadId: string,
+  at: number,
+  edited?: ArtifactVersion["edited"],
+) =>
+  saveArtifact(key, title, Documents.plainPage(title, markdown), threadId, at, [], {
+    markdown,
+    ...(edited === undefined ? undefined : { edited }),
+  });
+
+const syncPlan = readFileSync(new URL("./dev-artifacts/sync-plan.md", import.meta.url), "utf8");
+
+saveDocument(
+  "sync-plan",
+  "Offline notes plan",
+  syncPlan.replace("1 week |", "2 weeks |"),
+  "thr_safari",
+  now - 9 * MINUTE,
+);
+
+saveDocument("sync-plan", "Offline notes plan", syncPlan, "thr_safari", now - 2 * MINUTE);
+
+const documentComments = new Map<string, ReadonlyArray<DocumentComment>>([
+  [
+    "sync-plan",
+    [
+      {
+        id: "a1",
+        quote: "1 week",
+        nth: 0,
+        text: "Is this with the tests? You said two weeks before.",
+        version: 1,
+        at: now - 6 * MINUTE,
+        replies: [
+          {
+            by: "agent",
+            text: "Yes, with the tests. The queue already exists for drafts, so I took the second week out.",
+            at: now - 2 * MINUTE,
+          },
+        ],
+        waiting: false,
+        resolved: false,
+      },
+      {
+        id: "a2",
+        quote: "the last edit wins today",
+        nth: 0,
+        text: "Keep both texts in this case. Losing a note is worse than a double one.",
+        version: 2,
+        at: now - 1 * MINUTE,
+        replies: [],
+        waiting: true,
+        resolved: false,
+      },
+    ],
+  ],
+]);
 
 /* A page an agent put in the side panel. It reads the project's threads, issues and checks. */
 saveArtifact("release", "Release board", sampleArtifact("board"), "thr_orch", now - 1 * MINUTE);
@@ -1338,12 +1400,6 @@ addThread(
       text: "Proposed: Buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
-    Entry.cases.Notice.make({
-      id: "e12",
-      at: now - 1 * MINUTE,
-      text: "Blocked: api.example.com",
-      edit: { projectId, editId: "edt_host" },
-    }),
   ],
 );
 
@@ -1386,24 +1442,7 @@ const agentEdit = (
   };
 };
 
-const blockedHost = agentEdit(
-  "edt_host",
-  `${HOST_TARGET}api.example.com`,
-  "An agent tried to reach api.example.com, and the network access blocked it.",
-  null,
-  "api.example.com",
-  1,
-);
-
 agentEdits.set("proj_farstep", [
-  {
-    ...blockedHost,
-    edit: {
-      ...blockedHost.edit,
-      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
-      state: "proposed",
-    },
-  },
   agentEdit(
     "edt_rule",
     INSTRUCTIONS_TARGET,
@@ -1600,6 +1639,14 @@ addThread(
       artifactId: "export-timing",
       title: "Export timing after the fix",
       version: 2,
+    }),
+    Entry.cases.Artifact.make({
+      id: "s9",
+      at: now - 2 * MINUTE,
+      artifactId: "sync-plan",
+      title: "Offline notes plan",
+      version: 2,
+      format: "markdown",
     }),
   ],
 );
@@ -1822,6 +1869,20 @@ addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.",
     stopped: false,
     page: false,
   }),
+});
+
+const HOSTS = {
+  hosts: ["api.stripe.com", "shopfiles.blob.core.windows.net"],
+  environment: "Default",
+};
+
+addAsking("thr_network", "Import the old invoices", "Import last year's invoices from the shop.", {
+  tool: "mcp__project__network_request",
+  input: JSON.stringify(HOSTS),
+  card: ApprovalCards.hostsCard(
+    HOSTS,
+    "Stripe has the list of invoices, and the shop keeps their PDF files in its own storage at Microsoft. Without both I can import the amounts from your export, but not the files.",
+  ),
 });
 
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
@@ -2469,6 +2530,32 @@ addThread(
   ],
 );
 
+/** One that a used-up plan stopped. It goes on by itself. */
+const usedUp = Fault.limited(
+  "You've hit your session limit · resets 3:45pm",
+  now + 95 * MINUTE,
+  true,
+);
+
+addThread(
+  summary("thr_limit", "Export notes as Markdown", "WaitingOnYou", 3, {
+    waitingReason: Fault.textOf(usedUp),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "l1",
+      at: now - 40 * MINUTE,
+      text: "Add an export of all notes as Markdown files.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "l2",
+      at: now - 12 * MINUTE,
+      text: "The export writes one file for each note. Next I add the button and a test.",
+    }),
+    { ...Fault.notice(usedUp), id: "l3", at: now - 3 * MINUTE },
+  ],
+);
+
 /* Two more projects with something for the inbox. */
 addThread(
   summary("thr_sync", "Sync notes between two laptops", "WaitingOnYou", 14, {
@@ -2554,7 +2641,7 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
 
     if (thread === undefined) return;
 
-    const { ask: _asked, doing: _did, ...before } = thread.summary;
+    const { ask: _asked, doing: _did, reminder: _over, ...before } = thread.summary;
 
     thread.summary = {
       ...before,
@@ -3225,6 +3312,7 @@ const DEV_STEPS = [
 const devUpdateKind = process.env["FARSTEP_DEV_UPDATE"] ?? "";
 let devUpdateStart: number | null = null;
 let devUpdated = devUpdateKind === "newest";
+let devSignIn: UpdateSignIn = "each";
 
 /** Approved after 6 seconds, then a step each 3 seconds. */
 const devUpdate = (): DeploymentUpdate => {
@@ -3238,6 +3326,7 @@ const devUpdate = (): DeploymentUpdate => {
     checkedAt: at - 120_000,
     problem: null,
     run: null,
+    signIn: devUpdateKind === "elsewhere" ? undefined : devSignIn,
   };
 
   if (devUpdateStart === null) return idle;
@@ -3249,8 +3338,11 @@ const devUpdate = (): DeploymentUpdate => {
 
   if (done) devUpdated = true;
 
+  if (!approving && devSignIn === "next") devSignIn = "kept";
+
   return {
     ...idle,
+    signIn: devSignIn,
     changes: devUpdated ? [] : idle.changes,
     run: {
       state: approving ? "approve" : fails ? "failed" : done ? "done" : "working",
@@ -3985,6 +4077,22 @@ const handlers = Api.toLayer({
   ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
+  RemindThread: ({ threadId, at }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread === undefined) return;
+
+      const { reminder: _before, ...rest } = thread.summary;
+
+      thread.summary = at === null ? rest : { ...rest, reminder: { at, due: false } };
+    }),
+  HideAttachments: ({ threadId, hidden }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread !== undefined) thread.summary = { ...thread.summary, attachmentsHidden: hidden };
+    }),
   DeleteThread: ({ threadId }) =>
     Effect.sync(() => {
       threads.delete(threadId);
@@ -4537,6 +4645,43 @@ const handlers = Api.toLayer({
 
       return { ok: true as const, json: JSON.stringify({ items, next: null }) };
     }),
+  SaveDocument: ({ artifactId, markdown, base }) =>
+    Effect.gen(function* () {
+      const head = artifactSummaries.get(artifactId);
+
+      if (head === undefined) return yield* new NotFound({ what: "document", id: artifactId });
+
+      if (head.version !== base) return { saved: false, summary: head };
+
+      saveDocument(artifactId, head.title, markdown, head.threadId, Date.now(), {});
+
+      return { saved: true, summary: artifactSummaries.get(artifactId) ?? head };
+    }),
+  ListDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => documentComments.get(artifactId) ?? []),
+  ChangeDocumentComment: ({ artifactId, change }) =>
+    Effect.gen(function* () {
+      const changed = Documents.changeComments(
+        documentComments.get(artifactId) ?? [],
+        change,
+        Documents.stamp(Date.now(), undefined),
+      );
+
+      if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+      documentComments.set(artifactId, changed.comments);
+
+      return changed.comments;
+    }),
+  SendDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => {
+      const all = documentComments.get(artifactId) ?? [];
+      const sent = Documents.markSent(all, waitingComments(all));
+
+      documentComments.set(artifactId, sent);
+
+      return sent;
+    }),
   CallArtifactTool: ({ artifactId, server, tool, grant }) =>
     Effect.sync(() => {
       const name = `${artifactId}:${server}/${tool}`;
@@ -4572,6 +4717,7 @@ const handlers = Api.toLayer({
 
       artifactSummaries.delete(artifactId);
       artifactVersions.delete(artifactId);
+      documentComments.delete(artifactId);
       yield* patchProject(key, { tabs: withTab(project.tabs ?? [], artifactId, null) });
     }),
   SetArtifactTab: ({ projectId: key, artifactId, tab }) =>
@@ -4827,18 +4973,7 @@ const handlers = Api.toLayer({
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
         else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
-        else if (target.startsWith(HOST_TARGET)) {
-          const host = target.slice(HOST_TARGET.length);
-
-          for (const [index, environment] of environments.entries())
-            environments[index] = {
-              ...environment,
-              allowedHosts: [
-                ...environment.allowedHosts.filter((item) => item !== host),
-                ...(text === null ? [] : [host]),
-              ],
-            };
-        } else if (text === null) filesOf(key).delete(target);
+        else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
@@ -4986,8 +5121,12 @@ const handlers = Api.toLayer({
       return autoNotice;
     }),
   // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
-  GetPrinciples: () => Effect.sync(() => principles),
-  GetPrinciplesFiles: () => Effect.succeed({ present: ["PRODUCT.md", "DESIGN.md"] as const }),
+  GetPrinciples: ({ files }) =>
+    Effect.sync(() =>
+      files === true
+        ? { ...principles, offer: false, present: ["PRODUCT.md", "DESIGN.md"] as const }
+        : principles,
+    ),
   AnswerPrinciples: ({ answer }) =>
     Effect.sync(() => {
       principles = {
@@ -5343,7 +5482,13 @@ const handlers = Api.toLayer({
   GetUpdate: () => Effect.sync(devUpdate),
   StartUpdate: () =>
     Effect.sync(() => {
-      devUpdateStart = Date.now();
+      devUpdateStart = Date.now() - (devSignIn === "kept" ? 6000 : 0);
+
+      return devUpdate();
+    }),
+  KeepUpdateSignIn: ({ keep }) =>
+    Effect.sync(() => {
+      devSignIn = keep ? "next" : "each";
 
       return devUpdate();
     }),

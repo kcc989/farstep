@@ -93,6 +93,12 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
             let merge = ready.then(|| act(p, item, ("merge", "Merge", false), |s, _, item| inbox::merge(s, item)));
             [opens("Review", false)].into_iter().chain(merge).collect()
         }
+        InboxKind::Reminder => {
+            vec![
+                opens("Open", false),
+                act(p, item, ("done", "Done", false), |s, _, item| inbox::finish_reminder(s, item)),
+            ]
+        }
         InboxKind::Broken => {
             let answer = |name: &str, text: &str, how: AnswerBrokenMergePayloadAnswer| {
                 act(p, item, (name, text, false), move |s, _, item| inbox::revert(s, item, how))

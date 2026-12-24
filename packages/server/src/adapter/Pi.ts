@@ -78,7 +78,7 @@ import { AccessGrant } from "../lib/Secrets.ts";
 import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
-import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import { endsTurn } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
@@ -352,11 +352,11 @@ export const partialText = (live: ConversationView["docs"][string] | undefined):
 
 const Titled = EffectSchema.Struct({ title: EffectSchema.String });
 
-/** The title of the page that the model writes now, in a call of `page_write`, or null. */
+/** The title of the page that the model writes now, in a call of `page_write` or `document_write`, or null. */
 export const partialPage = (live: ConversationView["docs"][string] | undefined): string | null => {
   const part = Option.getOrNull(decodeLivePartial(live))?.generation?.message?.content.at(-1);
 
-  if (part?.type !== "toolCall" || part.name?.endsWith(PAGE_WRITE) !== true) return null;
+  if (part?.type !== "toolCall" || !writesArtifact(part.name)) return null;
 
   return Option.match(EffectSchema.decodeUnknownOption(Titled)(part.arguments), {
     onNone: () => A_PAGE,

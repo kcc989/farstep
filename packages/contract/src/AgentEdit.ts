@@ -15,7 +15,10 @@ export const BUTTONS_TARGET = "buttons";
 /** Before the id of an automation: agents change those with tools of their own. */
 export const AUTOMATION_TARGET = "automation:";
 
-/** Before a host that the network access refused: a yes adds it to the project's environment. */
+/**
+ * Before a host that the network access refused, in records from before agents asked for hosts
+ * with `network_request`. A yes adds it to the project's environment.
+ */
 export const HOST_TARGET = "host:";
 
 export const AgentEditState = Schema.Literals([

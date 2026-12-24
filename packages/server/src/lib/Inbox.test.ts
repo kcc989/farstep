@@ -108,3 +108,23 @@ it("does not count what is put away, until it changes or the day is over", () =>
 
   expect(inboxCount(over)).toBe(1);
 });
+
+it("leaves out a thread that is set aside, until its reminder is due", () => {
+  const at = 5;
+  const aside = { reminder: { at, due: false } };
+  const due = { reminder: { at, due: true } };
+
+  const project = source("a", [
+    thread("1", "WaitingOnYou", { ...aside, waitingReason: "Which color?" }),
+    thread("2", "ReadyForReview", { ...aside, changes: [change] }),
+    thread("3", "Idle", aside),
+    thread("4", "Idle", due),
+    // It is there with its change, and not twice.
+    thread("5", "ReadyForReview", { ...due, changes: [change] }),
+  ]);
+
+  expect(items([project]).map((item) => [item.id, item.kind])).toEqual([
+    ["thread:4", "reminder"],
+    ["thread:5", "change"],
+  ]);
+});

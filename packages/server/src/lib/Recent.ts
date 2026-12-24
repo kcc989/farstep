@@ -95,3 +95,107 @@ export const recentOf = (entries: ReadonlyArray<Entry>, limit = RECENT_LIMIT) =>
 
   return `<recent-conversation>\n${RECENT_HEAD}\n\n${left}${kept.toReversed().join("\n\n")}\n</recent-conversation>\n\n`;
 };
+
+/** How much of an earlier conversation a new session gets, in characters (about 15K tokens). */
+export const CARRY_LIMIT = 60_000;
+
+/** The most of one entry when not all fits, so that one pasted log does not take all the room. */
+const ENTRY_SHARE = 1 / 6;
+
+/** Of the last tool result: the verdict of a test or a build stands at its end. */
+const RESULT_LIMIT = 2_000;
+
+const shortened = (text: string, limit: number) =>
+  text.length <= limit
+    ? text
+    : `${text.slice(0, Math.ceil(limit / 3))}\n[...]\n${text.slice(-Math.floor((limit * 2) / 3))}`;
+
+const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.ToolResult(entry);
+
+/**
+ * The conversation for a session that has not seen it. All of it when it fits. Else what the
+ * work cannot go on without comes first: the last and the first request, the last answer and the
+ * last result. Then the messages from the newest back, and then the tool steps. A line stands
+ * where something is left out.
+ */
+export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
+  const items = entries.flatMap((entry) => {
+    const text = conversationLines([entry]).join("\n\n");
+
+    return text === "" ? [] : [{ entry, text }];
+  });
+
+  const whole = items.map(({ text }) => text).join("\n\n");
+
+  if (whole.length <= limit) return whole;
+
+  const kept = new Map<number, string>();
+  let room = limit;
+
+  /** Keep an entry, or say that there is no room for it. */
+  const keep = (at: number, text: string) => {
+    if (kept.has(at)) return true;
+
+    const short = shortened(text, Math.floor(limit * ENTRY_SHARE));
+
+    if (short.length + 2 > room) return false;
+
+    kept.set(at, short);
+    room -= short.length + 2;
+
+    return true;
+  };
+
+  const needed = [
+    items.findLastIndex(({ entry }) => Entry.guards.User(entry)),
+    items.findLastIndex(({ entry }) => Entry.guards.Assistant(entry)),
+    items.findIndex(({ entry }) => Entry.guards.User(entry)),
+  ];
+
+  for (const at of needed) {
+    const item = items[at];
+
+    if (item !== undefined) keep(at, item.text);
+  }
+
+  const last = items.findLastIndex(({ entry }) => Entry.guards.ToolResult(entry));
+  const result = items[last]?.entry;
+
+  if (result !== undefined && Entry.guards.ToolResult(result))
+    keep(
+      last,
+      `${result.isError ? "Tool error" : "Tool result"}: ${shortened(result.output, RESULT_LIMIT)}`,
+    );
+
+  const newestFirst = [...items.entries()].toReversed();
+
+  for (const steps of [false, true])
+    for (const [at, { entry, text }] of newestFirst)
+      if (isStep(entry) === steps && !keep(at, text)) break;
+
+  const out: Array<string> = [];
+  let missing = 0;
+
+  const markMissing = () => {
+    if (missing > 0) out.push(`(${missing} ${missing === 1 ? "entry" : "entries"} left out here.)`);
+
+    missing = 0;
+  };
+
+  for (const at of items.keys()) {
+    const text = kept.get(at);
+
+    if (text === undefined) missing += 1;
+    else {
+      markMissing();
+      out.push(text);
+    }
+  }
+
+  markMissing();
+
+  return `${CARRY_HEAD}\n\n${out.join("\n\n")}`;
+};
+
+const CARRY_HEAD =
+  "The conversation is too long to give in full. You have the first request, the newest messages and the last result. For a message that is left out, read this thread with the tool `thread_read` of the `project` server, when you have it.";

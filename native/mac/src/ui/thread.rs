@@ -27,8 +27,8 @@ use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadChange,
-    ThreadKind, ThreadState, ThreadSummary,
+    ArtifactFormat, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
+    ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -65,6 +65,7 @@ enum Block<'a> {
         artifact_id: &'a str,
         title: &'a str,
         version: f64,
+        is_document: bool,
     },
     /// An MCP server asked the person for input.
     Input(mcp_input::Request<'a>),
@@ -139,9 +140,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::Artifact { artifact_id, tab: Some(change), .. } => {
                 blocks.push((id, Block::Tab { artifact_id, change }));
             }
-            Entry::Artifact { artifact_id, title, version, .. } => {
-                blocks.push((id, Block::Artifact { artifact_id, title, version: version.0 }))
-            }
+            Entry::Artifact { artifact_id, title, version, format, .. } => blocks.push((
+                id,
+                Block::Artifact {
+                    artifact_id,
+                    title,
+                    version: version.0,
+                    is_document: *format == Some(ArtifactFormat::Markdown),
+                },
+            )),
             Entry::McpInput { input_id, server, tool, requests, .. } => {
                 let done = answered.get(input_id.as_str()).copied();
                 blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
@@ -416,7 +423,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     .child(more)
 }
 
-/// `.thread-menu`: Resolve and Share beside another chat, Fork, Star or Unstar, Rename, and
+/// `.thread-menu`: Resolve and Share beside another chat, Fork, Pin or Unpin, Rename, and
 /// Delete, which asks again before it deletes.
 fn thread_menu(s: &mut State, tx: &mut Tx) {
     let thread = s.data.thread.as_ref();
@@ -428,7 +435,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([PopupItem::new("fork", "Fork thread")])
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([
-            PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+            PopupItem::new("pin", if starred { "Unpin" } else { "Pin" }),
             PopupItem::new("rename", "Rename"),
             PopupItem::new("delete", "Delete"),
         ]);
@@ -437,7 +444,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
         Some("share") => on_side(s, right, open_share),
-        Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
+        Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
             let s = s.side(right);
             let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();
@@ -681,11 +688,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(message_prose(s, text, p))
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
-            Block::Artifact { artifact_id, title, version } => {
+            Block::Artifact { artifact_id, title, version, is_document } => {
                 // Only a thread has a place for the page beside its chat.
                 let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
                 let open = artifact_id.to_owned();
-                let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
+                let (kind, glyph) =
+                    if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
+                let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
                 let card = elevate(
                     row()
                         .w_full()
@@ -706,7 +715,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                         .radius(tokens::RADIUS_CONTROL)
                         .fill(p.sunken.c())
                         .border(1.0, p.line.c())
-                        .child(icon(&icons::ARTIFACT, 18.0, p.ink2.c())),
+                        .child(icon(glyph, 18.0, p.ink2.c())),
                 )
                 .child(
                     col()

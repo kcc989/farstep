@@ -55,7 +55,7 @@ pub fn open(
     if s.select.take().is_some_and(|menu| menu.anchor == anchor) {
         return;
     }
-    s.model_menu = None;
+    (s.model_menu, s.thread_menu) = (None, None);
     let mark = options.current();
     if let Some(at) = mark {
         tx.scroll_into_view(row_key(at));

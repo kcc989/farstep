@@ -11,7 +11,8 @@ use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
     EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, McpInputAnswer,
-    McpInputAnswerContent, QueueMerge, QueueMergePayload, SetInboxLater, SetInboxLaterPayload,
+    McpInputAnswerContent, QueueMerge, QueueMergePayload, RemindThread, RemindThreadPayload, SetInboxLater,
+    SetInboxLaterPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -141,6 +142,13 @@ pub fn merge(s: &mut State, item: &InboxItem) {
     let Some(thread_id) = item.thread_id.clone() else { return };
     let payload = QueueMergePayload { thread_id, on: true };
     answer(s, item, move |client| client.call::<QueueMerge>(&payload).map(|_| ()));
+}
+
+/// The person is done with a reminder that was due.
+pub fn finish_reminder(s: &mut State, item: &InboxItem) {
+    let Some(thread_id) = item.thread_id.clone() else { return };
+    let payload = RemindThreadPayload { thread_id, at: None };
+    answer(s, item, move |client| client.call::<RemindThread>(&payload));
 }
 
 /// What happens after a merge that broke the default branch.

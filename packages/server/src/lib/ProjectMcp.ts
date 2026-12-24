@@ -171,7 +171,13 @@ export interface Caller {
 
 /** A thread that was started, or why none was. */
 export type Started =
-  | { readonly ok: true; readonly id: string; readonly title: string }
+  | {
+      readonly ok: true;
+      readonly id: string;
+      readonly title: string;
+      /** Why its result does not come back to a worker that asked to wait for it. */
+      readonly noWait?: string | undefined;
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** `criteria` and `blockedBy` left out: they stay as they are. */
@@ -327,6 +333,11 @@ const WORK_TOOLS = [
       properties: {
         title: { type: "string", description: "Sentence case, 3 to 6 words." },
         task: { type: "string" },
+        wait: {
+          type: "boolean",
+          description:
+            "True when your own task needs that thread's result. Do what does not depend on it, then end your turn with no report: its result comes as your next message. Never sleep or poll for it. Omit it for work that you only hand off.",
+        },
       },
       required: ["title", "task"],
       additionalProperties: false,
@@ -520,6 +531,7 @@ const Args = Schema.Struct({
   criteria: Schema.optional(Schema.Array(Schema.String)),
   blockedBy: Schema.optional(Schema.Array(Schema.Int)),
   goal: Schema.optional(Schema.Boolean),
+  wait: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -588,13 +600,21 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
 
-    const wanted: Wanted = fromChat ? { model: named(args.model), effort: args.effort } : {};
+    const wanted: Wanted = fromChat
+      ? { model: named(args.model), effort: args.effort }
+      : { wait: args.wait === true };
+
     const started = yield* deps.start(title, task, wanted);
 
+    const next =
+      wanted.wait !== true
+        ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
+        : started.ok && started.noWait !== undefined
+          ? `Its result does not come back to you: ${started.noWait}`
+          : "Its result comes to you as your next message. Do what does not depend on it, then end your turn with no report. Do not poll it.";
+
     return started.ok
-      ? ok(
-          `Started the thread "${started.title}" (id ${started.id}). It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn.`,
-        )
+      ? ok(`Started the thread "${started.title}" (id ${started.id}). ${next}`)
       : fail(`No thread was started: ${started.reason}`);
   });
 

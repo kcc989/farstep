@@ -4,8 +4,8 @@
 use crate::app::{Route, State, Update, run_job};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    AnswerPrinciples, AnswerPrinciplesPayload, GetPrinciples, GetPrinciplesFiles, GetProjectPayload, Principles,
-    PrinciplesAnswer, PrinciplesFile,
+    AnswerPrinciples, AnswerPrinciplesPayload, GetPrinciples, GetPrinciplesPayload, Principles, PrinciplesAnswer,
+    PrinciplesFile,
 };
 use crate::rpc::Client;
 
@@ -26,12 +26,13 @@ pub struct News {
 }
 
 pub fn read(client: &Client, project_id: &str) -> Option<Principles> {
-    client.call::<GetPrinciples>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()
+    client.call::<GetPrinciples>(&GetPrinciplesPayload { project_id: project_id.to_owned(), files: None }).ok()
 }
 
 fn read_files(client: &Client, project_id: &str) -> Option<Vec<PrinciplesFile>> {
-    // An older deployment does not know this call.
-    client.call::<GetPrinciplesFiles>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()?.present
+    // An older deployment answers without them.
+    let payload = GetPrinciplesPayload { project_id: project_id.to_owned(), files: Some(Some(true)) };
+    client.call::<GetPrinciples>(&payload).ok()?.present.flatten()
 }
 
 /// Asks which files the repository has. The page does not wait for it: a Git host can be slow.

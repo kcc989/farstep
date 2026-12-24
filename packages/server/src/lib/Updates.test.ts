@@ -49,7 +49,7 @@ const installed = {
   branch: "main",
   version: OLD,
   at: Date.parse("2026-12-23T01:00:00Z"),
-  settings: { FARSTEP_NAME: "Farstep", FARSTEP_COST: "on" },
+  settings: { FARSTEP_NAME: "Farstep", FARSTEP_COST: "on", FARSTEP_DEPLOYS: "off" },
 };
 
 /** A Cloudflare and a GitHub that say yes, unless a test changes one of these. */
@@ -64,7 +64,7 @@ const world = {
             "README.md": "# Changelog",
           },
     ),
-  token: () => Response.json({ access_token: "secret-access" }),
+  token: (_asked: URLSearchParams): Response => Response.json({ access_token: "secret-access" }),
   account: () => Response.json({ success: true, result: [] }),
   status: () => Response.json({ started: true, exitCode: 0, steps: ["Finishing"], tail: "" }),
 };
@@ -72,7 +72,7 @@ const world = {
 let calls: Array<string> = [];
 let sent: Array<string> = [];
 
-const answer = (method: string, url: URL) => {
+const answer = (method: string, url: URL, body: string) => {
   if (url.hostname === "github.com") return new Response(FEED);
 
   if (url.hostname === "codeload.github.com")
@@ -90,7 +90,7 @@ const answer = (method: string, url: URL) => {
       interval: 5,
     });
 
-  if (url.pathname === "/oauth2/token") return world.token();
+  if (url.pathname === "/oauth2/token") return world.token(new URLSearchParams(body));
 
   if (url.pathname === "/oauth2/revoke") return new Response("");
 
@@ -163,7 +163,7 @@ beforeEach(() => {
     calls.push(`${init?.method ?? "GET"} ${url.hostname}${url.pathname}`);
     sent.push(String(init?.body ?? ""));
 
-    return answer(init?.method ?? "GET", url);
+    return answer(init?.method ?? "GET", url, String(init?.body ?? ""));
   });
 });
 
@@ -280,4 +280,75 @@ it("says whether an update that failed changed something, and cleans up", async 
   world.status = stops(["Installing the packages", Updates.DEPLOY_STEP]);
   await updates().start();
   expect((await toTheEnd())?.problem).toContain("some parts can be new");
+});
+
+/** Gives a new sign-in each time, and takes only the last one, as Cloudflare does. */
+const renews = () => {
+  let count = 0;
+
+  return (asked: URLSearchParams) => {
+    const last = asked.get("refresh_token");
+
+    if (last !== null && last !== `stays-${count}`)
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+
+    count += 1;
+
+    return Response.json({ access_token: "secret-access", refresh_token: `stays-${count}` });
+  };
+};
+
+it("asks for the approval one time when the sign-in stays", async () => {
+  world.token = renews();
+  expect((await updates().view(false)).signIn).toBe("each");
+  expect((await updates().keep(true)).signIn).toBe("next");
+
+  expect((await updates().start()).run?.state).toBe("approve");
+  expect(sent.some((body) => body.includes("offline_access"))).toBe(true);
+  expect(await toTheEnd()).toMatchObject({ state: "done" });
+  expect((await updates().view(false)).signIn).toBe("kept");
+  expect(revoked()).toBe(false);
+
+  // Two more: each one spends the sign-in and gets the next.
+  for (const _ of [1, 2]) {
+    expect((await updates().start()).run).toMatchObject({ state: "working", url: "" });
+    expect(await toTheEnd()).toMatchObject({ state: "done" });
+  }
+
+  expect(calls.filter((call) => call.endsWith("/device/auth"))).toHaveLength(1);
+  expect(revoked()).toBe(false);
+  // The container and the storage never see it.
+  expect(sent.filter((body) => body.startsWith("{")).join("")).not.toContain("stays-");
+  expect([...stored.values()].join("")).not.toContain("stays-");
+
+  expect((await updates().keep(false)).signIn).toBe("each");
+  expect(sent.at(-1)).toContain("token=stays-3");
+  expect((await updates().start()).run?.state).toBe("approve");
+});
+
+it("asks again when the sign-in ended or a new version needs more", async () => {
+  world.token = renews();
+  await updates().keep(true);
+  await updates().start();
+  await toTheEnd();
+
+  world.token = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+  expect(await updates().start()).toMatchObject({ run: { state: "approve" }, signIn: "next" });
+
+  world.token = renews();
+  await toTheEnd();
+  installed.settings.FARSTEP_DEPLOYS = "on";
+  expect(await updates().start()).toMatchObject({ run: { state: "approve" }, signIn: "next" });
+  installed.settings.FARSTEP_DEPLOYS = "off";
+});
+
+it("keeps no sign-in to another account", async () => {
+  world.token = renews();
+  world.account = () => Response.json({ success: false }, { status: 403 });
+  await updates().keep(true);
+  await updates().start();
+
+  expect(await toTheEnd()).toMatchObject({ state: "failed" });
+  expect(sent.at(-1)).toContain("token=stays-1");
+  expect((await updates().view(false)).signIn).toBe("next");
 });

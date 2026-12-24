@@ -3,16 +3,19 @@
 
 use rune::{El, col, el, row};
 
+use super::controls::switch;
 use super::flat::{bad, line, more, note, primary, section, soft_button};
 use super::integrations::external;
 use super::parts::{icon, label, spinner};
 use crate::app::{State, ago, now_ms};
-use crate::generated::contract::{DeploymentUpdate, Role, UpdateChange, UpdateKind, UpdateRun, UpdateState};
+use crate::generated::contract::{
+    DeploymentUpdate, Role, UpdateChange, UpdateKind, UpdateRun, UpdateSignIn, UpdateState,
+};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 use crate::update::{Own, own, restart_now};
-use crate::version::{Known, Older, cancel, look, start};
+use crate::version::{Known, Older, cancel, keep_sign_in, look, start};
 
 /// Which part under the row is open: a key in `State::open_steps`.
 const CHANGES: &str = "deployment-changes";
@@ -79,13 +82,38 @@ fn steps(p: &Palette, run: &UpdateRun) -> El {
     }))
 }
 
-fn running(s: &State, p: &Palette, run: &UpdateRun, busy: bool) -> Vec<El> {
+/// `signInRow`. Not while an update goes on: it uses the sign-in.
+fn sign_in_row(p: &Palette, update: &DeploymentUpdate) -> Option<El> {
+    if update.run.as_ref().is_some_and(|run| matches!(run.state, UpdateState::Approve | UpdateState::Working)) {
+        return None;
+    }
+    // `signInText` in the contract.
+    let (on, sub) = match update.sign_in.flatten()? {
+        UpdateSignIn::Each => (
+            false,
+            "You approve each update on Cloudflare. Turn this on, and Farstep keeps a sign-in that can change your Cloudflare account.",
+        ),
+        UpdateSignIn::Next => (true, "You approve the next update on Cloudflare. The ones after it start at once."),
+        UpdateSignIn::Kept => (
+            true,
+            "An update starts at once. Farstep keeps a sign-in that can change your Cloudflare account. Turn this off to remove it.",
+        ),
+    };
+    let toggle = switch(p, on).key("deployment-sign-in").on_press(move |s: &mut State| keep_sign_in(s, !on));
+    Some(line(p, None, "Stay signed in to Cloudflare", sub, [toggle]))
+}
+
+fn running(s: &State, p: &Palette, update: &DeploymentUpdate, run: &UpdateRun, busy: bool) -> Vec<El> {
     let faded = |button: El| if busy { button.opacity(0.45) } else { button };
     let problem = run.problem.as_deref().unwrap_or_default();
     match run.state {
         UpdateState::Approve => {
-            let sub =
-                format!("Compare the code there: {}. Farstep gives this access back when the update ends.", run.code);
+            // `approveText` in the contract.
+            let after = match update.sign_in.flatten() {
+                Some(UpdateSignIn::Next) => "Farstep keeps this sign-in for the next updates.",
+                _ => "Farstep gives this access back when the update ends.",
+            };
+            let sub = format!("Compare the code there: {}. {after}", run.code);
             let side = [
                 faded(soft_button(p, "Cancel")).key("deployment-cancel").on_press(cancel),
                 external(p, "Open Cloudflare", true, run.url.clone()).key("deployment-approve"),
@@ -222,8 +250,8 @@ pub fn view(s: &State, p: &Palette) -> El {
     let run = update
         .and_then(|update| update.run.as_ref())
         .filter(|run| run.state != UpdateState::Done || run.problem.is_some());
-    let first = match run {
-        Some(run) => running(s, p, run, known.busy),
+    let first = match update.zip(run) {
+        Some((update, run)) => running(s, p, update, run, known.busy),
         None => vec![next(p, &known, &own, admin)],
     };
     // Which one, when there are more.
@@ -244,6 +272,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         ([], _) => None,
         (changes, _) => Some(fold(s, p, CHANGES, "What is new", || groups(p, changes))),
     });
+    let sign_in = update.and_then(|update| sign_in_row(p, update));
     let error = known.error.as_ref().map(|error| bad(p, error));
-    section(p, "Updates", None, first.into_iter().chain([parts]).chain(changes).chain(error))
+    section(p, "Updates", None, first.into_iter().chain([parts]).chain(changes).chain(sign_in).chain(error))
 }

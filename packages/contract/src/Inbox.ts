@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import type { Merges } from "./Merge.ts";
-import { changesOf, ThreadAsk, type ThreadSummary } from "./Thread.ts";
+import { changesOf, isAside, ThreadAsk, type ThreadSummary } from "./Thread.ts";
 
 /**
  * All that needs the person, of every project that they can open. An item is not a message: it is
@@ -30,6 +30,8 @@ export const InboxKind = Schema.Literals([
   "broken",
   /** A finished change that a person looks at or merges. */
   "change",
+  /** The person asked to be reminded of the thread, and it is time. */
+  "reminder",
   /** `ref` is the agent edit. */
   "edit",
 ]);
@@ -99,5 +101,6 @@ export const inboxCount = (items: ReadonlyArray<InboxItem>) =>
 /** Finished, and a person says what happens to the change: it is not in the merge queue yet. */
 export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
   thread.state === "ReadyForReview" &&
+  !isAside(thread) &&
   changesOf(thread).some((change) => change.state === "open") &&
   !queue.some((item) => item.threadId === thread.id);

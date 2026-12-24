@@ -11,6 +11,8 @@ import { effortsOf } from "./ModelEfforts.ts";
 export interface Wanted {
   readonly model?: string | undefined;
   readonly effort?: Effort | undefined;
+  /** The worker that starts it goes on from its result. */
+  readonly wait?: boolean | undefined;
 }
 
 /** What the thread gets. Null follows the project. */

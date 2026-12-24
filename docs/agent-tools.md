@@ -17,6 +17,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |
 | `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
 | `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                                                   |
+| `network_request`                                                              | Ask the owner to open blocked hosts, all in one card, with a reason.                                           |
 | `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                              |
 | `wake_me`, `ask_owner`                                                         | Reminders, and a question card: each choice can say what it leads to, and one can be recommended.              |
 | `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                  |
@@ -38,7 +39,7 @@ use the caller's own change. The same tools work on both hosts.
 
 - The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
   chat's "off" rules itself, for a CLI that asks no one.
-- `change_merge`, `merge_grant` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
+- `change_merge`, `merge_grant`, `settings_update` and `network_request` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
   each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
   again, and the merge itself takes only that commit. `change_merge` does not ask when the
@@ -146,16 +147,16 @@ change; workers and the project chat have it for when a person asks.
 
 ## Limits
 
-| What                                         | Limit                                                       |
-| -------------------------------------------- | ----------------------------------------------------------- |
-| Threads started by one worker's agent        | 3 an hour                                                   |
-| Threads started by all agents of a project   | 10 an hour (`thread_start` by the project chat not counted) |
-| Threads the project chat starts or continues | 4 for one message                                           |
-| Messages from one worker                     | 6 an hour, also counting `farstep-message` blocks           |
-| Issues created by one thread                 | 20 an hour                                                  |
-| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
-| Changes with `customize`                     | 20 an hour in one project; the last 100 are kept            |
-| Automations made by agents                   | 10 in a project; a schedule at most once an hour            |
+| What                                                                | Limit                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Threads started by one worker's agent                               | 3 an hour                                                   |
+| Threads started by all agents of a project                          | 10 an hour (`thread_start` by the project chat not counted) |
+| Threads the project chat starts or continues                        | 4 for one message                                           |
+| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks           |
+| Issues created by one thread                                        | 20 an hour                                                  |
+| Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                      |
+| Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept            |
+| Automations made by agents                                          | 10 in a project; a schedule at most once an hour            |
 
 ## The project chat
 

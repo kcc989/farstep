@@ -643,10 +643,12 @@ pub fn restart_now(s: &mut State, tx: &mut Tx) {
 fn at_rest(s: &State) -> bool {
     matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..))
         && s.beside.is_none()
+        && !crate::thread_window::any()
         && s.layer.is_none()
         && s.share.is_none()
         && s.chat_name.is_none()
         && s.renaming.is_none()
+        && s.thread_name.is_none()
         && s.editing.is_none()
         && s.own_answer.as_ref().is_none_or(|(_, text)| text.text.trim().is_empty())
         && matches!(s.voice, Voice::Idle)

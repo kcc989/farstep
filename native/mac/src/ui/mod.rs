@@ -12,6 +12,7 @@ mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod document;
 mod edits;
 mod environment;
 mod explain;
@@ -38,13 +39,14 @@ mod preferences;
 mod preview;
 mod principles;
 mod projects;
-mod prose;
+pub mod prose;
 mod reactions;
 mod repos;
 mod review;
 mod reviews;
 mod select;
 mod share;
+mod shortcuts;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
@@ -52,6 +54,7 @@ mod steps;
 mod tasks;
 mod team;
 pub(crate) mod thread;
+mod thread_menu;
 mod threads;
 mod tools;
 mod usage;
@@ -106,10 +109,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
     let page_room = if split { space - sizes::beside(s, space) } else { space };
-    let show = hidden.then(|| {
+    // A thread in a window of its own has no sidebar to show.
+    let alone = s.alone.is_some();
+    let show = (hidden && !alone).then(|| {
         sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
     });
-    let title_at = if hidden { lead + 46.0 } else { 24.0 };
+    let title_at = match (hidden, alone) {
+        (_, true) => lead + 14.0,
+        (true, _) => lead + 46.0,
+        _ => 24.0,
+    };
     row()
         .w_full()
         .h_full()
@@ -158,6 +167,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
         .children(select::view(s, &p, field))
+        .children(thread_menu::view(s, &p))
+        .children(document::bubble(shown, &p, cx))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
@@ -171,7 +182,6 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at),
-        Route::Usage => usage::view(s, p),
         Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
         // These stand over the page (`window.rs`).
         Route::General
@@ -179,7 +189,9 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Memory
         | Route::Models
         | Route::Tools
+        | Route::Shortcuts
         | Route::Account
+        | Route::Usage
         | Route::Team
         | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
