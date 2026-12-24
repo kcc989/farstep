@@ -42,6 +42,8 @@ interface Chat {
   session: AgentSession | null;
   told: { readonly first: ReadonlyArray<Section>; readonly now: ReadonlyArray<Section> };
   report: WorkerReport | null;
+  /** What the last report says in the chat itself. */
+  words: string;
   tools: Array<string>;
   turns: number;
   asked: string;
@@ -236,6 +238,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       session: null,
       told: { first: [], now: [] },
       report: null,
+      words: "",
       tools: [],
       turns: 0,
       asked: "",
@@ -424,13 +427,18 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
       if (Option.isNone(given)) return "error: the arguments do not match the tool's schema";
 
-      chat.report = Report.reportOf(given.value, "");
+      const report = Report.complete(given.value, chat.report);
+
+      if (report === null) return "error: give a reply or a summary";
+
+      chat.report = Report.reportOf(report, "");
+      chat.words = Report.wordsOf(report);
 
       // As the end of a turn in Thread.ts: "done" opens the change.
-      if (given.value.outcome === "done" && !changes.has(chat.id) && fixed)
+      if (report.outcome === "done" && !changes.has(chat.id) && fixed)
         changes.set(chat.id, {
-          title: given.value.title ?? chat.title,
-          body: given.value.body ?? given.value.summary,
+          title: report.title ?? chat.title,
+          body: report.body ?? report.summary,
         });
 
       return "Reported.";
@@ -677,7 +685,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
     // As the end of a turn in Thread.ts: the summary is the last message when there is no other.
     if (fixed && failed === null && chat.report !== null && Report.lacksLastWords(chat.entries)) {
-      said = chat.report.summary;
+      said = chat.words;
       chat.entries.push(Entry.cases.Assistant.make({ ...stamp(), text: said }));
     }
 

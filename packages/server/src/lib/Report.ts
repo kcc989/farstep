@@ -14,7 +14,8 @@ const NOT_BLANK = Schema.String.check(Schema.isPattern(/\S/));
 
 export const Submitted = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
-  summary: NOT_BLANK,
+  reply: Schema.optional(Schema.NullOr(Schema.String)),
+  summary: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   body: Schema.optional(Schema.NullOr(Schema.String)),
   prUrl: Schema.optional(Schema.NullOr(Schema.String)),
@@ -25,13 +26,49 @@ export const Submitted = Schema.Struct({
 
 export type Submitted = typeof Submitted.Type;
 
+/** A report that has its summary, from this call or from the turn before. */
+export const Complete = Schema.Struct({ ...Submitted.fields, summary: NOT_BLANK });
+
+export type Complete = typeof Complete.Type;
+
 /** The report as a thread keeps it until its turn ends. */
-export const Kept = Schema.Struct({ requestId: Schema.String, report: Submitted });
+export const Kept = Schema.Struct({ requestId: Schema.String, report: Complete });
+
+const textOf = (value: string | null | undefined) =>
+  value?.trim() === "" ? null : (value ?? null);
+
+/**
+ * The report with its summary, or null when the call has no words at all. "Merge it" gets a reply
+ * of a few words, and the project chat, the inbox and the merge commit go on with what the last
+ * report said about the work. A question or a failure is always news, so its reply is the summary.
+ */
+export const complete = (given: Submitted, last: WorkerReport | null): Complete | null => {
+  const summary = textOf(given.summary);
+
+  if (summary !== null) return { ...given, summary };
+
+  const reply = textOf(given.reply);
+
+  if (reply === null) return null;
+
+  if (given.outcome !== "done" || last?.outcome !== "done") return { ...given, summary: reply };
+
+  return {
+    ...given,
+    summary: last.summary,
+    prUrl: given.prUrl ?? last.prUrl,
+    testsPassed: given.testsPassed ?? last.testsPassed,
+    testsFailed: given.testsFailed ?? last.testsFailed,
+  };
+};
+
+/** What the agent says in its own chat with a report. */
+export const wordsOf = (report: Complete) => textOf(report.reply) ?? report.summary;
 
 export const TOOL = {
   name: REPORT_TOOL,
   description:
-    "Report the result of your turn to the owner and the project chat. Call it once at the end of every turn, after your last commit: Farstep ends your turn there and shows the summary in this chat too. When the owner needs more than a summary, such as the answer to a question, write that whole message ahead of the call, in the same step; this chat then shows it in place of the summary. When the outcome is done, Farstep pushes your commits and opens the pull request if there is none yet, so you need no other call for that. If you did more work after a call, call it again: the last one counts.",
+    'Report the result of your turn to the owner and the project chat. Call it once at the end of every turn, after your last commit: Farstep ends your turn there. `summary` tells the project chat what the work gives; `reply` answers the owner in this chat. Your first report needs only a `summary`. Later, a turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer, write it ahead of the call, in the same step; this chat then shows it in place of both. When the outcome is done, Farstep pushes your commits and opens the pull request if there is none yet, so you need no other call for that. If you did more work after a call, call it again: the last one counts.',
   inputSchema: {
     type: "object",
     properties: {
@@ -41,10 +78,15 @@ export const TOOL = {
         description:
           "done: you did what the message asked, or answered it. blocked: you need something from the owner first. failed: you could not do it.",
       },
+      reply: {
+        type: "string",
+        description:
+          'Your answer to the message that started this turn, when you have reported on this work before. Most often one short sentence, such as "It merges by itself in a few minutes." for "Merge it". The owner has read your earlier messages, so say only what is new. Without it, this chat shows the summary.',
+      },
       summary: {
         type: "string",
         description:
-          "What the owner reads about this thread in the project chat, so write it for a person who has not seen your work: two to four short, plain sentences. Start with the result: what works now, or the answer to the question. Then, in a few words, how you checked it, and only what the owner must know, decide or do: a limit, a choice that you made for them, a restart, or a check that did not run. Leave out your steps, the setup of your workspace, lists of files, names in code and test counts, unless the owner asked for them; the pull request and the tests have their own fields. It replaces your last report, so when a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
+          'What the work gives, for the owner, who has not seen it and may not know the code: one to three short, plain sentences. Start with what they can do or see now, or the answer to the question: "Photos open at once now, also in large albums.", not "Added a thumbnail cache, which cut the load time from 900 to 40 ms; all 31 tests pass." Then only what they must know, decide or do, such as a choice that you made for them or a part that does not work. A reader who does not know the code must understand each word, so how it works inside, measurements, files and tests go in `body` and the test fields. When something that matters was not tested, say what the owner should try. When blocked: the question for the owner. Omit it when the work gives the same as in your last report, such as after a merge or checks that passed: that report then stands.',
       },
       title: {
         type: "string",
@@ -54,14 +96,14 @@ export const TOOL = {
       body: {
         type: "string",
         description:
-          "The text of the pull request that this report opens, for its reviewer: what was wrong or missing, what you changed, and how you checked it. Omit it for a small change: the summary is used.",
+          "The text of the pull request that this report opens, for its reviewer: what was wrong or missing, what you changed, and how you checked it. Omit it when the summary tells a reviewer enough: it is then used.",
       },
       prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },
       testsFailed: { type: "integer", description: "Omit when you ran no tests." },
       failureCause: { type: "string", description: "Only when blocked or failed: why." },
     },
-    required: ["outcome", "summary"],
+    required: ["outcome"],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false },
@@ -75,16 +117,14 @@ const PR_URL = /https:\/\/[^\s)]+\/(?:pull|-\/merge_requests)\/\d+/;
 export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
 
 /** The block of an agent whose prompt is from before the tool. */
-const Block = Schema.Struct({ ...Submitted.fields, summary: Schema.optional(Schema.String) });
-
 const blockOf = (text: string) =>
   Option.fromNullishOr(REPORT_FENCE.exec(text)?.[1]).pipe(
-    Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(Block))(json)),
+    Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(Submitted))(json)),
     Option.getOrNull,
   );
 
 /** The report of a turn, from the tool call that reported it and the turn's last text. */
-export const reportOf = (submitted: Submitted | null, text: string): WorkerReport => {
+export const reportOf = (submitted: Complete | null, text: string): WorkerReport => {
   const given = submitted ?? blockOf(text);
   const prose = withoutReportBlock(text);
   const linked = PR_URL.exec(prose)?.[0] ?? null;
@@ -114,7 +154,7 @@ export const reportOf = (submitted: Submitted | null, text: string): WorkerRepor
 };
 
 /**
- * Whether the thread's chat needs the report's summary as the agent's last message. Not when the
+ * Whether the thread's chat needs the words of the report as the agent's last message. Not when the
  * agent wrote one in the step of its report, or after it.
  */
 export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
@@ -131,6 +171,20 @@ export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
   return !entries
     .slice(before + 1)
     .some((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
+};
+
+/** The last text of the agent after the newest message to it, or null. */
+export const lastWordsIn = (entries: ReadonlyArray<Entry>) => {
+  const asked = entries.findLastIndex(
+    (entry) =>
+      Entry.guards.User(entry) || (Entry.guards.Message(entry) && entry.direction === "in"),
+  );
+
+  const last = entries
+    .slice(asked + 1)
+    .findLast((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
+
+  return last !== undefined && Entry.guards.Assistant(last) ? withoutReportBlock(last.text) : null;
 };
 
 /** Why a thread waits for the owner after this report, or null. */
