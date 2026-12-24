@@ -1,39 +1,54 @@
 ---
-/** The card of a change that an agent made to how it works, with Undo. */
+/** The card of a change that an agent wants to make to how it works: the reader says yes or no. */
 interface Props {
+  /** Names the flags that say what the reader did with it. */
+  id: string;
   title: string;
   reason: string;
   before?: string;
   after: string;
-  /** The flag that says that the reader pressed Undo. */
-  undone: string;
 }
 
-const { title, reason, before, after, undone } = Astro.props;
+const { id, title, reason, before, after } = Astro.props;
+const applied = `${id}-applied`;
+const dismissed = `${id}-dismissed`;
+const undone = `${id}-undone`;
+const decided = [applied, dismissed, undone].join(" ");
 ---
 
 <div class="agent-edit">
   <div class="agent-edit-head">
     <div class="agent-edit-text">
       <div class="agent-edit-title">{title}</div>
-      <div class="agent-edit-sub">
-        <span data-unless={undone}>{before === undefined ? "Added" : "Changed"}</span>
-        <span data-if={undone} hidden>
-          Undone
-        </span>
+      <div class="agent-edit-sub signal" data-unless={decided}>
+        Waits for you
+      </div>
+      <div class="agent-edit-sub" data-if={applied} hidden>
+        Changed
+      </div>
+      <div class="agent-edit-sub" data-if={dismissed} hidden>
+        Dismissed
+      </div>
+      <div class="agent-edit-sub" data-if={undone} hidden>
+        Undone
       </div>
     </div>
-    <div class="button-row">
-      <button class="button button-quiet" type="button" data-set={undone} data-unless={undone}>
-        Undo
+    <div class="button-row" data-unless={decided}>
+      <button class="button button-quiet" type="button" data-set={dismissed}>
+        Dismiss
       </button>
-      <button class="button button-quiet" type="button" data-clear={undone} data-if={undone} hidden>
-        Apply again
+      <button class="button button-primary" type="button" data-set={applied}>
+        Apply
+      </button>
+    </div>
+    <div class="button-row" data-if={applied} hidden>
+      <button class="button button-quiet" type="button" data-set={undone} data-clear={applied}>
+        Undo
       </button>
     </div>
   </div>
   <p class="agent-edit-reason">{reason}</p>
-  <div class="review-rows agent-edit-lines" data-unless={undone}>
+  <div class="review-rows agent-edit-lines">
     <div class="review-rows-inner">
       {before !== undefined && (
         <div class="review-row review-del">

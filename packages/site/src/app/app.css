@@ -5,7 +5,6 @@
 }
 
 .shell a.side-row,
-.shell .rail-thread,
 .search-row {
   text-decoration: none;
 }
@@ -158,6 +157,27 @@
   text-align: right;
 }
 
+/* What a page of the app is for, under its name. */
+.explain {
+  max-width: 600px;
+}
+
+.explain p {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+/* The search has no groups: what it finds is one list. */
+.finding .rail-group-label {
+  display: none;
+}
+
+.finding .rail-group {
+  padding-top: 0;
+}
+
 .rail-more,
 .rail-help {
   color: var(--ink-3);
@@ -297,7 +317,7 @@
   display: none;
 }
 
-.block .mcp-input {
+.block > .prose + :is(.ask, .agent-edit) {
   margin-top: 14px;
 }
 
@@ -351,9 +371,7 @@
 
 @media (width <= 760px) {
   /* The name of the thread needs the room. */
-  .view[data-kind="thread"]
-    .thread-head
-    > :is(.button-quiet, [aria-label="Browser"], [aria-label="Fork thread"]),
+  .view[data-kind="thread"] .thread-head > .button-quiet,
   .sample-pill,
   .shell .voice-input {
     display: none;
@@ -615,4 +633,30 @@
 .msg .artifact-card-tab,
 .block [data-if="learned"] {
   margin-top: 12px;
+}
+
+/* The count and the fourth tab leave no room for all the names. */
+#view-storefront .rail-tab:not(.rail-tab-on) .rail-tab-name {
+  display: none;
+}
+
+@media (width <= 760px) {
+  .plug-page .page-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .plug-page > .segmented {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .plug-page .segment {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+.pr-autofix > :is(.switch, .button) {
+  flex: none;
 }

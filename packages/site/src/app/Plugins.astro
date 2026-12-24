@@ -1,0 +1,221 @@
+---
+import { DOCS } from "../install";
+import Icon from "./Icon.astro";
+import ReleaseNotes from "./ReleaseNotes.astro";
+
+/** The Plugins page of the app, with sample data. Each part starts with what it is. */
+const parts = [
+  ["connections", "Connections"],
+  ["skills", "Skills"],
+  ["plugins", "Plugins and hooks"],
+  ["changes", "Changes by agents"],
+] as const;
+
+const connections = [
+  {
+    name: "sentry",
+    url: "mcp.sentry.dev/mcp",
+    tools: ["search_issues", "get_issue", "update_issue", "find_releases"],
+  },
+  { name: "handbook", url: "mcp.acme.example/handbook", tools: ["search_pages", "read_page"] },
+] as const;
+
+const skills = [
+  ["release-notes", "Write the release notes of a version"],
+  ["add-migration", "Change the database without a stop"],
+  ["house-style", "Write text for the shop"],
+] as const;
+---
+
+<section
+  class="page settings-page plug-page"
+  data-view="plugins"
+  data-title="Plugins"
+  data-kind="page"
+  hidden
+>
+  <div class="page-head">
+    <div class="page-head-text explain">
+      <h2 class="page-title">Plugins</h2>
+      <p>
+        What agents can use besides their own tools: your services, your skills and your rules. Set
+        them up once, for all projects or for one, and with every model.
+      </p>
+    </div>
+    <div class="dropdown plug-scope">
+      <button
+        class="dropdown-button"
+        type="button"
+        aria-label="Show for"
+        data-tip="Choose one project to set what only its agents can use."
+      >
+        <span class="dropdown-value">All projects</span>
+        <Icon name="chevronDown" size={14} />
+      </button>
+    </div>
+  </div>
+  <div class="segmented" role="tablist" aria-label="Part">
+    {parts.map(([id, name], index) => (
+      <button
+        class:list={["segment", index === 0 && "selected"]}
+        type="button"
+        role="tab"
+        aria-selected={index === 0 ? "true" : "false"}
+        data-tab={id}
+      >
+        {name}
+      </button>
+    ))}
+  </div>
+
+  <div class="plug-part" data-pane="connections">
+    <div class="setting-head">
+      <h3 class="setting-title">MCP connections</h3>
+      <button
+        class="button button-primary"
+        type="button"
+        data-tip="Paste the address of an MCP server and sign in once."
+      >
+        Add connection
+      </button>
+    </div>
+    <p class="setting-sub">
+      A connection gives agents the tools of another service, such as your error tracker. You sign
+      in once, and choose which projects use it.{" "}
+      <a href={`${DOCS}/connect/mcp/`}>Read about connections</a>
+    </p>
+    <div class="mcp-list">
+      {connections.map(({ name, tools, url }) => (
+        <div class="mcp-row">
+          <span class="mono-tile" aria-hidden="true">
+            {name.slice(0, 2).toUpperCase()}
+          </span>
+          <div class="mcp-name">
+            <div class="mcp-title">{name}</div>
+            <div class="mcp-url mono">{url}</div>
+          </div>
+          <span class="mcp-status">
+            <span class="status-dot" />
+            {tools.length} tools
+          </span>
+          <div class="button-row">
+            <button
+              class="button"
+              type="button"
+              data-tip="Farstep asks the server again which tools it has."
+            >
+              Check
+            </button>
+          </div>
+          <div class="mcp-detail mcp-tools">
+            {tools.map((tool) => (
+              <span class="mcp-tool mono">{tool}</span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+    <div class="lock-note">
+      <Icon name="lock" size={15} />
+      <span>
+        Tokens stay outside the workspace. Threads reach each server through a gateway address with
+        no token in it.
+      </span>
+    </div>
+  </div>
+
+  <div class="plug-part" data-pane="skills" hidden>
+    <div class="setting-head">
+      <h3 class="setting-title">Skills</h3>
+      <button
+        class="button button-primary"
+        type="button"
+        data-tip="Write a skill, or upload one that you have."
+      >
+        New skill
+      </button>
+    </div>
+    <p class="setting-sub">
+      A skill teaches agents how you do one kind of task. The agent loads it when it fits, or you
+      run it with its name. Farstep reads the .claude files you have, for every provider.{" "}
+      <a href={`${DOCS}/agents/skills/`}>Read about skills</a>
+    </p>
+    <div class="mcp-list">
+      {skills.map(([name, says]) => (
+        <div class="mcp-row">
+          <span class="mono-tile" aria-hidden="true">
+            SK
+          </span>
+          <div class="mcp-name">
+            <div class="mcp-title">/{name}</div>
+            <div class="mcp-url">{says}</div>
+          </div>
+          <span class="mcp-status">Auto and /name</span>
+          <div class="button-row">
+            <button
+              class="switch on"
+              type="button"
+              role="switch"
+              aria-checked="true"
+              aria-label={name}
+              data-switch={`skill-${name}`}
+            >
+              <span class="switch-knob" />
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+
+  <div class="plug-part" data-pane="plugins" hidden>
+    <div class="setting-head">
+      <h3 class="setting-title">Plugins</h3>
+      <button
+        class="button"
+        type="button"
+        data-tip="Name a plugin and the repository of its marketplace."
+      >
+        Add plugin
+      </button>
+    </div>
+    <p class="setting-sub">
+      A plugin is a bundle of skills, subagents, hooks and MCP servers from a marketplace
+      repository. Threads on Claude Code install it before they start.
+    </p>
+    <div class="mcp-list">
+      <div class="mcp-row">
+        <span class="mono-tile" aria-hidden="true">
+          PL
+        </span>
+        <div class="mcp-name">
+          <div class="mcp-title mono">shop-tools@acme</div>
+          <div class="mcp-url">Claude threads only</div>
+        </div>
+        <span class="mcp-status"></span>
+        <span></span>
+      </div>
+    </div>
+    <div class="setting-head">
+      <h3 class="setting-title">Hooks and settings</h3>
+      <button class="button" type="button" data-tip="Hooks use the same format as in Claude Code.">
+        Edit settings.json
+      </button>
+    </div>
+    <p class="setting-sub">
+      A hook runs a shell command on an event, for example to refuse a push to main.{" "}
+      <a href={`${DOCS}/agents/skills/#hooks`}>Read about hooks</a>
+    </p>
+  </div>
+
+  <div class="plug-part" data-pane="changes" hidden>
+    <p class="setting-sub">
+      Agents learn how you work. Correct the same thing twice, and an agent can suggest a skill, a
+      command or a rule. It waits until you press Apply, and you can undo it.{" "}
+      <a href={`${DOCS}/agents/skills/#changes-by-agents`}>Read about changes by agents</a>
+    </p>
+    <div class="agent-edits">
+      <ReleaseNotes />
+    </div>
+  </div>
+</section>
