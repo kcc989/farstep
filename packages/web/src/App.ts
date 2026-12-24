@@ -16,6 +16,7 @@ import {
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
+import { InboxPage } from "./components/Inbox.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { KeysSheet } from "./components/Keys.ts";
@@ -92,9 +93,12 @@ const loadSignIn = LoadSignIn.make().pipe(
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
-/** The pages with a chat: another thread can stand beside them. */
+/** The pages with a chat, and the inbox: another thread can stand beside them. */
 const besideFits = (route: AppRoute) =>
-  AppRoute.guards.Thread(route) || AppRoute.guards.Project(route) || AppRoute.guards.Chat(route);
+  AppRoute.guards.Thread(route) ||
+  AppRoute.guards.Project(route) ||
+  AppRoute.guards.Chat(route) ||
+  AppRoute.guards.Inbox(route);
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
@@ -545,6 +549,14 @@ export const App = Html.component({
 
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
+        Inbox: () =>
+          InboxPage(h, {
+            key: "inbox",
+            props: { threadId: model.beside?.threadId ?? null },
+            onEmit: {
+              Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+            },
+          }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),

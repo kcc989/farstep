@@ -46,6 +46,7 @@ import {
   PreviewKeyKind,
 } from "./Cloudflare.ts";
 import { DeploymentUpdate } from "./Update.ts";
+import { Inbox } from "./Inbox.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -232,6 +233,16 @@ const ListThreads = Rpc.make("ListThreads", {
 /** The worker threads of every project that the caller can open, for search. */
 const ListAllThreads = Rpc.make("ListAllThreads", {
   success: Schema.Array(ThreadSummary),
+  error: ApiError,
+});
+
+/** What needs the caller, of every project that they can open. */
+const GetInbox = Rpc.make("GetInbox", { success: Inbox, error: ApiError });
+
+/** Put an item of the inbox away until it changes or a day passed, or take it back. */
+const SetInboxLater = Rpc.make("SetInboxLater", {
+  payload: { id: Schema.String, version: Schema.String, later: Schema.Boolean },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -2076,6 +2087,8 @@ export class Api extends RpcGroup.make(
   SetProjectSharing,
   ListThreads,
   ListAllThreads,
+  GetInbox,
+  SetInboxLater,
   WatchThread,
   SendMessage,
   TranscribeSpeech,

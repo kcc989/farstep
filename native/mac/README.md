@@ -208,8 +208,14 @@ Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on t
 and in the review pane opens the thread that made the page, with the page in place of the rail
 (`--scene explanation`). Project settings, Review agents, has the switch and the model.
 
-Merging: the merge rule and a grant are in Project settings, the merge queue is at the top of the
-Threads panel, and a change has Merge when ready (`src/merging.rs`, `src/ui/merging.rs`).
+Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
+`src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.
+The Threads panel has groups by whose turn it is, and the merge queue stands on the rows of its
+threads (`src/ui/threads.rs`). `parity/flows/inbox.json` and `parity/flows/threads.json` are the
+scripted checks; they answer an approval and put a change in the queue.
+
+Merging: the merge rule and a grant are in Project settings, and a change has Merge when ready
+(`src/merging.rs`, `src/ui/merging.rs`).
 `parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
 ends the grant. `--scene chat` and `--scene change` render the rest.
 

@@ -38,7 +38,11 @@ const Watch = Schema.Struct({
   quiet: Schema.optional(Schema.Boolean),
 });
 
-const Question = Schema.Struct({ inputId: Schema.String, question: Schema.String });
+const Question = Schema.Struct({
+  inputId: Schema.String,
+  question: Schema.String,
+  options: Schema.optionalKey(Schema.Array(Schema.String)),
+});
 
 /** What `ci_status` says about a change now. Null: it could not be read. */
 export interface CiNow {
@@ -227,7 +231,7 @@ export const make = (deps: Deps) => {
 
       const inputId = `${QUESTION}${crypto.randomUUID()}`;
 
-      yield* kv.put(Question, inputId, { inputId, question });
+      yield* kv.put(Question, inputId, { inputId, question, options });
       yield* deps.append(
         Entry.cases.McpInput.make({
           id: "",

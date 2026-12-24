@@ -4,7 +4,8 @@
 use std::borrow::Cow;
 
 use crate::generated::contract::{
-    ChangeRequestState, CheckSummary, CheckSummaryState, Num, Review, ThreadChange, ThreadState, ThreadSummary,
+    ChangeRequestState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
+    ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
 
 /// The thread's changes, also of a thread from before it could have several.
@@ -27,6 +28,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
             patch: change.patch.clone(),
             url: None,
             closed: None,
+            checks: None,
         }]);
     }
     let pull = thread.pr_url.as_ref().map(|url| ThreadChange {
@@ -43,6 +45,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
         patch: None,
         url: Some(url.clone()),
         closed: None,
+        checks: None,
     });
     Cow::Owned(pull.into_iter().collect())
 }
@@ -84,33 +87,38 @@ pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
     }
 }
 
-/// How a status reads: something is wrong, it is the person's turn, or neither.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Tone {
-    Danger,
-    Signal,
-    Quiet,
+/// Finished, and a person says what happens to the change: it is not in the merge queue yet
+/// (`isForReview`).
+pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
+    let queued = || merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
+    thread.state == ThreadState::ReadyForReview && has_open(thread) && !queued()
 }
 
-/// What the Threads panel says after a thread's open change (`changeStatus`). "Ready to merge" is
-/// a promise: it needs checks that passed. The checks of a pull request are on its Git host, and
-/// the panel does not ask for them.
-pub fn status(thread: &ThreadSummary, checks: &[CheckSummary], reviews: &[Review], now: f64) -> Option<(String, Tone)> {
+/// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has
+/// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
+/// request come with the change itself, as last read from its Git host.
+fn status_of(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    now: f64,
+) -> Option<(String, Option<InboxChangeTone>)> {
     let changes = of(thread);
     let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
     let state_of = |change: &&ThreadChange| {
+        let own = change.checks.as_ref().filter(|own| Some(&own.sha) == change.head.as_ref());
         let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
-        checks.iter().find(of).map(|item| item.state)
+        own.map(|own| own.state).or_else(|| checks.iter().find(of).map(|item| item.state))
     };
     let states: Vec<_> = open.iter().map(state_of).collect();
-    if states.contains(&Some(CheckSummaryState::Failure)) {
-        return Some(("Checks failed".into(), Tone::Danger));
+    if states.contains(&Some(Checks::Failure)) {
+        return Some(("Checks failed".into(), Some(InboxChangeTone::Danger)));
     }
-    if states.contains(&Some(CheckSummaryState::Pending)) {
-        return Some(("Checks running".into(), Tone::Quiet));
+    if states.contains(&Some(Checks::Pending)) {
+        return Some(("Checks running".into(), None));
     }
     match thread.state {
-        ThreadState::Landing => return Some(("Merging".into(), Tone::Quiet)),
+        ThreadState::Landing => return Some(("Merging".into(), None)),
         ThreadState::ReadyForReview => {}
         _ => return None,
     }
@@ -120,14 +128,36 @@ pub fn status(thread: &ThreadSummary, checks: &[CheckSummary], reviews: &[Review
     let own: Vec<_> = reviews.iter().filter(is_own).collect();
     match own.iter().map(|review| crate::reviews::open_problems(review)).sum::<usize>() {
         0 => {}
-        1 => return Some(("1 open problem".into(), Tone::Danger)),
-        count => return Some((format!("{count} open problems"), Tone::Danger)),
+        1 => return Some(("1 open problem".into(), Some(InboxChangeTone::Danger))),
+        count => return Some((format!("{count} open problems"), Some(InboxChangeTone::Danger))),
     }
     if own.iter().any(|review| crate::reviews::is_running(review, now)) {
-        return Some(("In review".into(), Tone::Quiet));
+        return Some(("In review".into(), None));
     }
-    let passed = states.iter().all(|state| *state == Some(CheckSummaryState::Success));
-    Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Tone::Signal))
+    let passed = states.iter().all(|state| *state == Some(Checks::Success));
+    Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Some(InboxChangeTone::Signal)))
+}
+
+/// The open changes of a thread in one line (`openChangeOf`).
+pub fn open_change(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    now: f64,
+) -> Option<InboxChange> {
+    let changes = of(thread);
+    let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
+    let first = open.first()?;
+    let (status, tone) = status_of(thread, checks, reviews, now).unwrap_or_default();
+    Some(InboxChange {
+        url: first.url.clone().filter(|_| open.len() == 1),
+        count: Num(open.len() as f64),
+        insertions: Num(open.iter().map(|change| change.insertions.0).sum()),
+        deletions: Num(open.iter().map(|change| change.deletions.0).sum()),
+        status,
+        tone,
+        ready: tone == Some(InboxChangeTone::Signal),
+    })
 }
 
 /// The number at the end of a pull request's address.
@@ -190,10 +220,8 @@ mod tests {
 
     #[test]
     fn says_ready_to_merge_only_when_the_checks_passed_and_no_serious_problem_is_open() {
-        let says = |url: Option<&str>, state: Option<&str>, severity: &str| {
-            let ready = serde_json::json!({
-                "state": "ReadyForReview", "changes": [change("notes", serde_json::json!({ "url": url }))],
-            });
+        let says = |more: serde_json::Value, state: Option<&str>, severity: &str| {
+            let ready = serde_json::json!({ "state": "ReadyForReview", "changes": [change("notes", more)] });
             let checks: Vec<CheckSummary> = state
                 .map(|state| {
                     serde_json::from_value(serde_json::json!({
@@ -214,12 +242,19 @@ mod tests {
                 "rounds": 1, "startedAt": 1, "endedAt": 2,
             }))
             .unwrap();
-            status(&thread(ready), &checks, &[review], 2.0).unwrap().0
+            open_change(&thread(ready), &checks, &[review], 2.0).unwrap().status
         };
-        assert_eq!(says(None, Some("success"), "medium"), "Ready to merge");
-        assert_eq!(says(None, Some("success"), "high"), "1 open problem");
-        assert_eq!(says(None, Some("failure"), "medium"), "Checks failed");
-        // The panel does not know the checks of a pull request.
-        assert_eq!(says(Some("https://github.com/acme/notes/pull/3"), None, "medium"), "Ready for review");
+        let stored = serde_json::json!({});
+        assert_eq!(says(stored.clone(), Some("success"), "medium"), "Ready to merge");
+        assert_eq!(says(stored.clone(), Some("success"), "high"), "1 open problem");
+        assert_eq!(says(stored, Some("failure"), "medium"), "Checks failed");
+        // The checks of a pull request count only for the commit they ran on.
+        let pull = |sha: &str| {
+            serde_json::json!({
+                "url": "https://github.com/acme/notes/pull/3", "checks": { "sha": sha, "state": "success", "at": 1 },
+            })
+        };
+        assert_eq!(says(pull("abc"), None, "medium"), "Ready to merge");
+        assert_eq!(says(pull("old"), None, "medium"), "Ready for review");
     }
 }

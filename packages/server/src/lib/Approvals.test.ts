@@ -104,7 +104,7 @@ describe("a tool call from the page of an MCP App", () => {
 
     expect([await page(), await page(), await page('{"a":1}')]).toEqual([false, false, false]);
     expect(asked).toHaveLength(1);
-    expect(await run(approvals.open)).toBe(0);
+    expect(await run(approvals.open)).toEqual([]);
 
     await answer("once");
 

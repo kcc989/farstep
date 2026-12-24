@@ -1,38 +1,25 @@
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
-  allowedLabel,
   EMPTY_MERGES,
-  type HeldMerge,
-  isBroken,
   type MergeGrant,
-  type MergeRecord,
   MergeRule,
   mergeRuleOf,
   mergeRuleProblem,
-  type QueuedMerge,
 } from "@farstep/contract/Merge";
-import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import {
-  AnswerBrokenMerge,
-  GetMerges,
-  GrantMerges,
-  ListThreads,
-  QueueMerge,
-  SaveMergeRule,
-} from "../client/Rpc.ts";
+import { GetMerges, GrantMerges, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, toggle } from "../ui/Settings.ts";
-import { ago } from "../ui/View.ts";
 import { Dropdown } from "./Dropdown.ts";
 
 /**
- * Merging: the rule and the grant in Project settings, and the queue in the Threads panel.
+ * Merging: the rule and the grant in Project settings, and the button on a change. The queue is in
+ * the Threads panel (ThreadsPanel.ts).
  * The server checks all of it again; nothing here decides about a merge.
  */
 
@@ -48,7 +35,7 @@ export const clockOf = (at: number, now: number) => {
   return today ? time : `${date.toLocaleDateString([], { weekday: "short" })} ${time}`;
 };
 
-const failure = (error: Error) =>
+export const mergeFailure = (error: Error) =>
   error instanceof Invalid ? error.message : "Could not save. Try again.";
 
 const RuleMessage = UiSchema.TaggedEnum({
@@ -78,7 +65,7 @@ const GRANT_HOURS = [
 
 const saved = Command.match({
   onSuccess: () => RuleMessage.Saved({ error: null }),
-  onFailure: (error: Error) => RuleMessage.Saved({ error: failure(error) }),
+  onFailure: (error: Error) => RuleMessage.Saved({ error: mergeFailure(error) }),
 });
 
 const row = (h: RuleH, label: string, sub: string, control: View.Input<RuleMsg>) =>
@@ -145,7 +132,7 @@ const grantBox = (
           ),
   );
 
-const grantText = (grant: MergeGrant, now: number) =>
+export const grantText = (grant: MergeGrant, now: number) =>
   `Merges without asking until ${clockOf(grant.until, now)}${grant.by === null ? "" : `, allowed by ${grant.by.name}`}${grant.allPaths ? ". Also the files that always ask." : ""}`;
 
 const ruleRows = (h: RuleH, rule: MergeRule) => {
@@ -357,258 +344,6 @@ export const MergeSettings = Html.component({
   })
   .pipe(Component.provide([GetMerges.layer, SaveMergeRule.layer, GrantMerges.layer]));
 
-const QueueEvents = UiSchema.TaggedEnum({ Opened: { threadId: ThreadId } });
-
-const QueueMessage = UiSchema.TaggedEnum({
-  ClickedThread: { threadId: Schema.String },
-  Queued: { threadId: Schema.String, on: Schema.Boolean },
-  Answered: { recordId: Schema.String, answer: Schema.Literals(["revert", "dismiss"]) },
-  ClickedEnd: {},
-  ToggledRecords: {},
-  Saved: { error: Schema.NullOr(Schema.String) },
-});
-
-type QueueMsg = typeof QueueMessage.Type;
-
-type QueueH = Html.H<QueueMsg>;
-
-const answered = Command.match({
-  onSuccess: () => QueueMessage.Saved({ error: null }),
-  onFailure: (error: Error) => QueueMessage.Saved({ error: failure(error) }),
-});
-
-/** A thread's name. It opens beside the chat where there is room; else the link works. */
-const threadLink = (h: QueueH, projectId: string, threadId: string, title: string) =>
-  h.a
-    .class("merge-item-title")
-    .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
-    .on(
-      "click",
-      (press) =>
-        press.meta ||
-        press.ctrl ||
-        press.shift ||
-        press.alt ||
-        !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-          ? undefined
-          : QueueMessage.ClickedThread({ threadId }),
-      { preventDefault: true },
-    )
-    .children(title);
-
-const small = (h: QueueH, label: string, message: QueueMsg) =>
-  h.button.class("button button-small").attr("type", "button").on("click", message).children(label);
-
-const queueRow = (h: QueueH, projectId: string, item: QueuedMerge) =>
-  h.div
-    .key(item.id)
-    .class("merge-item")
-    .children(
-      h.span
-        .class("rail-thread-glyph")
-        .children(icon(h, item.state === "merging" ? "merge" : "clock", 15)),
-      h.div
-        .class("merge-item-text")
-        .children(
-          threadLink(h, projectId, item.threadId, item.title),
-          h.span.class("merge-item-note").children(item.note),
-        ),
-      small(h, "Take out", QueueMessage.Queued({ threadId: item.threadId, on: false })),
-    );
-
-const heldRow = (h: QueueH, projectId: string, item: HeldMerge, title: string) =>
-  h.div
-    .key(`${item.threadId}:${item.repository}`)
-    .class("merge-item")
-    .children(
-      h.span.class("rail-thread-glyph").children(h.span.class("glyph glyph-waiting")),
-      h.div
-        .class("merge-item-text")
-        .children(
-          threadLink(h, projectId, item.threadId, title),
-          h.span.class("merge-item-note").children(item.reason),
-        ),
-      small(h, "Merge", QueueMessage.Queued({ threadId: item.threadId, on: true })),
-    );
-
-const brokenRow = (h: QueueH, projectId: string, record: MergeRecord) =>
-  h.div
-    .key(record.id)
-    .class("merge-item merge-broken")
-    .children(
-      h.span.class("rail-thread-glyph danger").children(icon(h, "failed", 15)),
-      h.div.class("merge-item-text").children(
-        threadLink(h, projectId, record.threadId, record.title),
-        h.span
-          .class("merge-item-note")
-          .attr("title", record.problem ?? "")
-          .children(`${record.repository} failed after this merged. The queue waits.`),
-        h.div
-          .class("button-row")
-          .children(
-            record.revertThreadId === null
-              ? small(h, "Revert", QueueMessage.Answered({ recordId: record.id, answer: "revert" }))
-              : threadLink(h, projectId, record.revertThreadId, "See the revert"),
-            small(
-              h,
-              "Go on without a revert",
-              QueueMessage.Answered({ recordId: record.id, answer: "dismiss" }),
-            ),
-          ),
-      ),
-    );
-
-const AFTER: Record<MergeRecord["after"], string | null> = {
-  pending: "checks run",
-  passed: "checks passed",
-  failed: "checks failed",
-  unknown: null,
-};
-
-const recordRow = (h: QueueH, projectId: string, record: MergeRecord, now: number) => {
-  const after = AFTER[record.after];
-
-  return h.div
-    .key(record.id)
-    .class("merge-item")
-    .children(
-      h.span.class("rail-thread-glyph").children(icon(h, "check", 15, 2)),
-      h.div
-        .class("merge-item-text")
-        .children(
-          threadLink(h, projectId, record.threadId, record.title),
-          h.span
-            .class("merge-item-note")
-            .children(`${allowedLabel(record.allowed)}${after === null ? "" : `, ${after}`}`),
-        ),
-      h.span.class("rail-thread-meta").children(ago(record.at, now)),
-    );
-};
-
-/** At the top of the Threads panel: a grant, what broke, what asks, the queue and the last merges. */
-export const MergePanel = Html.component({
-  name: "MergePanel",
-  props: Schema.Struct({ projectId: Schema.String, now: Schema.Number }),
-  model: Schema.Struct({ records: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
-  message: QueueMessage,
-  events: QueueEvents,
-  queries: {
-    merges: {
-      query: GetMerges,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    threads: {
-      query: ListThreads,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-  },
-})
-  .make({
-    init: () => ({ records: false, error: null }),
-    update: {
-      ClickedThread: ($, { threadId }) =>
-        $.emit(QueueEvents.Opened({ threadId: ThreadId.make(threadId) })),
-      Queued: ($, { threadId, on }) =>
-        $.run(QueueMerge.make({ threadId: ThreadId.make(threadId), on }).pipe(answered)),
-      Answered: ($, { recordId, answer }) =>
-        $.run(
-          AnswerBrokenMerge.make({
-            projectId: ProjectId.make($.props.projectId),
-            recordId,
-            answer,
-          }).pipe(answered),
-        ),
-      ClickedEnd: ($) =>
-        $.run(
-          GrantMerges.make({
-            projectId: ProjectId.make($.props.projectId),
-            until: null,
-            allPaths: false,
-          }).pipe(answered),
-        ),
-      ToggledRecords: ($) => $.evolve({ records: (open) => !open }),
-      Saved: ($, { error }) => $.evolve({ error }),
-    },
-    view: (h, model) => {
-      const { projectId, now } = h.props;
-      const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
-
-      const threads = AsyncResult.getOrElse(
-        h.queries.threads,
-        (): ReadonlyArray<ThreadSummary> => [],
-      );
-
-      const titles = new Map(threads.map((thread) => [String(thread.id), thread.title]));
-      const broken = merges.records.filter(isBroken);
-      const { grant, held, queue, records } = merges;
-
-      if (grant === null && held.length + queue.length + records.length === 0)
-        return h.div.class("merge-none");
-
-      const part = (label: string, rows: ReadonlyArray<View.Input<QueueMsg>>) =>
-        rows.length === 0
-          ? null
-          : h.section
-              .key(label)
-              .class("merge-part")
-              .children(h.h2.class("rail-label").children(label), ...rows);
-
-      return h.div.class("merge-panel").children(
-        grant === null
-          ? null
-          : h.div
-              .class("merge-strip")
-              .children(
-                icon(h, "clock", 15),
-                h.span.class("merge-grant-text").children(grantText(grant, now)),
-                small(h, "End now", QueueMessage.ClickedEnd()),
-              ),
-        model.error === null
-          ? null
-          : h.p.class("save-notice bad").attr("role", "alert").children(model.error),
-        part(
-          "Broke the default branch",
-          broken.map((record) => brokenRow(h, projectId, record)),
-        ),
-        part(
-          "Needs your yes to merge",
-          held.map((item) =>
-            heldRow(h, projectId, item, titles.get(item.threadId) ?? item.repository),
-          ),
-        ),
-        part(
-          "Merge queue",
-          queue.map((item) => queueRow(h, projectId, item)),
-        ),
-        records.length === 0
-          ? null
-          : h.button
-              .class("issues-closed-toggle")
-              .attr("type", "button")
-              .attr("aria-expanded", model.records ? "true" : "false")
-              .on("click", QueueMessage.ToggledRecords())
-              .children(
-                icon(h, model.records ? "chevronDown" : "chevronRight", 14),
-                `${records.length} merged lately`,
-              ),
-        model.records
-          ? h.div
-              .class("merge-part")
-              .children(records.map((record) => recordRow(h, projectId, record, now)))
-          : null,
-      );
-    },
-  })
-  .pipe(
-    Component.provide([
-      GetMerges.layer,
-      ListThreads.layer,
-      QueueMerge.layer,
-      AnswerBrokenMerge.layer,
-      GrantMerges.layer,
-    ]),
-  );
-
 const ReadyMessage = UiSchema.TaggedEnum({
   Clicked: { on: Schema.Boolean },
   Saved: { error: Schema.NullOr(Schema.String) },
@@ -640,7 +375,7 @@ export const MergeWhenReady = Html.component({
           QueueMerge.make({ threadId: ThreadId.make($.props.threadId), on }).pipe(
             Command.match({
               onSuccess: () => ReadyMessage.Saved({ error: null }),
-              onFailure: (error: Error) => ReadyMessage.Saved({ error: failure(error) }),
+              onFailure: (error: Error) => ReadyMessage.Saved({ error: mergeFailure(error) }),
             }),
           ),
         ),

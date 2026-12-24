@@ -98,6 +98,7 @@ import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -2911,6 +2912,28 @@ This project is shared, so it has no general memory: use only the project scope,
 
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /** What this project has for the inbox of its people. */
+        inbox: () =>
+          Effect.gen(function* () {
+            const all = yield* summaries;
+            const { held, queue, records } = yield* merges.state;
+            const parts = { held, queue, records };
+            const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
+
+            return {
+              threads: all.filter(
+                (thread) => shown.has(thread.id) || thread.state === "WaitingOnYou",
+              ),
+              working: all.filter(Inbox.isWorking).length,
+              merges: parts,
+              edits: (yield* agentEdits).filter((edit) => edit.state === "proposed"),
+              reviews:
+                shown.size === 0
+                  ? []
+                  : (yield* reviews.list(null)).filter((review) => shown.has(review.threadId)),
+            };
+          }),
 
         /** Another part of Farstep saw something happen in this project. */
         emit: (draft: EventDraft) => emit(draft),

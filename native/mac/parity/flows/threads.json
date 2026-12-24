@@ -1,0 +1,7 @@
+[
+  { "t": 0.4, "type": "tap", "key": "panel-thr_two-act" },
+  { "t": 2.0, "type": "scroll", "x": 1060, "y": 600, "dy": -2000 },
+  { "t": 2.8, "type": "tap", "key": "threads-idle" },
+  { "t": 3.4, "type": "tap", "key": "merge-records" },
+  { "t": 4.2, "type": "mark", "name": "end" }
+]

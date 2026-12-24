@@ -99,7 +99,9 @@ import {
 } from "@farstep/contract/Explain";
 import type { PageContent } from "../packages/server/src/lib/Explain.ts";
 import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
+import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
+import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
@@ -127,6 +129,7 @@ import {
   tabNameOf,
   withTab,
 } from "@farstep/contract/Project";
+import * as SelfWake from "../packages/server/src/lib/SelfWake.ts";
 import * as Goals from "../packages/server/src/lib/Goals.ts";
 import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
@@ -1614,6 +1617,7 @@ addThread(
 addThread(
   summary("thr_plan", "Cache the export files", "WaitingOnYou", 2, {
     waitingReason: "A plan is waiting for your approval.",
+    ask: Asks.ofApproval({ approvalId: "appr_plan", tool: "plan", input: "{}" }),
   }),
   [
     Entry.cases.User.make({
@@ -1633,9 +1637,22 @@ addThread(
   ],
 );
 
+const OLD_BUILD = "rm -rf packages/*/dist && git push origin --delete old-build";
+
+const OLD_BUILD_REASON =
+  "This also deletes the branch old-build on GitHub, which you did not ask for.";
+
+const EXPORT_PLACES = ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"];
+
 addThread(
   summary("thr_perm", "Clean up old build output", "WaitingOnYou", 3, {
     waitingReason: "A tool call is waiting for your approval.",
+    ask: Asks.ofApproval({
+      approvalId: "appr_demo",
+      tool: "bash",
+      input: JSON.stringify({ command: OLD_BUILD }),
+      reason: OLD_BUILD_REASON,
+    }),
   }),
   [
     Entry.cases.User.make({
@@ -1648,10 +1665,8 @@ addThread(
       at: now - 5 * MINUTE,
       approvalId: "appr_demo",
       tool: "bash",
-      input: JSON.stringify({
-        command: "rm -rf packages/*/dist && git push origin --delete old-build",
-      }),
-      reason: "This also deletes the branch old-build on GitHub, which you did not ask for.",
+      input: JSON.stringify({ command: OLD_BUILD }),
+      reason: OLD_BUILD_REASON,
     }),
   ],
 );
@@ -1659,6 +1674,11 @@ addThread(
 addThread(
   summary("thr_ask", "Move the export job", "WaitingOnYou", 3, {
     waitingReason: "Where should finished exports be stored?",
+    ask: Asks.ofQuestion({
+      inputId: "ask:demo",
+      question: "Where should finished exports be stored?",
+      options: EXPORT_PLACES,
+    }),
   }),
   [
     Entry.cases.User.make({
@@ -1684,7 +1704,7 @@ addThread(
               answer: {
                 type: "string",
                 title: "Your answer",
-                enum: ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"],
+                enum: EXPORT_PLACES,
               },
             },
             required: ["answer"],
@@ -1741,6 +1761,7 @@ const killStep = (step: string, minutes: number, name: string, input: string) =>
 addThread(
   summary("thr_kill", "Run kill test on Mode B", "Working", 1, {
     branch: "farstep/kill-test",
+    doing: "Stop the container in the middle of a turn",
     prUrl: "https://github.com/kcc989/farstep/pull/14",
   }),
   [
@@ -2051,6 +2072,7 @@ addThread(summary("thr_docs", "Write failure-mode table", "Resolved", 300), [
 addThread(
   summary("thr_mcp", "Triage Linear inbox", "WaitingOnYou", 2, {
     waitingReason: "An MCP server needs your input to finish a tool call.",
+    ask: Asks.ofInput({ id: "mcp_demo", server: "linear" }),
   }),
   [
     Entry.cases.User.make({
@@ -2250,6 +2272,7 @@ const both = withChanges(
       deletions: 9,
       state: "open",
       url: "https://github.com/kcc989/farstep/pull/18",
+      checks: { sha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192", state: "success", at: now },
     },
     {
       repository: "field-notes",
@@ -2344,13 +2367,100 @@ addThread(
   ],
 );
 
+/* Two more projects with something for the inbox. */
+addThread(
+  summary("thr_sync", "Sync notes between two laptops", "WaitingOnYou", 14, {
+    projectId: ProjectId.make("proj_notes"),
+    waitingReason: "Two laptops can change the same note. Which copy wins?",
+    ask: Asks.ofQuestion({
+      inputId: "ask:sync",
+      question: "Two laptops can change the same note. Which copy wins?",
+      options: ["The newest", "Keep both"],
+    }),
+  }),
+  [
+    Entry.cases.User.make({ id: "sy1", at: now - 30 * MINUTE, text: "Sync my notes." }),
+    Entry.cases.McpInput.make({
+      id: "sy2",
+      at: now - 14 * MINUTE,
+      inputId: "ask:sync",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: "Two laptops can change the same note. Which copy wins?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              answer: { type: "string", title: "Your answer", enum: ["The newest", "Keep both"] },
+            },
+            required: ["answer"],
+          }),
+        },
+      ],
+    }),
+  ],
+);
+
+addThread(
+  withChanges(
+    summary("thr_chart", "Show revenue by week", "ReadyForReview", 25, {
+      projectId: ProjectId.make("proj_reports"),
+      branch: "farstep/revenue-by-week",
+      report: {
+        outcome: "done",
+        summary: "The report has a chart of revenue by week, with the four weeks before it.",
+        prUrl: null,
+        branch: null,
+        testsPassed: 12,
+        testsFailed: 0,
+        failureCause: null,
+      },
+    }),
+    [
+      {
+        repository: "acme/reports",
+        branch: "farstep/revenue-by-week",
+        base: "main",
+        head: "c1f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f70819",
+        commits: 2,
+        files: 4,
+        insertions: 148,
+        deletions: 12,
+        state: "open",
+        url: "https://github.com/acme/reports/pull/41",
+        checks: { sha: "c1f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f70819", state: "success", at: now },
+      },
+    ],
+  ),
+  [
+    Entry.cases.User.make({ id: "ch1", at: now - 60 * MINUTE, text: "Show revenue by week." }),
+    Entry.cases.Assistant.make({
+      id: "ch2",
+      at: now - 25 * MINUTE,
+      text: "The report has a chart of revenue by week, with the four weeks before it.",
+    }),
+  ],
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
 
     if (thread === undefined) return;
 
-    thread.summary = { ...thread.summary, state, updatedAt: Date.now() };
+    const { ask: _asked, doing: _did, ...before } = thread.summary;
+
+    thread.summary = {
+      ...before,
+      state,
+      waitingReason: null,
+      reauthUrl: null,
+      updatedAt: Date.now(),
+    };
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
@@ -2739,6 +2849,8 @@ const sampleMerges = (key: string): Merges => {
     ],
   };
 };
+
+const inboxLater = new Map<string, Inbox.Later>();
 
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
@@ -3643,6 +3755,48 @@ const handlers = Api.toLayer({
           ? [thread.summary]
           : [],
       );
+    }),
+  GetInbox: (_, { headers }) =>
+    Effect.sync(() => {
+      const seen = projects.filter((project) => seenBy(project, callerId(headers)));
+
+      const sources = seen.map((project): Inbox.Source => {
+        const own = [...threads.values()].flatMap(({ summary: item }) =>
+          item.projectId === project.id ? [item] : [],
+        );
+
+        return {
+          projectId: project.id,
+          name: project.name,
+          threads: own,
+          merges: mergesOf(project.id),
+          edits: agentEditsOf(project.id).map(({ edit }) => edit),
+          reviews: devReviews,
+          checks: own.flatMap((item) =>
+            changesOf(item).flatMap(({ head, repository, url }) =>
+              url === null && head !== undefined ? [devChecks(repository, head)] : [],
+            ),
+          ),
+        };
+      });
+
+      const busy = sources.filter((source) => source.threads.some(Inbox.isWorking));
+
+      return {
+        items: Inbox.itemsOf(
+          sources,
+          new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
+          [...inboxLater.values()],
+          Date.now(),
+        ),
+        working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
+        workingProjects: busy.length,
+      };
+    }),
+  SetInboxLater: ({ id: item, version, later }) =>
+    Effect.sync(() => {
+      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now()));
+      else inboxLater.delete(item);
     }),
   WatchThread: ({ threadId }) =>
     Effect.gen(function* () {
@@ -5081,16 +5235,19 @@ const handlers = Api.toLayer({
       devLinear = DEV_LINEAR;
     }),
   AnswerMcpInput: ({ threadId, inputId, answers }) =>
-    append(
-      threadId,
-      Entry.cases.McpInputDone.make({
-        id: id("e"),
-        at: Date.now(),
-        inputId,
-        action: Object.values(answers).some((item) => item.action === "accept")
-          ? "accept"
-          : "decline",
-      }),
+    Effect.andThen(
+      append(
+        threadId,
+        Entry.cases.McpInputDone.make({
+          id: id("e"),
+          at: Date.now(),
+          inputId,
+          action: Object.values(answers).some((item) => item.action === "accept")
+            ? "accept"
+            : "decline",
+        }),
+      ),
+      SelfWake.isQuestion(inputId) ? setState(threadId, "Working") : Effect.void,
     ),
   GetMcpApp: ({ appId }) =>
     Effect.succeed({

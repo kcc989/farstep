@@ -336,6 +336,22 @@ button.side-row {
   opacity: 1;
 }
 
+/* What needs the person: the one blue mark in the navigation. */
+.side-count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--pill);
+  background: var(--notice);
+  color: var(--on-notice);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  place-items: center;
+}
+
 .side-meta {
   color: var(--side-ink-3);
   font-size: var(--text-meta);
@@ -2242,23 +2258,53 @@ button.model-picker {
   color: var(--signal);
 }
 
+.threads-panel {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+
 .rail-list {
   display: flex;
   flex-direction: column;
-  padding: 2px 8px 12px;
+  padding: 2px 8px 16px;
+}
+
+.rail-group {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+
+.rail-group-label {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--ink-3);
+  font: 500 var(--text-meta) / 1.5 var(--font-sans);
+}
+
+.rail-group-fold {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  gap: 5px;
+}
+
+.rail-group-fold:hover {
+  color: var(--ink);
 }
 
 .rail-thread {
+  position: relative;
   display: flex;
   min-height: 36px;
   flex: none;
   align-items: center;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-control);
-  color: inherit;
   font-size: var(--text-ui);
   gap: 9px;
-  text-decoration: none;
 }
 
 .rail-thread:hover {
@@ -2268,7 +2314,9 @@ button.model-picker {
 .rail-thread-glyph {
   display: grid;
   width: 15px;
+  height: 21px;
   flex: none;
+  align-self: flex-start;
   place-items: center;
 }
 
@@ -2280,6 +2328,12 @@ button.model-picker {
   gap: 1px;
 }
 
+.rail-thread-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .rail-thread-change {
   overflow: hidden;
   color: var(--ink-3);
@@ -2288,18 +2342,70 @@ button.model-picker {
   white-space: nowrap;
 }
 
-.rail-thread-change .signal {
-  color: var(--signal);
-}
-
-.rail-thread-change .danger {
-  color: var(--danger);
-}
-
 .rail-thread-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole row opens the thread; what stands on it goes over that. */
+.rail-thread-title::after {
+  position: absolute;
+  border-radius: inherit;
+  content: "";
+  inset: 0;
+}
+
+.rail-thread-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 9px;
+}
+
+.rail-thread-page {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  overflow: hidden;
+  max-width: 160px;
+  height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  color: var(--ink-2);
+  font: var(--text-meta) var(--font-sans);
+  gap: 5px;
+}
+
+.rail-thread-page span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rail-thread:hover .rail-thread-page {
+  background: var(--sheet);
+}
+
+.rail-thread-answers {
+  display: flex;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  gap: 6px;
+}
+
+.button.rail-thread-button {
+  position: relative;
+  z-index: 1;
+  height: 28px;
+  padding: 0 11px;
 }
 
 .rail-thread-meta {
@@ -2804,75 +2910,13 @@ textarea:focus,
   gap: 8px;
 }
 
-/* Merging, over the list of threads. */
-.merge-panel {
-  display: flex;
-  flex-direction: column;
-  padding: 4px 18px 12px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  gap: 12px;
-}
-
+/* A time grant, over the list of threads. */
 .merge-strip {
   flex-wrap: nowrap;
+  margin: 4px 12px 0;
   padding: 8px 10px;
   border-radius: var(--radius-control);
   background: var(--sunken);
-}
-
-.merge-part {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.merge-part > .rail-label {
-  margin: 0;
-}
-
-.merge-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-}
-
-.merge-item > .rail-thread-glyph {
-  height: 20px;
-}
-
-.merge-item > .button {
-  flex: none;
-}
-
-.merge-item-text {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.merge-item-text > .button-row {
-  align-items: center;
-  margin-top: 6px;
-}
-
-.merge-item-title {
-  overflow: hidden;
-  color: inherit;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.merge-item-title:hover {
-  text-decoration: underline;
-}
-
-.merge-item-note {
-  color: var(--ink-3);
-  font-size: var(--text-meta);
 }
 
 .merge-ready {
@@ -10701,6 +10745,312 @@ a.game:hover .game-logo-image img {
 @media (max-width: 1099px), (hover: none) {
   .beside {
     display: none;
+  }
+}
+
+/* ---------- The open change of a thread, in a list ---------- */
+
+.change-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 2px;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  gap: 4px 9px;
+}
+
+.change-pull {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  gap: 5px;
+  text-decoration: none;
+}
+
+.change-pull:hover {
+  text-decoration: underline;
+}
+
+.change-pull .icon {
+  color: var(--primary);
+}
+
+.change-status {
+  color: var(--ink-3);
+}
+
+.change-status.signal {
+  color: var(--signal);
+}
+
+.change-status.danger {
+  color: var(--danger);
+}
+
+/* ---------- Inbox ---------- */
+
+.inbox {
+  overflow-y: auto;
+  height: 100%;
+  container: inbox / inline-size;
+}
+
+.inbox-page {
+  display: flex;
+  max-width: 824px;
+  flex-direction: column;
+  margin: 0 auto;
+  padding: 48px 32px 72px;
+  gap: 28px;
+}
+
+.inbox-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.inbox-label,
+.inbox-fold {
+  margin: 0;
+  padding: 0 0 10px;
+  color: var(--ink-3);
+  font: 500 13px/1.5 var(--font-sans);
+}
+
+.inbox-fold {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  gap: 6px;
+}
+
+.inbox-fold:hover {
+  color: var(--ink);
+}
+
+.inbox-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 14px 12px;
+  border-top: 1px solid var(--line);
+  gap: 14px;
+}
+
+.inbox-item.inbox-open {
+  background: var(--sunken);
+}
+
+.inbox-item.inbox-wide {
+  flex-wrap: wrap;
+}
+
+.inbox-lead {
+  display: grid;
+  flex: none;
+  align-self: flex-start;
+  padding-top: 2px;
+}
+
+.inbox-lead:not(.project-icon) {
+  color: var(--ink-3);
+}
+
+.inbox-lead.danger:not(.project-icon),
+.inbox-reason.danger {
+  color: var(--danger);
+}
+
+.inbox-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.inbox-title {
+  color: var(--ink);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+/* The whole row opens the thread. */
+.inbox-title::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+}
+
+.inbox-from {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.inbox-reason {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  -webkit-box-orient: vertical;
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  -webkit-line-clamp: 3;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* All of it shows: the person says yes to what stands here. */
+.inbox-reason.danger,
+.inbox-reason.inbox-note {
+  display: block;
+}
+
+.inbox-detail {
+  margin: 4px 0 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  color: var(--ink);
+  font: 12.5px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.inbox-open .inbox-detail {
+  background: var(--sheet);
+}
+
+.inbox-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inbox-actions .button,
+.inbox-later {
+  position: relative;
+  z-index: 1;
+}
+
+.inbox-later {
+  color: var(--ink-3);
+  opacity: 0;
+}
+
+.inbox-item:hover .inbox-later,
+.inbox-later:focus-visible {
+  opacity: 1;
+}
+
+.inbox-wide .inbox-actions {
+  width: 100%;
+  padding-left: 32px;
+}
+
+/* The answers have a line of their own, and Later stands at the end of the title's. */
+.inbox-wide .inbox-later {
+  position: absolute;
+  top: 8px;
+  right: 4px;
+}
+
+.inbox-wide .inbox-head {
+  padding-right: 36px;
+}
+
+.inbox-none {
+  padding: 48px 0;
+  text-align: center;
+}
+
+.inbox-none h2 {
+  margin: 0 0 6px;
+  font-size: var(--text-card-title);
+  font-weight: 600;
+}
+
+.inbox-none p {
+  max-width: 420px;
+  margin: 0 auto;
+  color: var(--ink-3);
+  font-size: var(--text-ui);
+}
+
+/* On a phone, and beside an open thread: the answers go under the question. */
+@container inbox (max-width: 560px) {
+  .inbox-page {
+    padding: 24px 16px 48px;
+  }
+
+  .inbox-item {
+    flex-wrap: wrap;
+  }
+
+  .inbox-actions {
+    width: 100%;
+    padding-left: 32px;
+  }
+
+  .inbox-later {
+    position: absolute;
+    top: 8px;
+    right: 4px;
+  }
+
+  .inbox-head {
+    padding-right: 36px;
+  }
+}
+
+/* A touch screen has no hover to find it with, and a finger needs more room. */
+@media (hover: none) {
+  .inbox-later {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
+
+  .inbox-actions .button {
+    height: 44px;
+  }
+}
+
+/* The list keeps a small part; the thread is what the person reads. */
+.sheet-split > .inbox {
+  flex: 1 1 0;
+}
+
+.sheet-split:has(> .inbox) > .beside {
+  flex-basis: max(360px, min(var(--beside-size, calc(100% - 400px)), 100% - 360px));
+}
+
+@media (max-width: 1099px), (hover: none) {
+  .sheet-split > .inbox {
+    flex-basis: 100%;
   }
 }
 

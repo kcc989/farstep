@@ -137,9 +137,9 @@ pub fn close(s: &mut State) {
     }
 }
 
-/// The page goes to `route`: a second thread stays only beside another chat (`besideFits`).
+/// The page goes to `route`: a second thread stays only beside another chat or the inbox (`besideFits`).
 pub fn page_goes(s: &mut State, route: &Route) {
-    let fits = matches!(route, Route::Thread(..) | Route::Project(_));
+    let fits = matches!(route, Route::Thread(..) | Route::Project(_) | Route::Inbox);
     if !s.right && s.beside.as_ref().is_some_and(|other| !fits || other.route == *route) {
         close(s);
     }

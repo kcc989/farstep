@@ -1,0 +1,200 @@
+//! The inbox (`Inbox.ts`): what needs the person, of all projects. An item goes away when nothing
+//! waits for them any more. The view is `ui/inbox.rs`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use crate::app::{State, Update, now_ms, run_jobs};
+use crate::generated::contract::{
+    AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
+    AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
+    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, McpInputAnswer,
+    McpInputAnswerContent, QueueMerge, QueueMergePayload, SetInboxLater, SetInboxLaterPayload,
+};
+use crate::integrations::error_text;
+use crate::rpc::{Client, RpcError};
+
+/// How often the inbox is read again.
+const EVERY: Duration = Duration::from_secs(20);
+
+/// An answer takes a moment to reach the thread. Until then the item must not come back.
+const ANSWER_MS: f64 = 30_000.0;
+
+struct Answered {
+    id: String,
+    version: String,
+    at: f64,
+}
+
+#[derive(Default)]
+pub struct Page {
+    /// `None`: not read, or the deployment is too old to have one.
+    pub now: Option<Inbox>,
+    /// What the person answered a moment ago.
+    answered: Vec<Answered>,
+    /// "Suggested by your agents" is open.
+    pub suggested: bool,
+    /// "Later" is open.
+    pub later: bool,
+    /// The item whose answer did not arrive, and why.
+    pub failed: Option<(String, String)>,
+}
+
+/// What a job brought back.
+pub enum News {
+    Listed(Inbox),
+    Failed(String, String),
+}
+
+pub fn read(client: &Client) -> Option<Inbox> {
+    client.call::<GetInbox>(&()).ok()
+}
+
+/// Reads the inbox now and then again and again, while the screen of this `generation` is on show.
+pub fn follow(current: Arc<AtomicU64>, send: impl Fn(Update) -> bool + Send + 'static) {
+    let generation = current.load(Ordering::SeqCst);
+    crate::config::spawn(move || {
+        let client = crate::app::client();
+        while current.load(Ordering::SeqCst) == generation {
+            match client.call::<GetInbox>(&()) {
+                Ok(now) => {
+                    send(Update::Inbox(News::Listed(now)));
+                }
+                // An older deployment has no inbox: to ask again gives the same.
+                Err(RpcError::Defect(_) | RpcError::Denied(_)) => return,
+                Err(_) => {}
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
+pub fn take(s: &mut State, news: News) {
+    match news {
+        News::Listed(now) => s.inbox.now = Some(now),
+        News::Failed(id, reason) => {
+            s.inbox.answered.retain(|item| item.id != id);
+            s.inbox.failed = Some((id, reason));
+        }
+    }
+}
+
+/// The items on show: without those that the person answered a moment ago.
+pub fn items(s: &State) -> Vec<&InboxItem> {
+    let gone = |item: &InboxItem| {
+        s.inbox
+            .answered
+            .iter()
+            .any(|done| done.id == item.id && done.version == item.version && s.now - done.at < ANSWER_MS)
+    };
+    s.inbox.now.iter().flat_map(|now| &now.items).filter(|item| !gone(item)).collect()
+}
+
+/// The number on the Inbox row: what waits for the person (`inboxCount`). Suggestions can wait
+/// for ever.
+pub fn count(s: &State) -> usize {
+    items(s).iter().filter(|item| !item.later && item.group != InboxGroup::Suggested).count()
+}
+
+const FAILED: &str = "Could not send the answer. Try again.";
+
+/// Runs `call`, then reads the inbox again.
+fn run(s: &mut State, id: String, call: impl FnOnce(&Client) -> Result<(), RpcError> + Send + 'static) {
+    s.inbox.failed = None;
+    run_jobs(s, move |client, send| {
+        if let Err(error) = call(client) {
+            send(Update::Inbox(News::Failed(id, error_text(error, FAILED))));
+        }
+        if let Some(now) = read(client) {
+            send(Update::Inbox(News::Listed(now)));
+        }
+    });
+}
+
+/// The item leaves the list at once, and comes back if the answer does not arrive.
+fn answer(s: &mut State, item: &InboxItem, call: impl FnOnce(&Client) -> Result<(), RpcError> + Send + 'static) {
+    let at = now_ms();
+    s.inbox.answered.retain(|done| done.id != item.id && at - done.at < ANSWER_MS);
+    s.inbox.answered.push(Answered { id: item.id.clone(), version: item.version.clone(), at });
+    run(s, item.id.clone(), call);
+}
+
+/// Picks one of the answers that a question offers.
+pub fn choose(s: &mut State, item: &InboxItem, choice: &str) {
+    let (Some(thread_id), Some(ask)) = (item.thread_id.clone(), &item.ask) else { return };
+    let content = BTreeMap::from([("answer".to_owned(), McpInputAnswerContent::V0(choice.to_owned()))]);
+    let given = McpInputAnswer { action: EntryMcpInputDoneAction::Accept, content: Some(content) };
+    let answers = BTreeMap::from([("answer".to_owned(), given)]);
+    let payload = AnswerMcpInputPayload { thread_id, input_id: ask.id.clone(), answers };
+    answer(s, item, move |client| client.call::<AnswerMcpInput>(&payload).map(|_| ()));
+}
+
+pub fn decide(s: &mut State, item: &InboxItem, decision: EntryApprovalDoneDecision) {
+    let (Some(thread_id), Some(ask)) = (item.thread_id.clone(), &item.ask) else { return };
+    let payload = AnswerApprovalPayload { thread_id, approval_id: ask.id.clone(), decision, reason: None };
+    answer(s, item, move |client| client.call::<AnswerApproval>(&payload).map(|_| ()));
+}
+
+pub fn merge(s: &mut State, item: &InboxItem) {
+    let Some(thread_id) = item.thread_id.clone() else { return };
+    let payload = QueueMergePayload { thread_id, on: true };
+    answer(s, item, move |client| client.call::<QueueMerge>(&payload).map(|_| ()));
+}
+
+/// What happens after a merge that broke the default branch.
+pub fn revert(s: &mut State, item: &InboxItem, how: AnswerBrokenMergePayloadAnswer) {
+    let Some(record_id) = item.r#ref.clone() else { return };
+    let payload = AnswerBrokenMergePayload { project_id: item.project_id.clone(), record_id, answer: how };
+    answer(s, item, move |client| client.call::<AnswerBrokenMerge>(&payload).map(|_| ()));
+}
+
+pub fn decide_edit(s: &mut State, item: &InboxItem, action: AgentEditAction) {
+    let Some(edit_id) = item.r#ref.clone() else { return };
+    let payload = DecideAgentEditPayload { project_id: item.project_id.clone(), edit_id, action };
+    answer(s, item, move |client| client.call::<DecideAgentEdit>(&payload).map(|_| ()));
+}
+
+/// Puts an item away for a day, or takes it back.
+pub fn set_later(s: &mut State, item: &InboxItem, later: bool) {
+    let payload = SetInboxLaterPayload { id: item.id.clone(), version: item.version.clone(), later };
+    let known = s.inbox.now.iter_mut().flat_map(|now| &mut now.items).find(|known| known.id == item.id);
+    if let Some(known) = known {
+        known.later = later;
+    }
+    run(s, item.id.clone(), move |client| client.call::<SetInboxLater>(&payload));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answered_item_stays_away_until_it_changes_or_the_answer_fails() {
+        let item = |version: &str| {
+            serde_json::json!({
+                "id": "a", "version": version, "group": "waiting", "kind": "stopped", "projectId": "p",
+                "threadId": "t", "title": "t", "text": null, "note": null, "ask": null, "change": null, "url": null,
+                "ref": null, "threads": 1, "later": false, "at": 1,
+            })
+        };
+        let inbox = |version: &str| {
+            let all = serde_json::json!({ "items": [item(version)], "working": 0, "workingProjects": 0 });
+            News::Listed(serde_json::from_value(all).unwrap())
+        };
+        let mut s = State { now: 1.0, ..State::default() };
+        take(&mut s, inbox("1"));
+        assert_eq!(count(&s), 1);
+
+        s.inbox.answered.push(Answered { id: "a".into(), version: "1".into(), at: 1.0 });
+        take(&mut s, inbox("1"));
+        assert_eq!(count(&s), 0);
+        take(&mut s, inbox("2"));
+        assert_eq!(count(&s), 1);
+
+        take(&mut s, inbox("1"));
+        take(&mut s, News::Failed("a".into(), "no".into()));
+        assert_eq!(count(&s), 1);
+    }
+}

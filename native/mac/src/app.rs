@@ -57,6 +57,8 @@ pub enum Route {
     Home,
     /// `/projects`: the project list.
     Projects,
+    /// `/inbox`: what needs the person, of all projects.
+    Inbox,
     /// `/p/:projectId`: the project chat.
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
@@ -108,6 +110,7 @@ impl Route {
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
+            | Route::Inbox
             | Route::General
             | Route::Memory
             | Route::Plugins(None, _)
@@ -335,6 +338,8 @@ pub struct State {
     /// The Threads panel's search box and filter.
     pub thread_query: rune::TextEdit,
     pub thread_filter: Filter,
+    /// The threads at rest are on show. `None` until the person folds or opens them.
+    pub idle_open: Option<bool>,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) in Connection details.
@@ -485,6 +490,7 @@ pub struct State {
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     pub merging: crate::merging::Panel,
+    pub inbox: crate::inbox::Page,
     /// The pages that agents put in the side panel.
     pub page: crate::page::Panel,
     /// What is open on the card of the thread's change.
@@ -656,6 +662,7 @@ impl Default for State {
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
+            idle_open: None,
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -715,6 +722,7 @@ impl Default for State {
             auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
             merging: crate::merging::Panel::default(),
+            inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
@@ -802,6 +810,7 @@ pub enum Update {
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
+    Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
     /// What a call on the Plugins page brought back.
@@ -941,8 +950,10 @@ const ROWS_EVERY: Duration = Duration::from_secs(15);
 pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
     s.data = load(&client(), &route, true);
+    s.inbox.now = crate::inbox::read(&client());
     s.route = route;
     s.read = true;
+    crate::context::read_pages_now(s, &client());
     fill_forms(s);
     ask_thumbs(s, true);
     ask_favicons(s, true);
@@ -964,6 +975,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.threads.clear();
         s.thread_query = rune::TextEdit::default();
         s.thread_filter = Filter::Open;
+        s.idle_open = None;
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
@@ -1071,6 +1083,14 @@ pub fn navigate(s: &mut State, route: Route) {
         }
     };
     follow_rows(&route, send.clone(), follow.clone());
+    // Only the page has the sidebar, which shows the inbox's number.
+    if !s.right {
+        if s.inbox.now.is_none() {
+            s.inbox.now = crate::inbox::read(&client().kept());
+        }
+        s.inbox.failed = None;
+        crate::inbox::follow(s.live.generation.clone(), send.clone());
+    }
     // The messages do not wait for the rest of the screen.
     let known = thread_on_show(s);
     if let Some(thread_id) = known.clone() {
@@ -1152,6 +1172,12 @@ fn follow_rows(
         let client = client();
         let mut cut = false;
         loop {
+            // The Threads panel shows the page that a thread made.
+            if let Some(project_id) = &chat
+                && let Some(now) = crate::context::pages(&client, project_id)
+            {
+                send(Update::Context(project_id.clone(), crate::context::News::Pages(now)));
+            }
             let before = now_ms();
             std::thread::sleep(ROWS_EVERY);
             // Much more time went by than the pause: the Mac slept.
@@ -1841,6 +1867,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::merging::take(s, &id, news);
             continue;
         }
+        // It is of all projects: any screen shows its number.
+        if let Update::Inbox(news) = update {
+            changed = true;
+            crate::inbox::take(s, news);
+            continue;
+        }
         // The form can be in a chat that is not on show now.
         if let Update::InputFailed(id) = update {
             let answering = s.inputs.entry(id).or_default();
@@ -1963,7 +1995,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Principles(..)
             | Update::AutoNotice(..)
             | Update::Issues(..)
-            | Update::Merges(..) => {}
+            | Update::Merges(..)
+            | Update::Inbox(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
