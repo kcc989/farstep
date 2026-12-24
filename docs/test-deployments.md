@@ -35,15 +35,15 @@ when you ask for them: [scenarios.md](scenarios.md).
 
 `--config` takes a file or JSON. Everything has a default.
 
-| Setting    | What                                                                                                                      | Default                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                           |
-| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                     |
-| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set        |
-| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`         |
-| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                        |
-| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | all that talk to the server but `artifacts` |
-| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                        |
+| Setting    | What                                                                                                                      | Default                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                                        |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                                  |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set                     |
+| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`                      |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                                     |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | all that talk to the server but `artifacts` and `rewind` |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                                     |
 
 ```json
 {
