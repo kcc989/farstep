@@ -5,11 +5,19 @@ import * as Schema from "effect/Schema";
  * (docs/self-host.md, "Update in the app").
  */
 
+export const UpdateKind = Schema.Literals(["new", "better", "fixed"]);
+
+export type UpdateKind = typeof UpdateKind.Type;
+
 export const UpdateChange = Schema.Struct({
   /** What changed, in one line. */
   title: Schema.String,
   /** Epoch milliseconds. */
   at: Schema.Number,
+  /** From the changelog (changelog/README.md). Missing: only the title is known. */
+  kind: Schema.optional(UpdateKind),
+  /** What to know about it, in a sentence or two. */
+  text: Schema.optional(Schema.String),
 });
 
 export type UpdateChange = typeof UpdateChange.Type;
@@ -49,6 +57,8 @@ export const DeploymentUpdate = Schema.Struct({
   changes: Schema.Array(UpdateChange),
   /** There are more changes than these. */
   more: Schema.Boolean,
+  /** What came with the version that runs and the ones before it, the newest first. */
+  recent: Schema.optional(Schema.Array(UpdateChange)),
   checkedAt: Schema.NullOr(Schema.Number),
   /** Why it could not look for a newer version. */
   problem: Schema.NullOr(Schema.String),
@@ -62,3 +72,17 @@ export const behindText = ({ changes, more }: DeploymentUpdate) =>
   changes.length === 1
     ? "1 change since your version."
     : `${more ? "More than " : ""}${changes.length} changes since your version.`;
+
+const KINDS = [
+  ["new", "New"],
+  ["better", "Better"],
+  ["fixed", "Fixed"],
+] as const;
+
+/** The changes under their headings. One with no kind comes first, with no heading. */
+export const changeGroups = (changes: ReadonlyArray<UpdateChange>) =>
+  [[undefined, ""] as const, ...KINDS].flatMap(([kind, heading]) => {
+    const some = changes.filter((change) => change.kind === kind);
+
+    return some.length === 0 ? [] : [{ heading, changes: some }];
+  });

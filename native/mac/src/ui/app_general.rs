@@ -1,16 +1,13 @@
-//! Settings > General (`General.ts`): how Farstep looks and works on this Mac, its updates and the
-//! deployment's.
+//! Settings > General (`General.ts`): updates, and how Farstep looks and works on this Mac.
 
 use rune::{Color, El, col, el, row};
 
 use super::controls::switch;
-use super::flat::{line, note, page, primary, rows, section, segments, soft_button};
+use super::flat::{line, page, primary, rows, section, segments, soft_button};
 use super::parts::{elevate, label};
 use crate::app::{Appearance, State, flip_detail, flip_suggests};
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
-use crate::update::Offer;
-use crate::version::Older;
 
 /// Sidebar, sheet, line and text of the drawings. They show what each theme looks like, so they
 /// are the same in both.
@@ -121,18 +118,6 @@ pub fn view(s: &State, p: &Palette) -> El {
             ],
         )],
     );
-    let (status, offer) = crate::update::status(s);
-    let offer = offer.map(|offer| match offer {
-        Offer::Check => soft_button(p, "Check for updates").key("update-check").on_press(crate::update::check_now),
-        Offer::Install => primary(p, "Install").key("update-install").on_press(crate::update::restart_now),
-        Offer::Restart => primary(p, "Restart to update").key("update-install").on_press(crate::update::restart_now),
-    });
-    let known = crate::version::here();
-    let behind = (known.older == Some(Older::App)).then(|| {
-        note(p, "The deployment is newer than this app, so some things do not show here until the app updates.")
-    });
-    let updates =
-        section(p, "Updates", None, std::iter::once(line(p, None, "Farstep for Mac", &status, offer)).chain(behind));
-    let deployment = super::version::view(s, p, &known);
-    page("general-page", connect_card(s, p).into_iter().chain([appearance, chats, updates]).chain(deployment))
+    let updates = super::version::view(s, p);
+    page("general-page", connect_card(s, p).into_iter().chain([updates, appearance, chats]))
 }

@@ -3,7 +3,7 @@
 //! newer build, it downloads the zip, checks its SHA-256, unpacks it beside the running app, and
 //! checks that the same Apple team signed it. The build then goes in by itself: when the app
 //! quits, or when nobody has used the Mac for a while (the app opens again behind the other
-//! windows, on the same chat). Update in the sidebar does it at once.
+//! windows, on the same chat). Settings > General does it at once (`ui/version.rs`).
 //! The app downloads the zip itself, so macOS adds no quarantine flag and shows no prompt.
 
 use std::path::{Path, PathBuf};
@@ -633,7 +633,7 @@ pub fn pretend(s: &mut State) {
     }
 }
 
-/// Update in the sidebar, and Restart to update on General.
+/// Restart to update, and Install, on General.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
     restart(s, tx, false);
 }
@@ -665,38 +665,35 @@ pub fn when_idle(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// What General says about updates, and the button beside it.
-pub fn status(s: &State) -> (String, Option<Offer>) {
-    let Some(build) = BUILD else { return ("This is a local build. It does not update by itself.".into(), None) };
-    let Ok(updates) = s.update.lock() else { return (format!("Build {build}."), None) };
-    if let Some(ready) = &updates.ready {
-        if updates.home.as_ref().is_some_and(|home| home.away) {
-            let text = format!(
-                "This copy of Farstep is not in Applications, so it can't update. Install puts build {} there and opens it.",
-                ready.build
-            );
-            return (text, Some(Offer::Install));
-        }
-        let text = format!(
-            "Build {build}. Build {} is ready: it installs when you quit or leave the Mac, or now.",
-            ready.build
-        );
-        return (text, Some(Offer::Restart));
-    }
-    match &updates.step {
-        Step::Checking => (format!("Build {build}. Looking for a newer build…"), None),
-        Step::Downloading(new) => (format!("Build {build}. Downloading build {new}…"), None),
-        Step::Newest => (format!("Build {build} is the newest. New builds install by themselves."), Some(Offer::Check)),
-        Step::Failed(why) => (format!("Build {build}. {why}"), Some(Offer::Check)),
-    }
+/// Where this app is with its own update, for General.
+pub enum Own {
+    /// It never updates.
+    Local,
+    /// A build that goes in when the app restarts.
+    Ready(u64),
+    /// It runs from its disk image, and can go to Applications.
+    Away,
+    Checking,
+    Downloading(u64),
+    Newest(&'static str),
+    /// Why it could not update, for the person.
+    Failed(String),
 }
 
-/// The button beside the update status.
-pub enum Offer {
-    Check,
-    Restart,
-    /// Into Applications, from the disk image.
-    Install,
+pub fn own(s: &State) -> Own {
+    let Some(build) = BUILD else { return own_of(s).unwrap_or(Own::Local) };
+    own_of(s).unwrap_or_else(|| match s.update.lock().map(|updates| updates.step.clone()) {
+        Ok(Step::Downloading(new)) => Own::Downloading(new),
+        Ok(Step::Newest) => Own::Newest(build),
+        Ok(Step::Failed(why)) => Own::Failed(why),
+        Ok(Step::Checking) | Err(_) => Own::Checking,
+    })
+}
+
+/// A build that can go in now.
+fn own_of(s: &State) -> Option<Own> {
+    let build = ready(s)?;
+    Some(if away(s) { Own::Away } else { Own::Ready(build) })
 }
 
 #[cfg(test)]

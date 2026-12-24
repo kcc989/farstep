@@ -12583,10 +12583,34 @@ a.game:hover .game-logo-image img {
   cursor: pointer;
 }
 
-.update-changes ul {
+.update-group {
+  max-width: 64ch;
   padding-left: 18px;
-  margin: 8px 0 0;
-  color: var(--ink-2);
+  margin-top: 14px;
+}
+
+.update-group h4 {
+  margin: 0 0 6px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-weight: 400;
+}
+
+.update-group ul {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 10px;
+  list-style: none;
+}
+
+.update-title {
+  color: var(--ink);
+}
+
+.update-group p {
+  margin: 2px 0 0;
 }
 
 .update-log {
