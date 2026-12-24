@@ -108,7 +108,7 @@ export const GRANT_TOOL = "merge_grant";
 
 /** Who or what allowed a merge. */
 export const MergeAllowed = Schema.TaggedUnion({
-  /** A person pressed Merge, or Merge when ready. */
+  /** A person pressed Merge. */
   Person: { by: Schema.NullOr(Author) },
   /** An agent asked, and a person said yes to exactly this content. */
   Approval: { head: Schema.String, patch: Schema.NullOr(Schema.String) },

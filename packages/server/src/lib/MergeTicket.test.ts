@@ -11,7 +11,11 @@ const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
   // SAFETY: nothing here reaches a Durable Object, so no runtime context is needed.
   Effect.runPromise(effect as Effect.Effect<A>);
 
-const threadAt = (head: string, state: ThreadSummary["state"]): ThreadSummary =>
+const threadAt = (
+  head: string,
+  state: ThreadSummary["state"],
+  url: string | null = null,
+): ThreadSummary =>
   withChanges(
     {
       id: ThreadId.make("thr_a"),
@@ -38,7 +42,7 @@ const threadAt = (head: string, state: ThreadSummary["state"]): ThreadSummary =>
         insertions: 1,
         deletions: 0,
         state: "open",
-        url: null,
+        url,
       },
     ],
   );
@@ -104,9 +108,9 @@ const setup = () => {
       }),
     checks: () => Effect.sync(() => world.checks),
     mayMerge: () => Effect.sync(() => world.may),
-    merge: (_change, commit) =>
+    merge: (_change, { head }) =>
       Effect.sync(() => {
-        if (world.merge.state === "merged") merged.push(commit);
+        if (world.merge.state === "merged") merged.push(head);
 
         return world.merge;
       }),
@@ -137,7 +141,7 @@ const setup = () => {
     world,
     merged,
     ended,
-    take: () => run(queued.take(TICKET)),
+    take: (asIs = false) => run(queued.take({ ...TICKET, asIs })),
     look: () => run(queued.look),
   };
 };
@@ -207,6 +211,11 @@ it("says why a change does not merge", async () => {
 
   const bare = setup();
 
+  // It pushed a moment ago: its checks can still show up.
+  bare.world.thread = {
+    ...threadAt("a1", "ReadyForReview", "https://github.com/a/notes/pull/1"),
+    updatedAt: bare.world.now,
+  };
   await bare.take();
   bare.world.checks = { state: "none", text: "" };
   await bare.look();
@@ -240,4 +249,24 @@ it("tells the end again until the project takes it, and merges once", async () =
   world.told = true;
   await look();
   expect({ merged, ended }).toEqual({ merged: ["a1"], ended: ["Merged"] });
+});
+
+it("does not wait for checks that a change at rest never had", async () => {
+  const { world, ended, take, look } = setup();
+
+  world.thread = threadAt("a1", "ReadyForReview", "https://github.com/a/notes/pull/1");
+  world.checks = { state: "none", text: "" };
+  await take();
+  await look();
+  expect(ended).toEqual(["NoChecks"]);
+});
+
+it("merges a change as it is for a person who knows what is wrong with it", async () => {
+  const { world, merged, take, look } = setup();
+
+  world.checks = { state: "failure", text: "- test failed" };
+  world.follow = [{ state: "updated", head: "b2" }];
+  await take(true);
+  await look();
+  expect(merged).toEqual(["a1"]);
 });

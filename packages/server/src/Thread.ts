@@ -165,7 +165,7 @@ import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
-import { type After, MergeResult, type Ticket } from "./lib/MergeQueue.ts";
+import type { After, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Prompt from "./lib/Prompt.ts";
@@ -219,10 +219,7 @@ interface WakeHooks {
 
 /** Merges this thread's change, once the merge job exists. `head`: only that commit. */
 interface LandHooks {
-  run: Effect.Effect<boolean, never, RuntimeContext>;
-  /** Look at the merge again in a minute. */
-  again: Effect.Effect<void, never, RuntimeContext>;
-  /** The same after this time. */
+  /** Look at the merge again after this time. */
   look: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
 }
 
@@ -248,26 +245,14 @@ const REACTED_IN = "react:turn";
 
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
-/** A merge waits for the end of this turn. */
-const LAND_AFTER = "land-after";
-
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
 const PI_STOPPED = "pi:stopped";
-
-/** The changes that an agent asked to merge and the owner approved; none: merge all. */
-const LAND_ONLY = "land-only";
-
-/** An approval holds for one commit of the change to one repository. */
-const Approved = Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String }));
 
 /** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
 const LAND_METHOD = "land-method";
 
-/** A merge is on, until this time. It outlives the state "Landing", which a turn replaces. */
-const LAND_UNTIL = "land-until";
-
-/** How long a merge may wait for GitHub's checks. */
-const LAND_MS = 2 * 60 * 60_000;
+/** What a merge from before the queue left: it went on until a time, for some of the changes. */
+const OLD_LANDING = ["land-after", "land-only", "land-until"];
 
 /** A command that writes without a pause has no save with all its files. */
 const SAVE_TRIES = 3;
@@ -465,10 +450,6 @@ const refsOf = (summary: ThreadSummary) =>
 
     return at === null ? [] : [`${at.repository}#${at.number}`];
   });
-
-/** Repositories in a sentence. */
-const namesOf = (changes: ReadonlyArray<{ readonly repository: string }>) =>
-  changes.map((change) => change.repository).join(" and ");
 
 /** The verifier: the reviewer that has a shell and runs the change. */
 const runsChange = (current: Meta) => current.context?.review?.runs === true;
@@ -2506,12 +2487,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
 
-      // The same for a merge that the agent asked for and the owner approved.
-      const landArm: LandHooks = {
-        run: Effect.succeed(false),
-        again: Effect.void,
-        look: () => Effect.void,
-      };
+      // The same for the look at a merge.
+      const landArm: LandHooks = { look: () => Effect.void };
 
       const noted = (text: string) => append(Entry.cases.Notice.make({ id: "", at: 0, text }));
 
@@ -2802,7 +2779,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.turn !== null) dropped = current.turn.requestId;
 
           yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
-          yield* state.storage.delete(LAND_AFTER).pipe(Effect.ignore);
           yield* drive.cancel("turn").pipe(Effect.ignore);
         });
 
@@ -3888,13 +3864,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Asks.ofQuestion(question),
             );
           }
-
-          const landNext = yield* state.storage.get<string>(LAND_AFTER).pipe(Effect.orDie);
-
-          if (landNext !== undefined && idle) {
-            yield* state.storage.delete(LAND_AFTER).pipe(Effect.ignore);
-            yield* landArm.run;
-          }
         }
 
         return ended;
@@ -4583,17 +4552,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         .get(MergeMethodSetting, LAND_METHOD)
         .pipe(Effect.map(Option.getOrElse(() => "auto" as const)));
 
-      /**
-       * Whether the owner's merge is still wanted: they can resolve or rewind the thread under
-       * it. The state "Landing" is not enough: a merge from the queue shows it too.
-       */
-      const landWanted = state.storage.get<number>(LAND_UNTIL).pipe(
-        Effect.orDie,
-        Effect.map((until) => until !== undefined),
-      );
-
-      const landOver = state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.orDie);
-
       const showRefused = (reason: string) =>
         Effect.gen(function* () {
           // A message waits, and its turn takes the state: the reason must not go with it.
@@ -4602,24 +4560,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* setState("WaitingOnYou", reason);
         });
-
-      /** The merge ended without a merge. A thread that the owner resolved meanwhile stays so. */
-      const landFailed = (reason: string) =>
-        Effect.gen(function* () {
-          if (!(yield* landWanted)) return;
-
-          yield* landOver;
-          yield* showRefused(reason);
-        });
-
-      /** The changes that were asked for are in. A message sent during the merge still gets its answer. */
-      const landed = Effect.gen(function* () {
-        const wanted = yield* landWanted;
-
-        yield* landOver;
-
-        if (wanted) yield* closeLanded;
-      });
 
       /** A merge ended with the change in: what the thread does next. */
       const closeLanded = Effect.gen(function* () {
@@ -4642,28 +4582,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         yield* setState("Resolved");
         yield* dropBox;
       });
-
-      /**
-       * The owner's merge is done. The project hears it before the thread shows it: a thread
-       * that is resolved tells no more.
-       */
-      const mergedByOwner = (change: ThreadChange, commit: string | null) =>
-        Effect.gen(function* () {
-          const { summary } = yield* meta;
-
-          yield* upcallChecked(
-            summary.projectId,
-            "merge upcall",
-            UpcallBody.cases.MergeEnded.make({
-              threadId: summary.id,
-              repository: change.repository,
-              ticket: null,
-              head: change.head ?? "",
-              result: MergeResult.cases.Merged.make({ commit }),
-            }),
-          );
-          yield* markMerged(change);
-        });
 
       /** One change is in, with the commit that its host names. The others may still wait. */
       const markMerged = (change: ThreadChange, head = change.head) =>
@@ -4775,9 +4693,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
         });
 
-      /** What became of one change: "waiting" is for its host, "stopped" ends the merge. */
-      type Landed = "merged" | "waiting" | "stopped";
-
       /**
        * Merge the thread's change into the default branch of a repository stored
        * in Farstep, the way the project prefers, from a fresh clone of the repository in a
@@ -4786,7 +4701,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * copy is removed after the merge. The exit code says what stopped it: 4 a conflict,
        * 5 a push that the repository did not take, 6 another commit than `head`.
        */
-      const mergeStored = (current: Meta, change: ThreadChange, head: string | null) =>
+      const mergeStored = (current: Meta, change: ThreadChange, head: string) =>
         Effect.gen(function* () {
           const by = current.context?.commit ?? DEFAULT_COMMIT;
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
@@ -4797,7 +4712,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             "cd /tmp/farstep-land",
             `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
             `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
-            head === null ? "true" : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
+            `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
             ...MergeMethod.gitSteps(
               MergeMethod.localWay(yield* landMethod),
               `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
@@ -4823,172 +4738,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             detail: `${out.stdout}${out.stderr}`.trim().slice(0, 400),
           };
         });
-
-      /** The owner's merge of a stored change. One that does not go in cleanly comes back to them. */
-      const landStored = (current: Meta, change: ThreadChange, head: string | null) =>
-        Effect.gen(function* () {
-          const { exitCode, commit, detail } = yield* mergeStored(current, change, head);
-
-          if (exitCode === 0) {
-            yield* mergedByOwner(change, commit);
-
-            return "merged" as const;
-          }
-
-          if (exitCode === 4) {
-            yield* editChange(change.repository, { baseState: "conflict" });
-
-            const places = placesIn(current);
-            const place = places.find((item) => sameRepo(item.repo.slug, change.repository));
-            const where = places.length > 1 ? ` in /workspace/${place?.dir ?? ""}` : "";
-
-            // Once for each state of the branch: a second try with the same commits is the owner's.
-            const requestId = `conflict:${change.head ?? change.branch}`;
-            const asked = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
-
-            if (asked !== true) {
-              if (!(yield* landWanted)) return "stopped" as const;
-
-              yield* landOver;
-              yield* setState("Idle");
-              yield* enqueue(
-                "conflict",
-                requestId,
-                `The owner tried to merge your change, but it conflicts with newer work on ${change.base}${where}. Run \`git fetch base\`, merge \`base/${change.base}\` into your branch (in a checkout with no remote \`base\`, use \`origin\`), fix the conflicts so that both changes keep their purpose, run the checks and commit. The owner then looks at the result and merges again.`,
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: `The change conflicts with newer work on ${change.base}. The agent fixes the conflicts now. Look at the result, then merge again.`,
-                }),
-              );
-
-              return "stopped" as const;
-            }
-          }
-
-          const why = new Map([
-            [
-              4,
-              `The change still does not merge cleanly into ${change.base}. Tell the thread how to fix the conflicts, then merge again.`,
-            ],
-            [
-              6,
-              "The change got new commits after you approved the merge. Look at it again, then merge.",
-            ],
-          ]);
-
-          const reason =
-            why.get(exitCode) ?? `The merge did not finish: ${detail || `exit ${exitCode}`}`;
-
-          yield* landFailed(
-            changesOf(current.summary).length > 1 ? `${change.repository}: ${reason}` : reason,
-          );
-
-          return "stopped" as const;
-        });
-
-      /** One try to merge a pull request on its host. */
-      const landPull = (change: ThreadChange, found: PullAt, head: string | null) =>
-        Effect.gen(function* () {
-          const { host } = found;
-          const pull = yield* host.pull(found.slug, found.number);
-
-          if (pull.state === "closed") {
-            yield* landFailed(`The ${host.noun} ${pull.url} was closed without merging.`);
-
-            return "stopped" as const;
-          }
-
-          const outcome =
-            pull.state === "merged"
-              ? ("merged" as const)
-              : yield* host.merge(pull, yield* landMethod, head);
-
-          if (outcome === "merged") yield* mergedByOwner(change, yield* mergeCommitOf(found));
-
-          return outcome;
-        }).pipe(
-          Effect.catchTag("HostRefused", (refused) =>
-            landFailed(
-              `${found.host.name} refused to merge the change to ${found.slug}: ${refused.message}`,
-            ).pipe(Effect.as("stopped" as const)),
-          ),
-        );
-
-      /** One try to merge one change. */
-      const landOne = (current: Meta, change: ThreadChange, head: string | null) =>
-        Effect.gen(function* () {
-          if (change.url === null) return yield* landStored(current, change, head);
-
-          const pull = pullAt(hostsFor("system", current), change.url);
-
-          if (pull !== null) return yield* landPull(change, pull, head);
-
-          yield* landFailed(`Farstep cannot merge ${change.url}.`);
-
-          return "stopped" as const;
-        });
-
-      /** The open changes to merge, each with the one commit that may be merged, or null for any. */
-      const toLand = (current: Meta) =>
-        kv.get(Approved, LAND_ONLY).pipe(
-          Effect.map((only) =>
-            changesOf(current.summary)
-              .filter((change) => change.state === "open")
-              .map((change) => ({
-                change,
-                head: Option.isNone(only)
-                  ? null
-                  : only.value.find((item) => sameRepo(item.repository, change.repository))?.head,
-              }))
-              .flatMap(({ change, head }) => (head === undefined ? [] : [{ change, head }])),
-          ),
-        );
-
-      const landOnce = Effect.gen(function* () {
-        const current = yield* meta;
-        const wanted = yield* toLand(current);
-
-        if (!(yield* landWanted)) {
-          yield* landOver;
-
-          // Nothing merges it any more, so it must not look so.
-          if (current.summary.state === "Landing") yield* setState("ReadyForReview");
-
-          return "done" as const;
-        }
-
-        // The last look merged them and did not get to say so.
-        if (wanted.length === 0) {
-          yield* landed;
-
-          return "done" as const;
-        }
-
-        // A turn works on the change, or is about to: the merge goes on after it.
-        if (current.turn !== null || current.queue.length > 0) return "again" as const;
-
-        // A turn between two looks left its own state.
-        if (current.summary.state !== "Landing" && current.summary.state !== "WaitingOnYou")
-          yield* setState("Landing");
-
-        const outcomes: Array<Landed> = [];
-
-        // In order: a change that does not merge stops the ones after it.
-        for (const { change, head } of wanted) {
-          const outcome = yield* landOne(current, change, head);
-
-          if (outcome === "stopped") return "done" as const;
-
-          outcomes.push(outcome);
-        }
-
-        if (outcomes.includes("waiting")) return "again" as const;
-
-        yield* landed;
-
-        return "done" as const;
-      });
 
       /** Keep what a push said about the change to one repository. */
       const keepWork = (repo: Repository, url: string | null, { change, patch }: WorkTree.Work) =>
@@ -5098,7 +4847,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** One try to merge exactly this commit, for the merge queue. */
       const mergeQueued = (
         change: ThreadChange,
-        commit: string,
+        { head: commit, asIs = false }: Ticket,
       ): Effect.Effect<MergeTicket.Merging, never, RuntimeContext> =>
         Effect.gen(function* () {
           if (change.url === null) {
@@ -5108,6 +4857,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               case 0:
                 return { state: "merged" as const, commit: out.commit };
               case 4:
+                yield* editChange(change.repository, { baseState: "conflict" });
+
                 return { state: "conflict" as const, base: change.base };
               case 6:
                 return { state: "moved" as const };
@@ -5135,8 +4886,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               reason: `The ${found.host.noun} ${pull.url} is ${pull.state === "draft" ? "a draft" : "closed"}.`,
             };
 
-          // `now`: the host must not merge it later, when a grant can be over.
-          const outcome = yield* found.host.merge(pull, yield* landMethod, commit, true);
+          // The host may merge it later only for a person who insists: a grant can be over then.
+          const outcome = yield* found.host.merge(pull, yield* landMethod, commit, !asIs);
 
           return outcome === "waiting"
             ? { state: "waiting" as const }
@@ -5161,7 +4912,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         thread: Effect.gen(function* () {
           const { summary, turn, queue } = yield* meta;
 
-          return { summary, busy: turn !== null || queue.length > 0 || (yield* landWanted) };
+          return { summary, busy: turn !== null || queue.length > 0 };
         }),
         follow: followFor,
         checks: (change, commit) => checksOf(change.repository, change.url, commit),
@@ -5205,26 +4956,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const landing = yield* Alchemy.makeCallback(
         "land",
-        // Checks can take a while: look again each minute for up to two hours. Each look is a
-        // job of its own, because an object runs one job at a time: a turn runs between two.
+        // Checks can take a while. Each look is a job of its own, because an object runs one job
+        // at a time: a turn runs between two.
         Effect.fn(function* () {
           if (yield* queued.look) return;
 
-          if ((yield* landOnce) === "done") return;
+          // A merge from before the queue: nothing merges it any more, so it must not look so.
+          yield* state.storage.delete(OLD_LANDING);
 
-          const now = Date.now();
-          const until = yield* state.storage.get<number>(LAND_UNTIL).pipe(Effect.orDie);
-
-          // A merge from before this key.
-          if (until === undefined)
-            yield* state.storage.put(LAND_UNTIL, now + LAND_MS).pipe(Effect.orDie);
-
-          const { turn, queue } = yield* meta;
-
-          if (until !== undefined && now > until && turn === null && queue.length === 0)
-            return yield* landFailed("The pull request did not merge within two hours.");
-
-          yield* landArm.again;
+          if ((yield* meta).summary.state === "Landing") yield* setState("ReadyForReview");
         }, Effect.orDie),
       );
 
@@ -5446,44 +5186,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       autoFixArm.run = armAutoFix;
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
-      /** Start the merge of this thread's changes. False: there is nothing to merge. */
-      const landNow = Effect.gen(function* () {
-        const current = yield* meta;
-        const wanted = (yield* toLand(current)).map(({ change }) => change);
-
-        if (current.summary.kind !== "worker" || wanted.length === 0) return false;
-
-        // The agent still works on the change: the merge starts when its turn ends.
-        if (current.turn !== null || current.queue.length > 0) {
-          yield* state.storage.put(LAND_AFTER, "").pipe(Effect.orDie);
-          yield* noted("The merge starts when the agent is done.");
-
-          return true;
-        }
-
-        const [first] = wanted;
-
-        yield* noted(
-          wanted.length > 1
-            ? `Merging the changes to ${namesOf(wanted)}.`
-            : first?.url === null
-              ? `Merging the change into ${first.base}.`
-              : "Landing the pull request.",
-        );
-        yield* state.storage.put(LAND_UNTIL, Date.now() + LAND_MS).pipe(Effect.orDie);
-        yield* setState("Landing");
-        yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
-
-        return true;
-      });
-
-      landArm.run = landNow;
       landArm.look = (after) =>
         landing
           // `progress`: a look that plans the next one is not a failed try, so no backoff.
           .schedule("land", { after, payload: null, progress: Date.now() })
           .pipe(Effect.orDie);
-      landArm.again = Effect.suspend(() => landArm.look(60_000));
 
       return {
         init: (args: ThreadInit) =>
@@ -6348,7 +6055,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
             yield* dropTurn(() => []);
             yield* Effect.all(
               [
@@ -6426,7 +6132,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
             yield* dropTurn(() => []);
 
             const kept = yield* entriesUpTo(from - 1);
@@ -6579,16 +6284,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               followMs,
             };
           }),
-
-        /** Merge all the thread's open changes (the owner's Land action). */
-        land: (method: MergeMethodSetting) =>
-          kv
-            .put(MergeMethodSetting, LAND_METHOD, method)
-            .pipe(
-              Effect.andThen(kv.remove(LAND_ONLY)),
-              Effect.andThen(queued.drop),
-              Effect.andThen(landNow),
-            ),
 
         /** Merge one change for the project's queue. False: the thread works on something now. */
         takeTicket: (ticket: Ticket, method: MergeMethodSetting) =>

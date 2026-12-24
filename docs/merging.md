@@ -79,7 +79,18 @@ A conflict or a failed check goes to the change's own thread. After its repair t
 up to three times; then a person looks at it. An approval of an agent's `change_merge` holds only
 for the work that the person saw, so a repair asks again.
 
-Merge on a card still merges at once, with no queue. "Merge when ready" uses the queue.
+There is no other way to merge a thread's change: the buttons, `/land`, an agent's `change_merge`, the
+rule and a grant all put it in the queue. Only a change that no thread made merges by itself
+(`mergePull`).
+
+**Merge** on a thread's page (`LandThread`) is for a person who sees the checks and reviews there. If
+its checks failed already, a review has an open finding, or the host refused the last try, that does
+not stop the merge: the ticket is `asIs`. It skips steps 1 and 2, does not wait for another merge,
+and lets the host merge it later when the host's own rules allow. After a repair the change is new,
+so it has to pass as usual. **Merge** in the inbox and the Threads panel (`QueueMerge`) never does
+this, because the row does not show what is wrong.
+
+A pull request with no checks waits two minutes after its last push, because checks can show up late.
 
 ## After a merge
 

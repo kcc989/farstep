@@ -20,7 +20,7 @@ const Held = Schema.Struct({
   followed: Schema.Boolean,
   /** Newer work of the base came in this many times. */
   updates: Schema.Number,
-  /** The last push of the change by this ticket; 0 when there was none. */
+  /** The last push of the change, by this ticket or by the thread before it. */
   pushedAt: Schema.Number,
   /** Times in a row that the host did not take the merge. */
   refusals: Schema.Number,
@@ -91,7 +91,7 @@ export interface Deps {
   ) => Effect.Effect<string | null | undefined, never, RuntimeContext>;
   readonly merge: (
     change: ThreadChange,
-    commit: string,
+    ticket: Ticket,
   ) => Effect.Effect<Merging, never, RuntimeContext>;
   /** Tell the project how it ended. False: it did not take it. */
   readonly ended: (
@@ -121,7 +121,7 @@ export const make = (deps: Deps) => {
 
   /**
    * Whether nothing came between while the look waited for something: the same ticket, no turn,
-   * and the owner did not resolve the thread or press Merge.
+   * and the owner did not resolve the thread.
    */
   const stands = (id: string) =>
     Effect.gen(function* () {
@@ -226,7 +226,7 @@ export const make = (deps: Deps) => {
         }
       });
 
-      if (!now.followed) {
+      if (!now.followed && ticket.asIs !== true) {
         const ended = yield* follow;
 
         if (ended !== null) return ended;
@@ -236,7 +236,10 @@ export const make = (deps: Deps) => {
         yield* save({ ...now, followed: true });
       }
 
-      const checks = yield* deps.checks(change, ticket.head);
+      const checks =
+        ticket.asIs === true
+          ? { state: "success" as const, text: "" }
+          : yield* deps.checks(change, ticket.head);
 
       if (checks === null || checks.state === "pending") return AGAIN;
 
@@ -244,13 +247,14 @@ export const make = (deps: Deps) => {
         return yield* end(now, head, MergeResult.cases.ChecksFailed.make({ text: checks.text }));
 
       if (checks.state === "none") {
-        if (deps.now() - Math.max(now.at, now.pushedAt) < NO_CHECKS_MS) return AGAIN;
+        // A push to a repository stored in Farstep has its checks at once.
+        if (change.url !== null && deps.now() - now.pushedAt < NO_CHECKS_MS) return AGAIN;
 
         if (ticket.needsChecks) return yield* end(now, head, MergeResult.cases.NoChecks.make({}));
       }
 
       // The checks took a while. What merges is what they tested, on the newest base.
-      if (now.followed && now.updates < MAX_UPDATES) {
+      if (now.followed && ticket.asIs !== true && now.updates < MAX_UPDATES) {
         const ended = yield* follow;
 
         if (ended !== null) return ended;
@@ -264,7 +268,7 @@ export const make = (deps: Deps) => {
 
       if (!(yield* stands(ticket.id))) return AGAIN;
 
-      const merging = yield* deps.merge(change, ticket.head);
+      const merging = yield* deps.merge(change, ticket);
 
       switch (merging.state) {
         case "merged": {
@@ -308,7 +312,8 @@ export const make = (deps: Deps) => {
           at: deps.now(),
           followed: false,
           updates: 0,
-          pushedAt: 0,
+          // A thread at rest pushed before it came to rest.
+          pushedAt: summary.updatedAt,
           refusals: 0,
           merged: null,
         });
@@ -321,16 +326,12 @@ export const make = (deps: Deps) => {
     /** Something changed about the ticket: look at it now. */
     lookNow: Effect.flatMap(held, (now) => (now === null ? Effect.void : deps.later(0))),
 
-    /** The owner merges by hand: the ticket must not come between. */
-    drop: kv.remove(TICKET),
-
     /** One job. False: there is no ticket. */
     look: Effect.gen(function* () {
       const now = yield* held;
 
       if (now === null) return false;
 
-      // The owner can have pressed Merge meanwhile: that plans a job of its own.
       if ((yield* step(now)) !== AGAIN) return true;
 
       const still = yield* held;
