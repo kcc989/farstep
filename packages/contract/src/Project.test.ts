@@ -1,6 +1,13 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { Controls, decide, patchControls, resolveControls } from "./Controls.ts";
+import {
+  Controls,
+  decide,
+  patchControls,
+  resolveControls,
+  webPatch,
+  webRuleOf,
+} from "./Controls.ts";
 import { kindOf, parseCustomization, parseSettings } from "./Customization.ts";
 import { CredentialId } from "./Ids.ts";
 import { isTextFile, modelOf, normalizeFilePath } from "./Project.ts";
@@ -75,6 +82,28 @@ describe("agent controls", () => {
     expect(decide(controls, "bash")).toBe("ask");
     expect(decide(controls, "mcp__github__create_issue")).toBe("deny");
     expect(decide(resolveControls({ webSearch: false }), "web_search")).toBe("deny");
+  });
+
+  it("lets the nearest layer win for the web, however each layer says it", () => {
+    const off = patchControls({}, webPatch("deny"));
+
+    for (const on of [patchControls({}, webPatch("allow")), { webSearch: true }]) {
+      expect(decide(resolveControls(off, on), "web_search")).toBe("allow");
+      expect(decide(resolveControls(on, off), "web_fetch")).toBe("deny");
+    }
+
+    expect(decide(resolveControls(off, patchControls({}, webPatch("ask"))), "web_fetch")).toBe(
+      "ask",
+    );
+    expect(patchControls(off, webPatch(null))).toEqual({});
+  });
+
+  it("reads one rule for the web from a layer", () => {
+    expect(webRuleOf({})).toBeNull();
+    expect(webRuleOf({ webSearch: false })).toBe("deny");
+    expect(webRuleOf({ webSearch: true })).toBe("allow");
+    expect(webRuleOf(patchControls({}, webPatch("ask")))).toBe("ask");
+    expect(webRuleOf({ rules: { web_fetch: "deny" } })).toBe("mixed");
   });
 
   it("ignores a permission mode that was saved before modes were removed", () => {

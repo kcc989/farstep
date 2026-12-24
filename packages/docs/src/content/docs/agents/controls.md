@@ -43,20 +43,19 @@ Agents can also use Farstep itself. They can start and message other threads, wo
 
 Set a tool to **Allow**, **Ask** or **Off**. **Auto**, which **Default** gives you when no other place has a rule, lets auto mode decide. **Allow** runs every call with no check.
 
-| Tool                 | Covers                                                                 |
-| -------------------- | ---------------------------------------------------------------------- |
-| Run shell commands   | Any command in the workspace                                           |
-| Edit and write files | Changes to files in the workspace                                      |
-| Read files           | Reading files in the workspace                                         |
-| Search the web       | Web searches                                                           |
-| Fetch web pages      | Opening a page's address                                               |
-| Run small programs   | [Programs that call connected tools](/connect/mcp/#many-tools-at-once) |
-| Read GitHub          | Issues, pull requests and code                                         |
-| Change GitHub        | Pushes, pull requests, comments and reviews                            |
-| Read Linear          | Issues, projects and comments                                          |
-| Change Linear        | New and changed issues, and comments                                   |
+| Tool                               | Covers                                                                 |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| Run commands                       | Any command in the workspace                                           |
+| Change files                       | Changes to files in the workspace                                      |
+| Read files                         | Reading files in the workspace                                         |
+| Search the web and read pages      | Web searches, and opening a page's address                             |
+| Run small programs that call tools | [Programs that call connected tools](/connect/mcp/#many-tools-at-once) |
+| Read GitHub                        | Issues, pull requests and code                                         |
+| Change GitHub                      | Pushes, pull requests, comments and reviews                            |
+| Read Linear                        | Issues, projects and comments                                          |
+| Change Linear                      | New and changed issues, and comments                                   |
 
-You can also turn off web search, all skills, one skill, or one MCP connection. Each tool of an MCP connection can have its own rule.
+You can also turn off all skills, one skill, or one MCP connection. Each tool of an MCP connection can have its own rule.
 
 :::note
 **Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. If you set one of them to **Ask**, those changes are refused.
@@ -76,7 +75,7 @@ The rules and auto mode apply to every provider. On **Antigravity**, they use th
 | **Project settings > Agent controls** | One project                      |
 | The tools button in a chat            | That chat, from the next message |
 
-The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**.
+The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**, and **Default** shows that value.
 
 ## Answer a request
 

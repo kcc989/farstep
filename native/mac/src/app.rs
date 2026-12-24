@@ -31,7 +31,7 @@ use crate::generated::contract::{
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, RewindThread, RewindThreadPayload,
-    SetThreadModel, SetThreadModelPayload, ToolRule,
+    SetThreadModel, SetThreadModelPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
@@ -2542,29 +2542,18 @@ pub fn entry_at(entry: &Entry) -> f64 {
 pub struct Effective {
     /// `None`: the model's default.
     pub effort: Option<Effort>,
-    pub web_search: bool,
     pub skills: bool,
     pub skill: BTreeMap<String, bool>,
     pub servers: BTreeMap<String, bool>,
-    pub rules: BTreeMap<String, ToolRule>,
 }
 
 pub fn resolve_controls(view: &ControlsView) -> Effective {
-    let mut out = Effective {
-        effort: None,
-        web_search: true,
-        skills: true,
-        skill: BTreeMap::new(),
-        servers: BTreeMap::new(),
-        rules: BTreeMap::new(),
-    };
+    let mut out = Effective { effort: None, skills: true, skill: BTreeMap::new(), servers: BTreeMap::new() };
     for layer in [Some(&view.general), view.project.as_ref(), view.chat.as_ref()].into_iter().flatten() {
         out.effort = layer.effort.or(out.effort);
-        out.web_search = layer.web_search.unwrap_or(out.web_search);
         out.skills = layer.skills.unwrap_or(out.skills);
         out.skill.extend(layer.skill.clone().unwrap_or_default());
         out.servers.extend(layer.servers.clone().unwrap_or_default());
-        out.rules.extend(layer.rules.clone().unwrap_or_default());
     }
     out
 }

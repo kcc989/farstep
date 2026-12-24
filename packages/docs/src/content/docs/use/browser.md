@@ -13,4 +13,4 @@ The browser runs in the thread's container. It is not your own browser, so it ha
 
 ## Web search
 
-Agents can also search the web and read pages without a browser. The thread shows each search and its sources. To turn this off, use **Web search** in [Agent controls](/agents/controls/).
+Agents can also search the web and read pages without a browser. The thread shows each search and its sources. To turn this off, set **Search the web and read pages** to **Off** in [Agent controls](/agents/controls/).
