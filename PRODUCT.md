@@ -2,9 +2,12 @@
 
 <!-- impeccable:product-schema 1 -->
 
-What Farstep is for, and how to choose when two good things conflict. Agents and reviewers follow
-it. It holds for the web app, the Mac app, the site and the docs. Each line ends with its source;
-"owner" is a decision of the project's owner.
+**Farstep is a remote coding environment and agent orchestrator. It runs in Cloudflare and is model
+agnostic.** (owner)
+
+This file says what Farstep is for, and how to choose when two good things conflict. Agents and
+reviewers follow it. It holds for the web app, the Mac app, the site and the docs. Each line ends
+with its source; "owner" is a decision of the project's owner.
 
 ## Platform
 
@@ -25,9 +28,14 @@ The Mac app is native, in Rust, and shows the same things as the web app. (AGENT
 
 ## Product Purpose
 
-Farstep runs coding agents in the cloud. You write in a project's chat, and Farstep starts a thread
-for each piece of work. Each thread has its own workspace and branch, and works until its change is
-ready for review. (docs: index)
+Farstep is two things in one product:
+
+- **A remote coding environment.** Each thread has its own workspace, in a container in the
+  cloud, with the project's repositories, setup and tools. Nothing runs on the person's computer.
+  (docs: start/how-it-works)
+- **An agent orchestrator.** You write in a project's chat. Its agent answers, or starts and directs
+  a thread for each piece of work. Threads work at the same time, each on its own branch, until
+  their changes are ready for review. (docs: start/how-it-works)
 
 It works when software gets built with less work for the person, not when the person gets more to
 do. (owner)
@@ -36,10 +44,12 @@ do. (owner)
 
 Coding agents on Cloudflare, with any model. Three things together:
 
-- It runs in the user's own Cloudflare account. Farstep has no servers of its own. (site)
-- It uses the plan or the key that the user has: Claude, ChatGPT, Google Antigravity, OpenRouter or
-  the Anthropic API. (docs: agents/models)
-- The user can change how it works, and its agents can too, with Undo. (site, owner)
+- **It runs in Cloudflare**, in the user's own account: the app, the containers, the files and the
+  memory. Farstep has no servers of its own. (site, docs: start/how-it-works)
+- **It is model agnostic.** It uses the plan or the key that the user has: Claude, ChatGPT, Google
+  Antigravity, OpenRouter or the Anthropic API. The project chat and each thread can use a different
+  model. (owner, docs: agents/models)
+- **The user can change how it works**, and its agents can too, with Undo. (site, owner)
 
 "You can close your laptop" is true, but it is not the main message. (owner)
 
