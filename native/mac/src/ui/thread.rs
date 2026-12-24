@@ -30,6 +30,7 @@ use crate::generated::contract::{
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::issues::{change_word, has_open_change};
 use crate::layer::is_chat;
 use crate::mcp_input::choose;
 use crate::reveal::{shown, steady_id, writing};
@@ -1171,11 +1172,7 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
 fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
     let small = sans(13.0, 19.5, 400.0);
     let number = url.rsplit('/').next().unwrap_or("");
-    let status = match thread.state {
-        ThreadState::Landing => "Merging",
-        ThreadState::Resolved => "Merged",
-        _ => "Open",
-    };
+    let status = change_word(thread);
     let base = s
         .data
         .project
@@ -1223,7 +1220,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
         })));
     }
     card = card
-        .child(auto_fix_row(p, thread.auto_fix == Some(true)))
+        .children(has_open_change(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
         .children(super::explain::on_card(s, p, thread))
         .children(reviews::findings(s, p, thread));
     let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));

@@ -5024,6 +5024,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "closed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -7053,6 +7056,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "closed": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -9067,6 +9073,9 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "closed": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -11078,6 +11087,9 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "closed": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -23012,6 +23024,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "closed": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -26983,6 +26998,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "closed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

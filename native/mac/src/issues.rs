@@ -63,12 +63,33 @@ pub fn status(issue: &Issue, thread: Option<&ThreadSummary>) -> Status {
 }
 
 /// Whether a thread has a change that is not merged yet (`hasOpenChange`).
+/// An old thread has only the address of its pull request.
 pub fn has_open_change(thread: &ThreadSummary) -> bool {
     thread.state != ThreadState::Resolved
-        && match &thread.change {
-            Some(change) => change.state == ChangeRequestState::Open,
-            None => thread.pr_url.is_some(),
+        && match (&thread.changes, &thread.change) {
+            (Some(changes), _) => {
+                changes.iter().any(|change| change.state == ChangeRequestState::Open && change.closed != Some(true))
+            }
+            (None, Some(change)) => change.state == ChangeRequestState::Open,
+            (None, None) => thread.pr_url.is_some(),
         }
+}
+
+/// Where the change that the page shows is, in a word (`changeWord`).
+pub fn change_word(thread: &ThreadSummary) -> &'static str {
+    let shown = thread.changes.iter().flatten().find(|change| change.url == thread.pr_url);
+    let merged = |state: ChangeRequestState| state == ChangeRequestState::Merged;
+    if shown.is_some_and(|change| change.closed == Some(true)) {
+        return "Closed";
+    }
+    if shown.is_some_and(|change| merged(change.state)) || thread.change.as_ref().is_some_and(|c| merged(c.state)) {
+        return "Merged";
+    }
+    match thread.state {
+        ThreadState::Landing => "Merging",
+        ThreadState::Resolved => "Merged",
+        _ => "Open",
+    }
 }
 
 /// The checks of the project's open change requests, for the Threads panel (`changeCommits`).

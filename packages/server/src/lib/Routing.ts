@@ -72,7 +72,9 @@ export const threadLine = (
   summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
 ) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
-    .flatMap(({ url }) => (url === null ? [] : [` PR ${url}`]))
+    .flatMap(({ state, url }) =>
+      url === null ? [] : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
+    )
     .join(
       "",
     )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
