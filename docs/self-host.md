@@ -83,7 +83,20 @@ changelog shows its commits.
 2. Farstep starts a temporary container in your account, which gets the new version from GitHub and
    runs the same setup with your answers from the install. This takes 3 to 15 minutes.
 3. The container and its Worker (`<name>-updater-<stage>-temp`) go away, and Farstep gives the access
-   back to Cloudflare. Nothing that can change your account stays.
+   back to Cloudflare. Nothing that can change your account stays, unless you chose that it does.
+
+**Stay signed in to Cloudflare**, in the same place, removes step 1 after the next update. It is off
+at first. With it, the Vault Worker keeps the sign-in: sealed in its storage, never in an answer to
+the apps or the agents, and never in the container, which gets only an access that ends by itself.
+Know this before you turn it on:
+
+- The sign-in can change the account that Farstep runs in, with all permissions in
+  `packages/server/src/lib/cloudflare-scopes.json` that this copy uses.
+- Each admin of this Farstep can then update it without an approval on Cloudflare. An update always
+  installs the newest version of the repository that this copy came from.
+
+You approve on Cloudflare again when the sign-in ended, or when a new version needs a permission that
+it does not have. To remove it, turn the choice off: Farstep forgets it and tells Cloudflare to end it.
 
 The images are built before anything changes, so an update that fails before that leaves the old
 version as it was. The app says which of the two happened, and **Try again** starts from the beginning.

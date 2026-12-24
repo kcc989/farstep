@@ -58,7 +58,11 @@ const index: ReadonlyArray<Entry> = [
   entry("general", "Suggest the next message", "suggestions chats"),
   entry("general", "Notifications", "push alerts this device"),
   entry("general", "Mac app", "download desktop update"),
-  entry("general", "Updates", "update version new upgrade server deployment changelog"),
+  entry(
+    "general",
+    "Updates",
+    "update version new upgrade server deployment changelog cloudflare sign in",
+  ),
   entry("preferences", "About you", "instructions rules role custom"),
   entry("preferences", "How agents answer", "response style tone concise formal"),
   entry("memory", "Memory", "remember forget facts topics"),

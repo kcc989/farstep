@@ -13,6 +13,8 @@ description: Move your deployment to the newest version, or delete it.
 
 Farstep gives the access back to Cloudflare at the end. If an update fails, the app says whether something changed, and you can try again.
 
+**To approve only one time,** turn on **Stay signed in to Cloudflare** in the same place. You approve the next update, and the ones after it start when you press **Update**. Farstep then keeps a sign-in that can change your Cloudflare account, and each admin can update without Cloudflare. Agents cannot read it. Cloudflare can ask you again later, for example when a new version needs one more permission. Turn it off to remove the sign-in.
+
 The button works for a copy that you installed with `npx farstep` or `bun run setup`. If you do not see it, update one time from your machine.
 
 **From your machine:**

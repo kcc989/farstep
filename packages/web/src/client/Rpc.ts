@@ -1442,6 +1442,16 @@ export class StartUpdate extends UiRpc.CommandService<StartUpdate>()("farstep/St
   invalidates: () => [UpdateTag],
 }) {}
 
+export class KeepUpdateSignIn extends UiRpc.CommandService<KeepUpdateSignIn>()(
+  "farstep/KeepUpdateSignIn",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "KeepUpdateSignIn",
+    invalidates: () => [UpdateTag],
+  },
+) {}
+
 export class CancelUpdate extends UiRpc.CommandService<CancelUpdate>()("farstep/CancelUpdate", {
   group: Api,
   client: ApiClient,
