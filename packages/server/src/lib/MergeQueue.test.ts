@@ -181,7 +181,7 @@ const project = () => {
     prove: () => (proved = true),
     find: (text: string | null) => (problem = text),
     review: (on: boolean) => (reviewing = on),
-    giveWork: () => (otherWork = true),
+    giveWork: (on = true) => (otherWork = on),
     stopped,
     /** A person says yes to the commit that is there. */
     approve: async (id: string, head: string) => {
@@ -310,7 +310,13 @@ it("keeps an approval while the agent repairs the change", async () => {
   await flow.finish("a", "h1");
   await flow.approve("a", "h1");
   await flow.end(conflict);
-  // The project chat asks for the same merge again while the repair runs.
+  // The yes still stands while the repair runs, until the thread gets other work.
+  expect(await run(flow.queue.allowed(ThreadId.make("a"), "notes"))).toBe(true);
+  flow.giveWork();
+  expect(await run(flow.queue.allowed(ThreadId.make("a"), "notes"))).toBe(false);
+  flow.giveWork(false);
+
+  // The project chat asks for the same merge again.
   await flow.approve("a", "h1");
   await flow.finish("a", "h2");
   await run(flow.queue.advance);
@@ -391,6 +397,20 @@ it("lets an agent take a change out, and new words put it back", async () => {
   expect(await run(flow.queue.leave(id, true))).toBe(0);
   expect(flow.stopped).toEqual([]);
   expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+});
+
+it("puts a yes on a card in the queue at once, for the commit on the card", async () => {
+  const flow = project();
+  const threadId = ThreadId.make("a");
+  const card = { threadId, repository: "notes", head: "h1", patch: null };
+  const allowed = () => run(flow.queue.allowed(threadId, "notes"));
+
+  await flow.finish("a", "h1");
+  expect(await run(flow.queue.approve({ ...card, head: "h0" }))).toContain("changed");
+  expect([(await flow.state()).queue.length, await allowed()]).toEqual([0, false]);
+
+  expect(await run(flow.queue.approve(card))).toBeNull();
+  expect([(await flow.state()).queue[0]?.threadId, await allowed()]).toEqual(["a", true]);
 });
 
 it("sends a conflict to the thread, lets others go on, and stops after three repairs", async () => {

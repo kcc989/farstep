@@ -2058,8 +2058,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 crate::principles::ask_files(s);
             }
             Update::Event(event) => {
+                let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
+                let before = state(s).filter(|_| s.read);
                 s.read = true;
                 apply(&mut s.data, *event);
+                if before.is_some() && before != state(s) {
+                    crate::merging::refresh(s);
+                }
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
@@ -3403,11 +3408,21 @@ pub fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDone
     s.approval_error = None;
     let payload =
         AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: reason.map(Some) };
+    let project_id = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        if client().call::<AnswerApproval>(&payload).is_err()
-            && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
+        let client = client();
+        let update = match client.call::<AnswerApproval>(&payload) {
+            Err(_) => Some(Update::ApprovalFailed(payload.approval_id)),
+            // A yes to a merge put the change in the queue.
+            Ok(_) => project_id.and_then(|id| {
+                let now = crate::merging::list(&client, &id)?;
+                Some(Update::Merges(id, crate::merging::News::Listed(now)))
+            }),
+        };
+        if let Some(update) = update
+            && sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
             wake();

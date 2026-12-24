@@ -267,7 +267,14 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
   const draft = readDraft(thread.id).trim() !== "";
   const queued = merges.queue.find((item) => item.threadId === thread.id);
   const line = lineOf(thread, merges);
-  const { change, page } = attachedTo(thread, shown);
+  const { change: open, page } = attachedTo(thread, shown);
+
+  // The person said yes already: "Ready to merge" would ask for it once more.
+  const change =
+    queued !== undefined && open?.ready === true
+      ? { ...open, status: "", tone: null, ready: false }
+      : open;
+
   const aside = isAside(thread) ? thread.reminder : undefined;
 
   const chip =

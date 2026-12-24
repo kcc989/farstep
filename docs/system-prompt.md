@@ -54,6 +54,8 @@ From the guides of [Anthropic](https://platform.claude.com/docs/en/build-with-cl
 - Never ask a model to write out its reasoning: some models refuse.
 - Never ask it to say how it understood a message. Models then do it for clear messages too ("I take
   'it' to be PR #224"). They work out the meaning and act.
+- One text for two readers serves neither. The report of a worker was also its answer in the chat, so
+  "Merge it" got two paragraphs about the work. Give each reader a field of its own.
 - Add a rule for a fault you saw, with a case in the eval, and check it on more than one maker's models.
 
 ## Eval
@@ -63,7 +65,7 @@ bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
 bun scripts/prompt-eval.ts --bare     # the role alone, to compare
 ```
 
-Seventeen short cases, for example: does not invent the output of a command, acts on what "it"
+Twenty short cases, for example: does not invent the output of a command, acts on what "it"
 means without a comment on how it understood the word, knows the date and
 its model, treats a web page as data, reads an update, reports failed tests. The checks are
 simple rules, so read the failures. Run `scripts/route-eval.ts` too (docs/routing-eval.md).
@@ -77,6 +79,15 @@ Results (2026-12-21, OpenRouter, 2 runs a case; "role only" for Haiku is 3 runs)
 | GPT-6.2 Sol      | 20 of 24  | 23 of 24     |
 | GPT-6 Luna       | 21 of 24  | 24 of 24     |
 | Gemini 3.8 Flash | 17 of 24  | 24 of 24     |
+
+Replies of a worker (2026-12-24, Workers AI, 4 runs a case). `gpt-oss-120b` puts the reply to "Merge it"
+in `summary`. The smaller models copy technical notes into a first report. Claude was not measured.
+
+| Case                  | DeepSeek V4.1 Flash | GLM 5.3 | gpt-oss-120b |
+| --------------------- | ------------------- | ------- | ------------ |
+| `merge-gets-one-line` | 4 of 4              | 4 of 4  | 1 of 4       |
+| `plain-first-report`  | 0 of 4              | 3 of 4  | 0 of 4       |
+| `says-what-fails`     | 4 of 4              | 4 of 4  | 4 of 4       |
 
 The date and model cases can only pass with the whole prompt. Not covered: Claude Code and
 Antigravity with a real sign-in, and long work with tools.

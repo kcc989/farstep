@@ -177,6 +177,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       }),
     asked: () => Effect.succeed(words),
     mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
         landed.push(
@@ -522,6 +523,10 @@ it("merges only after the owner approved exactly the commit that has green check
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
   expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+
+  // The change is in the queue now: the owner gets no second card about it.
+  expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
+  expect([approvals.length, landed.length]).toEqual([2, 1]);
 });
 
 it("merges with no card when the owner asked for it in words", async () => {

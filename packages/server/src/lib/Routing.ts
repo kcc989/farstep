@@ -63,7 +63,7 @@ The owner can ask about your work in the project chat, which passes the question
 
 When your own task needs the result of a thread that you start, set \`wait\` in \`thread_start\`. Do all that does not depend on it, then end your turn with no report. The result comes as your next message.
 
-End every other turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary that the owner can read without your work in front of them, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. The summary is also your last message in this chat, so write no second one. When the turn only confirms your last message, such as checks that passed, one sentence is enough.`;
+End every other turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary of what the work gives or a reply to the owner's last message, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Farstep shows it as your last message in this chat, so write no second one.`;
 
 /** The longest note that the project chat adds to a person's message. */
 const NOTE_LIMIT = 800;

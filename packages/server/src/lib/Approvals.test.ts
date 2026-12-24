@@ -1,4 +1,5 @@
 import { DEFAULT_CONTROLS, type EffectiveControls } from "@farstep/contract/Controls";
+import { ThreadId } from "@farstep/contract/Ids";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -74,6 +75,8 @@ const setup = (
     append: (entry) =>
       Effect.sync(() => {
         if (Entry.guards.Approval(entry)) asked.push(entry);
+
+        if (Entry.guards.ApprovalDone(entry)) done.push(entry);
       }),
     enqueue: (_id, text, shown) =>
       Effect.sync(() => {
@@ -218,4 +221,49 @@ it("shows the answer in the words of the button, or in the person's own", async 
   await answer("deny", " Use the other folder ");
 
   expect(done.map((entry) => entry.said)).toEqual(["Run it", "Use the other folder"]);
+});
+
+describe("a merge that the person allowed", () => {
+  const MERGE = "mcp__project__change_merge";
+  const change = ThreadId.make("thr_a");
+
+  const ask = async (chat: ReturnType<typeof setup>, repository: string, threadId = change) => {
+    const merge = { threadId, repository, head: "abc", patch: null };
+
+    await run(chat.approvals.approve(MERGE, repository, true, undefined, merge));
+
+    return chat.asked.at(-1)?.approvalId ?? "";
+  };
+
+  it("answers the cards about that change only, and the agent need not call again", async () => {
+    const chat = setup({});
+    const card = await ask(chat, "acme/app");
+
+    await ask(chat, "acme/docs");
+    await ask(chat, "acme/other", ThreadId.make("thr_b"));
+
+    expect(await run(chat.approvals.mergeAsked(card))).toMatchObject({ head: "abc" });
+
+    await run(chat.approvals.merging(change, "acme/app", true));
+
+    expect(chat.done.map((entry) => entry.approvalId)).toEqual([card]);
+    expect(chat.turns).toHaveLength(1);
+    expect(chat.turns[0]).toContain("Do not call change_merge for it again");
+    expect(await run(chat.approvals.open)).toHaveLength(2);
+
+    // The answer of the same press finds nothing left to do.
+    await run(chat.approvals.answer(card, "once"));
+
+    expect(chat.turns).toHaveLength(1);
+  });
+
+  it("closes the card with no turn when the thread merges already", async () => {
+    const chat = setup({});
+
+    await ask(chat, "acme/app");
+    await run(chat.approvals.merging(change, null, false));
+
+    expect([chat.done.length, chat.turns.length]).toEqual([1, 0]);
+    expect(await run(chat.approvals.open)).toEqual([]);
+  });
 });

@@ -969,9 +969,7 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
       const problem = yield* deps.report(given.value);
 
       return problem === null
-        ? ok(
-            "The report is saved, and the owner sees its summary. End your turn with no more text.",
-          )
+        ? ok("The report is saved, and the owner sees it. End your turn with no more text.")
         : fail(problem);
     }
 

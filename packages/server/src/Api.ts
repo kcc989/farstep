@@ -224,6 +224,7 @@ import {
   STEP_HEADER,
   UpcallBody,
 } from "./lib/Props.ts";
+import type { MergeAsked } from "./lib/MergeQueue.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
@@ -2296,8 +2297,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string, about?: AskCard) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about);
+        const approve = (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merge);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2370,6 +2371,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
+          mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
           mergePull: (slug, number, head) =>
@@ -5966,11 +5968,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           AnswerApproval: (payload) =>
-            threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) =>
-                stub.answerApproval(payload.approvalId, payload.decision, payload.reason),
-              ),
-            ),
+            Effect.gen(function* () {
+              const { approvalId, decision, reason, threadId } = payload;
+              const { stub, summary } = yield* threadOf(threadId);
+              const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+
+              // The queue takes the change now, so every list shows it. That answers the card too.
+              if (asked !== null)
+                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+
+              // A card about something else, or a change that is not as the card said: the agent
+              // calls its tool again.
+              yield* stub.answerApproval(approvalId, decision, reason);
+            }),
 
           ListMemory: (payload) =>
             memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
