@@ -54,9 +54,9 @@ For text that you want to read, correct and comment on, an agent writes a docume
 
 A document opens beside the chat, as a page does, with its own link and its earlier versions.
 
-**Change the text yourself.** On the web, click in the text and type. Select some words to make them bold, a heading or a list. **Markdown** above the text shows its source, and you can change that too. In the Mac app, press the pen to edit the Markdown. Press **Save** (⌘S) to make a new version. If the agent saved one in the meantime, Farstep tells you and asks which one to keep.
+**Change the text yourself.** Click in the text and type. The bar above it makes headings, bold text, links, lists, task boxes, quotes, code and tables. In a table, the bar adds and deletes rows and columns, and Tab goes to the next cell. Press **Save** (⌘S) to make a new version. If the agent saved one in the meantime, Farstep tells you and asks which one to keep.
 
-**Comment on it.** Select words and press **Comment**. In the Mac app, point at a paragraph and press the comment button beside it. **Add** makes a comment on the whole document. When you are ready, press **Send** at the foot of the document: the agent gets all your comments in one message, changes the text and answers each comment. Reply to go on, or press **Resolve** when it is done.
+**Comment on it.** Select words and press **Comment**. **Add** makes a comment on the whole document. When you are ready, press **Send** at the foot of the document: the agent gets all your comments in one message, changes the text and answers each comment. Reply to go on, or press **Resolve** when it is done.
 
 The download button gives you the document as a Markdown file.
 

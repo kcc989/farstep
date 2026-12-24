@@ -261,8 +261,6 @@ const DocumentBodyBase = Html.component({
   name: "DocumentBody",
   props: Schema.Struct({
     view: ArtifactView,
-    /** The page as it reads, or its Markdown. */
-    mode: Schema.Literals(["preview", "code"]),
     /** Goes up when an agent of the chat beside it answered a comment. */
     revision: Schema.Number,
   }),
@@ -395,7 +393,7 @@ const DocumentBodyBase = Html.component({
     Done: ($) => $.model,
   },
   view: (h, model) => {
-    const { view, mode, revision } = h.props;
+    const { view, revision } = h.props;
     const latest = isLatest(view);
     const draft = draftOf(model.draft, view);
     const unsaved = draft !== null && isUnsaved(draft);
@@ -459,41 +457,24 @@ const DocumentBodyBase = Html.component({
 
     const titled = /^\s*# /.test(text);
 
-    const body =
-      mode === "code"
-        ? h.textarea
-            .key("markdown")
-            .class("doc-markdown")
-            .attr("aria-label", "Markdown of the document")
-            .attr("spellcheck", "false")
-            .attr("readonly", latest ? undefined : "readonly")
-            .value(text)
-            .on("input", ({ value }) => Message.Typed({ markdown: value }))
-        : h.div
-            .key("text")
-            .class("doc-page")
-            .children(
-              titled ? null : h.h1.class("doc-title").children(view.current.title),
-              h.div
-                .key("editor")
-                .class("doc-text prose")
-                .onMount(
-                  DocumentEditor({
-                    text,
-                    version: draft?.base ?? view.current.version,
-                    resets: model.resets,
-                    editable: latest,
-                    marks: open
-                      .filter((comment) => comment.quote !== "")
-                      .map(({ id, quote, nth }) => ({ id, quote, nth })),
-                    picked: model.picked,
-                    asked:
-                      asked === null || asked.quote === ""
-                        ? null
-                        : { quote: asked.quote, nth: asked.nth },
-                  }).pipe(Mount.map(eventMessage)),
-                ),
-            );
+    const body = h.div
+      .key("editor")
+      .class("doc-edit")
+      .onMount(
+        DocumentEditor({
+          text,
+          title: titled ? null : view.current.title,
+          version: draft?.base ?? view.current.version,
+          resets: model.resets,
+          editable: latest,
+          marks: open
+            .filter((comment) => comment.quote !== "")
+            .map(({ id, quote, nth }) => ({ id, quote, nth })),
+          picked: model.picked,
+          asked:
+            asked === null || asked.quote === "" ? null : { quote: asked.quote, nth: asked.nth },
+        }).pipe(Mount.map(eventMessage)),
+      );
 
     const side = h.aside
       .key("comments")

@@ -122,9 +122,7 @@ const versionStepper = (h: H, view: ArtifactView) => {
     );
 };
 
-const DOCUMENT_MODES = { preview: "Text", code: "Markdown" } as const;
-
-const modeSwitch = (h: H, mode: "preview" | "code", document: boolean) =>
+const modeSwitch = (h: H, mode: "preview" | "code") =>
   h.div
     .class("artifact-modes")
     .attr("role", "tablist")
@@ -136,7 +134,7 @@ const modeSwitch = (h: H, mode: "preview" | "code", document: boolean) =>
           .attr("role", "tab")
           .attr("aria-selected", mode === item ? "true" : "false")
           .on("click", Message.PickedMode({ mode: item }))
-          .children(document ? DOCUMENT_MODES[item] : item === "preview" ? "Preview" : "Code"),
+          .children(item === "preview" ? "Preview" : "Code"),
       ),
     );
 
@@ -558,7 +556,7 @@ export const ArtifactPanel = Html.component({
                         view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
                       ),
                 view.versions.length > 1 && h.props.tab !== true ? versionStepper(h, view) : null,
-                h.props.tab === true ? null : modeSwitch(h, model.mode, isDocument(view)),
+                h.props.tab === true || isDocument(view) ? null : modeSwitch(h, model.mode),
                 tabButton(
                   h,
                   AsyncResult.getOrElse(h.queries.project, () => null),
@@ -611,7 +609,7 @@ export const ArtifactPanel = Html.component({
                 ? DocumentBody(h, {
                     fallback: untilLoaded(h),
                     key: `document-${view.summary.id}`,
-                    props: { view, mode: model.mode, revision: h.props.dataRevision ?? 0 },
+                    props: { view, revision: h.props.dataRevision ?? 0 },
                     onEmit: { Saved: () => Message.SavedDocument() },
                   })
                 : model.mode === "preview"

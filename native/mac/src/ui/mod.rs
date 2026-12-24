@@ -155,6 +155,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
+        .children(document::bubble(shown, &p, cx))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer

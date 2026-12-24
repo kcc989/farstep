@@ -466,7 +466,7 @@ impl Frame {
                         self.asked_at = 0.0;
                     }
                     if let Some(Some(view)) = &self.view {
-                        self.document.restore(view);
+                        self.document.show(view);
                     }
                     changed = true;
                 }
@@ -666,6 +666,9 @@ pub fn show_now(s: &mut State, client: &Client, artifact_id: &str, fault: Option
     let mut frame = Frame::new(project_id.clone(), artifact_id.to_owned(), None);
     let view = read_page(client, &project_id, artifact_id);
     frame.document.comments = view.as_ref().and_then(|view| comments_of(client, view));
+    if let Some(view) = &view {
+        frame.document.show(view);
+    }
     frame.view = Some(view);
     frame.fault = fault.map(str::to_owned);
     s.page.frame = Some(frame);

@@ -3,13 +3,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Mount, UiSchema } from "effect/ui";
-import {
-  baseKeymap,
-  chainCommands,
-  exitCode,
-  setBlockType,
-  toggleMark,
-} from "prosemirror-commands";
+import { baseKeymap, chainCommands, exitCode, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import {
   InputRule,
@@ -18,16 +12,9 @@ import {
   wrappingInputRule,
 } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
-import { type MarkType, type NodeType, Slice } from "prosemirror-model";
-import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import {
-  type Command,
-  EditorState,
-  Plugin,
-  PluginKey,
-  Selection,
-  TextSelection,
-} from "prosemirror-state";
+import { type MarkType, Slice } from "prosemirror-model";
+import { liftListItem, sinkListItem } from "prosemirror-schema-list";
+import { EditorState, Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import {
   documentMarkdown,
@@ -37,11 +24,36 @@ import {
   parseDocument,
   passageAt,
 } from "../client/DocumentText.ts";
+import { type IconName, iconPaths } from "../ui/Icons.ts";
+import {
+  BLOCKS,
+  BULLETS,
+  canLink,
+  CODE_BLOCK,
+  HEADING,
+  HEADINGS,
+  inTable,
+  linkAt,
+  LIST_ITEM,
+  LISTS,
+  markOf,
+  MARKS,
+  newItem,
+  newLine,
+  nodeOf,
+  QUICK,
+  removeRow,
+  setLink,
+  TABLES,
+  toCell,
+  type Tool,
+} from "./DocumentCommands.ts";
 
 /**
  * The text of a document, to read and to type in. It is a ProseMirror view on a node of its own:
  * the app gives it the text and the comments, and hears what the person does. Markdown signs work
- * while typing ("## ", "- ", "[ ] ", "**bold**"), and selected text gets a small bar of buttons.
+ * while typing ("## ", "- ", "[ ] ", "**bold**"). The bar over the text formats it, and selected text
+ * gets a small bar of its own.
  */
 
 export const DocumentEvent = UiSchema.TaggedEnum({
@@ -64,6 +76,8 @@ const Mark = Schema.Struct({ id: Schema.String, ...Passage.fields });
 
 const Args = Schema.Struct({
   text: Schema.String,
+  /** The name of the document, for a text that does not start with a title. */
+  title: Schema.NullOr(Schema.String),
   /** The version of the text. A new one replaces what the editor holds, except the person's own. */
   version: Schema.Number,
   /** Goes up when the person drops their changes: the text then replaces them too. */
@@ -77,32 +91,6 @@ const Args = Schema.Struct({
 });
 
 type Args = typeof Args.Type;
-
-/* ---------- The schema's parts by name ---------- */
-
-const nodeOf = (name: string): NodeType => {
-  const type = documentSchema.nodes[name];
-
-  if (type === undefined) throw new Error(`The document schema has no ${name}.`);
-
-  return type;
-};
-
-const markOf = (name: string): MarkType => {
-  const type = documentSchema.marks[name];
-
-  if (type === undefined) throw new Error(`The document schema has no ${name}.`);
-
-  return type;
-};
-
-const PARAGRAPH = nodeOf("paragraph");
-const HEADING = nodeOf("heading");
-const CODE_BLOCK = nodeOf("code_block");
-const LIST_ITEM = nodeOf("list_item");
-const BULLETS = nodeOf("bullet_list");
-const ROW = nodeOf("table_row");
-const CELL = nodeOf("table_cell");
 
 /* ---------- Typing ---------- */
 
@@ -154,93 +142,13 @@ const rules = inputRules({
   ],
 });
 
-/** The depth of the table row that the cursor is in, or null. */
-const rowDepth = ({ selection: { $from } }: EditorState) => {
-  for (let depth = $from.depth; depth > 0; depth -= 1)
-    if ($from.node(depth).type === ROW) return depth;
-
-  return null;
-};
-
-/** Go to the next cell, or the one before. After the last cell comes a new row. */
-const toCell =
-  (step: 1 | -1): Command =>
-  (state, dispatch) => {
-    const depth = rowDepth(state);
-
-    if (depth === null) return false;
-
-    const { $from } = state.selection;
-    const table = $from.node(depth - 1);
-    const row = $from.node(depth);
-
-    const isLast =
-      $from.index(depth) === row.childCount - 1 && $from.index(depth - 1) === table.childCount - 1;
-
-    const { tr } = state;
-
-    if (step === 1 && isLast) {
-      const cells: Array<ReturnType<typeof CELL.create>> = [];
-
-      row.forEach((cell) => cells.push(CELL.create({ align: cell.attrs["align"] })));
-
-      const end = $from.after(depth);
-
-      tr.insert(end, ROW.create(null, cells)).setSelection(TextSelection.create(tr.doc, end + 2));
-    } else {
-      const edge = step === 1 ? $from.after(depth + 1) : $from.before(depth + 1);
-      const next = Selection.findFrom(tr.doc.resolve(edge), step, true);
-
-      if (next === null) return true;
-
-      tr.setSelection(next);
-    }
-
-    dispatch?.(tr.scrollIntoView());
-
-    return true;
-  };
-
-/** Backspace in a row with no text takes the row away, but not the head of the table. */
-const removeRow: Command = (state, dispatch) => {
-  const depth = rowDepth(state);
-  const { $from, empty } = state.selection;
-
-  if (depth === null || !empty || $from.node(depth).textContent !== "") return false;
-
-  if ($from.index(depth - 1) === 0) return false;
-
-  const { tr } = state;
-
-  tr.delete($from.before(depth), $from.after(depth));
-  dispatch?.(tr.setSelection(Selection.near(tr.doc.resolve($from.before(depth)), -1)));
-
-  return true;
-};
-
-const newItem: Command = (state, dispatch) => {
-  const { $from } = state.selection;
-  const item = $from.depth < 2 ? null : $from.node(-1);
-  const task = item?.type === LIST_ITEM && item.attrs["checked"] !== null;
-
-  return splitListItem(LIST_ITEM, task ? { checked: false } : undefined)(state, dispatch);
-};
-
-const newLine: Command = (state, dispatch) => {
-  dispatch?.(state.tr.replaceSelectionWith(nodeOf("hard_break").create()).scrollIntoView());
-
-  return true;
-};
-
-const heading: Command = (state, dispatch, view) =>
-  state.selection.$from.parent.type === HEADING
-    ? setBlockType(PARAGRAPH)(state, dispatch, view)
-    : setBlockType(HEADING, { level: 2 })(state, dispatch, view);
-
-const list: Command = chainCommands(liftListItem(LIST_ITEM), wrapInList(BULLETS));
-
-const keys = (save: () => void) =>
+const keys = (save: () => void, link: () => void) =>
   keymap({
+    "Mod-k": () => {
+      link();
+
+      return true;
+    },
     "Mod-s": () => {
       save();
 
@@ -305,53 +213,190 @@ const mark = (view: EditorView, { marks, picked, asked }: Args) => {
   return found.toSorted((a, b) => a.from - b.from).map((item) => item.id);
 };
 
-/* ---------- The bar over selected text ---------- */
+/* ---------- The bars ---------- */
 
-const BUTTONS: ReadonlyArray<{
-  readonly label: string;
-  readonly className?: string;
-  readonly name: string;
-  readonly run: Command;
-}> = [
-  { label: "B", className: "bold", name: "Bold", run: toggleMark(markOf("strong")) },
-  { label: "I", className: "italic", name: "Italic", run: toggleMark(markOf("em")) },
-  { label: "Code", name: "Code", run: toggleMark(markOf("code")) },
-  { label: "Heading", name: "Heading", run: heading },
-  { label: "List", name: "List", run: list },
-];
+const SVG = "http://www.w3.org/2000/svg";
 
+const drawIcon = (name: IconName) => {
+  const svg = document.createElementNS(SVG, "svg");
+
+  const attributes = {
+    width: "16",
+    height: "16",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.8",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  };
+
+  for (const [key, value] of Object.entries(attributes)) svg.setAttribute(key, value);
+
+  for (const d of iconPaths[name]) {
+    const path = document.createElementNS(SVG, "path");
+
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+
+  return svg;
+};
+
+const drawButton = (name: string, face: Tool["face"], press: () => void) => {
+  const button = document.createElement("button");
+
+  button.type = "button";
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.appendChild("icon" in face ? drawIcon(face.icon) : document.createTextNode(face.word));
+  // The text keeps its selection while the person presses the button.
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+  button.addEventListener("click", press);
+
+  return button;
+};
+
+const addAll = (parent: HTMLElement, children: ReadonlyArray<HTMLElement>) => {
+  for (const child of children) parent.appendChild(child);
+};
+
+const drawTool = (view: EditorView, { name, face, run, isOn }: Tool) => {
+  const button = drawButton(name, face, () => {
+    run(view.state, view.dispatch, view);
+    view.focus();
+  });
+
+  if (name === "Bold") button.classList.add("bold");
+
+  const update = () => {
+    if (isOn) button.setAttribute("aria-pressed", String(isOn(view.state)));
+
+    button.disabled = !run(view.state);
+  };
+
+  return { button, update };
+};
+
+const drawToolbar = (className: string, label: string) => {
+  const bar = document.createElement("div");
+
+  bar.className = className;
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", label);
+
+  return bar;
+};
+
+/** The bar that is always over the text. In a table it has what a table can do. */
+const formatBar = (bar: HTMLElement, asks: { link: () => void }) =>
+  new Plugin({
+    view: (view) => {
+      const updates: Array<() => void> = [];
+
+      const group = (tools: ReadonlyArray<Tool>) => {
+        const element = document.createElement("div");
+
+        element.className = "doc-tool-group";
+
+        for (const tool of tools) {
+          const { button, update } = drawTool(view, tool);
+
+          element.appendChild(button);
+          updates.push(update);
+        }
+
+        return element;
+      };
+
+      const headings = group(HEADINGS);
+      const marks = group(MARKS);
+      const others = [headings, group(LISTS), group(BLOCKS)];
+      const tables = group(TABLES);
+      const form = document.createElement("form");
+      const field = document.createElement("input");
+
+      const closeLink = () => {
+        form.hidden = true;
+        view.focus();
+      };
+
+      asks.link = () => {
+        if (!canLink(view.state)) return;
+
+        form.hidden = false;
+        field.value = linkAt(view.state) ?? "";
+        field.focus();
+        field.select();
+      };
+
+      const link = drawButton("Link", { icon: "link" }, asks.link);
+
+      marks.appendChild(link);
+      updates.push(() => {
+        link.setAttribute("aria-pressed", String(linkAt(view.state) !== null));
+        link.disabled = !canLink(view.state);
+      });
+
+      form.className = "doc-link";
+      form.hidden = true;
+      field.type = "text";
+      field.inputMode = "url";
+      field.placeholder = "https://";
+      field.setAttribute("aria-label", "Address of the link");
+
+      const cancel = drawButton("Cancel", { word: "Cancel" }, closeLink);
+      const set = drawButton("Set link", { word: "Set link" }, () => form.requestSubmit());
+
+      cancel.className = "button button-quiet";
+      set.className = "button button-primary";
+      addAll(form, [field, cancel, set]);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        setLink(field.value)(view.state, view.dispatch, view);
+        closeLink();
+      });
+      form.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+
+        // The panel closes on Escape too.
+        event.stopPropagation();
+        closeLink();
+      });
+
+      bar.textContent = "";
+      addAll(bar, [headings, marks, ...others.slice(1), tables, form]);
+
+      const update = () => {
+        const table = inTable(view.state);
+
+        bar.hidden = !view.editable;
+        tables.hidden = !table;
+
+        for (const other of others) other.hidden = table;
+
+        for (const one of updates) one();
+      };
+
+      update();
+
+      return { update };
+    },
+  });
+
+/** The small bar over selected text. */
 const selectionBar = (host: HTMLElement, comment: (view: EditorView) => void) =>
   new Plugin({
     view: (view) => {
-      const bar = document.createElement("div");
+      const bar = drawToolbar("doc-bubble", "Selected text");
+      const tools = QUICK.map((tool) => drawTool(view, tool));
 
-      bar.className = "doc-bubble";
-      bar.setAttribute("role", "toolbar");
-      bar.setAttribute("aria-label", "Selected text");
       bar.hidden = true;
 
-      const add = (label: string, name: string, className: string, press: () => void) => {
-        const button = document.createElement("button");
+      for (const { button } of tools) bar.appendChild(button);
 
-        button.type = "button";
-        button.textContent = label;
-        button.title = name;
-        button.setAttribute("aria-label", name);
-        button.className = className;
-        // The text keeps its selection while the person presses the button.
-        button.addEventListener("pointerdown", (event) => event.preventDefault());
-        button.addEventListener("mousedown", (event) => event.preventDefault());
-        button.addEventListener("click", press);
-        bar.appendChild(button);
-      };
-
-      for (const { label, name, className, run } of BUTTONS)
-        add(label, name, className ?? "", () => {
-          run(view.state, view.dispatch, view);
-          view.focus();
-        });
-
-      add("Comment", "Comment on this text", "comment", () => comment(view));
+      bar.appendChild(drawButton("Comment on this text", { word: "Comment" }, () => comment(view)));
       host.appendChild(bar);
 
       const place = () => {
@@ -364,6 +409,8 @@ const selectionBar = (host: HTMLElement, comment: (view: EditorView) => void) =>
           view.state.doc.textBetween(from, to, " ").trim() === "";
 
         if (bar.hidden) return;
+
+        for (const tool of tools) tool.update();
 
         const start = view.coordsAtPos(from);
         const end = view.coordsAtPos(to, -1);
@@ -420,16 +467,39 @@ export const DocumentEditor = Mount.makeStream(
         let own: ReadonlyArray<string> = [];
         let placed = "";
 
+        const page = document.createElement("div");
+        const title = document.createElement("h1");
+        const text = document.createElement("div");
+        const tools = drawToolbar("doc-tools", "Format");
+        const asks = { link: () => {} };
+
+        page.className = "doc-page";
+        title.className = "doc-title";
+        text.className = "doc-text prose";
+        addAll(page, [title, text]);
+        addAll(host, [tools, page]);
+
+        const drawTitle = () => {
+          title.hidden = args.title === null;
+          title.textContent = args.title;
+        };
+
+        drawTitle();
+
         const stateOf = () =>
           EditorState.create({
             doc: parsed.doc,
             plugins: [
               rules,
-              keys(() => tell(DocumentEvent.Saves())),
+              keys(
+                () => tell(DocumentEvent.Saves()),
+                () => asks.link(),
+              ),
               keymap(baseKeymap),
               history(),
               drawPassages,
-              selectionBar(host, comment),
+              formatBar(tools, asks),
+              selectionBar(text, comment),
             ],
           });
 
@@ -445,11 +515,11 @@ export const DocumentEditor = Mount.makeStream(
         const view = yield* Effect.acquireRelease(
           Effect.sync(
             () =>
-              new EditorView(host, {
+              new EditorView(text, {
                 state: stateOf(),
                 editable: () => args.editable,
                 attributes: { "aria-label": "Document text", spellcheck: "true" },
-                clipboardTextParser: (text) => Slice.maxOpen(parseDocument(text).doc.content),
+                clipboardTextParser: (copied) => Slice.maxOpen(parseDocument(copied).doc.content),
                 handleClickOn: (editor, _pos, node, at, event) => {
                   const target = event.target;
 
@@ -497,7 +567,11 @@ export const DocumentEditor = Mount.makeStream(
                 },
               }),
           ),
-          (editor) => Effect.sync(() => editor.destroy()),
+          (editor) =>
+            Effect.sync(() => {
+              editor.destroy();
+              host.textContent = "";
+            }),
         );
 
         draw(view);
@@ -508,6 +582,7 @@ export const DocumentEditor = Mount.makeStream(
               const before = args;
 
               args = next;
+              drawTitle();
 
               const dropped = next.resets !== before.resets;
 

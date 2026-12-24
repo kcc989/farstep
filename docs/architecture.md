@@ -488,7 +488,8 @@ app from before documents. An artifact never changes its format.
 - **The web editor** (`components/DocumentEditor.ts`, ProseMirror) edits the text as it looks.
   `client/DocumentText.ts` turns Markdown into its tree and back. A block that the person did not
   change keeps its Markdown letter for letter, so an edit makes a small difference. Markdown that
-  the editor has no form for stays as text.
+  the editor has no form for stays as text. The commands of its bar are in
+  `components/DocumentCommands.ts`. No app shows the Markdown.
 - **Comments** (`contract/Document.ts`, `lib/Documents.ts`) are records of their own,
   `artm:<document>:<comment>`. A comment holds the passage as it reads, and which one it is when the
   same words are there more than once. It is not in the text, so a comment never changes the
@@ -497,8 +498,13 @@ app from before documents. An artifact never changes its format.
   gives all that wait to the thread that wrote the document, as one message. The agent changes the
   text, answers each comment with `comment_reply`, and can resolve it. A new answer of the person
   opens the comment again and waits for the next send.
-- **The Mac app** draws a document itself (`src/document.rs`, `src/ui/document.rs`), not in a web
-  view. A comment there is on a block or a list item, and Edit shows the Markdown.
+- **The Mac app** has an editor of its own with the same bar, not a web view (`src/document.rs`,
+  `src/ui/document.rs`). The document is one rich text field of Rune, and `src/doc_text.rs` turns
+  Markdown into it and back by the same rule: a block that did not change keeps its source. A table
+  is a line of its own with a grid of fields under it. What the field has no form for, such as a
+  block of HTML or a quote with a list in it, shows as it reads and keeps its source.
+- **One reading of the text.** `flatText` (web) and `Doc::flat` (Mac) must give the same words, or a
+  comment made in one app loses its passage in the other.
 
 ## Cards
 

@@ -1,11 +1,16 @@
-//! Documents of agents in the page panel (`Document.ts` in the web app): the text, the comments on
-//! it, and the person's own edits, which are Markdown here. An edit that is not saved stays on this
+//! Documents of agents in the page panel (`Document.ts` in the web app): the text, which the person
+//! edits in place (`doc_text.rs`), and the comments on it. An edit that is not saved stays on this
 //! Mac in `documents.json`.
 
-use rune::{TextEdit, Tx};
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hasher};
+use std::rc::Rc;
+
+use rune::{Block, Mark, TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 
 use crate::app::{State, Update, now_ms, run_job};
+use crate::doc_text::{self, At, Doc};
 use crate::generated::contract::{
     ArtifactFormat, ArtifactView, ChangeDocumentComment, ChangeDocumentCommentPayload, CommentChange, CommentChangeV0,
     CommentChangeV0Op, CommentChangeV1, CommentChangeV1Op, CommentChangeV2, CommentChangeV2Op, CommentChangeV3,
@@ -18,16 +23,14 @@ use crate::rpc::Client;
 
 /// `COMMENT_TEXT_LIMIT`.
 pub const TEXT_LIMIT: usize = 4000;
-/// `COMMENT_QUOTE_LIMIT`, in UTF-16 units as in JavaScript.
-const QUOTE_LIMIT: usize = 400;
 /// How often a change of the text is written to the disk while the person types.
 const KEEP_MS: f64 = 1000.0;
 
 /// What a comment that the person writes is about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum About {
-    /// This part of the text, by its place, and the passage that names it.
-    Part(usize, String, usize),
+    /// These words of the text, and which ones they are of those that are the same.
+    Passage(String, usize),
     Whole,
     /// An answer to this comment.
     Comment(String),
@@ -40,9 +43,18 @@ pub struct Draft {
     pub base: f64,
 }
 
+/// The text on show, with what the person changed in it.
 pub struct Edit {
-    pub text: TextEdit,
-    pub base: f64,
+    pub doc: Doc,
+    /// The version that the text started from, and its Markdown.
+    base: f64,
+    saved: Option<String>,
+    /// The field that the person is in, or was in last: the bar works on it.
+    pub at: At,
+    /// The address of a link while the person writes it.
+    pub link: Option<TextEdit>,
+    /// The Markdown of the fields as they are, by a number for what they hold.
+    markdown: RefCell<(u64, Rc<str>)>,
 }
 
 /// What the panel holds of the document on show.
@@ -51,6 +63,7 @@ pub struct Pane {
     /// `None`: not read yet.
     pub comments: Option<Vec<DocumentComment>>,
     pub writing: Option<(About, TextEdit)>,
+    /// `None`: the document is not read yet.
     pub edit: Option<Edit>,
     /// The resolved comments show too.
     pub resolved: bool,
@@ -59,7 +72,6 @@ pub struct Pane {
     pub busy: bool,
     /// How many changes were made: a list that was read before one is old.
     pub changes: u64,
-    restored: bool,
     kept_at: f64,
 }
 
@@ -67,8 +79,9 @@ pub struct Pane {
 pub enum News {
     /// The comments after a change. `true`: it was what the person wrote in the box.
     Comments(Result<Vec<DocumentComment>, String>, bool),
-    /// The text that was saved, unless somebody saved another version in the meantime.
-    Saved(String, Result<Box<SaveDocumentSuccess>, String>),
+    /// The text that was saved, unless somebody saved another version in the meantime. `true`: the
+    /// comments go to the agent next.
+    Saved(String, Result<Box<SaveDocumentSuccess>, String>, bool),
 }
 
 /// The text of a document. A page has none.
@@ -93,78 +106,49 @@ fn same_text(one: &str, other: &str) -> bool {
 }
 
 impl Edit {
-    /// Starts at the top of the text, where the person reads from.
-    fn new(markdown: String, base: f64) -> Self {
-        let mut text = TextEdit::new(markdown);
-        (text.anchor, text.focus) = (0, 0);
-        Self { text, base }
+    fn new(markdown: &str, base: f64, saved: Option<String>) -> Self {
+        let empty = RefCell::new((0, Rc::from("")));
+        Self { doc: Doc::read(markdown), base, saved, at: At::Body, link: None, markdown: empty }
     }
 
-    pub fn is_changed(&self, saved: &str) -> bool {
-        !same_text(&self.text.text, saved)
+    /// The text as Markdown. It is written again only when a field changed.
+    pub fn markdown(&self) -> Rc<str> {
+        let mut hasher = DefaultHasher::new();
+        self.doc.hash_fields(&mut hasher);
+        let now = hasher.finish();
+        let mut last = self.markdown.borrow_mut();
+        if last.0 != now || last.1.is_empty() {
+            *last = (now, self.doc.markdown().into());
+        }
+        last.1.clone()
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.saved.as_ref().is_none_or(|saved| !same_text(&self.markdown(), saved))
     }
 
     /// Somebody saved a version after the one that the person started from.
     pub fn is_behind(&self, view: &ArtifactView) -> bool {
         view.current.version.0 > self.base
     }
-}
 
-/* ---------- Passages ---------- */
-
-/// Where a passage starts, each time that it is there.
-fn starts_of(text: &str, quote: &str) -> Vec<usize> {
-    let mut starts = Vec::new();
-    let mut from = 0;
-    while let Some(found) = text[from..].find(quote) {
-        starts.push(from + found);
-        from += found + quote.chars().next().map_or(1, char::len_utf8);
+    pub fn field(&self) -> &TextEdit {
+        self.doc.field(self.at).unwrap_or(&self.doc.body)
     }
-    starts
-}
 
-/// The whole text on one line, and where each part starts in it.
-fn flat(parts: &[String]) -> (String, Vec<usize>) {
-    let mut text = String::new();
-    let mut starts = Vec::new();
-    for part in parts {
-        if !text.is_empty() && !part.is_empty() {
-            text.push(' ');
+    fn field_mut(&mut self) -> &mut TextEdit {
+        if self.doc.field(self.at).is_none() {
+            self.at = At::Body;
         }
-        starts.push(text.len());
-        text.push_str(part);
+        let at = self.at;
+        self.doc.field_mut(at).expect("the text is always there")
     }
-    (text, starts)
-}
 
-/// A part of the document as a comment names it (`passageAt`): its words, and which one it is of
-/// those that are the same.
-pub fn passage(parts: &[String], index: usize) -> Option<(String, usize)> {
-    let mut units = 0;
-    let fits = |letter: &char| {
-        units += letter.len_utf16();
-        units <= QUOTE_LIMIT
-    };
-    let quote = parts.get(index)?.chars().take_while(fits).collect::<String>().trim().to_owned();
-    if quote.is_empty() {
-        return None;
+    /// The selected words, as a comment names them.
+    pub fn passage(&self) -> Option<(String, usize)> {
+        let (from, to) = self.field().range();
+        if from == to { None } else { self.doc.flat().passage(self.at, from..to) }
     }
-    let (text, starts) = flat(parts);
-    let nth = starts_of(&text, &quote).iter().position(|start| *start == starts[index]).unwrap_or(0);
-    Some((quote, nth))
-}
-
-/// The part that holds the start of a comment's passage, and which one it is in that part
-/// (`findPassages`). `None`: the text does not have it any more.
-pub fn place_of(parts: &[String], comment: &DocumentComment) -> Option<(usize, usize)> {
-    if comment.quote.is_empty() {
-        return None;
-    }
-    let (text, starts) = flat(parts);
-    let found = starts_of(&text, &comment.quote);
-    let start = *found.get(comment.nth.0 as usize).or(found.last())?;
-    let part = starts.iter().rposition(|at| *at <= start)?;
-    Some((part, found.iter().filter(|at| **at >= starts[part] && **at < start).count()))
 }
 
 /* ---------- Edits that are not saved ---------- */
@@ -174,21 +158,35 @@ fn key(project_id: &str, artifact_id: &str) -> String {
 }
 
 impl Pane {
-    /// Opens the edit that an earlier run or an earlier look at this document left.
-    pub fn restore(&mut self, view: &ArtifactView) {
-        let Some(saved) = text_of(view).filter(|_| !self.restored) else { return };
-        self.restored = true;
-        let draft = crate::config::read_documents().remove(&key(&view.summary.project_id, &view.summary.id));
-        if let Some(draft) = draft.filter(|draft| !same_text(&draft.markdown, saved)) {
-            self.edit = Some(Edit::new(draft.markdown, draft.base));
+    /// Puts the version that was read on show, or the edit that an earlier look at this document
+    /// left. What the person changes now stays.
+    pub fn show(&mut self, view: &ArtifactView) {
+        let Some(saved) = text_of(view) else { return };
+        let version = view.current.version.0;
+        match &mut self.edit {
+            None => {
+                let draft = crate::config::read_documents().remove(&key(&view.summary.project_id, &view.summary.id));
+                let draft = draft.filter(|draft| !same_text(&draft.markdown, saved));
+                self.edit = Some(match draft {
+                    Some(draft) => {
+                        Edit::new(&draft.markdown, draft.base, (draft.base == version).then(|| saved.to_owned()))
+                    }
+                    None => Edit::new(saved, version, Some(saved.to_owned())),
+                });
+            }
+            Some(edit) if edit.base == version => {}
+            Some(edit) if same_text(&edit.markdown(), saved) => {
+                (edit.base, edit.saved) = (version, Some(saved.to_owned()));
+            }
+            Some(edit) if edit.is_changed() => {}
+            edit => *edit = Some(Edit::new(saved, version, Some(saved.to_owned()))),
         }
     }
 
     /// Writes the edit to the disk, or takes it away there.
     fn keep(&self, view: &ArtifactView) {
-        let Some(saved) = text_of(view).filter(|_| self.restored) else { return };
-        let edit = self.edit.as_ref().filter(|edit| edit.is_changed(saved));
-        let now = edit.map(|edit| Draft { markdown: edit.text.text.clone(), base: edit.base });
+        let Some(edit) = &self.edit else { return };
+        let now = edit.is_changed().then(|| Draft { markdown: edit.markdown().to_string(), base: edit.base });
         let mut all = crate::config::read_documents();
         let key = key(&view.summary.project_id, &view.summary.id);
         if all.get(&key) == now.as_ref() {
@@ -205,7 +203,7 @@ impl Pane {
 
     /// `keep` while the person types, now and then.
     pub fn keep_sometimes(&mut self, view: &ArtifactView, tx: &mut Tx) {
-        if self.edit.is_none() {
+        if !self.edit.as_ref().is_some_and(Edit::is_changed) {
             return;
         }
         if now_ms() - self.kept_at >= KEEP_MS {
@@ -230,10 +228,14 @@ pub fn typed(s: &mut State) -> &mut TextEdit {
     writing.map_or(&mut s.unused_edit, |(_, text)| text)
 }
 
-/// The field that the person edits the Markdown in.
-pub fn edited(s: &mut State) -> &mut TextEdit {
-    let edit = s.page.frame.as_mut().and_then(|frame| frame.document.edit.as_mut());
-    edit.map_or(&mut s.unused_edit, |edit| &mut edit.text)
+/// The text on show, with the person's changes.
+pub fn edit(s: &mut State) -> Option<&mut Edit> {
+    on_show(s)?.1.edit.as_mut()
+}
+
+/// A field of the text, when it is still there.
+pub fn field(s: &mut State, at: At) -> Option<&mut TextEdit> {
+    edit(s)?.doc.field_mut(at)
 }
 
 pub fn write(s: &mut State, tx: &mut Tx, about: About) {
@@ -249,24 +251,24 @@ pub fn stop_writing(s: &mut State) {
     }
 }
 
+/// The cursor goes back to the text when the field of a comment goes away.
+pub fn back_to_text(s: &mut State, tx: &mut Tx) {
+    if let Some(edit) = edit(s) {
+        tx.focus(field_key(edit.at), false);
+    }
+}
+
 pub fn toggle_resolved(s: &mut State) {
     if let Some((_, pane)) = on_show(s) {
         pane.resolved = !pane.resolved;
     }
 }
 
-pub fn edit(s: &mut State, tx: &mut Tx) {
-    let Some((view, pane)) = on_show(s) else { return };
-    let Some(text) = text_of(view).map(str::to_owned) else { return };
-    pane.notice = None;
-    pane.edit = Some(Edit::new(text, view.current.version.0));
-    tx.focus("doc-markdown", false);
-}
-
 /// Drops the edit: the text is the newest version again.
 pub fn stop_editing(s: &mut State) {
     let Some((view, pane)) = on_show(s) else { return };
-    pane.edit = None;
+    let Some(text) = text_of(view) else { return };
+    pane.edit = Some(Edit::new(text, view.current.version.0, Some(text.to_owned())));
     pane.notice = None;
     pane.keep(view);
 }
@@ -310,7 +312,7 @@ pub fn submit(s: &mut State) {
         })
     };
     let made = match about.clone() {
-        About::Part(_, quote, nth) => add(quote, nth, text),
+        About::Passage(quote, nth) => add(quote, nth, text),
         About::Whole => add(String::new(), 0, text),
         About::Comment(id) => CommentChange::V1(CommentChangeV1 { op: CommentChangeV1Op::Reply, id, text }),
     };
@@ -327,6 +329,14 @@ pub fn delete(s: &mut State, id: String) {
 
 /// Gives the comments that wait to the agent, as one message.
 pub fn send(s: &mut State) {
+    // The agent reads the document for each comment, so it must be the text that they see.
+    if edit(s).is_some_and(|edit| edit.is_changed()) {
+        return save_and(s, true);
+    }
+    send_now(s);
+}
+
+fn send_now(s: &mut State) {
     run(s, |client, project_id, artifact_id| {
         let request_id = format!("mac-document-{artifact_id}-{}", now_ms() as u64);
         let done =
@@ -337,17 +347,17 @@ pub fn send(s: &mut State) {
 
 /// Saves the text over the newest version that the panel shows.
 pub fn save(s: &mut State) {
+    save_and(s, false);
+}
+
+fn save_and(s: &mut State, send: bool) {
     let Some((view, pane)) = on_show(s) else { return };
-    let Some(edit) = &pane.edit else { return };
-    let (markdown, base) = (edit.text.text.clone(), view.current.version);
-    if text_of(view).is_some_and(|saved| !edit.is_changed(saved)) {
-        stop_editing(s);
-        return;
-    }
+    let Some(edit) = pane.edit.as_ref().filter(|edit| edit.is_changed()) else { return };
+    let (markdown, base) = (edit.markdown().to_string(), view.current.version);
     run(s, move |client, project_id, artifact_id| {
         let payload = SaveDocumentPayload { project_id, artifact_id, markdown: markdown.clone(), base };
         let done = client.call::<SaveDocument>(&payload).map(Box::new);
-        News::Saved(markdown, done.map_err(|e| error_text(e, "Your changes were not saved. Try again.")))
+        News::Saved(markdown, done.map_err(|e| error_text(e, "Your changes were not saved. Try again.")), send)
     });
 }
 
@@ -363,17 +373,23 @@ pub fn take(s: &mut State, artifact_id: &str, news: News) {
                 pane.writing = None;
             }
         }
-        News::Saved(text, Ok(done)) if done.saved => {
+        News::Saved(text, Ok(done), sends) if done.saved => {
             view.current.version = done.summary.version;
             view.current.at = done.summary.updated_at;
+            // What the person typed in the meantime is a new change.
+            if let Some(edit) = &mut pane.edit {
+                (edit.base, edit.saved) = (view.current.version.0, Some(text.clone()));
+            }
             view.current.markdown = Some(text);
             view.summary = done.summary;
-            pane.edit = None;
             pane.keep(view);
+            if sends {
+                send_now(s);
+            }
         }
         // An agent saved in the same moment. The panel reads that version, and then says so.
-        News::Saved(..) if matches!(&news, News::Saved(_, Ok(_))) => crate::page::read_again(s),
-        News::Comments(Err(reason), _) | News::Saved(_, Err(reason)) => pane.notice = Some(reason),
+        News::Saved(..) if matches!(&news, News::Saved(_, Ok(_), _)) => crate::page::read_again(s),
+        News::Comments(Err(reason), _) | News::Saved(_, Err(reason), _) => pane.notice = Some(reason),
         News::Saved(..) => {}
     }
 }
@@ -387,41 +403,173 @@ pub fn keep(s: &State) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::prose::parts;
+/* ---------- The bar ---------- */
 
-    const TEXT: &str = "# Plan\n\nUse a **local\nqueue**.\n\n| A | B |\n| - | - |\n| 1 week | 1 week |\n\n- [x] Done `now`\n- Next\n\nNext\n";
+/// What a button of the bar does with the selected text.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Format {
+    Block(Block),
+    Tasks,
+    Bold,
+    Italic,
+    Strike,
+    Code,
+}
 
-    fn texts() -> Vec<String> {
-        parts(TEXT).iter().map(|part| part.text()).collect()
+impl Format {
+    pub fn mark(self) -> Option<Mark> {
+        match self {
+            Self::Bold => Some(Mark::Bold),
+            Self::Italic => Some(Mark::Italic),
+            Self::Strike => Some(Mark::Strike),
+            Self::Code => Some(Mark::Code),
+            _ => None,
+        }
     }
 
-    fn comment(quote: &str, nth: f64) -> DocumentComment {
-        serde_json::from_value(serde_json::json!({
-            "id": "c", "quote": quote, "nth": nth, "text": "Why?", "version": 1, "at": 0,
-            "replies": [], "waiting": true, "resolved": false,
-        }))
-        .unwrap()
+    /// The selected text has it now.
+    pub fn is_on(self, field: &TextEdit) -> bool {
+        match self {
+            Self::Tasks => doc_text::has_tasks(field),
+            Self::Block(Block::Bullet(_)) if doc_text::has_tasks(field) => false,
+            Self::Block(block) => field.active_block().same_kind(block),
+            // A heading is bold with no mark of its own.
+            Self::Bold if field.active_block().is_heading() => {
+                let (from, to) = field.range();
+                field.marks().iter().any(|mark| mark.mark == Mark::Bold && mark.start <= from && mark.end >= to)
+            }
+            _ => self.mark().is_some_and(|mark| field.active_marks().contains(&mark)),
+        }
     }
+}
 
-    #[test]
-    fn a_comment_names_a_part_by_the_words_that_the_web_app_reads() {
-        let texts = texts();
-        assert_eq!(texts, ["Plan", "Use a local queue.", "A B 1 week 1 week", "Done now", "Next", "Next"]);
-        assert_eq!(passage(&texts, 1), Some(("Use a local queue.".into(), 0)));
-        assert_eq!(passage(&texts, 5), Some(("Next".into(), 1)));
+pub fn format(s: &mut State, format: Format) {
+    let Some(edit) = edit(s) else { return };
+    let field = edit.field_mut();
+    match format {
+        Format::Block(block) => doc_text::toggle_block(field, block),
+        Format::Tasks => doc_text::toggle_tasks(field),
+        _ => format.mark().into_iter().for_each(|mark| field.toggle_mark(mark)),
     }
+}
 
-    #[test]
-    fn a_passage_is_found_again_or_not_at_all() {
-        let texts = texts();
-        assert_eq!(place_of(&texts, &comment("Next", 1.0)), Some((5, 0)));
-        assert_eq!(place_of(&texts, &comment("1 week", 1.0)), Some((2, 1)));
-        // One of two went away: the last one that is there counts.
-        assert_eq!(place_of(&texts, &comment("Next", 4.0)), Some((5, 0)));
-        assert_eq!(place_of(&texts, &comment("Gone", 0.0)), None);
-        assert_eq!(place_of(&texts, &comment("", 0.0)), None);
+/// What a button does with the table that the cursor is in.
+#[derive(Clone, Copy)]
+pub enum TableChange {
+    AddRow,
+    AddColumn,
+    RemoveRow,
+    RemoveColumn,
+    Remove,
+}
+
+pub fn change_table(s: &mut State, tx: &mut Tx, change: TableChange) {
+    let Some(edit) = edit(s) else { return };
+    let At::Cell(island, row, column) = edit.at else { return };
+    let Some(table) = edit.doc.table_mut(island) else { return };
+    let (rows, columns) = (table.rows.len(), table.columns());
+    let (row, column) = match change {
+        TableChange::AddRow => {
+            table.add_row(row + 1);
+            (row + 1, column)
+        }
+        TableChange::AddColumn => {
+            table.add_column(column + 1);
+            (row, column + 1)
+        }
+        // The first row is the head, which a table must have.
+        TableChange::RemoveRow if row > 0 => {
+            table.rows.remove(row);
+            (row.min(rows - 2), column)
+        }
+        TableChange::RemoveColumn if columns > 1 => {
+            table.remove_column(column);
+            (row, column.min(columns - 2))
+        }
+        TableChange::Remove => {
+            edit.doc.remove_island(island);
+            edit.at = At::Body;
+            tx.focus(field_key(At::Body), false);
+            return;
+        }
+        _ => return,
+    };
+    go_to(s, tx, At::Cell(island, row, column));
+}
+
+pub fn add_table(s: &mut State, tx: &mut Tx) {
+    let Some(edit) = edit(s) else { return };
+    let island = edit.doc.insert_table();
+    go_to(s, tx, At::Cell(island, 0, 0));
+}
+
+/// The next cell of the table, or the one before. After the last one comes a new row.
+pub fn next_cell(s: &mut State, tx: &mut Tx, back: bool) {
+    let Some(edit) = edit(s) else { return };
+    let At::Cell(island, row, column) = edit.at else { return };
+    let Some(table) = edit.doc.table_mut(island) else { return };
+    let columns = table.columns();
+    let now = row * columns + column;
+    let next = if back { now.saturating_sub(1) } else { now + 1 };
+    if next / columns >= table.rows.len() {
+        table.add_row(table.rows.len());
+    }
+    go_to(s, tx, At::Cell(island, next / columns, next % columns));
+}
+
+fn go_to(s: &mut State, tx: &mut Tx, at: At) {
+    if let Some(edit) = edit(s) {
+        edit.at = at;
+        if let Some(field) = edit.doc.field_mut(at) {
+            field.set_selection(0, field.text.len());
+        }
+    }
+    tx.focus_when_shown(field_key(at), false);
+}
+
+pub fn field_key(at: At) -> String {
+    match at {
+        At::Body => "doc-body".into(),
+        At::Cell(island, row, column) => format!("doc-cell-{island}-{row}-{column}"),
+    }
+}
+
+/// Opens the field for the address of a link on the selected text.
+pub fn start_link(s: &mut State, tx: &mut Tx) {
+    let Some(edit) = edit(s) else { return };
+    let now = edit.field().active_link().unwrap_or_default().to_owned();
+    if edit.field().range().0 == edit.field().range().1 && now.is_empty() {
+        return;
+    }
+    edit.link = Some(TextEdit::new(now));
+    tx.focus_when_shown("doc-link", false);
+}
+
+/// The field for the address of a link.
+pub fn link_typed(s: &mut State) -> Option<&mut TextEdit> {
+    edit(s)?.link.as_mut()
+}
+
+/// Puts the address on the selected text. An empty one takes the link away.
+pub fn end_link(s: &mut State, tx: &mut Tx, apply: bool) {
+    let Some(edit) = edit(s) else { return };
+    let Some(link) = edit.link.take() else { return };
+    let url = link.text.trim();
+    if apply {
+        let known = ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme));
+        let url = if known || url.is_empty() { url.to_owned() } else { format!("https://{url}") };
+        edit.field_mut().set_link(Some(url.as_str()).filter(|url| !url.is_empty()));
+    }
+    tx.focus(field_key(edit.at), false);
+}
+
+/// Opens the box for a comment on the selected words.
+pub fn comment(s: &mut State, tx: &mut Tx) {
+    if let Some((quote, nth)) = edit(s).and_then(|edit| edit.passage()) {
+        if let Some(edit) = edit(s) {
+            let field = edit.field_mut();
+            field.set_caret(field.range().1);
+        }
+        write(s, tx, About::Passage(quote, nth));
     }
 }

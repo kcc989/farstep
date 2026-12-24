@@ -209,8 +209,9 @@ Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on t
 and in the review pane opens the thread that made the page, with the page in place of the rail
 (`--scene explanation`). Project settings, Review agents, has the switch and the model.
 
-Documents (`src/document.rs`, `src/ui/document.rs`) are drawn here, not in a web view: the text,
-the comments under the part that they are about, and a field for the Markdown. An edit that is not
+Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, not in a web view: one
+rich text field, a field for each cell of a table, a bar with the formats, and the comments under
+the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
 saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
 check, and `--scene document` renders one beside its thread.
 

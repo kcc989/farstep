@@ -44,7 +44,6 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
         .children(title)
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
-        .children(view.and_then(|view| super::document::head_buttons(p, frame?, view)))
         .child(
             icon_button(p, &icons::PIN)
                 .help(if on { "Remove the tab" } else { "Show as a tab" })

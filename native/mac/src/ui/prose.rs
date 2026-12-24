@@ -1,9 +1,7 @@
 //! Markdown as the web app's `.prose` sets it: paragraphs, headings, lists, tables, quotes, code,
 //! bold, italics and links.
 
-use std::cell::Cell;
-
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use rune::{Align, El, Link, Span, TextHighlight, Tx, col, el, rich, row};
 
 use super::parts::{icon, label};
@@ -31,22 +29,6 @@ struct Look<'a> {
     live: bool,
     /// Code blocks have a copy button; this is what was copied last.
     copied: Option<Option<&'a str>>,
-    /// A document, whose headings are larger than those of a message, and its marked passages.
-    document: Option<&'a [Mark]>,
-}
-
-/// A passage of a part of a document that has a comment.
-pub struct Mark {
-    pub quote: String,
-    /// The same passage can be in the part more than once: which one it is.
-    pub nth: usize,
-    seen: Cell<usize>,
-}
-
-impl Mark {
-    pub fn new(quote: String, nth: usize) -> Self {
-        Self { quote, nth, seen: Cell::new(0) }
-    }
 }
 
 /// A block with the space it wants above and below it. Of two spaces that meet, the larger one
@@ -164,17 +146,8 @@ impl Inline {
         if run.text.trim().is_empty() {
             return None;
         }
-        let mut boxes = run.boxes;
-        // A passage that goes over more than one line of text is not marked: its comment names it.
-        for mark in look.document.unwrap_or_default() {
-            for (start, found) in run.text.match_indices(&mark.quote) {
-                if mark.seen.replace(mark.seen.get() + 1) == mark.nth {
-                    boxes.push(TextHighlight::new(start..start + found.len(), look.p.track.c()).radius(2.0));
-                }
-            }
-        }
         let linked = !run.links.is_empty();
-        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap().text_highlights(boxes);
+        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap().text_highlights(run.boxes);
         let mut text = run.links.into_iter().fold(text, El::link);
         if linked {
             text = text.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
@@ -192,141 +165,28 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
 
 /// `prose` for a message in a chat: its code has a copy button.
 pub fn message_prose(s: &State, markdown: &str, p: &Palette) -> El {
-    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()), document: None })
+    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()) })
 }
 
 /// `prose` for an answer that is still being written (`liveProse`).
 pub fn live_prose(markdown: &str, p: &Palette) -> El {
-    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None, document: None })
+    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None })
 }
 
 /// `prose` at another font size (`.mem-prose` is 15px).
 pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
-    view(markdown, Look { p, size, live: false, copied: None, document: None })
+    view(markdown, Look { p, size, live: false, copied: None })
 }
 
 /// A whole file of code, colored by the language its name says.
 pub fn code(source: &str, name: &str, p: &Palette) -> El {
     let language = name.rsplit_once('.').map_or(name, |(_, extension)| extension).to_lowercase();
-    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None, document: None })
-}
-
-const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH.union(Options::ENABLE_TABLES).union(Options::ENABLE_TASKLISTS);
-
-/// One part of a document that a comment can be about: a block, or one item of a list.
-pub struct Part<'e> {
-    events: Vec<Event<'e>>,
-    item: Option<Item>,
-}
-
-#[derive(Clone, Copy)]
-struct Item {
-    number: Option<u64>,
-    /// The digits of the last number in the list.
-    digits: usize,
-    /// A task, and whether it is done.
-    done: Option<bool>,
-    is_last: bool,
-}
-
-/// The parts of a document, in their order.
-pub fn parts(markdown: &str) -> Vec<Part<'_>> {
-    let mut events = Parser::new_ext(markdown, OPTIONS);
-    let mut parts = Vec::new();
-    while let Some(event) = events.next() {
-        if let Event::Start(Tag::List(first)) = event {
-            let mut items = Vec::new();
-            while let Some(Event::Start(Tag::Item)) = events.next() {
-                items.push(rest_of(&mut events));
-            }
-            let count = items.len();
-            let digits = first.map_or(0, |first| (first + count as u64).to_string().len());
-            for (index, mut events) in items.into_iter().enumerate() {
-                let task = events.iter().take(2).position(|event| matches!(event, Event::TaskListMarker(_)));
-                let done = task.map(|at| matches!(events.remove(at), Event::TaskListMarker(true)));
-                let number = first.map(|first| first + index as u64);
-                parts.push(Part { events, item: Some(Item { number, digits, done, is_last: index + 1 == count }) });
-            }
-            continue;
-        }
-        let mut block = vec![event];
-        if matches!(block[0], Event::Start(_)) {
-            block.extend(rest_of(&mut events));
-        }
-        parts.push(Part { events: block, item: None });
-    }
-    parts
-}
-
-/// The events up to the end of the one that just started. That end is left out.
-fn rest_of<'e>(events: &mut impl Iterator<Item = Event<'e>>) -> Vec<Event<'e>> {
-    let mut depth = 0;
-    let mut rest = Vec::new();
-    for event in events {
-        match event {
-            Event::Start(_) => depth += 1,
-            Event::End(_) if depth == 0 => {
-                // The end of a heading or a cell is what draws it.
-                rest.push(event);
-                break;
-            }
-            Event::End(_) => depth -= 1,
-            _ => {}
-        }
-        rest.push(event);
-    }
-    rest
-}
-
-impl Part<'_> {
-    /// The text as it reads, on one line (`flatText` in the web app's `DocumentText.ts`).
-    pub fn text(&self) -> String {
-        let mut text = String::new();
-        for event in &self.events {
-            match event {
-                Event::Text(more) | Event::Code(more) | Event::Html(more) | Event::InlineHtml(more) => {
-                    text.push_str(more);
-                }
-                Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item | Tag::TableCell | Tag::CodeBlock(_))
-                | Event::SoftBreak
-                | Event::HardBreak
-                | Event::TaskListMarker(_) => text.push(' '),
-                _ => {}
-            }
-        }
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    /// The part as an element, with the space it wants above and below it.
-    pub fn view(self, p: &Palette, marks: &[Mark]) -> (El, f32, f32) {
-        let look = Look { p, size: SIZE, live: false, copied: None, document: Some(marks) };
-        let blocks = blocks_of(&mut self.events.into_iter(), look).0;
-        let Some(item) = self.item else {
-            let above = blocks.first().map_or(0.0, |block| block.above);
-            let below = blocks.last().map_or(0.0, |block| block.below);
-            return (stack(blocks), above, below);
-        };
-        let mark = match item.done {
-            Some(done) => task_box(p, done),
-            None => list_mark(item.number, indent_of(item.digits, SIZE), look),
-        };
-        (list_row(mark, stack(blocks)), 0.0, if item.is_last { SIZE * 0.75 } else { SIZE * 0.25 })
-    }
-}
-
-/// The box of a task (`.doc-task`).
-fn task_box(p: &Palette, done: bool) -> El {
-    let square = el().size(15.0, 15.0).center().radius(4.0);
-    let square = if done {
-        square.fill(p.ink.c()).child(icon(&icons::CHECK, 11.0, p.on_ink.c()))
-    } else {
-        square.fill(p.raised.c()).border(1.5, p.ink3.c())
-    };
-    el().w(SIZE * 1.3 + 3.0).h(SIZE * tokens::TYPE_PROSE_LEADING).items_center().child(square)
+    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None })
 }
 
 fn view(markdown: &str, look: Look<'_>) -> El {
-    let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, OPTIONS), look);
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, options), look);
     // A list keeps its last paragraph's margin at the end of the prose.
     let rest = ends_with_list.then(|| el().h(look.size * 0.75));
     stack(blocks).children(rest)
@@ -346,12 +206,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
     let Look { p, size, .. } = look;
     let gap = size * 0.75;
     let body = sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0);
-    let heading = |level: HeadingLevel| match (look.document, level) {
-        (Some(_), HeadingLevel::H1) => (sans(tokens::TYPE_TITLE, 31.2, 600.0), 18.0, 10.0),
-        (Some(_), HeadingLevel::H2) => (sans(tokens::TYPE_CARD_TITLE, 28.0, 600.0), 32.0, 8.0),
-        (Some(_), HeadingLevel::H3) => (sans(tokens::TYPE_HEADING, 25.2, 600.0), 21.6, 7.0),
-        _ => (sans(tokens::TYPE_PROSE, 21.0, 600.0), 18.0, 6.0),
-    };
+    let heading = sans(tokens::TYPE_PROSE, 21.0, 600.0);
     let mut blocks: Vec<Block> = Vec::new();
     let mut inline = Inline::default();
     let mut ends_with_list = false;
@@ -361,14 +216,10 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
             inline.push(if done { "☑ " } else { "☐ " }, p, false);
             continue;
         }
-        let (font, ink, above, below) = match event {
-            Event::End(TagEnd::Heading(level)) => {
-                let (font, above, below) = heading(level);
-                (font, p.ink, above, below)
-            }
-            _ => (body, p.prose, 0.0, gap),
-        };
+        let is_heading = matches!(event, Event::End(TagEnd::Heading(_)));
+        let (font, ink) = if is_heading { (heading, p.ink) } else { (body, p.prose) };
         if let Some(view) = inline.flush(look, font, ink) {
+            let (above, below) = if is_heading { (18.0, 6.0) } else { (0.0, gap) };
             blocks.push(Block { view, above, below });
             ends_with_list = false;
         }
@@ -417,38 +268,29 @@ fn text_to_end<'e>(events: &mut impl Iterator<Item = Event<'e>>) -> String {
 
 /// A list: 1.3em of indent with a disc or the number in it, items 0.75em apart.
 fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, look: Look<'_>) -> El {
-    let size = look.size;
+    let Look { p, size, .. } = look;
     let mut items: Vec<El> = Vec::new();
     while let Some(Event::Start(Tag::Item)) = events.next() {
         items.push(stack(blocks_of(events, look).0));
     }
-    let digits = first.map_or(0, |first| (first + items.len() as u64).to_string().len());
-    let indent = indent_of(digits, size);
-    let rows = items.into_iter().enumerate().map(|(index, item)| {
-        let number = first.map(|first| first + index as u64);
-        list_row(list_mark(number, indent, look), item)
-    });
+    let last = first.map(|first| (first + items.len() as u64).to_string().len()).unwrap_or(0);
+    // Two digits do not fit in 1.3em.
+    let indent = (size * 1.3).max(last as f32 * size * 0.62 + 11.0);
+    let mark = |index: usize| {
+        let place = el().w(indent).h(size * tokens::TYPE_PROSE_LEADING).items_center();
+        match first {
+            Some(first) => {
+                let number = format!("{}.", first + index as u64);
+                place.child(label(number, sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0), p.prose.c()))
+            }
+            None => place.pl(7.0).child(el().size(5.0, 5.0).radius(tokens::RADIUS_PILL).fill(p.prose.c())),
+        }
+    };
+    let rows = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| row().w_full().child(mark(index)).child(item.grow(1.0).flex_basis(0.0).min_w(0.0)));
     col().w_full().gap(size * 0.75).children(rows)
-}
-
-/// Two digits do not fit in 1.3em.
-fn indent_of(digits: usize, size: f32) -> f32 {
-    (size * 1.3).max(digits as f32 * size * 0.62 + 11.0)
-}
-
-/// The number of an item, or a disc.
-fn list_mark(number: Option<u64>, indent: f32, look: Look<'_>) -> El {
-    let Look { p, size, .. } = look;
-    let line = size * tokens::TYPE_PROSE_LEADING;
-    let place = el().w(indent).h(line).items_center();
-    match number {
-        Some(number) => place.child(label(format!("{number}."), sans(size, line, 400.0), p.prose.c())),
-        None => place.pl(7.0).child(el().size(5.0, 5.0).radius(tokens::RADIUS_PILL).fill(p.prose.c())),
-    }
-}
-
-fn list_row(mark: El, item: El) -> El {
-    row().w_full().child(mark).child(item.grow(1.0).flex_basis(0.0).min_w(0.0))
 }
 
 /// A table: 13.5px, a hairline under each row. A column is as wide as its longest text asks for.
