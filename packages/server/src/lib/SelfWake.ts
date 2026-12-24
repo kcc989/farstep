@@ -230,7 +230,7 @@ export const make = (deps: Deps) => {
       yield* deps.enqueue(
         "checks",
         `ci:${item.change}:${item.since}`,
-        `${item.quiet === true ? "A check of your change failed. Fix the cause and report again." : ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
+        `${item.quiet === true ? "A check of your change failed. Fix the cause and report again. If you still need something from the owner, say it again in that report." : ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
         notice(
           `CI of ${item.change}: ${ended ? (ci.state === "none" ? "no checks" : ci.state === "success" ? "passed" : "failed") : "no result after three hours"}.`,
         ),

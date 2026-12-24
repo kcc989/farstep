@@ -366,7 +366,7 @@ export const make = (deps: Deps) => {
         if (isVerifier(agent) || agent.paths.length > 0) {
           const stored = yield* reviewOf(threadId, agent.id, slug);
 
-          if (next(agent, stored, change, author.state, Date.now()) === "start") return true;
+          if (next(agent, stored, change, author, Date.now()) === "start") return true;
         }
 
       return false;
@@ -421,7 +421,7 @@ export const make = (deps: Deps) => {
         if ((yield* deps.thread(threadId)) === null) return;
 
         const stored = yield* reviewOf(threadId, agent.id, slug);
-        const step = next(agent, stored, change, author.state, Date.now());
+        const step = next(agent, stored, change, author, Date.now());
 
         if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
 
@@ -472,7 +472,7 @@ export const make = (deps: Deps) => {
 
         return agent === undefined || change === undefined
           ? []
-          : [{ stored, step: ReviewAgents.next(agent, stored, change, author.state, now) }];
+          : [{ stored, step: ReviewAgents.next(agent, stored, change, author, now) }];
       });
 
       const asks = steps.flatMap(({ stored, step }) => (step === "ask" ? [stored] : []));
@@ -491,7 +491,13 @@ export const make = (deps: Deps) => {
         yield* deps.ask(
           threadId,
           `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
-          ReviewAgents.askText(asks, changes[0]?.branch ?? "", changes.length === 1),
+          ReviewAgents.askText(
+            asks,
+            changes[0]?.branch ?? "",
+            changes.length === 1,
+            // With no report, nobody knows what it needs.
+            author.report?.missing === true ? null : author.waitingReason,
+          ),
           `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"}. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
         );
 
@@ -607,7 +613,7 @@ export const make = (deps: Deps) => {
             agent,
             all.find((stored) => stored.agentId === agent.id) ?? null,
             change,
-            author.state,
+            author,
             now,
           ),
         );
