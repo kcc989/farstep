@@ -46,7 +46,11 @@ jobs:
       FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
       FARSTEP_SITE_DOMAIN: ${{ vars.FARSTEP_SITE_DOMAIN || (github.repository_owner == 'kcc989' && 'farstep.dev' || '') }}
     steps:
+      # All commits but not all files: the changelog check reads the messages of a pull request.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -60,6 +64,11 @@ jobs:
         run: bun run typecheck
       - name: Stack check
         run: bun run stack:check
+      - name: Changelog (says what a person notices)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bun scripts/changelog-check.ts "$BASE"
       - name: Tests
         run: bun run test
       - name: Docs site (fails on a broken link)
