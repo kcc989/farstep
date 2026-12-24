@@ -308,7 +308,7 @@ describe("a checkpoint for a new session", () => {
     expect(await handOver("")).toMatch(/Now stale[\s\S]*no checkout of this thread's branch/);
 
     thread.disk = null;
-    expect(await handOver("")).toMatch(/Now unknown: the workspace could not be read/);
+    expect(await handOver("")).toMatch(/Now unknown: the workspace is not up or could not be read/);
   });
 
   it("does not tie a check to files that changed after it in its own turn", async () => {
@@ -438,6 +438,39 @@ describe("the stored record", () => {
     expect(bare).toContain(TASK);
     expect(checkpointIn(bare)).toBe("");
     expect(checkpointIn(text)).not.toBe("");
+  });
+
+  it("never holds or ends a turn: slow and failed parts cost only the checkpoint", async () => {
+    const entries = numbered([owner(TASK), ...testRun(), owner("Go on")]);
+    const carry = carryOf(entries.slice(0, -1), "switched", "worker");
+
+    const good: Checkpoints.Deps<never> = {
+      kv: { get: () => Effect.succeed(Option.none()), put: () => Effect.void },
+      now: Effect.succeed({ threadId: "t", generation: 0, seq: entries.length }),
+      entries: (after, upTo) => Effect.succeed(entries.slice(after, upTo)),
+      files: Effect.succeed([]),
+      limits: { files: "20 millis", all: "200 millis" },
+    };
+
+    for (const files of [Effect.never, Effect.die("exec")]) {
+      const store = Checkpoints.make({ ...good, files });
+
+      await run(store.refresh(0));
+      expect(await run(store.into(carry, "Go on"))).toContain("FAILED. Now unknown");
+    }
+
+    for (const bad of [
+      { now: Effect.never },
+      { now: Effect.die("meta") },
+      { entries: () => Effect.never },
+      { kv: { ...good.kv, get: () => Effect.die("read") } },
+      { kv: { ...good.kv, put: () => Effect.never } },
+    ] satisfies ReadonlyArray<Partial<Checkpoints.Deps<never>>>) {
+      const store = Checkpoints.make({ ...good, ...bad });
+
+      await run(store.refresh(0));
+      expect(await run(store.into(carry, "Go on"))).toBe(carry);
+    }
   });
 
   it("reads only new entries, and the same ones twice change nothing", async () => {

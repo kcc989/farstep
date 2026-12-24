@@ -596,7 +596,7 @@ export const standingOf = (check: Check, files: ReadonlyArray<Files> | null): Ve
   if (check.trees === null || files === null)
     return {
       standing: "unknown",
-      why: `${check.trees === null ? "the files that it ran on are not known" : "the workspace could not be read"}. Run it again before you rely on it`,
+      why: `${check.trees === null ? "the files that it ran on are not known" : "the workspace is not up or could not be read"}. Run it again before you rely on it`,
     };
 
   const now = treesOf(files);
@@ -667,7 +667,8 @@ const quotedOutput = (text: string) =>
 const short = (commit: string | null) => commit?.slice(0, 12) ?? "unknown";
 
 const workspaceLines = (files: ReadonlyArray<Files> | null) => {
-  if (files === null) return ["- It could not be read. Look at it before you rely on any file."];
+  if (files === null)
+    return ["- It is not up or could not be read. Look at it before you rely on any file."];
 
   if (files.length === 0) return ["- It has no checkout of this thread's branch."];
 

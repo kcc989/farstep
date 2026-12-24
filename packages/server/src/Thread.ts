@@ -3145,13 +3145,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }
 
         return found;
-      }).pipe(
-        Semaphore.withPermit(filesLock),
-        Effect.timeout("20 seconds"),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("thread: files not read", cause).pipe(Effect.as(null)),
-        ),
-      );
+      }).pipe(Semaphore.withPermit(filesLock), Effect.orDie);
 
       /**
        * The files from before the owner message `from`. Null when they are not known, as for a
@@ -3342,17 +3336,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const { session, provider, promptKey } = yield* sessionFor(current);
 
-          // Only now, with the workspace up: the checkpoint says if the last checks still count.
+          // After the session, which starts the workspace of a CLI: the checkpoint says if the last
+          // checks still count. It starts none itself, so it never holds a turn for a setup.
           const turn =
             taken.attempt === 0 &&
             current.summary.kind === "worker" &&
             Checkpoints.lacksCheckpoint(taken.prefix)
               ? {
                   ...taken,
-                  prefix: yield* ensureContainer(provider).pipe(
-                    Effect.ignore,
-                    Effect.andThen(checkpoints.into(taken.prefix, taken.text)),
-                  ),
+                  prefix: yield* checkpoints.into(taken.prefix, taken.text),
                 }
               : taken;
 

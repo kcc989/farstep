@@ -53,5 +53,9 @@ conversation has in full is not repeated, and the message that the session has t
 The text says that it is no request and gives no permission. An approval in it is history: the gate for
 tool calls does not read the record.
 
-The text is made when the turn starts and its workspace is up, and it is saved with the turn, so a
-second delivery sends the same words. If anything here fails, the session gets the conversation alone.
+The text is made when the turn starts, and it is saved with the turn, so a second delivery sends the same
+words. A CLI has its workspace up by then. For a Mode A agent the workspace can be stopped, and the
+checkpoint does not start it: its checks are then `unknown`.
+
+It never holds a turn. The files get 15 seconds and all of it 30. When the files do not come, the checks are
+`unknown`. When anything else fails or is slow, the session gets the conversation alone, as before.
