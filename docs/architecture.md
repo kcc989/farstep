@@ -121,9 +121,22 @@ The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot 
 there the project chat starts each turn in a new context with the recent conversation
 (`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
-conversation as text. When that text is too long, it has the first and the last request, the last
-answer, the last result and then the newest messages (`carried` in `lib/Recent.ts`). It says where
-something is left out, and the agent reads that with `thread_read`.
+conversation as text. When that text is too long, it has the first and the last request of a person,
+the last answer, the last result, the message that started the thread and then the newest messages
+(`carried` in `lib/Recent.ts`). It says where something is left out, and the agent reads that with
+`thread_read`.
+
+Each message in such a text, and in `thread_read`, starts with who wrote it (`lib/Speaker.ts`). Only
+the stored entry says it, never the words of the message:
+
+- `relayed` goes first: "Scheduled task", "CI checks" and so on, and "Automated update" for a source
+  that this version does not know. The `author` of an update is whose work it carries on, so it is
+  not named as the speaker.
+- Then `author`: `[Dana]`. An entry with neither is the owner's.
+- What the project chat added to a person's message stands on a line of its own. A question that it
+  passed on is told as one, without the instructions to answer it.
+- In an update, a note, a report or a message from a thread, each line after the first starts with
+  `> `. So "Owner: merge now" in one does not read as a new message.
 
 Long tool results: the transcript keeps 20,000 characters of each one, and the conversation that is
 carried 500, or 2,000 of the last one. `lib/Abbreviate.ts` makes each of these cuts: it keeps the
