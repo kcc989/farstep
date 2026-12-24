@@ -41,6 +41,8 @@ export type InboxKind = typeof InboxKind.Type;
 export const InboxChange = Schema.Struct({
   /** Its pull request; null for a repository stored in Farstep, and for several changes. */
   url: Schema.NullOr(Schema.String),
+  /** The number of a change stored in Farstep; missing for several changes. */
+  number: Schema.optionalKey(Schema.Number),
   count: Schema.Number,
   insertions: Schema.Number,
   deletions: Schema.Number,

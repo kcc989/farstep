@@ -2277,6 +2277,15 @@ This project is shared, so it has no general memory: use only the project scope,
         .list(Issue, "issue:")
         .pipe(Effect.map((rows) => rows.map(([, issue]) => issue)));
 
+      /** Issues and stored changes count together. A number is never used again, also after a delete. */
+      const nextNumber = Effect.gen(function* () {
+        const number = Option.getOrElse(yield* kv.get(Schema.Number, "issue-count"), () => 0) + 1;
+
+        yield* kv.put(Schema.Number, "issue-count", number);
+
+        return number;
+      });
+
       const issueOf = (id: IssueId) =>
         kv.get(Issue, `issue:${id}`).pipe(Effect.map(Option.getOrNull));
 
@@ -4507,6 +4516,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         issues: () => issues.pipe(Effect.map(sortIssues)),
 
+        /** For a change to a repository stored in Farstep, which has no host to number it. */
+        nextNumber: () => nextNumber,
+
         /** Create (id null) or change an issue. Null when the id names no issue. */
         saveIssue: (
           id: IssueId | null,
@@ -4542,15 +4554,9 @@ This project is shared, so it has no general memory: use only the project scope,
                     updatedAt: now,
                   });
 
-            // Numbers are never used again, also after a delete.
-            const number =
-              Option.getOrElse(yield* kv.get(Schema.Number, "issue-count"), () => 0) + 1;
-
-            yield* kv.put(Schema.Number, "issue-count", number);
-
             const issue = yield* saveIssue({
               id: IssueId.make(newId("iss")),
-              number,
+              number: yield* nextNumber,
               title: draft.title,
               body: draft.body,
               ...plan,

@@ -112,6 +112,8 @@ export const UpcallBody = Schema.TaggedUnion({
   MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },
   /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
   CommitChecks: { repository: Schema.String, sha: Schema.String },
+  /** The next free number for a change stored in Farstep; the answer is the number. */
+  ChangeNumber: {},
   /** A try to merge a change ended. */
   MergeEnded: {
     threadId: ThreadId,

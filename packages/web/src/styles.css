@@ -2972,6 +2972,35 @@ textarea:focus,
   display: contents;
 }
 
+/* Merge over the message box. How the merge goes stands in the same pill as its way out. */
+.merge-chip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.merge-chip > .button {
+  height: 36px;
+  flex: none;
+  border-radius: var(--pill);
+  box-shadow: var(--shadow-lift);
+}
+
+.merge-chip > .change-base,
+.merge-chip > .save-notice {
+  overflow: hidden;
+  padding: 0 14px;
+  border-radius: var(--pill);
+  margin: 0;
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+  font: 500 var(--text-control) / 36px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .merge-none {
   display: none;
 }
@@ -11256,6 +11285,10 @@ button.ask-choice:hover {
 .pr-chip svg,
 .pr-chip-status {
   color: var(--ink-3);
+}
+
+.pr-chip > .pr-chip-failed {
+  color: var(--danger);
 }
 
 .pr-chip-open svg {

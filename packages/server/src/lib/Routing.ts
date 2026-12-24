@@ -120,8 +120,12 @@ export const threadLine = (
   summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
 ) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
-    .flatMap(({ state, url }) =>
-      url === null ? [] : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
+    .flatMap(({ number, repository, state, url }) =>
+      url === null
+        ? number === undefined
+          ? []
+          : [` change #${number} to ${repository} (${state})`]
+        : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
     )
     .join(
       "",

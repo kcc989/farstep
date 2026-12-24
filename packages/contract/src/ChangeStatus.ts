@@ -1,4 +1,4 @@
-import type { CheckSummary } from "./Checks.ts";
+import type { CheckSummary, CommitRef } from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
 import type { InboxChange } from "./Inbox.ts";
 import { changesOf, type ThreadSummary } from "./Thread.ts";
@@ -50,6 +50,22 @@ export const changeStatus = (
   };
 };
 
+/** The commits of a thread's open changes stored in Farstep, to ask ListChecks for. */
+export const storedCommits = (thread: ThreadSummary): ReadonlyArray<CommitRef> =>
+  thread.kind === "worker" && thread.state !== "Resolved"
+    ? changesOf(thread).flatMap(({ head, repository, state, url }) =>
+        url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
+      )
+    : [];
+
+/** What the checks of one change say, for a change stored in Farstep. Null: it has none. */
+export const checksWord = (state: CheckSummary["state"] | undefined) =>
+  state === undefined || state === "none"
+    ? null
+    : ({ pending: "Checks running", success: "Checks passed", failure: "Checks failed" } as const)[
+        state
+      ];
+
 /** The open changes of a thread in one line, or null when it has none. */
 export const openChangeOf = (
   thread: ThreadSummary,
@@ -69,6 +85,7 @@ export const openChangeOf = (
 
   return {
     url: open.length === 1 ? first.url : null,
+    ...(open.length === 1 && first.number !== undefined ? { number: first.number } : undefined),
     count: open.length,
     insertions: sum("insertions"),
     deletions: sum("deletions"),

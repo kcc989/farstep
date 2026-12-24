@@ -146,6 +146,11 @@ pub fn change_line(p: &Palette, key: &str, change: &InboxChange) -> El {
                     let _ = tx.open_url_redacted(&address);
                 })
         }
+        None if change.number.is_some() => row()
+            .gap(5.0)
+            .items_center()
+            .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.primary.c()))
+            .children(change.number.map(|number| small(&format!("#{}", number.0), p.ink2.c()))),
         None if change.count.0 == 1.0 => small("Change request", p.ink2.c()),
         None => small(&format!("{} changes", change.count.0), p.ink2.c()),
     };

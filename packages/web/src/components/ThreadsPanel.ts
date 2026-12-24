@@ -1,6 +1,6 @@
 import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import type { CheckSummary } from "@farstep/contract/Checks";
-import { openChangeOf } from "@farstep/contract/ChangeStatus";
+import { openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { isForReview } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
@@ -12,7 +12,7 @@ import {
   type Merges,
 } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
-import { changesOf, isAside, type ThreadSummary } from "@farstep/contract/Thread";
+import { isAside, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
@@ -414,16 +414,6 @@ const recordRow = (h: H, projectId: string, record: MergeRecord, now: number) =>
     );
 };
 
-/** The commits whose checks the panel shows: the tips of the open change requests. */
-const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.flatMap((thread) =>
-    thread.kind === "worker" && thread.state !== "Resolved"
-      ? changesOf(thread).flatMap(({ head, repository, state, url }) =>
-          url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
-        )
-      : [],
-  );
-
 const newestFirst = (a: ThreadSummary, b: ThreadSummary) =>
   Number(b.starred === true) - Number(a.starred === true) || b.updatedAt - a.updatedAt;
 
@@ -531,9 +521,10 @@ export const ThreadsPanel = Html.component({
     checks: {
       query: ListChecks,
       args: ({ props, queries }) => {
-        const commits = changeCommits(
-          AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []),
-        );
+        const commits = AsyncResult.getOrElse(
+          queries.threads,
+          (): ReadonlyArray<ThreadSummary> => [],
+        ).flatMap(storedCommits);
 
         return commits.length === 0
           ? undefined

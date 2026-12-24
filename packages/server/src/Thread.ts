@@ -451,6 +451,10 @@ const withSeen = (current: Meta, repository: string, seen: AutoFix.Seen): Meta =
   ],
 });
 
+/** A change that Farstep stores and did not count yet. A pull request has the number of its host. */
+const needsNumber = (change: ThreadChange) =>
+  change.url === null && change.state === "open" && change.number === undefined;
+
 /** The names that `change` tools know a thread's own changes by (`ChangeTools.refOf`). */
 const refsOf = (summary: ThreadSummary) =>
   changesOf(summary).flatMap((change) => {
@@ -1200,11 +1204,63 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const setSummary = (patch: Partial<ThreadSummary>) =>
         changeSummary((summary) => ({ ...summary, ...patch }));
 
+      /**
+       * Give each open change stored in Farstep its number: the one it has, or the next of the
+       * project. With no answer from the project it goes without, and the next look asks again.
+       */
+      const withNumbers = (changes: ReadonlyArray<ThreadChange>) =>
+        Effect.forEach(changes, (change) =>
+          Effect.gen(function* () {
+            if (!needsNumber(change)) return change;
+
+            const { summary } = yield* meta;
+
+            // Work after a merge is a new change, so the number of a merged one does not count.
+            const known = changesOf(summary).find(
+              (item) => sameRepo(item.repository, change.repository) && item.state === "open",
+            )?.number;
+
+            const number =
+              known ??
+              Number(yield* upcallAsk(summary.projectId, UpcallBody.cases.ChangeNumber.make({})));
+
+            return Number.isInteger(number) ? { ...change, number } : change;
+          }),
+        );
+
+      /** Number the changes from before Farstep counted them. */
+      const numberOld = Effect.gen(function* () {
+        const before = changesOf((yield* meta).summary);
+
+        if (!before.some(needsNumber)) return;
+
+        const numbered = yield* withNumbers(before);
+
+        yield* changeSummary(
+          (summary) =>
+            withChanges(
+              summary,
+              changesOf(summary).map((change) => {
+                const number = numbered.find((item) =>
+                  sameRepo(item.repository, change.repository),
+                )?.number;
+
+                // Two people can open the thread at once: the first number stays.
+                return needsNumber(change) && number !== undefined ? { ...change, number } : change;
+              }),
+            ),
+          true,
+        );
+      });
+
       /** Set what the thread changed, in all its repositories, together with other fields. */
       const setChanges = (
         changes: ReadonlyArray<ThreadChange>,
         patch: Partial<ThreadSummary> = {},
-      ) => changeSummary((summary) => withChanges({ ...summary, ...patch }, changes));
+      ) =>
+        Effect.flatMap(withNumbers(changes), (numbered) =>
+          changeSummary((summary) => withChanges({ ...summary, ...patch }, numbered)),
+        );
 
       /** Set something of the change to one repository. */
       const editChange = (repository: string, patch: Partial<ThreadChange>, quiet = false) =>
@@ -6231,6 +6287,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       }),
                     ];
 
+              yield* numberOld;
+
               const current = yield* meta;
 
               // A workspace that stopped unused waits for a person: a chat left open connects
@@ -6694,7 +6752,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }),
             );
 
-            const opened = shipped.flatMap(({ change }) => (change === null ? [] : [change]));
+            const opened = yield* withNumbers(
+              shipped.flatMap(({ change }) => (change === null ? [] : [change])),
+            );
+
             const problems = shipped.flatMap(({ problem }) => (problem === null ? [] : [problem]));
 
             const others = known.filter(
@@ -6715,7 +6776,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const size = `${change.files} files, +${change.insertions} -${change.deletions}, ${change.branch} into ${change.base}`;
 
               if (change.url === null)
-                return `The change request to ${change.repository} is open: ${size}. Its text for the owner is your report at the end of this turn.`;
+                return `The change request ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository} is open: ${size}. Its text for the owner is your report at the end of this turn.`;
 
               return known.some((item) => item.url === change.url)
                 ? `Pushed to ${change.url}.`

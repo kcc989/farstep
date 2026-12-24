@@ -3306,6 +3306,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
         }
 
+        if (UpcallBody.guards.ChangeNumber(body))
+          return HttpServerResponse.text(String(yield* project.nextNumber()));
+
         if (UpcallBody.guards.ReadPage(body))
           return HttpServerResponse.text(
             yield* readPage(props.projectId, body.threadId, body.url, body.question),
@@ -3328,6 +3331,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
           CommitChecks: () => Effect.void,
+          ChangeNumber: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
           MergeEnded: (value) =>
             project.mergeEnded(

@@ -313,6 +313,13 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
 pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> El {
     let small = sans(13.0, 19.5, 400.0);
     let status = changes::word(thread, change);
+    let number = change.number.map(|number| format!("#{} ", number.0)).unwrap_or_default();
+    let checks = changes::checks_of(&s.data.change_checks, change);
+    let checks: Vec<_> = checks
+        .iter()
+        .flat_map(|found| &found.checks)
+        .map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0)))
+        .collect();
     let count = |count: f64, one: &str| format!("{count} {one}{}", if count == 1.0 { "" } else { "s" });
     let card = col()
         .w_full()
@@ -327,7 +334,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .items_center()
                 .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.ink3.c()))
                 .child(
-                    label(format!("Change to {}", change.repository), small, p.ink3.c())
+                    label(format!("Change {number}to {}", change.repository), small, p.ink3.c())
                         .grow(1.0)
                         .flex_basis(0.0)
                         .min_w(0.0)
@@ -348,6 +355,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
                 .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
         )
+        .children(super::thread::check_list(p, checks.into_iter()))
         .children(super::explain::on_card(s, p, thread))
         .children(findings(s, p, thread))
         .children(super::merging::merge_button(s, p, thread))

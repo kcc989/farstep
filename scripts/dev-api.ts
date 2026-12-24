@@ -2443,6 +2443,7 @@ addThread(
       deletions: 2,
       state: "open",
       baseState: "conflict",
+      number: 4,
     },
   }),
   [
@@ -2489,6 +2490,7 @@ const both = withChanges(
       deletions: 2,
       state: "open",
       baseState: "behind",
+      number: 5,
       url: null,
     },
   ],

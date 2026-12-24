@@ -1,0 +1,5 @@
+[
+  { "t": 0.4, "type": "tap", "key": "panel-thr_csv", "wait_s": 5 },
+  { "t": 2.0, "type": "tap", "key": "merge-chip-right", "wait_s": 5 },
+  { "t": 3.6, "type": "mark", "name": "end" }
+]

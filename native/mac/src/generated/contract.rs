@@ -447,6 +447,8 @@ pub struct ChangeRequest {
     pub base_state: Option<ChangeRequestBaseState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -484,6 +486,8 @@ pub struct ThreadChange {
     pub base_state: Option<ChangeRequestBaseState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -733,6 +737,8 @@ pub enum InboxChangeTone {
 pub struct InboxChange {
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
     pub count: Num,
     pub insertions: Num,
     pub deletions: Num,

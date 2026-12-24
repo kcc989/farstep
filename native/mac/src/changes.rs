@@ -27,6 +27,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
             state: change.state,
             base_state: change.base_state,
             patch: change.patch.clone(),
+            number: change.number,
             url: None,
             closed: None,
             checks: None,
@@ -44,6 +45,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
         state: ChangeRequestState::Open,
         base_state: None,
         patch: None,
+        number: None,
         url: Some(url.clone()),
         closed: None,
         checks: None,
@@ -88,6 +90,21 @@ pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
     }
 }
 
+/// The checks of the newest commit of a change stored in Farstep.
+pub fn checks_of<'a>(checks: &'a [CheckSummary], change: &ThreadChange) -> Option<&'a CheckSummary> {
+    checks.iter().find(|item| item.repository == change.repository && Some(&item.sha) == change.head.as_ref())
+}
+
+/// What the checks of one change say (`checksWord`).
+pub fn checks_word(state: Checks) -> Option<&'static str> {
+    match state {
+        Checks::Pending => Some("Checks running"),
+        Checks::Success => Some("Checks passed"),
+        Checks::Failure => Some("Checks failed"),
+        _ => None,
+    }
+}
+
 /// Finished, and a person says what happens to the change: it is not in the merge queue yet
 /// (`isForReview`).
 pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
@@ -108,8 +125,7 @@ fn status_of(
     let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
     let state_of = |change: &&ThreadChange| {
         let own = change.checks.as_ref().filter(|own| Some(&own.sha) == change.head.as_ref());
-        let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
-        own.map(|own| own.state).or_else(|| checks.iter().find(of).map(|item| item.state))
+        own.map(|own| own.state).or_else(|| checks_of(checks, change).map(|item| item.state))
     };
     let states: Vec<_> = open.iter().map(state_of).collect();
     if states.contains(&Some(Checks::Failure)) {
@@ -152,6 +168,7 @@ pub fn open_change(
     let (status, tone) = status_of(thread, checks, reviews, now).unwrap_or_default();
     Some(InboxChange {
         url: first.url.clone().filter(|_| open.len() == 1),
+        number: first.number.filter(|_| open.len() == 1),
         count: Num(open.len() as f64),
         insertions: Num(open.iter().map(|change| change.insertions.0).sum()),
         deletions: Num(open.iter().map(|change| change.deletions.0).sum()),

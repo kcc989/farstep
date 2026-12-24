@@ -191,7 +191,12 @@ export const make = (deps: Deps) => {
       let failed = false;
 
       for (const change of openChanges(thread)) {
-        const name = change.url ?? `the change to ${change.repository}`;
+        const name =
+          change.url ??
+          (change.number === undefined
+            ? `the change to ${change.repository}`
+            : `change #${change.number} to ${change.repository}`);
+
         const head = change.head ?? thread.prHead ?? "";
         const checks = head === "" ? null : yield* deps.checks(thread.id, change.repository, head);
         const review = yield* deps.reviews(thread.id, change.repository);
