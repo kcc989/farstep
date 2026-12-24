@@ -49,7 +49,7 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
     };
     let hint = sans(14.0, 21.0, 400.0);
     let said = match fault.resets_at {
-        Some(at) => format!("It resets at {}. {}", super::merging::clock_of(at.into()), fault.hint),
+        Some(at) => format!("It resets at {}. {}", super::merging::clock_of(at.0), fault.hint),
         None => fault.hint.clone(),
     };
     let key = format!("fault-{id}");
