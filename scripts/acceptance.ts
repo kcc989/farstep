@@ -13,6 +13,7 @@
  *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
+ *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
@@ -43,7 +44,7 @@ import {
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
-import { SeedProject } from "./test-stage.ts";
+import { isTestApi, SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
@@ -2672,9 +2673,32 @@ process.exit(1);
       return;
     }
 
+    case "clear": {
+      // Cloudflare lets a container run on after its Worker and its application are deleted.
+      // Only the object that started it can stop it, and deleting its project or account does.
+      if (!isTestApi(apiUrl)) throw new Error(`clear: ${apiUrl} is not a test deployment.`);
+
+      const removals = [
+        ...(yield* client.ListProjects()).map(({ id }) => client.DeleteProject({ projectId: id })),
+        ...(yield* client.ListCredentials()).map(({ id }) =>
+          client.DeleteCredential({ credentialId: id }),
+        ),
+      ];
+
+      const [failed] = yield* Effect.partition(removals, (removal) => removal, {
+        concurrency: 4,
+      }).pipe(Effect.timeout(2 * MINUTE));
+
+      console.log(`clear: ${removals.length - failed.length} of ${removals.length} deleted`);
+
+      if (failed.length > 0) throw new Error(`clear: ${String(failed[0])}`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
