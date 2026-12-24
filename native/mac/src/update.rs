@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rune::{Tx, Waker, WindowPlacement};
@@ -33,6 +33,14 @@ const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// How long it waits after a build that it downloaded but could not install.
 const FAILED_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// A press on Restart first looks for a build that came out after the one that is ready. It goes on
+/// with the one it has when that takes longer.
+const LOOK_FOR: Duration = Duration::from_secs(5);
+const DOWNLOAD_FOR: Duration = Duration::from_secs(60);
+
+/// So long after an update restart, the sidebar does not ask for the next one (`CALM_MS` on the server).
+const CALM: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// How often it looks whether the Mac is idle, once a build is ready.
 const IDLE_EVERY: Duration = Duration::from_secs(60);
@@ -102,6 +110,8 @@ pub struct Updates {
     ask: Option<Sender<()>>,
     /// When the Mac was last seen idle, with a build ready.
     idle: Option<Instant>,
+    /// When the person pressed Restart, until the app does it.
+    pressed: Option<Instant>,
 }
 
 /// Shared with the check's thread; the sidebar reads it each frame.
@@ -633,9 +643,64 @@ pub fn pretend(s: &mut State) {
     }
 }
 
-/// Restart to update, and Install, on General.
+/// Restart to update, and Install, on General. The build that is ready can be some hours old, and
+/// the app would ask for the next one at once. So it looks first, and `when_pressed` restarts.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
-    restart(s, tx, false);
+    if away(s) {
+        restart(s, tx, false);
+        return;
+    }
+    if restarting(s) {
+        return;
+    }
+    check_now(s);
+    if let Ok(mut updates) = s.update.lock() {
+        updates.pressed = Some(Instant::now());
+    }
+    let waker = s.live.waker();
+    std::thread::spawn(move || {
+        for wait in [Duration::ZERO, LOOK_FOR, DOWNLOAD_FOR] {
+            std::thread::sleep(wait);
+            if let Some(wake) = &waker {
+                wake();
+            }
+        }
+    });
+}
+
+/// Restart was pressed, and the app looks for the newest build first.
+pub fn restarting(s: &State) -> bool {
+    s.update.lock().is_ok_and(|updates| updates.pressed.is_some())
+}
+
+/// Whether the look for the newest build is over, or took too long.
+fn looked(step: &Step, waited: Duration) -> bool {
+    match step {
+        Step::Checking => waited >= LOOK_FOR,
+        Step::Downloading(_) => waited >= DOWNLOAD_FOR,
+        Step::Newest | Step::Failed(_) => true,
+    }
+}
+
+/// Each poll: restarts after a press, once the newest build is there.
+pub fn when_pressed(s: &mut State, tx: &mut Tx) {
+    let go = s.update.lock().is_ok_and(|mut updates| {
+        let go = updates.pressed.is_some_and(|at| looked(&updates.step, at.elapsed()));
+        if go {
+            updates.pressed = None;
+        }
+        go
+    });
+    if go {
+        restart(s, tx, false);
+    }
+}
+
+/// Whether an update restart opened this app some hours ago or less.
+pub fn calm() -> bool {
+    static OPENED: OnceLock<(bool, Instant)> = OnceLock::new();
+    let (by_update, at) = OPENED.get_or_init(|| (reopened().is_some(), Instant::now()));
+    *by_update && at.elapsed() < CALM
 }
 
 /// Whether a restart would lose nothing: a chat on show, with nothing open over it and nothing
@@ -747,6 +812,17 @@ mod tests {
         assert_eq!(back.place(), Some(place));
         assert!(back.route() == route);
         assert_eq!(Reopen::of(&Route::Usage, None).place(), None);
+    }
+
+    #[test]
+    fn a_press_waits_for_the_newest_build_but_not_for_ever() {
+        let at = Duration::from_secs;
+        assert!(!looked(&Step::Checking, at(1)));
+        assert!(looked(&Step::Checking, at(5)));
+        assert!(!looked(&Step::Downloading(2), at(30)));
+        assert!(looked(&Step::Downloading(2), at(60)));
+        assert!(looked(&Step::Newest, at(0)));
+        assert!(looked(&Step::Failed(String::new()), at(0)));
     }
 
     #[test]

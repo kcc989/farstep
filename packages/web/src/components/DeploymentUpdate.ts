@@ -265,7 +265,7 @@ export const UpdateSection = Html.component({
             h,
             {
               key: "version",
-              label: newer ? "A new version is out" : "This is the newest version",
+              label: newer ? "A new version is out" : "Farstep is up to date",
               sub: [newer ? behindText(update) : "", problem ?? checkedText(update.checkedAt)]
                 .filter((text) => text !== "")
                 .join(" "),
@@ -325,7 +325,9 @@ const lineText = (update: DeploymentUpdate | null) => {
       return "The update did not finish";
     case "done":
     case undefined:
-      return (update?.changes.length ?? 0) > 0 ? "Update Farstep" : null;
+      return update !== null && update.calm !== true && update.changes.length > 0
+        ? "Update Farstep"
+        : null;
   }
 };
 

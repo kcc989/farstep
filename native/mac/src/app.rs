@@ -1821,6 +1821,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let signed_in = crate::deployments::poll(s);
     crate::update::when_idle(s, tx);
+    crate::update::when_pressed(s, tx);
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);

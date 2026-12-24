@@ -3343,6 +3343,7 @@ const devUpdate = (): DeploymentUpdate => {
   return {
     ...idle,
     signIn: devSignIn,
+    calm: done,
     changes: devUpdated ? [] : idle.changes,
     run: {
       state: approving ? "approve" : fails ? "failed" : done ? "done" : "working",

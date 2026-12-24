@@ -204,10 +204,10 @@ it("shows the entries of the changelog that the running version does not have", 
   ).toEqual([]);
 });
 
-it("still offers a version in which nobody notices a difference", async () => {
+it("does not offer a version in which nobody notices a difference", async () => {
   world.archive = () => archive(HAD);
 
-  expect((await updates().view(false)).changes).toHaveLength(1);
+  expect((await updates().view(false)).changes).toEqual([]);
 });
 
 it("shows the commits when there is no changelog", async () => {
@@ -243,6 +243,11 @@ it("updates after the approval, and hands the access back", async () => {
     ]),
   );
   expect([...stored.values()].join("")).not.toContain("secret-access");
+
+  // The next one can come minutes later. The sidebar does not ask for it at once.
+  expect((await updates().view(false)).calm).toBe(true);
+  vi.setSystemTime(Date.now() + 4 * 60 * 60_000);
+  expect((await updates().view(false)).calm).toBe(false);
 });
 
 it("changes nothing without the approval", async () => {

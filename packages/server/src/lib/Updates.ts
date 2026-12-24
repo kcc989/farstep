@@ -72,9 +72,6 @@ const Notes = Schema.Struct({
 
 type Notes = typeof Notes.Type;
 
-/** A new version in which nobody notices a difference. */
-const INSIDE = "Work inside Farstep. You will not notice a difference.";
-
 /** As many as the storage and the page can hold well. */
 const MOST_CHANGES = 100;
 const MOST_RECENT = 15;
@@ -224,6 +221,9 @@ const REFRESH_MS = 20_000;
 const LONGEST_MS = 40 * MINUTE;
 
 const DONE_SHOWN_MS = 60 * MINUTE;
+
+/** So long after an update, the sidebar does not ask for the next one. */
+const CALM_MS = 3 * 60 * MINUTE;
 
 const Scopes = Schema.Struct({
   base: Schema.Array(Schema.String),
@@ -469,7 +469,9 @@ export const make = (store: Store, settings: Settings) => {
   };
 
   const view = async (refresh: boolean): Promise<DeploymentUpdate> => {
-    const run = shown(await load(Stored, RUN));
+    const last = await load(Stored, RUN);
+    const run = shown(last);
+    const calm = last?.state === "done" && Date.now() - (last.finishedAt ?? 0) < CALM_MS;
 
     if (installed === null)
       return { version: null, changes: [], more: false, checkedAt: null, problem: null, run };
@@ -488,19 +490,18 @@ export const make = (store: Store, settings: Settings) => {
           );
 
     const known = notes?.changes ?? null;
-    const changes = known ?? inCommits(newer.changes);
 
     return {
       version: installed.version,
-      // An empty list means that this is the newest version.
-      changes:
-        newest === undefined || changes.length > 0 ? changes : [{ title: INSIDE, at: newest.at }],
+      // Empty also for a newer version in which nobody notices a difference: it goes in with the next.
+      changes: known ?? inCommits(newer.changes),
       more: known === null && newer.more,
       recent: notes?.recent ?? [],
       checkedAt,
       problem,
       run,
       signIn: await signIn(),
+      calm,
     };
   };
 
