@@ -1,4 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
+import { inboxCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -15,6 +16,7 @@ import { Html } from "effect/ui/html";
 import { readDraft } from "../client/Drafts.ts";
 import {
   DeleteProject,
+  GetInbox,
   GetMe,
   ListCredentials,
   ListProjects,
@@ -91,6 +93,8 @@ const navRow = (
     readonly active: boolean;
     /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
+    /** How many things in it need the person. */
+    readonly count?: number;
   },
 ) =>
   h.a
@@ -103,6 +107,12 @@ const navRow = (
       h.span.class("side-icon").children(icon(h, options.glyph, 18)),
       h.span.class("side-label").children(options.label),
       options.fresh === true ? h.span.class("side-hint").children(NEW_KEYS) : null,
+      options.count === undefined || options.count === 0
+        ? null
+        : h.span
+            .class("side-count")
+            .attr("aria-label", `${options.count} need you`)
+            .children(String(options.count)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -363,6 +373,7 @@ export const SidebarNoDeps = Html.component({
   events: SidebarEvents,
   queries: {
     projects: { query: ListProjects, args: () => ({}) },
+    inbox: { query: GetInbox, args: () => ({}) },
     me: { query: GetMe, args: () => ({}) },
     credentials: { query: ListCredentials, args: () => ({}) },
   },
@@ -552,6 +563,13 @@ export const SidebarNoDeps = Html.component({
             h.span.class("side-hint").children(`${MOD}K`),
           ),
         navRow(h, {
+          href: AppRoute.Inbox.href(),
+          label: "Inbox",
+          glyph: "inbox",
+          active: section === "inbox",
+          count: inboxCount(AsyncResult.getOrElse(h.queries.inbox, () => null)?.items ?? []),
+        }),
+        navRow(h, {
           href: AppRoute.Projects.href(),
           label: "Projects",
           glyph: "projects",
@@ -590,6 +608,7 @@ export const Sidebar = SidebarNoDeps.pipe(
     UpdateProject.layer,
     DeleteProject.layer,
     ListProjects.layer,
+    GetInbox.layer,
     ListCredentials.layer,
     GetMe.layer,
   ]),

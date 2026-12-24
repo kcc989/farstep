@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
-import { ThreadAsk } from "./Thread.ts";
+import type { Merges } from "./Merge.ts";
+import { changesOf, ThreadAsk, type ThreadSummary } from "./Thread.ts";
 
 /**
  * All that needs the person, of every project that they can open. An item is not a message: it is
@@ -41,7 +42,7 @@ export const InboxChange = Schema.Struct({
   count: Schema.Number,
   insertions: Schema.Number,
   deletions: Schema.Number,
-  /** "Checks failed", "Ready to merge": the words of the Threads panel. */
+  /** "Checks failed", "Ready to merge": the same words everywhere. Empty: nothing to say. */
   status: Schema.String,
   tone: Schema.NullOr(Schema.Literals(["danger", "signal"])),
   /** Nothing speaks against a merge now. */
@@ -63,6 +64,8 @@ export const InboxItem = Schema.Struct({
   title: Schema.String,
   /** Why it is here, in one line. */
   text: Schema.NullOr(Schema.String),
+  /** What a yes changes, for a suggestion that asks. It shows in full beside the button. */
+  note: Schema.NullOr(Schema.String),
   ask: Schema.NullOr(ThreadAsk),
   change: Schema.NullOr(InboxChange),
   url: Schema.NullOr(Schema.String),
@@ -92,3 +95,9 @@ export const LATER_MS = 24 * 60 * 60_000;
 /** The number on the Inbox row: what waits for the person. Suggestions can wait for ever. */
 export const inboxCount = (items: ReadonlyArray<InboxItem>) =>
   items.filter((item) => !item.later && item.group !== "suggested").length;
+
+/** Finished, and a person says what happens to the change: it is not in the merge queue yet. */
+export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
+  thread.state === "ReadyForReview" &&
+  changesOf(thread).some((change) => change.state === "open") &&
+  !queue.some((item) => item.threadId === thread.id);

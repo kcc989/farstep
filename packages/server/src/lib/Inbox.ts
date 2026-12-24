@@ -1,9 +1,9 @@
 import type { AgentEdit } from "@farstep/contract/AgentEdit";
-import { changeStatus } from "@farstep/contract/ChangeStatus";
+import { openChangeOf } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
-import type { InboxChange, InboxItem } from "@farstep/contract/Inbox";
-import { LATER_MS } from "@farstep/contract/Inbox";
+import type { InboxItem } from "@farstep/contract/Inbox";
+import { isForReview, LATER_MS } from "@farstep/contract/Inbox";
 import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
@@ -42,6 +42,7 @@ const TEXT_LIMIT = 300;
 
 const NOTHING = {
   text: null,
+  note: null,
   ask: null,
   change: null,
   url: null,
@@ -50,35 +51,9 @@ const NOTHING = {
   later: false,
 };
 
-const isOpen = (change: { readonly state: string }) => change.state === "open";
-
-/** Finished, and a person says what happens to the change: it is not in the merge queue yet. */
-const forReview = (thread: ThreadSummary, merges: Source["merges"]) =>
-  thread.state === "ReadyForReview" &&
-  changesOf(thread).some(isOpen) &&
-  !merges.queue.some((item) => item.threadId === thread.id);
-
 /** The threads whose checks and reviews say something in the list. */
 export const reviewed = (threads: ReadonlyArray<ThreadSummary>, merges: Source["merges"]) =>
-  threads.filter((thread) => forReview(thread, merges));
-
-const changeOf = (thread: ThreadSummary, source: Source, now: number): InboxChange => {
-  const open = changesOf(thread).filter(isOpen);
-  const status = changeStatus(thread, source.checks, source.reviews, now);
-
-  const sum = (field: "insertions" | "deletions") =>
-    open.reduce((total, change) => total + change[field], 0);
-
-  return {
-    url: open.length === 1 ? (open[0]?.url ?? null) : null,
-    count: open.length,
-    insertions: sum("insertions"),
-    deletions: sum("deletions"),
-    status: status?.text ?? "Ready for review",
-    tone: status?.tone ?? null,
-    ready: status?.tone === "signal",
-  };
-};
+  threads.filter((thread) => isForReview(thread, merges.queue));
 
 const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
   const base = {
@@ -130,16 +105,17 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       at: record.at,
     })),
   ...reviewed(source.threads, source.merges).map((thread): InboxItem => {
-    const change = changeOf(thread, source, now);
+    const change = openChangeOf(thread, source.checks, source.reviews, now);
     const held = source.merges.held.find((item) => item.threadId === thread.id);
     const text = held?.reason ?? thread.report?.summary ?? null;
 
     return {
       ...NOTHING,
       id: `thread:${thread.id}`,
-      version: [change.status, ...changesOf(thread).map((item) => item.head ?? item.branch)].join(
-        " ",
-      ),
+      version: [
+        change?.status ?? "",
+        ...changesOf(thread).map((item) => item.head ?? item.branch),
+      ].join(" "),
       group: "review",
       kind: "change",
       projectId: source.projectId,
@@ -147,7 +123,7 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       title: thread.title,
       text: text === null ? null : text.slice(0, TEXT_LIMIT),
       change,
-      url: change.url,
+      url: change?.url ?? null,
       at: thread.updatedAt,
     };
   }),
@@ -163,6 +139,7 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       threadId: source.threads.find((thread) => thread.id === edit.threadId)?.id ?? null,
       title: edit.title,
       text: edit.reason.slice(0, TEXT_LIMIT),
+      note: edit.asks,
       ref: edit.id,
       at: edit.at,
     })),

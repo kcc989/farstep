@@ -1,5 +1,6 @@
 import type { CheckSummary } from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
+import type { InboxChange } from "./Inbox.ts";
 import { changesOf, type ThreadSummary } from "./Thread.ts";
 
 /**
@@ -46,5 +47,33 @@ export const changeStatus = (
   return {
     text: states.every((state) => state === "success") ? "Ready to merge" : "Ready for review",
     tone: "signal",
+  };
+};
+
+/** The open changes of a thread in one line, or null when it has none. */
+export const openChangeOf = (
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  now: number,
+): InboxChange | null => {
+  const open = changesOf(thread).filter((change) => change.state === "open");
+  const [first] = open;
+
+  if (first === undefined) return null;
+
+  const status = changeStatus(thread, checks, reviews, now);
+
+  const sum = (field: "insertions" | "deletions") =>
+    open.reduce((total, change) => total + change[field], 0);
+
+  return {
+    url: open.length === 1 ? first.url : null,
+    count: open.length,
+    insertions: sum("insertions"),
+    deletions: sum("deletions"),
+    status: status?.text ?? "",
+    tone: status?.tone ?? null,
+    ready: status?.tone === "signal",
   };
 };

@@ -114,9 +114,10 @@ it("gives a close and a new opening the keys of the webhook, so each is one even
   ]);
 });
 
+const known = (state: "none" | "pending" | "success") => ({ sha: "a1", state, at: 0 });
+
 it("reads the checks of a pull request again only when they can be different", () => {
   const minute = 60_000;
-  const known = (state: "none" | "pending" | "success") => ({ sha: "a1", state, at: 0 });
 
   const due = (state: "none" | "pending" | "success", sha = "a1", told = false, now = minute) =>
     checksDue(known(state), sha, told, 0, now);

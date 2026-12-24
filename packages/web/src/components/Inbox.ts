@@ -1,0 +1,477 @@
+import { GENERAL_SCOPE } from "@farstep/contract/Customization";
+import { Invalid } from "@farstep/contract/Errors";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { Inbox, InboxGroup, InboxItem } from "@farstep/contract/Inbox";
+import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
+import {
+  AnswerApproval,
+  AnswerBrokenMerge,
+  AnswerMcpInput,
+  DecideAgentEdit,
+  GetInbox,
+  ListProjects,
+  QueueMerge,
+  SetInboxLater,
+} from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
+import { icon } from "../ui/Icons.ts";
+import { changeLine } from "../ui/ChangeLine.ts";
+import { ago } from "../ui/View.ts";
+
+/** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
+
+/** The id and version of an item that the person answered a moment ago. */
+const Item = { id: Schema.String, version: Schema.String };
+
+const InboxMessage = UiSchema.TaggedEnum({
+  Opened: { projectId: Schema.String, threadId: Schema.String },
+  Answered: { ...Item, threadId: Schema.String, inputId: Schema.String, answer: Schema.String },
+  Decided: {
+    ...Item,
+    threadId: Schema.String,
+    approvalId: Schema.String,
+    decision: Schema.Literals(["once", "deny"]),
+  },
+  ClickedMerge: { ...Item, threadId: Schema.String },
+  Reverted: {
+    ...Item,
+    projectId: Schema.String,
+    recordId: Schema.String,
+    answer: Schema.Literals(["revert", "dismiss"]),
+  },
+  DecidedEdit: {
+    ...Item,
+    projectId: Schema.String,
+    editId: Schema.String,
+    action: Schema.Literals(["apply", "dismiss"]),
+  },
+  ClickedLater: { ...Item, later: Schema.Boolean },
+  ToggledSuggested: {},
+  ToggledLater: {},
+  Saved: {},
+  Failed: { id: Schema.String, error: Schema.String },
+});
+
+const InboxEvents = UiSchema.TaggedEnum({
+  /** Show this thread beside the list. */
+  Beside: { projectId: Schema.String, threadId: Schema.String },
+});
+
+type Msg = typeof InboxMessage.Type;
+
+type H = Html.H<Msg>;
+
+const Answer = Schema.Struct({ ...Item, at: Schema.Number });
+
+/** An answer takes a moment to reach the thread. Until then the item must not come back. */
+const ANSWER_MS = 30_000;
+
+const failure = (error: Error) =>
+  error instanceof Invalid ? error.message : "Could not send the answer. Try again.";
+
+const settled = (id: string) =>
+  Command.match({
+    onSuccess: () => InboxMessage.Saved(),
+    onFailure: (error: Error) => InboxMessage.Failed({ id, error: failure(error) }),
+  });
+
+const button = (h: H, label: string, message: Msg) =>
+  h.button
+    .key(label)
+    .class("button button-small")
+    .attr("type", "button")
+    .on("click", message)
+    .children(label);
+
+const threadHref = (item: InboxItem, threadId: string) =>
+  AppRoute.Thread.href({ params: { projectId: item.projectId, threadId } });
+
+const hrefOf = (item: InboxItem) => {
+  if (item.kind === "edit")
+    return item.projectId === GENERAL_SCOPE
+      ? AppRoute.PluginsTab.href({ params: { tab: "changes" } })
+      : AppRoute.ProjectPluginsTab.href({ params: { projectId: item.projectId, tab: "changes" } });
+
+  if (item.threadId !== null && item.kind !== "signin") return threadHref(item, item.threadId);
+
+  return item.url ?? AppRoute.Projects.href();
+};
+
+/** Beside the list where there is room; else the link works as any other. */
+const opens = (item: InboxItem) => (press: Html.PointerPayload) =>
+  item.threadId === null ||
+  item.kind === "signin" ||
+  item.kind === "edit" ||
+  press.meta ||
+  press.ctrl ||
+  press.shift ||
+  press.alt ||
+  !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
+    ? undefined
+    : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId });
+
+const openButton = (h: H, item: InboxItem, label: string) =>
+  h.a
+    .key("open")
+    .class("button button-small")
+    .attr("href", hrefOf(item))
+    .on("click", opens(item), { preventDefault: true })
+    .children(label);
+
+const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never>> => {
+  const { ask, id, threadId, version } = item;
+
+  if (ask === null || threadId === null) return [];
+
+  // A yes is only for what the person can read here.
+  if (!ask.whole) return [openButton(h, item, ask.kind === "approval" ? "Read it" : "Answer")];
+
+  if (ask.kind === "question")
+    return ask.options.map((answer) =>
+      button(h, answer, InboxMessage.Answered({ id, version, threadId, inputId: ask.id, answer })),
+    );
+
+  const decide = (decision: "once" | "deny") =>
+    InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
+
+  return [button(h, "Deny", decide("deny")), button(h, "Allow once", decide("once"))];
+};
+
+/** What the person can do here. All other items open. */
+const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never>> => {
+  const { id, projectId, ref, threadId, version } = item;
+
+  switch (item.kind) {
+    case "ask":
+      return askActions(h, item);
+    case "signin":
+      return [
+        h.a
+          .key("signin")
+          .class("button button-small button-primary")
+          .attr("href", hrefOf(item))
+          .children("Sign in"),
+      ];
+    case "stopped":
+      return [openButton(h, item, "Open")];
+    case "change":
+      return [
+        openButton(h, item, "Review"),
+        ...(item.change?.ready === true && threadId !== null
+          ? [button(h, "Merge", InboxMessage.ClickedMerge({ id, version, threadId }))]
+          : []),
+      ];
+    case "broken": {
+      if (ref === null) return [];
+
+      const answer = (what: "dismiss" | "revert") =>
+        InboxMessage.Reverted({ id, version, projectId, recordId: ref, answer: what });
+
+      return [
+        button(h, "Go on without a revert", answer("dismiss")),
+        button(h, "Revert", answer("revert")),
+      ];
+    }
+
+    case "edit": {
+      if (ref === null) return [];
+
+      const decide = (action: "apply" | "dismiss") =>
+        InboxMessage.DecidedEdit({ id, version, projectId, editId: ref, action });
+
+      return [button(h, "Dismiss", decide("dismiss")), button(h, "Apply", decide("apply"))];
+    }
+  }
+};
+
+const lead = (h: H, item: InboxItem, project: Project | undefined) => {
+  if (item.kind === "signin" || item.kind === "broken")
+    return h.span.class("inbox-lead danger").children(icon(h, "failed", 18, 2));
+
+  return project === undefined || project.kind === "conversation"
+    ? h.span.class("inbox-lead").children(icon(h, project === undefined ? "gear" : "threads", 18))
+    : h.span
+        .class("inbox-lead project-icon", `hue-${hueOf(project)}`)
+        .children(icon(h, iconOf(project), 18));
+};
+
+const row = (
+  h: H,
+  item: InboxItem,
+  project: Project | undefined,
+  shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
+) => {
+  const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
+  const actions = item.later ? [] : actionsOf(h, item);
+  const { id, version } = item;
+
+  // A chat has one name: it is the title already.
+  const from = place === "" || place === item.title ? "" : `${place} · `;
+
+  return h.li
+    .key(id)
+    .class("inbox-item", shown.open && "inbox-open", actions.length > 2 && "inbox-wide")
+    .children(
+      lead(h, item, project),
+      h.div.class("inbox-text").children(
+        h.div.class("inbox-head").children(
+          h.a
+            .class("inbox-title")
+            .attr("href", hrefOf(item))
+            .attr("aria-current", shown.open ? "true" : undefined)
+            .on("click", opens(item), { preventDefault: true })
+            .children(item.title),
+          h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
+        ),
+        item.text === null ? null : h.p.class("inbox-reason").children(item.text),
+        item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
+        item.ask?.detail == null
+          ? null
+          : h.pre
+              .class("inbox-detail")
+              .children(item.ask.whole ? item.ask.detail : `${item.ask.detail}…`),
+        item.ask?.reason == null
+          ? null
+          : h.p.class("inbox-reason danger").children(item.ask.reason),
+        item.change === null ? null : changeLine(h, item.change),
+        shown.error === null
+          ? null
+          : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
+      ),
+      h.div.class("inbox-actions").children(
+        h.button
+          .class("icon-button inbox-later")
+          .attr("type", "button")
+          .attr("title", item.later ? "Take back" : "Later: for a day, or until it changes")
+          .attr("aria-label", `${item.later ? "Take back" : "Later"}: ${item.title}`)
+          .on("click", InboxMessage.ClickedLater({ id, version, later: !item.later }))
+          .children(icon(h, item.later ? "back" : "clock", 16)),
+        actions,
+      ),
+    );
+};
+
+const groupTitle: Record<InboxGroup, string> = {
+  waiting: "Waiting on you",
+  review: "Ready for review",
+  suggested: "Suggested by your agents",
+};
+
+const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
+
+const nothing = (h: H, inbox: Inbox) =>
+  h.div
+    .class("inbox-none")
+    .children(
+      h.h2.children("Nothing needs you"),
+      h.p.children(
+        `${
+          inbox.working === 0
+            ? "No thread works now."
+            : `${count(inbox.working, "thread")} ${inbox.working === 1 ? "works" : "work"} in ${count(inbox.workingProjects, "project")}.`
+        } Questions and finished changes of all projects show up here.`,
+      ),
+    );
+
+/** The item leaves the list at once, and comes back if the answer does not arrive. */
+const gone = (
+  answered: ReadonlyArray<typeof Answer.Type>,
+  { id, version }: { readonly id: string; readonly version: string },
+) => {
+  const now = Date.now();
+
+  return {
+    answered: [
+      ...answered.filter((item) => item.id !== id && now - item.at < ANSWER_MS),
+      { id, version, at: now },
+    ],
+    error: null,
+  };
+};
+
+export const InboxPage = Html.component({
+  name: "InboxPage",
+  props: Schema.Struct({
+    /** The thread that is open beside the list. */
+    threadId: Schema.NullOr(Schema.String),
+  }),
+  model: Schema.Struct({
+    answered: Schema.Array(Answer),
+    suggested: Schema.Boolean,
+    later: Schema.Boolean,
+    error: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
+  }),
+  message: InboxMessage,
+  events: InboxEvents,
+  queries: {
+    inbox: { query: GetInbox, args: () => ({}) },
+    projects: { query: ListProjects, args: () => ({}) },
+  },
+})
+  .make({
+    init: () => ({ answered: [], suggested: false, later: false, error: null }),
+    update: {
+      Opened: ($, { projectId, threadId }) => $.emit(InboxEvents.Beside({ projectId, threadId })),
+      Answered: ($, { answer, id, inputId, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          AnswerMcpInput.make({
+            threadId: ThreadId.make(threadId),
+            inputId,
+            answers: { answer: { action: "accept", content: { answer } } },
+          }).pipe(settled(id)),
+        ),
+      Decided: ($, { approvalId, decision, id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          AnswerApproval.make({
+            threadId: ThreadId.make(threadId),
+            approvalId,
+            decision,
+          }).pipe(settled(id)),
+        ),
+      ClickedMerge: ($, { id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          QueueMerge.make({ threadId: ThreadId.make(threadId), on: true }).pipe(settled(id)),
+        ),
+      Reverted: ($, { answer, id, projectId, recordId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          AnswerBrokenMerge.make({
+            projectId: ProjectId.make(projectId),
+            recordId,
+            answer,
+          }).pipe(settled(id)),
+        ),
+      DecidedEdit: ($, { action, editId, id, projectId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          DecideAgentEdit.make({
+            projectId: ProjectId.make(projectId),
+            editId,
+            action,
+          }).pipe(settled(id)),
+        ),
+      ClickedLater: ($, { id, later, version }) =>
+        $.evolve({ error: null }).run(SetInboxLater.make({ id, version, later }).pipe(settled(id))),
+      ToggledSuggested: ($) => $.evolve({ suggested: (open) => !open }),
+      ToggledLater: ($) => $.evolve({ later: (open) => !open }),
+      Saved: ($) => $.model,
+      Failed: ($, { error, id }) =>
+        $.evolve({
+          answered: $.model.answered.filter((item) => item.id !== id),
+          error: { id, text: error },
+        }),
+    },
+    view: (h, model) => {
+      const now = Date.now();
+      const { inbox } = h.queries;
+
+      const projects = new Map(
+        AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []).map(
+          (project) => [String(project.id), project],
+        ),
+      );
+
+      const list = (items: ReadonlyArray<InboxItem>) =>
+        h.ul.class("inbox-list").children(
+          items.map((item) =>
+            row(h, item, projects.get(item.projectId), {
+              open: item.threadId !== null && item.threadId === h.props.threadId,
+              error: model.error?.id === item.id ? model.error.text : null,
+              now,
+            }),
+          ),
+        );
+
+      const folded = (
+        key: string,
+        title: string,
+        items: ReadonlyArray<InboxItem>,
+        open: boolean,
+        message: Msg,
+      ) =>
+        items.length === 0
+          ? null
+          : h.section.key(key).children(
+              h.button
+                .class("inbox-fold")
+                .attr("type", "button")
+                .attr("aria-expanded", open ? "true" : "false")
+                .on("click", message)
+                .children(
+                  `${title} · ${items.length}`,
+                  icon(h, open ? "chevronDown" : "chevronRight", 14),
+                ),
+              open ? list(items) : null,
+            );
+
+      const body = AsyncResult.match(inbox, {
+        onInitial: () => h.p.class("muted").children("Loading"),
+        onFailure: () => h.p.class("muted").children("The inbox could not be loaded."),
+        onSuccess: ({ value }) => {
+          const items = value.items.filter(
+            (item) =>
+              !model.answered.some(
+                (done) =>
+                  done.id === item.id && done.version === item.version && now - done.at < ANSWER_MS,
+              ),
+          );
+
+          const inGroup = (name: InboxGroup) =>
+            items.filter((item) => item.group === name && !item.later);
+
+          const main = (["waiting", "review"] as const).flatMap((name) => {
+            const found = inGroup(name);
+
+            return found.length === 0
+              ? []
+              : [
+                  h.section
+                    .key(name)
+                    .children(
+                      h.h2.class("inbox-label").children(`${groupTitle[name]} · ${found.length}`),
+                      list(found),
+                    ),
+                ];
+          });
+
+          return h.div.class("inbox-groups").children(
+            main.length === 0 ? nothing(h, value) : main,
+            folded(
+              "suggested",
+              groupTitle.suggested,
+              inGroup("suggested"),
+              model.suggested,
+              InboxMessage.ToggledSuggested(),
+            ),
+            folded(
+              "later",
+              "Later",
+              items.filter((item) => item.later),
+              model.later,
+              InboxMessage.ToggledLater(),
+            ),
+          );
+        },
+      });
+
+      return h.section
+        .class("inbox")
+        .children(
+          h.div.class("inbox-page").children(h.h1.class("page-title").children("Inbox"), body),
+        );
+    },
+  })
+  .pipe(
+    Component.provide([
+      GetInbox.layer,
+      ListProjects.layer,
+      AnswerMcpInput.layer,
+      AnswerApproval.layer,
+      QueueMerge.layer,
+      AnswerBrokenMerge.layer,
+      DecideAgentEdit.layer,
+      SetInboxLater.layer,
+    ]),
+  );
