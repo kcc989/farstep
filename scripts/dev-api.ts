@@ -122,7 +122,6 @@ import {
   mayOpen,
   modelOf,
   normalizeFilePath,
-  type McpEventSubscription,
   type MemoryFile,
   type MemoryVersion,
   type PendingMemory,
@@ -144,6 +143,7 @@ import {
   type Automation,
   automationProblem,
   type AutomationRun,
+  MCP_EVENT,
   EVENT_KINDS,
   type ProjectEvent,
   Trigger,
@@ -866,6 +866,28 @@ const automations: Array<Automation> = [
     runs: 5,
     lastRunAt: now - 42 * MINUTE,
     lastThreadId: ThreadId.make("thr_retry"),
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("auto_sentry"),
+    title: "Look into new Sentry issues",
+    prompt: "Find the cause in the code. If the fix is clear, open a change.",
+    on: Trigger.cases.Event.make({
+      event: MCP_EVENT,
+      where: [],
+      mcp: {
+        connectionId: McpConnectionId.make("mcp_sentry"),
+        server: "sentry",
+        event: "issue.created",
+        argumentsJson: '{"project":"shop","level":"error"}',
+      },
+    }),
+    enabled: true,
+    by: "person",
+    createdAt: now - 3.5 * 24 * 60 * MINUTE,
+    runs: 3,
+    lastRunAt: now - 95 * MINUTE,
+    problem: "The server skipped some events before 2026-12-24 06:10 UTC.",
   },
   {
     ...madeBefore,
@@ -2350,8 +2372,6 @@ send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version
   .then(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*"));
 new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: document.documentElement.scrollHeight } }, "*")).observe(document.body);
 </script></body></html>`;
-
-let subscriptions: Array<McpEventSubscription> = [];
 
 const notifications: Array<Notification> = [];
 
@@ -5104,7 +5124,14 @@ const handlers = Api.toLayer({
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
   ListAutomations: () =>
-    Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: Routines.IDEAS })),
+    Effect.sync(() => ({
+      automations,
+      events: EVENT_KINDS,
+      ideas: Routines.IDEAS,
+      servers: connections.flatMap((item) =>
+        item.status === "active" ? [{ connectionId: item.id, name: item.name }] : [],
+      ),
+    })),
   // The sample project is a web app with tests and docs, and no CI file.
   ListRoutines: () =>
     Effect.sync(() =>
@@ -5688,41 +5715,25 @@ const handlers = Api.toLayer({
       {
         name: "issue.created",
         title: "Issue created",
-        description: "A new issue in a team.",
+        description: "Sentry saw an error for the first time.",
         delivery: ["poll", "webhook"],
-        inputSchema: JSON.stringify({
-          type: "object",
-          properties: { team: { type: "string" } },
-        }),
+        inputSchema: "{}",
+        fields: [
+          { name: "project", kind: "text", about: "Its short name", required: true, options: [] },
+          {
+            name: "level",
+            kind: "text",
+            about: "",
+            required: false,
+            options: ["fatal", "error", "warning"],
+          },
+        ],
       },
     ]),
-  ListMcpEventSubscriptions: () => Effect.succeed(subscriptions),
-  SubscribeMcpEvent: ({ connectionId, event, argumentsJson, instructions }) =>
-    Effect.sync(() => {
-      subscriptions = [
-        ...subscriptions,
-        {
-          id: id("sub"),
-          connectionId,
-          server: "linear",
-          event,
-          argumentsJson,
-          instructions,
-          delivery: "poll",
-          lastEventAt: null,
-          error: null,
-          createdAt: Date.now(),
-        },
-      ];
-
-      return subscriptions;
-    }),
-  UnsubscribeMcpEvent: ({ subscriptionId }) =>
-    Effect.sync(() => {
-      subscriptions = subscriptions.filter((item) => item.id !== subscriptionId);
-
-      return subscriptions;
-    }),
+  // For apps from before MCP events were a trigger of automations.
+  ListMcpEventSubscriptions: () => Effect.succeed([]),
+  SubscribeMcpEvent: () => new Invalid({ message: "Use automations." }),
+  UnsubscribeMcpEvent: () => Effect.succeed([]),
   RemoveMcpConnection: ({ connectionId }) =>
     Effect.sync(() => {
       connections = connections.filter((item) => item.id !== connectionId);

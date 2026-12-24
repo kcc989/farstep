@@ -40,6 +40,14 @@ Anyone can write an issue or a pull request in a public repository, and an agent
 
 Choose **Production reports an error** and press **Show the address**. Let your error tracker, your alerts or your app send a POST there with JSON or text. Add `?source=sentry` to tell services apart. The same error again within six hours counts once. The address is a secret; **Make a new one** stops the old one.
 
+## Events of a connected server
+
+Some MCP servers report events, such as a new issue. Choose **A connected server reports an event**, then the server and the event. Fill in what the event asks for, such as the name of a project. The server sends only the events that fit.
+
+The list has the [MCP connections](/connect/mcp/) that this project uses. Farstep listens while the automation is on. If the connection needs a sign-in or the server has a problem, the automation says so.
+
+Farstep cannot use an event that a server sends only over a connection that stays open. Such events are not in the list.
+
 ## Limits
 
 An automation does not run on an event that its own work led to. Only after a failure, such as a failed deploy, it may try again: three times at most. A chain of automations stops after five.
@@ -52,4 +60,4 @@ Runs must be at least 15 minutes apart. A cron expression has five fields: minut
 
 An agent that makes a schedule for you uses your time zone. It is the zone of the device you used last, unless you set one in **Settings > Preferences**.
 
-To start a thread when something happens in another service, use [MCP events](/connect/mcp/#start-a-thread-on-an-event) or [Linear](/connect/linear/).
+To start a thread when something happens in Linear, see [Linear](/connect/linear/).

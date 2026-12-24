@@ -231,7 +231,11 @@ export const make = (deps: Deps) => {
 
       if (thread === null) return { kind: "drop" };
 
-      if (item.kind === "merged") return about(thread, ["Its change merged."]);
+      // The planner of a goal sees by itself what merged, and what ended without a change.
+      const planned = yield* deps.lookedAfter(thread.id);
+
+      if (item.kind === "merged")
+        return planned ? { kind: "drop" } : about(thread, ["Its change merged."]);
 
       if (item.kind === "stopped") {
         const { held, queued } = yield* deps.merging(thread.id);
@@ -247,15 +251,17 @@ export const make = (deps: Deps) => {
 
       if (!rests(thread)) return { kind: "drop" };
 
-      if (yield* deps.lookedAfter(thread.id)) return { kind: "drop" };
+      const finished = thread.state === "ReadyForReview" && openChanges(thread).length > 0;
+
+      // Only the owner's yes moves a finished change on, so that is news from a goal too.
+      if (planned && !finished) return { kind: "drop" };
 
       const mark = markOf(thread);
       const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
 
       if (told === mark) return { kind: "drop" };
 
-      if (thread.state === "ReadyForReview" && openChanges(thread).length > 0)
-        return yield* lookAtChange(thread, item);
+      if (finished) return yield* lookAtChange(thread, item);
 
       // The person talks with this thread itself, and sees its answer there.
       if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id)))) {

@@ -101,6 +101,30 @@ describe("a user message in the output of Claude Code", () => {
   });
 });
 
+const outputOf = (content: ReadonlyArray<unknown>) =>
+  eventsOfLine(user([{ type: "tool_result", tool_use_id: "t1", content }])).flatMap((event) =>
+    AgentEvent.guards.ToolResult(event) ? [event.output] : [],
+  )[0] ?? "";
+
+describe("a long tool result in blocks", () => {
+  const picture = { type: "image", source: { type: "base64", data: "A".repeat(50_000) } };
+
+  it("keeps its last words when a picture follows them", () => {
+    const text = `exit 1\n${"x".repeat(40_000)}\n3 tests failed`;
+    const output = outputOf([{ type: "text", text }, picture]);
+
+    expect(output.length).toBeLessThanOrEqual(20_000);
+    expect(output.startsWith("exit 1\n")).toBe(true);
+    expect(output.endsWith("3 tests failed\n[The model got the picture.]")).toBe(true);
+  });
+
+  it("stays as it was when it is short", () => {
+    const blocks = [{ type: "text", text: "ok" }];
+
+    expect(outputOf(blocks)).toBe(JSON.stringify(blocks));
+  });
+});
+
 describe("the cost of a turn from a running total", () => {
   it("is what the conversation's total grew by", () => {
     expect(turnCost(undefined, "s1", 0.5)).toBe(0.5);

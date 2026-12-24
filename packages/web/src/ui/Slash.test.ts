@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newChatRows, replaceToken, rowsOf, tokenOf } from "./Slash.ts";
+import { newChatRows, NO_MENTIONS, replaceToken, rowsOf, SlashItem, tokenOf } from "./Slash.ts";
 
 const catalog = [
   {
@@ -28,6 +28,13 @@ describe("composer menus", () => {
     ]);
     expect(rowsOf("@iss", catalog, [], false).map((row) => row.label)).toEqual(["Issue 1"]);
   });
+});
+
+it("offers /goal only where something can work toward one", () => {
+  const [row] = rowsOf("/goa", [], [], true, NO_MENTIONS, "/goal ");
+
+  expect(row?.item).toEqual(SlashItem.cases.Insert.make({ text: "/goal " }));
+  expect(rowsOf("/goa", [], [], true)).toEqual([]);
 });
 
 it("lists a person's skills and commands before the chat exists", () => {

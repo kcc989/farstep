@@ -37,8 +37,8 @@ use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
-    ListMcpEventSubscriptions, McpConnection, McpEventSubscription, NetworkAccess, ProjectCustomization,
-    SaveEnvironment, SaveEnvironmentPayload, SetupCache, UpdateProject, UpdateProjectPayload,
+    McpConnection, NetworkAccess, ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, SetupCache,
+    UpdateProject, UpdateProjectPayload,
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
@@ -200,7 +200,6 @@ pub struct Data {
     pub environment: Option<Environment>,
     /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
     pub setup_cache: Option<Option<SetupCache>>,
-    pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's automations, on that section of its settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
     /// The ready-made automations that fit the project.
@@ -2598,13 +2597,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let Route::Plugins(project_id, Part::Connections) = route {
+    if let Route::Plugins(_, Part::Connections) = route {
         data_out.connections = client.call::<ListMcpConnections>(&()).ok();
-        if let Some(project_id) = project_id {
-            data_out.mcp_subscriptions = client
-                .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
-                .unwrap_or_default();
-        }
     }
 
     if let Route::ReviewAgents(project_id) = route {

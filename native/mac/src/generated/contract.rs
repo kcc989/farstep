@@ -3385,6 +3385,16 @@ pub struct Filter {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpSource {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    pub server: String,
+    pub event: String,
+    #[serde(rename = "argumentsJson")]
+    pub arguments_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum Trigger {
     #[serde(rename = "Schedule")]
@@ -3394,7 +3404,12 @@ pub enum Trigger {
         time_zone: String,
     },
     #[serde(rename = "Event")]
-    Event { event: String, r#where: Vec<Filter> },
+    Event {
+        event: String,
+        r#where: Vec<Filter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mcp: Option<McpSource>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3437,6 +3452,8 @@ pub struct Automation {
     pub last_thread_id: Option<String>,
     #[serde(rename = "lastError", default)]
     pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3457,10 +3474,19 @@ pub struct AutomationDraft {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationListServers {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationList {
     pub automations: Vec<Automation>,
     pub events: Vec<EventKind>,
     pub ideas: Vec<AutomationDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub servers: Option<Vec<AutomationListServers>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3537,6 +3563,8 @@ pub struct ProjectEvent {
     pub facts: std::collections::BTreeMap<String, String>,
     pub at: Num,
     pub chain: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4569,6 +4597,27 @@ pub enum McpEventTypeDelivery {
     Webhook,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum McpEventFieldKind {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "number")]
+    Number,
+    #[serde(rename = "boolean")]
+    Boolean,
+    #[serde(rename = "json")]
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpEventField {
+    pub name: String,
+    pub kind: McpEventFieldKind,
+    pub about: String,
+    pub required: bool,
+    pub options: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpEventType {
     pub name: String,
@@ -4578,6 +4627,8 @@ pub struct McpEventType {
     pub delivery: Vec<McpEventTypeDelivery>,
     #[serde(rename = "inputSchema")]
     pub input_schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<McpEventField>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -136,6 +136,7 @@ import * as Explain from "./lib/Explain.ts";
 import * as ExplainPage from "./lib/ExplainPage.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
+import * as Goals from "./lib/Goals.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
@@ -5415,7 +5416,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Queue a message from the owner (or routed by the orchestrator). Idempotent on requestId. */
         /** Queue a turn. `shown` replaces the User entry, as for a message from another thread. */
         send: (
-          text: string,
+          given: string,
           requestId: string,
           context: TurnContext,
           shown: EntryDraft | undefined,
@@ -5430,6 +5431,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (seen === true) return;
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+
+            const plansGoals = context.sections.some((section) => section.key === "goals");
+            const text = plansGoals ? Goals.asRequest(given) : given;
 
             // The owner's own words answer open questions, and let the thread wake itself again.
             if (source === "person") yield* selfWake.ownerWrote;

@@ -53,7 +53,7 @@ has to put the right files in the container.
 | Tools                            | every run mode; CLIs through `lib/McpBridge.ts`                                           | Have   |
 | Elicitation (form, URL)          | `lib/McpThread.ts`, every run mode                                                        | Have   |
 | Tasks extension                  | `tasks/get/update/cancel`, polling, every run mode; not the 2025-11-25 experiment         | Have   |
-| Events extension                 | project subscriptions, webhook or polling (PR 34)                                         | Have   |
+| Events extension                 | a trigger of automations, webhook or polling; no push                                     | Have   |
 | MCP Apps (ui resources)          | sandboxed App pages, every run mode                                                       | Have   |
 | Skills extension                 | `load_skill`, owner approval per chat, files checked by digest                            | Have   |
 | Resources, prompts, completion   | every run mode; a prompt or resource that asks for input gives an error                   | Have   |
