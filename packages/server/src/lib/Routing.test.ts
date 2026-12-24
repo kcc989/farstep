@@ -8,6 +8,8 @@ import {
   questionsIn,
   threadLine,
   threadList,
+  threadPage,
+  THREAD_PAGE,
 } from "./Routing.ts";
 
 describe("parseMessageBlocks", () => {
@@ -45,33 +47,56 @@ it("needs no report from a turn that was only answered questions", () => {
   expect(onlyAnswered([work, ask("a")], ["a"])).toBe(false);
 });
 
-it("keeps the report of open threads and of the newest resolved ones, and every title", () => {
-  const threads = Array.from({ length: 500 }, (_, index) => ({
-    id: ThreadId.make(`thr_${index}`),
-    title: `Task ${index}`,
-    state: index === 0 ? ("Idle" as const) : ("Resolved" as const),
+const many = Array.from({ length: 500 }, (_, index) => ({
+  id: ThreadId.make(`thr_${index}`),
+  title: `Task ${index}`,
+  state: index === 0 ? ("Idle" as const) : ("Resolved" as const),
+  prUrl: null,
+  branch: null,
+  updatedAt: index,
+  report: {
+    outcome: "done" as const,
+    summary: `Report ${index}. ${"x".repeat(600)}`,
     prUrl: null,
     branch: null,
-    updatedAt: index,
-    report: {
-      outcome: "done" as const,
-      summary: `Report ${index}. ${"x".repeat(600)}`,
-      prUrl: null,
-      branch: null,
-      testsPassed: null,
-      testsFailed: null,
-      failureCause: null,
-    },
-  }));
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  },
+}));
 
-  const list = threadList(threads);
+it("lists the open threads and the newest resolved ones in a prompt", () => {
+  const list = threadList(many);
 
-  expect(list).toContain("Report 0.");
-  expect(list).toContain("Report 499.");
-  expect(list).toContain("Report 490.");
-  expect(list).not.toContain("Report 489.");
-  expect(list).toContain('- thr_1 "Task 1" [Resolved]\n');
-  // Claude Code gets the prompt as one argument, and Linux takes 128 KiB in one.
-  expect(list.length).toBeLessThan(40_000);
-  expect(threadList(threads.slice(0, 11))).toBe(threads.slice(0, 11).map(threadLine).join("\n"));
+  expect(list.match(/thr_\d+/g)).toEqual(["thr_0", ...many.slice(490).map(({ id }) => id)]);
+  expect(list).toContain("Find them with `thread_list`");
+  expect(threadList(many.slice(0, 11))).toBe(many.slice(0, 11).map(threadLine).join("\n"));
+});
+
+const idsOf = (page: string) => page.match(/(?<=^- )thr_\d+/gm);
+
+it("gives all threads in pages, the open ones first and then the newest", () => {
+  const first = threadPage(many, "", 1);
+
+  expect(first).toContain("500 threads, page 1 of 25.");
+  expect(idsOf(first)?.slice(0, 3)).toEqual(["thr_0", "thr_499", "thr_498"]);
+  expect(idsOf(first)).toHaveLength(THREAD_PAGE);
+  expect(first).toContain("(More on page 2.)");
+  expect(idsOf(threadPage(many, "", 25))?.at(-1)).toBe("thr_1");
+  expect(threadPage(many, "", 26)).toBe("There is no page 26. The last page is 25.");
+});
+
+it("finds an old thread by words of its title or report", () => {
+  const named = many.map((thread, index) => {
+    if (index === 7) return { ...thread, title: "Add CSV export" };
+
+    return index === 9
+      ? { ...thread, report: { ...thread.report, summary: "Export writes a CSV file." } }
+      : thread;
+  });
+
+  expect(idsOf(threadPage(named, "export csv", 1))).toEqual(["thr_7", "thr_9"]);
+  expect(idsOf(threadPage(named, "CSV export semicolon", 1))).toEqual(["thr_7", "thr_9"]);
+  expect(threadPage(named, "CSV export semicolon", 1)).toContain("these have 2 of 3");
+  expect(threadPage(named, "zebra", 1)).toContain("No thread has these words.");
 });

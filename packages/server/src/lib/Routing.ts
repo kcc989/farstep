@@ -127,30 +127,105 @@ export const threadLine = (
       "",
     )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
 
-/** How many resolved threads keep their report in the list. */
-export const RESOLVED_REPORTS = 10;
+type Listed = Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">;
+
+const isResolved = ({ state }: Listed) => state === "Resolved";
+
+const newestFirst = (left: Listed, right: Listed) => right.updatedAt - left.updatedAt;
+
+/** How many resolved threads a prompt lists. */
+export const RESOLVED_LISTED = 10;
 
 /**
- * The thread list of a prompt. A project gets hundreds of resolved threads, so only the newest of
- * them keep their report. The others keep their id and title, by which the owner may name them.
+ * The thread list of a prompt: the open threads and the newest resolved ones. A project gets
+ * hundreds of resolved threads, and each model call reads the prompt again, so the agent finds
+ * the older ones with `thread_list`.
  */
 export const threadList = (
-  summaries: ReadonlyArray<Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">>,
-  resolvedReports = RESOLVED_REPORTS,
+  summaries: ReadonlyArray<Listed>,
+  resolvedListed: number = RESOLVED_LISTED,
 ) => {
-  const resolved = summaries
-    .filter(({ state }) => state === "Resolved")
-    .toSorted((left, right) => right.updatedAt - left.updatedAt);
-
-  const older = new Set(resolved.slice(resolvedReports).map(({ id }) => id));
+  const older = new Set(
+    summaries
+      .filter(isResolved)
+      .toSorted(newestFirst)
+      .slice(resolvedListed)
+      .map(({ id }) => id),
+  );
 
   return [
-    ...summaries.map((summary) =>
-      older.has(summary.id) ? `- ${summary.id} "${summary.title}" [Resolved]` : threadLine(summary),
-    ),
+    ...summaries.flatMap((thread) => (older.has(thread.id) ? [] : [threadLine(thread)])),
     ...(older.size === 0
       ? []
-      : ["(Older resolved threads have only their title here. `thread_read` shows their report.)"]),
+      : ["(Older resolved threads are not in this list. Find them with `thread_list`.)"]),
+  ].join("\n");
+};
+
+/** How many threads one page of `thread_list` has. */
+export const THREAD_PAGE = 20;
+
+/**
+ * One page of the threads, as `thread_list` answers. With a query, the threads that have the most
+ * of its words, so a word too many does not hide the right thread. Words in the title count first,
+ * then open threads come before resolved ones, and newer before older.
+ */
+export const threadPage = (
+  summaries: ReadonlyArray<Listed>,
+  query: string,
+  page: number,
+  mark: (id: string) => string = () => "",
+) => {
+  const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
+
+  const scored = summaries.map((thread) => {
+    const title = thread.title.toLowerCase();
+
+    const all = [
+      thread.id,
+      title,
+      thread.branch ?? "",
+      thread.report?.summary ?? "",
+      ...changesOf(thread).map(({ url }) => url ?? ""),
+    ]
+      .join("\n")
+      .toLowerCase();
+
+    return {
+      thread,
+      found: words.filter((word) => all.includes(word)).length,
+      titled: words.filter((word) => title.includes(word)).length,
+    };
+  });
+
+  const most = Math.max(0, ...scored.map(({ found }) => found));
+
+  if (words.length > 0 && most === 0)
+    return "No thread has these words. Try other words, or leave out `query` to read all threads page by page.";
+
+  const threads = scored
+    .filter(({ found }) => found === most)
+    .toSorted(
+      (left, right) =>
+        right.titled - left.titled ||
+        Number(isResolved(left.thread)) - Number(isResolved(right.thread)) ||
+        newestFirst(left.thread, right.thread),
+    )
+    .map(({ thread }) => thread);
+
+  const pages = Math.max(1, Math.ceil(threads.length / THREAD_PAGE));
+
+  if (page < 1 || page > pages) return `There is no page ${page}. The last page is ${pages}.`;
+
+  return [
+    `${threads.length} ${threads.length === 1 ? "thread" : "threads"}, page ${page} of ${pages}.${
+      most < words.length
+        ? ` No thread has all the words: these have ${most} of ${words.length}.`
+        : ""
+    }`,
+    ...threads
+      .slice((page - 1) * THREAD_PAGE, page * THREAD_PAGE)
+      .map((thread) => `${threadLine(thread)}${mark(thread.id)}`),
+    ...(page < pages ? [`(More on page ${page + 1}.)`] : []),
   ].join("\n");
 };
 

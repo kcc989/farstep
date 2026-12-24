@@ -59,7 +59,7 @@ it("tells a running conversation only what changed", () => {
       "(only the lines that changed; the others stand)",
       '- t1 "One" [Idle]: shipped',
       '- t4 "Four" [Working]',
-      "No longer there: t3",
+      "No longer listed: t3",
       "",
       "# Controls",
       "This section no longer applies.",

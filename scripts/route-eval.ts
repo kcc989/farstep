@@ -23,19 +23,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { ThreadId } from "@farstep/contract/Ids";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
   ORCHESTRATOR_ROLE,
-  RESOLVED_REPORTS,
+  RESOLVED_LISTED,
   threadList,
   WORKER_ROLE,
 } from "../packages/server/src/lib/Routing.ts";
 import { revisionOf, suiteOf } from "./offline-eval/revision.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Verdict, whyFailed } from "./route-eval/score.ts";
-import { type Caller, toolsOf } from "./route-eval/tools.ts";
+import { type Caller, summariesOf, toolsOf } from "./route-eval/tools.ts";
 import { type Reply, resultOf, stepsOf, turnOf } from "./route-eval/turn.ts";
 
 const args = process.argv.slice(2);
@@ -56,33 +55,11 @@ const only = flag("only", "")
   .filter((part) => part !== "");
 
 const out = flag("out", "");
-const resolvedReports = Number(flag("resolved-reports", String(RESOLVED_REPORTS)));
+const resolvedListed = Number(flag("resolved-listed", String(RESOLVED_LISTED)));
 
 /** The list that the server puts in the prompt, over the threads of the eval. */
 const listOf = (threads: ReadonlyArray<ThreadFixture>) =>
-  threadList(
-    threads.map(({ id, prUrl, report, state, title }, index) => ({
-      id: ThreadId.make(id),
-      title,
-      state,
-      prUrl,
-      branch: null,
-      updatedAt: index,
-      report:
-        report === null
-          ? null
-          : {
-              outcome: "done" as const,
-              summary: report,
-              prUrl: null,
-              branch: null,
-              testsPassed: null,
-              testsFailed: null,
-              failureCause: null,
-            },
-    })),
-    resolvedReports,
-  );
+  threadList(summariesOf(threads), resolvedListed);
 
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
@@ -526,7 +503,7 @@ if (out !== "") {
   writeFileSync(
     out,
     JSON.stringify(
-      { backend, model, repeat, ...tested, threads: THREADS.length, resolvedReports, runs },
+      { backend, model, repeat, ...tested, threads: THREADS.length, resolvedListed, runs },
       null,
       2,
     ),
