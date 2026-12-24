@@ -36,7 +36,7 @@ fn opens(element: El, url: String) -> El {
 }
 
 /// `.button` that leaves the app: its text, then the external mark.
-fn external(p: &Palette, text: &str, primary: bool, url: String) -> El {
+pub fn external(p: &Palette, text: &str, primary: bool, url: String) -> El {
     let (ink, fill) = if primary { (p.on_ink.c(), p.ink.c()) } else { (p.ink.c(), p.bubble.c()) };
     let body = row().h(32.0).px(14.0).gap(6.0).center().radius(tokens::RADIUS_BUTTON).fill(fill);
     opens(body.child(label(text, sans(13.0, 16.0, 500.0), ink)).child(icon(&icons::EXTERNAL, 14.0, ink)), url)

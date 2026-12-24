@@ -4,6 +4,7 @@ import {
   CloudflareCost,
   CloudflareStatus,
 } from "@farstep/contract/Cloudflare";
+import { DeploymentUpdate } from "@farstep/contract/Update";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -66,6 +67,11 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
     connectCost: (token: string) =>
       call("/cost/connect", CloudflareCost, connect({ token, accountId: null })),
     disconnectCost: call("/cost/disconnect", CloudflareCost).pipe(Effect.orDie),
+    /** The version of this Farstep, what is newer, and the update that goes on. */
+    update: (refresh: boolean) =>
+      call(refresh ? "/update/look" : "/update", DeploymentUpdate).pipe(Effect.orDie),
+    startUpdate: call("/update/start", DeploymentUpdate).pipe(Effect.orDie),
+    cancelUpdate: call("/update/cancel", DeploymentUpdate).pipe(Effect.orDie),
     adopt: (input: Vault.Adopt) => call("/adopt", Schema.Null, adopt(input)).pipe(Effect.orDie),
     /** Delete all that a preview made. False: something is left. */
     removePreview: (prefix: string) => call("/preview/remove", Schema.Boolean, removal({ prefix })),

@@ -1,10 +1,10 @@
 /**
- * The temporary builder that scripts/cloud-build.ts uploads: one Durable Object
+ * The temporary Worker of lib/Builder.ts: one Durable Object
  * with one container on Cloudflare's own Debian image, so nothing has to be
  * built before it can start. Only a caller with the run's key gets an answer.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { BuildRequest, BuildStatus } from "../cloud-build.ts";
+import type { BuildRequest, BuildStatus } from "../lib/Builder.ts";
 
 interface Env {
   readonly KEY: string;
@@ -68,7 +68,7 @@ export class Builder extends DurableObject<Env> {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true,
       });
-      // The setup asks for the status every few seconds. When it is gone, so is the container.
+      // Who started it asks for the status every few seconds. When they are gone, so is the container.
       await this.box.setInactivityTimeout(3 * 60 * 1000);
     }
 

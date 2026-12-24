@@ -8,69 +8,30 @@
  * Here both answers are known, so only its other questions reach the person:
  * the approval in the browser, and the account when there is more than one.
  */
-import type { OAuthScopeId } from "@alchemy.run/cloudflare/Auth/OAuthScopes";
 import * as Alchemist from "alchemy/Alchemist";
 import * as Interaction from "alchemy/Interaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
-/** What Farstep needs in the account, and nothing else. Keep docs/self-host.md in step. */
-export const SCOPES: ReadonlyArray<OAuthScopeId> = [
-  // Who signed in, and which accounts there are to choose from.
-  "user-details.read",
-  "memberships.read",
-  "account-settings.read",
-  // The Workers, their containers, and the state that Alchemy keeps between deploys.
-  "workers-scripts.read",
-  "workers-scripts.write",
-  "workers-scripts.bind",
-  "containers.read",
-  "containers.write",
-  "secrets-store.read",
-  "secrets-store.write",
-  // Files, stored code and memory, and the gateway for model calls.
-  "workers-r2.read",
-  "workers-r2.write",
-  "artifacts.read",
-  "artifacts.write",
-  "aig.read",
-  "aig.write",
-  // Your own domain.
-  "zone.read",
-  "dns.read",
-  "dns.write",
-  "workers-routes.read",
-  "workers-routes.write",
-  // Cloudflare Access.
-  "access.read",
-  "access.write",
-];
+import LISTS from "../packages/server/src/lib/cloudflare-scopes.json" with { type: "json" };
 
 /**
- * What Farstep needs only when it makes tokens of its own (scripts/cloudflare-tokens.ts): the
- * right to make them, and what they hold, because a token gets no more than the sign-in has.
+ * What Farstep asks for in the account, and nothing else. An update from the app reads the same file
+ * of the version that it installs (lib/Updates.ts). Keep docs/self-host.md in step.
+ *
+ * - base: who signed in, the Workers and their containers, the state that Alchemy keeps between
+ *   deploys (Secrets Store), files, stored code, the gateway, your own domain and Access.
+ * - cost, deploys: only when Farstep makes tokens of its own (scripts/cloudflare-tokens.ts): the
+ *   right to make them, and what they hold, because a token gets no more than the sign-in has.
  */
-const EXTRA_SCOPES = {
-  cost: ["account_api_tokens:create", "account-analytics.read"],
-  deploys: [
-    "account_api_tokens:create",
-    "workers-kv-storage.read",
-    "workers-kv-storage.write",
-    "d1.read",
-    "d1.write",
-    "queues.read",
-    "queues.write",
-    "workers-observability.read",
-    "workers-observability.write",
-    "workers-observability-telemetry.write",
-  ],
-} satisfies Record<string, ReadonlyArray<OAuthScopeId>>;
+export const SCOPES: ReadonlyArray<string> = LISTS.base;
+
+const EXTRA_SCOPES = { cost: LISTS.cost, deploys: LISTS.deploys };
 
 export type Extra = keyof typeof EXTRA_SCOPES;
 
 const EXTRAS: ReadonlyArray<Extra> = ["cost", "deploys"];
 
-export const scopesFor = (extras: ReadonlyArray<Extra>): ReadonlyArray<OAuthScopeId> => [
+export const scopesFor = (extras: ReadonlyArray<Extra>): ReadonlyArray<string> => [
   ...new Set([...SCOPES, ...extras.flatMap((extra) => EXTRA_SCOPES[extra])]),
 ];
 
@@ -88,7 +49,7 @@ const choice = <Value>(
 /** Answers the questions above, and passes every other one on. */
 export const withAnswers = (
   interaction: Interaction.Interaction["Service"],
-  scopes: ReadonlyArray<OAuthScopeId>,
+  scopes: ReadonlyArray<string>,
   accountId = "",
 ): Interaction.Interaction["Service"] => ({
   ...interaction,
@@ -132,11 +93,7 @@ export const withAnswers = (
   },
 });
 
-const signIn = (
-  profile: string,
-  action: "add" | "reconfigure",
-  scopes: ReadonlyArray<OAuthScopeId>,
-) =>
+const signIn = (profile: string, action: "add" | "reconfigure", scopes: ReadonlyArray<string>) =>
   Alchemist.Profile.configure({ profile, provider: "Cloudflare", action }).pipe(
     Effect.provide(
       Layer.effect(

@@ -3,13 +3,18 @@ import {
   CloudflareCost,
   CloudflareStatus,
 } from "@farstep/contract/Cloudflare";
+import { DeploymentUpdate } from "@farstep/contract/Update";
 import { DurableObject } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { transform } from "sucrase";
+import BUILDER from "../builder/worker.ts?raw";
+import UPDATE from "../builder/update.sh?raw";
 import { type CloudflareError, wantsToken } from "../lib/CloudflareAccount.ts";
 import { AppError, ErrorQuery } from "../lib/AppErrors.ts";
 import * as PreviewGate from "../lib/PreviewGate.ts";
 import type { Send } from "../lib/PreviewGate.ts";
+import * as Updates from "../lib/Updates.ts";
 import * as Vault from "../lib/Vault.ts";
 import { type Asked, refusal } from "../lib/VaultGuard.ts";
 
@@ -23,8 +28,10 @@ import { type Asked, refusal } from "../lib/VaultGuard.ts";
 
 interface Env {
   readonly VAULT: DurableObjectNamespace<TokenVault>;
+  readonly UPDATER: DurableObjectNamespace<Updater>;
   readonly VAULT_KEY: string;
   readonly FARSTEP_NAME: string;
+  readonly FARSTEP_SETUP: string;
   readonly FARSTEP_ACCOUNT_NAME: string;
   readonly FARSTEP_DOMAIN: string;
   readonly FARSTEP_API_DOMAIN: string;
@@ -113,6 +120,50 @@ export class TokenVault extends DurableObject<Env> {
         return reply(Schema.Array(AppError), this.vault.errors(errorsOf(body)));
       case "/adopt":
         return reply(Schema.Null, this.vault.adopt(adoptOf(body)).pipe(Effect.as(null)));
+      default:
+        return new Response("Not found\n", { status: 404 });
+    }
+  }
+}
+
+const updateText = Schema.encodeSync(Schema.fromJsonString(DeploymentUpdate));
+
+/** An update of Farstep itself, which an admin starts in the app (lib/Updates.ts). */
+export class Updater extends DurableObject<Env> {
+  private readonly updates = Updates.make(
+    {
+      get: (key) => this.ctx.storage.get<string>(key),
+      put: (key, value) => this.ctx.storage.put(key, value),
+      remove: async (key) => {
+        await this.ctx.storage.delete(key);
+      },
+      wake: (ms) => this.ctx.storage.setAlarm(Date.now() + ms),
+    },
+    {
+      key: this.env.VAULT_KEY,
+      prefix: this.env.FARSTEP_NAME,
+      stage: this.env.ALCHEMY_STAGE,
+      accountId: this.env.ALCHEMY_CLOUDFLARE_ACCOUNT_ID,
+      installed: Updates.installedOf(this.env.FARSTEP_SETUP),
+      script: UPDATE,
+      worker: () => transform(BUILDER, { transforms: ["typescript"] }).code,
+    },
+  );
+
+  override alarm() {
+    return this.updates.tick();
+  }
+
+  override async fetch(request: Request) {
+    switch (new URL(request.url).pathname) {
+      case "/update":
+        return new Response(updateText(await this.updates.view(false)));
+      case "/update/look":
+        return new Response(updateText(await this.updates.view(true)));
+      case "/update/start":
+        return new Response(updateText(await this.updates.start()));
+      case "/update/cancel":
+        return new Response(updateText(await this.updates.cancel()));
       default:
         return new Response("Not found\n", { status: 404 });
     }
@@ -246,6 +297,11 @@ export default {
     const access = () => vault.deployAccess();
 
     switch (new URL(request.url).pathname) {
+      case "/update":
+      case "/update/look":
+      case "/update/start":
+      case "/update/cancel":
+        return env.UPDATER.getByName("updater").fetch(request);
       case "/forward":
         return forward(request, env, access);
       case "/preview/remove": {

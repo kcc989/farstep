@@ -250,6 +250,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         update::pretend(s);
     }),
+    // The sidebar and General while the deployment can be updated.
+    ("deployment-update", |s| {
+        version::show_now(&app::client());
+        open(s, Route::General);
+    }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
         s.open_steps.extend(["cs2", "step-cs2"].map(String::from));

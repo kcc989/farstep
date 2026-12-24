@@ -4,7 +4,7 @@
  *
  * 1. Look in the account's registry. When both images are there, stop.
  * 2. Upload a temporary Worker with one container on Cloudflare's own Debian
- *    image (scripts/cloud-build/worker.ts).
+ *    image (packages/server/src/builder/worker.ts).
  * 3. In it, build the workspace image and copy the sandbox image to the
  *    account's registry (scripts/cloud-build/build.sh).
  * 4. Remove the temporary Worker and its container, also after an error or Ctrl+C.
@@ -16,35 +16,28 @@
  * CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and FARSTEP_NAME, and prints the
  * two settings as NAME=value lines.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import {
+  type Api,
+  api,
+  type BuildFile,
+  type BuildRequest,
+  type BuildStatus,
+  callBuilder,
+  createBuilder,
+  pause,
+  type Place,
+  removeBuilder,
+  until,
+} from "../packages/server/src/lib/Builder.ts";
 import { RESOURCE_PREFIX, SANDBOX_SOURCE } from "../packages/server/src/lib/DeployConfig.ts";
 import { REGISTRY, published } from "./cloud-build/registry.ts";
 
-const CF = "https://api.cloudflare.com/client/v4";
 const CONTEXT = join(import.meta.dirname, "../packages/server/workspace");
 const PARTS = join(import.meta.dirname, "cloud-build");
-
-export interface BuildFile {
-  readonly path: string;
-  readonly mode: number;
-  /** Base64. */
-  readonly content: string;
-}
-
-export interface BuildRequest {
-  readonly files: ReadonlyArray<BuildFile>;
-  readonly env: Record<string, string>;
-}
-
-export interface BuildStatus {
-  /** False when the container has no build: it is new, or it was lost and started again. */
-  readonly started: boolean;
-  readonly exitCode: number | null;
-  readonly steps: ReadonlyArray<string>;
-  readonly tail: string;
-}
+const WORKER = join(import.meta.dirname, "../packages/server/src/builder/worker.ts");
 
 export interface Images {
   readonly workspace: string;
@@ -66,12 +59,6 @@ export interface Target {
   ) => Promise<readonly [string | undefined, string | undefined]>;
 }
 
-interface Answer<T> {
-  readonly success: boolean;
-  readonly errors?: ReadonlyArray<{ readonly code: number; readonly message: string }>;
-  readonly result: T;
-}
-
 /** The files of an image's build context, in a fixed order. */
 export const contextFiles = (root: string): ReadonlyArray<BuildFile> =>
   readdirSync(root, { recursive: true, withFileTypes: true })
@@ -88,72 +75,6 @@ export const contextFiles = (root: string): ReadonlyArray<BuildFile> =>
 export const contextTag = (files: ReadonlyArray<BuildFile>) =>
   createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Tries again every 3 s until it works or the time is over, then fails with the last error. */
-const until = async <T>(ms: number, attempt: () => Promise<T>) => {
-  const end = Date.now() + ms;
-
-  for (;;) {
-    try {
-      return await attempt();
-    } catch (error) {
-      if (Date.now() > end) throw error;
-    }
-
-    await pause(3000);
-  }
-};
-
-type Json = string | number | boolean | ReadonlyArray<Json> | { readonly [key: string]: Json };
-
-type Body = FormData | Json;
-
-const api = ({ token, accountId }: Target) => {
-  const raw = async <T>(method: string, path: string, body?: Body) => {
-    const init: RequestInit = { method, signal: AbortSignal.timeout(60_000) };
-    const headers = new Headers({ authorization: `Bearer ${token}` });
-
-    if (body instanceof FormData) init.body = body;
-    else if (body !== undefined) {
-      init.body = JSON.stringify(body);
-      headers.set("content-type", "application/json");
-    }
-
-    const response = await fetch(`${CF}/accounts/${accountId}${path}`, { ...init, headers });
-    const text = await response.text();
-
-    try {
-      // SAFETY: Cloudflare v4 API answers have this envelope; callers check `success` first.
-      return { status: response.status, answer: JSON.parse(text) as Answer<T> };
-    } catch {
-      throw new Error(`${method} ${path}: HTTP ${response.status} ${text.slice(0, 200)}`);
-    }
-  };
-
-  const call = async <T>(method: string, path: string, body?: Body) => {
-    const { status, answer } = await raw<T>(method, path, body);
-
-    if (answer.success) return answer.result;
-
-    const errors = (answer.errors ?? []).map((error) => `${error.message} (${error.code})`);
-
-    throw new Error(`${method} ${path}: ${errors.join("; ") || `HTTP ${status}`}`);
-  };
-
-  /** Deletes something that may be gone already. */
-  const remove = async (path: string) => {
-    const { status, answer } = await raw<unknown>("DELETE", path);
-
-    if (!answer.success && status !== 404)
-      throw new Error(`DELETE ${path}: ${answer.errors?.[0]?.message ?? `HTTP ${status}`}`);
-  };
-
-  return { raw, call, remove };
-};
-
-type Api = ReturnType<typeof api>;
-
 /** A short-lived sign-in to the account's registry, as the value of a Basic header. */
 const registryAuth = async ({ call }: Api, permissions: ReadonlyArray<"pull" | "push">) => {
   const credentials = await call<{ username?: string; password: string }>(
@@ -165,118 +86,16 @@ const registryAuth = async ({ call }: Api, permissions: ReadonlyArray<"pull" | "
   return Buffer.from(`${credentials.username ?? "v1"}:${credentials.password}`).toString("base64");
 };
 
-/** Deletes the temporary Worker with its container application, if they are there. */
-const removeBuilder = async ({ raw, call, remove }: Api, name: string) => {
-  const script = `/workers/scripts/${name}`;
-
-  const settings = await raw<{ bindings?: ReadonlyArray<{ namespace_id?: string }> }>(
-    "GET",
-    `${script}/settings`,
-  );
-
-  if (settings.status === 404) return;
-
-  const applications = await call<
-    ReadonlyArray<{ id: string; durable_objects?: { namespace_id?: string } }>
-  >("GET", "/containers/applications");
-
-  const namespaces = (settings.answer.result.bindings ?? []).map((binding) => binding.namespace_id);
-
-  for (const application of applications) {
-    const namespace = application.durable_objects?.namespace_id;
-
-    if (namespace !== undefined && namespaces.includes(namespace))
-      await remove(`/containers/applications/${application.id}`);
-  }
-
-  await remove(`${script}?force=true`);
-};
-
-/** Uploads the temporary Worker, and answers with a function that calls it. */
-const createBuilder = async ({ call }: Api, name: string) => {
-  const key = randomBytes(24).toString("hex");
-  const source = readFileSync(join(PARTS, "worker.ts"), "utf8");
-  const code = new Bun.Transpiler({ loader: "ts", target: "browser" }).transformSync(source);
-  const form = new FormData();
-
-  form.append(
-    "metadata",
-    JSON.stringify({
-      main_module: "worker.js",
-      compatibility_date: "2026-12-17",
-      bindings: [
-        { type: "secret_text", name: "KEY", text: key },
-        { type: "durable_object_namespace", name: "BUILDER", class_name: "Builder" },
-      ],
-      migrations: { new_tag: "v1", new_sqlite_classes: ["Builder"] },
-      containers: [{ class_name: "Builder" }],
-    }),
-  );
-  form.append(
-    "worker.js",
-    new File([code], "worker.js", { type: "application/javascript+module" }),
-  );
-
-  await call("PUT", `/workers/scripts/${name}`, form);
-
-  const { bindings } = await call<{
-    bindings: ReadonlyArray<{ name: string; namespace_id?: string }>;
-  }>("GET", `/workers/scripts/${name}/settings`);
-
-  const namespace = bindings.find((binding) => binding.name === "BUILDER")?.namespace_id;
-
-  if (namespace === undefined) throw new Error("The temporary Worker has no Durable Object.");
-
-  // The containers API sees a new Durable Object namespace a few seconds late.
-  await until(45_000, () =>
-    call("POST", "/containers/applications", {
-      name,
-      scheduling_policy: "durable_object",
-      durable_objects: { namespace_id: namespace },
-      configuration: {},
-    }),
-  );
-
-  await call("POST", `/workers/scripts/${name}/subdomain`, {
-    enabled: true,
-    previews_enabled: false,
-  });
-
-  const { subdomain } = await call<{ subdomain: string }>("GET", "/workers/subdomain");
-
-  return async <T>(path: "/start" | "/status" | "/stop", body?: BuildRequest) => {
-    const init: RequestInit = {
-      method: "POST",
-      headers: { "x-build-key": key },
-      signal: AbortSignal.timeout(90_000),
-    };
-
-    if (body !== undefined) init.body = JSON.stringify(body);
-
-    const response = await fetch(`https://${name}.${subdomain}.workers.dev${path}`, init);
-
-    if (!response.ok)
-      throw new Error(
-        `The builder answered HTTP ${response.status} ${(await response.text()).slice(0, 300)}`,
-      );
-
-    // SAFETY: worker.ts answers each path with this shape.
-    return (await response.json()) as T;
-  };
-};
-
-type Builder = Awaited<ReturnType<typeof createBuilder>>;
-
 /** Runs the build to its end. A lost container starts the build again, once. */
-const runBuild = async (target: Target, builder: Builder, request: BuildRequest) => {
+const runBuild = async (target: Target, builder: Place, request: BuildRequest) => {
   const end = Date.now() + 30 * 60_000;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     // A new address can take some minutes to answer, and a first container start fails now and then.
-    await until(5 * 60_000, () => builder("/start", request));
+    await until(5 * 60_000, () => callBuilder(builder, "/start", request));
 
     for (let shown = 0; ; await pause(4000)) {
-      const status = await until(60_000, () => builder<BuildStatus>("/status"));
+      const status = await until(60_000, () => callBuilder<BuildStatus>(builder, "/status"));
 
       for (; shown < status.steps.length; shown++) target.say(`${status.steps[shown]}...`);
 
@@ -357,7 +176,14 @@ export const buildImages = async (target: Target): Promise<Images> => {
     await removeBuilder(cloudflare, name);
     target.say("Starting a temporary container in your account...");
 
-    const builder = await createBuilder(cloudflare, name);
+    const builder = await createBuilder(
+      cloudflare,
+      name,
+      new Bun.Transpiler({ loader: "ts", target: "browser" }).transformSync(
+        readFileSync(WORKER, "utf8"),
+      ),
+    );
+
     const auth = await registryAuth(cloudflare, ["pull", "push"]);
 
     await runBuild(target, builder, {
@@ -382,7 +208,7 @@ export const buildImages = async (target: Target): Promise<Images> => {
         SANDBOX_SOURCE,
       },
     });
-    await builder("/stop").catch(() => undefined);
+    await callBuilder(builder, "/stop").catch(() => undefined);
   } finally {
     await clean();
 

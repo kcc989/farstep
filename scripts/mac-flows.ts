@@ -28,6 +28,7 @@ const FLOWS = {
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },
   context: { scene: "chat", shows: "Context" },
+  "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },

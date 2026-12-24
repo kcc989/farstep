@@ -51,6 +51,8 @@ describe("what a deploy step may ask Cloudflare for", () => {
     ["PATCH", `${ACCOUNT}/workers/services/${API}/environments/production/settings`],
     ["GET", `${ACCOUNT}/r2/buckets/farstep-projectfiles-prod-x1/objects/a`],
     ["PUT", `${ACCOUNT}/workers/scripts/alchemy-state-store`],
+    // The temporary Worker of an update, which holds the access (Updates.ts).
+    ["PUT", `${ACCOUNT}/workers/scripts/farstep-updater-prod-temp`],
     ["PUT", `${ACCOUNT}/workers/subdomain`],
     ["POST", `${ACCOUNT}/tokens`],
     ["POST", `${ACCOUNT}/workers/observability/telemetry/query`],

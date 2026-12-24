@@ -3913,6 +3913,55 @@ pub struct ConnectCloudflareCostPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateChange {
+    pub title: String,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateState {
+    #[serde(rename = "approve")]
+    Approve,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateRun {
+    pub state: UpdateState,
+    pub version: String,
+    pub code: String,
+    pub url: String,
+    pub steps: Vec<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "finishedAt", default)]
+    pub finished_at: Option<Num>,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeploymentUpdate {
+    #[serde(default)]
+    pub version: Option<String>,
+    pub changes: Vec<UpdateChange>,
+    pub more: bool,
+    #[serde(rename = "checkedAt", default)]
+    pub checked_at: Option<Num>,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub run: Option<UpdateRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpInputAnswerContent {
     V0(String),
@@ -6162,6 +6211,39 @@ impl Rpc for DisconnectCloudflareCost {
     const TAG: &'static str = "DisconnectCloudflareCost";
     type Payload = DisconnectCloudflareCostPayload;
     type Success = CloudflareCost;
+}
+
+pub type GetUpdatePayload = ListPlanUsagePayload;
+
+/// The `GetUpdate` RPC.
+pub struct GetUpdate;
+
+impl Rpc for GetUpdate {
+    const TAG: &'static str = "GetUpdate";
+    type Payload = GetUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
+pub type StartUpdatePayload = EmptyPayload;
+
+/// The `StartUpdate` RPC.
+pub struct StartUpdate;
+
+impl Rpc for StartUpdate {
+    const TAG: &'static str = "StartUpdate";
+    type Payload = StartUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
+pub type CancelUpdatePayload = EmptyPayload;
+
+/// The `CancelUpdate` RPC.
+pub struct CancelUpdate;
+
+impl Rpc for CancelUpdate {
+    const TAG: &'static str = "CancelUpdate";
+    type Payload = CancelUpdatePayload;
+    type Success = DeploymentUpdate;
 }
 
 /// The `AnswerMcpInput` RPC.

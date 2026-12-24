@@ -45,6 +45,7 @@ import {
   PreviewKey,
   PreviewKeyKind,
 } from "./Cloudflare.ts";
+import { DeploymentUpdate } from "./Update.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -1791,6 +1792,27 @@ const DisconnectCloudflareCost = Rpc.make("DisconnectCloudflareCost", {
   error: ApiError,
 });
 
+/** Admin: the version of this Farstep and what is newer. `refresh` asks GitHub again now. */
+const GetUpdate = Rpc.make("GetUpdate", {
+  payload: { refresh: Schema.Boolean },
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
+/** Admin: update this Farstep. It goes on after the person approves the sign-in on Cloudflare. */
+const StartUpdate = Rpc.make("StartUpdate", {
+  payload: {},
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
+/** Admin: stop waiting for the approval, or close the message of an update that ended. */
+const CancelUpdate = Rpc.make("CancelUpdate", {
+  payload: {},
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -2217,6 +2239,9 @@ export class Api extends RpcGroup.make(
   GetCloudflareCost,
   ConnectCloudflareCost,
   DisconnectCloudflareCost,
+  GetUpdate,
+  StartUpdate,
+  CancelUpdate,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

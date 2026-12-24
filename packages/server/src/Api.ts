@@ -617,8 +617,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
     env: {
       FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
       // The commit, so logs show which build a Durable Object runs, and clients see that it
-      // changed. CI sets GITHUB_SHA.
-      FARSTEP_BUILD: Config.String("GITHUB_SHA").pipe(Config.withDefault("local")),
+      // changed. `bun run setup` gives FARSTEP_VERSION, CI has GITHUB_SHA.
+      FARSTEP_BUILD: Config.String("FARSTEP_VERSION").pipe(
+        Config.orElse(() => Config.String("GITHUB_SHA")),
+        Config.withDefault("local"),
+      ),
       // Optional: `bun run setup` sets it so only the new owner can claim. Empty: first token claims.
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
@@ -4235,6 +4238,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "GetCloudflareCost",
       "ConnectCloudflareCost",
       "DisconnectCloudflareCost",
+      "GetUpdate",
+      "StartUpdate",
+      "CancelUpdate",
       "ListMembers",
       "GetTeamSpend",
       "SetTeamLimit",
@@ -7054,6 +7060,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           DisconnectCloudflareCost: () =>
             Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnectCost),
+
+          GetUpdate: ({ refresh }) => vault.update(refresh),
+
+          StartUpdate: () => vault.startUpdate,
+
+          CancelUpdate: () => vault.cancelUpdate,
 
           ForgetLinear: () =>
             Effect.gen(function* () {

@@ -9,6 +9,7 @@ import { icon, type IconName } from "../ui/Icons.ts";
 import { AccountPage } from "./Account.ts";
 import { ThinkingSection, ToolRules } from "./Controls.ts";
 import { CredentialsPage } from "./Credentials.ts";
+import { UpdateSection } from "./DeploymentUpdate.ts";
 import { ConnectionDetails, GeneralPage } from "./General.ts";
 import { IntegrationsPage } from "./Integrations.ts";
 import { MemoryPage, MemorySummary } from "./Memory.ts";
@@ -57,6 +58,7 @@ const index: ReadonlyArray<Entry> = [
   entry("general", "Suggest the next message", "suggestions chats"),
   entry("general", "Notifications", "push alerts this device"),
   entry("general", "Mac app", "download desktop update"),
+  entry("general", "This deployment", "update version new upgrade server"),
   entry("preferences", "About you", "instructions rules role custom"),
   entry("preferences", "How agents answer", "response style tone concise formal"),
   entry("memory", "Memory", "remember forget facts topics"),
@@ -221,7 +223,7 @@ export const AccountSettingsWindow = Html.component({
 
         switch (section) {
           case "general":
-            return [GeneralPage(h, { key: "general" })];
+            return [GeneralPage(h, { key: "general" }), UpdateSection(h, { key: "update" })];
           case "preferences":
             return [
               PreferencesPage(h, { key: "preferences" }),

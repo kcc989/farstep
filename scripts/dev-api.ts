@@ -105,6 +105,7 @@ import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
+import type { DeploymentUpdate } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
@@ -2982,6 +2983,67 @@ let devCloudflare: CloudflareStatus = {
   connectedAt: null,
 };
 
+/* ---------- an update of this Farstep ---------- */
+
+const DEV_CHANGES = [
+  { title: "Say in clear words what failed in a thread, and let the owner try again", hours: 2 },
+  { title: "Show where dropped files go, and open files in the chat", hours: 3 },
+  { title: "Give the default workspace 4 vCPU", hours: 9 },
+].map(({ title, hours }) => ({ title, at: Date.now() - hours * 3_600_000 }));
+
+const DEV_STEPS = [
+  "Starting a container",
+  "Getting the new version",
+  "Installing the packages",
+  "Building the container images",
+  "Putting the new version in place",
+  "Finishing",
+];
+
+/** FARSTEP_DEV_UPDATE: "newest", "elsewhere", or "fails" for an update that stops. */
+const devUpdateKind = process.env["FARSTEP_DEV_UPDATE"] ?? "";
+let devUpdateStart: number | null = null;
+let devUpdated = devUpdateKind === "newest";
+
+/** Approved after 6 seconds, then a step each 3 seconds. */
+const devUpdate = (): DeploymentUpdate => {
+  const at = Date.now();
+
+  const idle = {
+    version: devUpdateKind === "elsewhere" ? null : "8cf00724e8123e731956328b7908b61928e93359",
+    changes: devUpdated || devUpdateKind === "elsewhere" ? [] : DEV_CHANGES,
+    more: false,
+    checkedAt: at - 120_000,
+    problem: null,
+    run: null,
+  };
+
+  if (devUpdateStart === null) return idle;
+
+  const approving = at - devUpdateStart < 6000;
+  const count = Math.floor((at - devUpdateStart - 6000) / 3000) + 1;
+  const fails = devUpdateKind === "fails" && count > 3;
+  const done = !fails && count > DEV_STEPS.length;
+
+  if (done) devUpdated = true;
+
+  return {
+    ...idle,
+    changes: devUpdated ? [] : idle.changes,
+    run: {
+      state: approving ? "approve" : fails ? "failed" : done ? "done" : "working",
+      version: "91f14b5000000000000000000000000000000000",
+      code: approving ? "QNTTdMDe" : "",
+      url: approving ? "https://dash.cloudflare.com/oauth2/device/verify" : "",
+      steps: approving ? [] : DEV_STEPS.slice(0, fails ? 3 : count),
+      startedAt: devUpdateStart,
+      finishedAt: fails || done ? at : null,
+      problem: fails ? "The update stopped. Nothing was changed. Try again." : null,
+      detail: fails ? "error: ConnectionClosed downloading package manifest effect" : null,
+    },
+  };
+};
+
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
 /** A sample month: this Farstep beside another app on the same account. */
@@ -4987,6 +5049,19 @@ const handlers = Api.toLayer({
 
       return devCost;
     }),
+  GetUpdate: () => Effect.sync(devUpdate),
+  StartUpdate: () =>
+    Effect.sync(() => {
+      devUpdateStart = Date.now();
+
+      return devUpdate();
+    }),
+  CancelUpdate: () =>
+    Effect.sync(() => {
+      devUpdateStart = null;
+
+      return devUpdate();
+    }),
   ForgetLinear: () =>
     Effect.sync(() => {
       devLinear = DEV_LINEAR;
@@ -5268,7 +5343,7 @@ const cors = {
 };
 
 const withCors = (response: Response) => {
-  response.headers.set(VERSION_HEADER, process.env["FARSTEP_DEV_VERSION"] ?? "dev");
+  response.headers.set(VERSION_HEADER, devUpdated ? "after" : "before");
 
   for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
 

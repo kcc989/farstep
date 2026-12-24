@@ -1,5 +1,7 @@
 import { Api } from "@farstep/contract/Api";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
@@ -1380,6 +1382,43 @@ export class DisconnectCloudflareCost extends UiRpc.CommandService<DisconnectClo
     invalidates: () => [CloudflareCostTag],
   },
 ) {}
+
+const UpdateTag = Query.Tag("update");
+
+/** The version of this Farstep, and an update that goes on. The server is away for a moment then. */
+export class GetUpdate extends UiRpc.QueryService<GetUpdate>()("farstep/GetUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetUpdate",
+  tags: [UpdateTag],
+  staleTime: "30 seconds",
+  refetchInterval: (result) => {
+    const state = Option.getOrNull(AsyncResult.value(result))?.run?.state;
+
+    return state === "approve" || state === "working" ? "3 seconds" : "30 minutes";
+  },
+}) {}
+
+export class LookForUpdate extends UiRpc.CommandService<LookForUpdate>()("farstep/LookForUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
+
+export class StartUpdate extends UiRpc.CommandService<StartUpdate>()("farstep/StartUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
+
+export class CancelUpdate extends UiRpc.CommandService<CancelUpdate>()("farstep/CancelUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "CancelUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
 
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
