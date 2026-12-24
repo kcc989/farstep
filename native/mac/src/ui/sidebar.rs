@@ -209,6 +209,11 @@ fn navigation(s: &State, p: &Palette) -> Vec<El> {
         link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
         link(nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None), Route::Projects),
+        link(
+            nav_row(p, &icons::PLUG, "Plugins", matches!(s.route, Route::Plugins(None, _)), None),
+            Route::Plugins(None, crate::plugins::Part::Connections),
+        )
+        .key("side-plugins"),
     ]
 }
 
