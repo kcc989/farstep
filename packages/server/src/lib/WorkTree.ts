@@ -6,6 +6,7 @@ import {
   serverOf,
 } from "@farstep/contract/Project";
 import type { ThreadChange } from "@farstep/contract/Thread";
+import * as Schema from "effect/Schema";
 import * as Box from "./Box.ts";
 import * as CodeRepo from "./CodeRepo.ts";
 
@@ -209,6 +210,54 @@ export const mark = (place: Place, branch: string) =>
 
 export const markOf = (output: string) =>
   new RegExp(`^mark:([0-9a-f]{40,64}|${NO_WORK})$`, "m").exec(output)?.[1] ?? null;
+
+/** A repository as its files are now. `tree` names their content, also what is not committed. */
+export const Files = Schema.Struct({
+  repository: Schema.String,
+  branch: Schema.String,
+  /** The branch that the work goes into, and the commit where the two part. */
+  base: Schema.String,
+  from: Schema.NullOr(Schema.String),
+  head: Schema.String,
+  tree: Schema.String,
+  dirty: Schema.Boolean,
+});
+
+export type Files = typeof Files.Type;
+
+/** Read a repository, which it does not change. Prints what `filesOf` reads. Files that git ignores do not count. */
+export const files = (place: Place, branch: string) =>
+  [
+    enter(place, branch),
+    NOW,
+    'echo "on:$(git branch --show-current)"',
+    'echo "into:$D"',
+    'echo "from:$(git merge-base HEAD "$B/$D" 2>/dev/null)"',
+    'echo "head:$(git rev-parse HEAD)"',
+    'echo "tree:$(git rev-parse "$H^{tree}")"',
+    '[ -z "$(git status --porcelain)" ] || echo dirty',
+  ].join("\n");
+
+/** What `files` said. Null: the thread has no checkout of the repository in the workspace. */
+export const filesOf = (repository: string, output: string): Files | null => {
+  const line = (name: string) =>
+    new RegExp(`^${name}:(.+)$`, "m").exec(output)?.[1]?.trim() ?? null;
+
+  const head = line("head");
+  const tree = line("tree");
+
+  return head === null || tree === null || !/^[0-9a-f]{40,64}$/.test(tree)
+    ? null
+    : {
+        repository,
+        branch: line("on") ?? "",
+        base: line("into") ?? "",
+        from: line("from"),
+        head,
+        tree,
+        dirty: /^dirty$/m.test(output),
+      };
+};
 
 /**
  * Shell: T is the tree of the thread's work at a mark, on the part of the base that the branch

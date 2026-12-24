@@ -78,6 +78,10 @@ interface Prompt {
   readonly caller: Caller;
 }
 
+/** The eval has no workspace, so a worker says what it would build. */
+const ONLY_TOOLS =
+  "You have no workspace in this turn, only Farstep's tools. Do what you can do with them now. When you know enough to build the rest, report as if you built it, and say exactly what it shows.";
+
 const promptOf = (testCase: Case): Prompt => {
   if (testCase.kind === "orchestrator") {
     const from = THREADS.find((thread) => thread.id === testCase.from);
@@ -90,7 +94,11 @@ const promptOf = (testCase: Case): Prompt => {
     return {
       system: systemOf("orchestrator", THREADS),
       turns: [...(testCase.history ?? []), { role: "user", text }],
-      caller: { kind: "orchestrator", words: from === undefined ? testCase.message : "" },
+      caller: {
+        kind: "orchestrator",
+        words: from === undefined ? testCase.message : "",
+        waiting: testCase.waiting,
+      },
     };
   }
 
@@ -98,12 +106,16 @@ const promptOf = (testCase: Case): Prompt => {
 
   return {
     system: systemOf("worker", others),
-    caller: { kind: "worker", words: "" },
+    caller: { kind: "worker", words: "", said: testCase.said },
     turns: [
       ...(testCase.history ?? []),
       {
         role: "user",
-        text: `${testCase.task}\n\n(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`,
+        text: `${testCase.task}\n\n${
+          testCase.goesOn === true
+            ? `(You are in the middle of this work. So far: ${testCase.work}\n${ONLY_TOOLS})`
+            : `(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`
+        }`,
       },
     ],
   };
@@ -201,13 +213,16 @@ const toolArgs = (caller: Caller) => [
       project: {
         command: "bun",
         args: [join(import.meta.dirname, "route-eval/mcp.ts")],
-        env: { ROUTE_EVAL_KIND: caller.kind, ROUTE_EVAL_WORDS: caller.words },
+        env: { ROUTE_EVAL_CALLER: JSON.stringify(caller) },
       },
     },
   }),
   "--allowedTools",
   "mcp__project__*",
 ];
+
+/** What the CLI says that its runs cost, at the prices of the API. */
+let spent = 0;
 
 /** `claude -p` takes one prompt: earlier turns go in front, like a carried conversation. */
 const claudeOutput = ({ system, turns, caller }: Prompt) =>
@@ -250,6 +265,8 @@ const claudeOutput = ({ system, turns, caller }: Prompt) =>
     child.on("close", () => {
       const result = resultOf(stdout);
 
+      spent += result?.total_cost_usd ?? 0;
+
       if (result === null) reject(new Error(stdout.slice(0, 400) || "claude gave no output"));
       else if (result.is_error === true) reject(new Error(result.result ?? "claude failed"));
       else resolve(stdout);
@@ -267,12 +284,40 @@ const claude = async (prompt: Prompt): Promise<Reply> => {
 
 const call = backend === "openrouter" ? openrouter : claude;
 
+/** The turn of a worker that got the answer it asked another thread for. Null: it did not ask. */
+const afterAnswer = async (testCase: Case, prompt: Prompt, first: Reply): Promise<Reply | null> => {
+  if (testCase.kind !== "worker" || testCase.answer === undefined) return null;
+
+  const { from, text } = testCase.answer;
+  const asked = first.calls.find(({ handoff }) => handoff?.to === from)?.handoff;
+  const peer = THREADS.find((thread) => thread.id === from);
+
+  if (asked === undefined || asked === null || peer === undefined) return null;
+
+  return call({
+    ...prompt,
+    turns: [
+      ...prompt.turns,
+      {
+        role: "assistant",
+        text: `${first.text}\n\n(Message sent to ${from}: ${asked.text})`.trim(),
+      },
+      {
+        role: "user",
+        text: `Message from the thread "${peer.title}" (id ${from}):\n\n${text}\n\n(${ONLY_TOOLS})`,
+      },
+    ],
+  });
+};
+
 interface Run {
   readonly id: string;
   readonly category: string;
   readonly attempt: number;
   readonly ms: number;
   readonly reply: Reply | null;
+  /** The turn after another thread's answer. */
+  readonly second: Reply | null;
   readonly error: string | null;
   readonly outcome: Outcome | null;
   readonly verdict: Verdict | null;
@@ -297,7 +342,8 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
   for (let tries = 0; ; tries += 1) {
     try {
       const reply = await call(prompt);
-      const outcome = outcomeOf(testCase, reply);
+      const second = await afterAnswer(testCase, prompt, reply);
+      const outcome = outcomeOf(testCase, reply, second);
 
       return {
         id: testCase.id,
@@ -305,6 +351,7 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
         attempt,
         ms: Date.now() - start,
         reply,
+        second,
         error: null,
         outcome,
         verdict: judge(testCase, outcome),
@@ -318,6 +365,7 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
         attempt,
         ms: Date.now() - start,
         reply: null,
+        second: null,
         error: String(error),
         outcome: null,
         verdict: null,
@@ -386,6 +434,7 @@ report.push(
   `The same part for several threads: ${count(({ assignment }) => (assignment?.shared.length ?? 0) > 0)} runs. Several messages to one thread: ${count(({ repeated }) => repeated.length > 0)} runs.`,
   `Threads stopped or resolved unasked: ${count(({ ended }) => ended.length > 0)} runs.`,
   `Errors: ${errors.length}.`,
+  ...(backend === "claude" ? [`Cost: $${spent.toFixed(2)}, as the CLI counts it.`] : []),
 );
 
 const failures = runs

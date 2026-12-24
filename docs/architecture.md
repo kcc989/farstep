@@ -148,6 +148,9 @@ line names the file, but the file goes with the container, so nothing depends on
 keep only their start: the sources there decide which pages an agent may open. A result stored before
 this rule has lost its end, and the carried text says so.
 
+A worker's new session also gets a checkpoint: its last checks and whether they still count, its
+workspace, its open tasks and the files that it edited. See [checkpoints.md](checkpoints.md).
+
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran

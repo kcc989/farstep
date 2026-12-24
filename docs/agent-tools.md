@@ -185,7 +185,9 @@ model names (`modelGuide`), because a model may not know the ones newer than its
 follows the project. They are the thread's own settings, as if a person chose them in the thread.
 
 `thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in
-the transcript of a thread that it stopped. `thread_message` to a resolved
+the transcript of a thread that it stopped. A stop ends the running turn, and a message that waits
+there starts the next one. The result of the call then names that message, so that the chat does not
+tell the owner of a pause that is none. `thread_message` to a resolved
 thread reopens it first, also when a worker sends it; the hourly limit stops two threads that
 reopen each other.
 

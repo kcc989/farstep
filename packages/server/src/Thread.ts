@@ -163,6 +163,7 @@ import {
 } from "./lib/Props.ts";
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
+import * as Checkpoints from "./lib/Checkpoints.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -186,6 +187,8 @@ import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import {
   beforeMessage,
+  aroundMessage,
+  CARRY_LIMIT,
   carried,
   conversationLines,
   RECENT_ENTRIES,
@@ -548,12 +551,14 @@ const READ_PAGES = 10;
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
   why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
+  /** A worker's checkpoint goes with it, in the same allowance (lib/Checkpoints.ts). */
+  kind: ThreadKind,
 ) => {
-  const body = carried(entries);
+  const body = carried(entries, kind === "worker" ? Checkpoints.CONVERSATION_LIMIT : CARRY_LIMIT);
 
   if (body === "") return "";
 
-  return `<earlier-conversation>\n${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
+  return `${Checkpoints.CARRY_OPEN}${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
 };
 
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
@@ -1353,10 +1358,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           .pipe(Effect.map((rows) => rows.map(([, entry]) => entry)));
 
       /** Every entry from id 1 to `upTo`, in order. */
-      const entriesUpTo = (upTo: number) =>
+      const entriesUpTo = (upTo: number) => entriesBetween(0, upTo);
+
+      const entriesBetween = (from: number, upTo: number) =>
         Effect.gen(function* () {
           const out: Array<Entry> = [];
-          let after = 0;
+          let after = from;
 
           while (after < upTo) {
             const page = yield* entriesAfter(after, 500);
@@ -1374,16 +1381,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return out;
         });
 
+      const checkpoints = Checkpoints.make({
+        kv,
+        now: meta.pipe(
+          Effect.map(({ generation = 0, seq, summary }) => ({
+            threadId: summary.id,
+            generation,
+            seq,
+          })),
+        ),
+        entries: (after, upTo) => entriesBetween(after, upTo),
+        files: Effect.suspend(() => filesNow),
+      });
+
       /** The conversation before the message `text` of the turn that starts, as text for a new session. */
       const saidBefore = (text: string, why: "restarted") =>
         Effect.gen(function* () {
-          const said = yield* entriesUpTo((yield* meta).seq);
+          const { seq, summary } = yield* meta;
+          const { before } = aroundMessage(yield* entriesUpTo(seq), text);
+          const carry = carryOf(before, why, summary.kind);
 
-          const own = said.findLastIndex(
-            (entry) => Entry.guards.User(entry) && entry.text === text,
-          );
-
-          return carryOf(own < 0 ? said : said.slice(0, own), why);
+          return summary.kind === "worker" ? yield* checkpoints.into(carry, text) : carry;
         });
 
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
@@ -3124,6 +3142,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Semaphore.withPermit(filesLock),
         );
 
+      /** The files as they are now, or null when the workspace does not run or does not answer. */
+      const filesNow = Effect.gen(function* () {
+        const current = yield* meta;
+        const { branch } = current.summary;
+
+        if (branch === null || !(yield* box.running)) return null;
+
+        const found: Array<WorkTree.Files> = [];
+
+        for (const place of placesIn(current)) {
+          const { exitCode, output } = yield* shIn(WorkTree.files(place, branch));
+          const files = WorkTree.filesOf(place.repo.slug, output);
+
+          if (exitCode !== 0) return null;
+
+          if (files !== null) found.push(files);
+        }
+
+        return found;
+      }).pipe(Semaphore.withPermit(filesLock), Effect.orDie);
+
       /**
        * The files from before the owner message `from`. Null when they are not known, as for a
        * message that joined a turn in the middle of its work.
@@ -3299,19 +3338,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
-      const runTurn = (turn: Turn) =>
+      const runTurn = (taken: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const shell = shellIn(current, turn);
+          const shell = shellIn(current, taken);
 
-          if (shell !== null) return yield* runShell(turn, shell);
+          if (shell !== null) return yield* runShell(taken, shell);
 
           // Read before the session, which starts the workspace again. A turn also comes again
           // after an error or a deploy, with the workspace still up.
           const boxStopped =
-            turn.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
+            taken.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
 
           const { session, provider, promptKey } = yield* sessionFor(current);
+
+          // After the session, which starts the workspace of a CLI: the checkpoint says if the last
+          // checks still count. It starts none itself, so it never holds a turn for a setup.
+          const turn =
+            taken.attempt === 0 &&
+            current.summary.kind === "worker" &&
+            Checkpoints.lacksCheckpoint(taken.prefix)
+              ? {
+                  ...taken,
+                  prefix: yield* checkpoints.into(taken.prefix, taken.text),
+                }
+              : taken;
 
           active = session;
 
@@ -3463,6 +3514,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
 
           yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
+
+          // Before the work is pushed: that can merge the newest base, which no check here has seen.
+          if (current.summary.kind === "worker" && (yield* stands(turn)))
+            yield* checkpoints.refresh(turn.attempt === 0 ? startSeq : null);
 
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
@@ -3759,16 +3814,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
                 // The message of this turn is in the transcript already; the model gets it as the prompt.
                 // One that waited is not in there yet.
-                const own =
+                const around =
                   next.waiting === true
-                    ? -1
-                    : said.findLastIndex(
-                        (entry) => Entry.guards.User(entry) && entry.text === next.text,
-                      );
+                    ? { before: said, after: [] }
+                    : aroundMessage(said, next.text);
 
                 turn = {
                   ...turn,
-                  prefix: carryOf(own < 0 ? said : said.slice(0, own), "switched"),
+                  prefix: carryOf(
+                    [...around.before, ...around.after],
+                    "switched",
+                    current.summary.kind,
+                  ),
                 };
               }
             }
@@ -5668,7 +5725,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               sessionId: null,
               sessionKey: null,
               generation: (current.generation ?? 0) + 1,
-              carry: carryOf(said, "switched"),
+              carry: carryOf(said, "switched", current.summary.kind),
               grants: { always: [], once: [] },
             });
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
@@ -6103,7 +6160,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** End the running turn. What waits in the queue goes on after it. */
-        stop: (by: string | null) => endTurn((current) => current.queue, true, by),
+        /** Gives the messages that wait here: the thread goes on with them. */
+        stop: (by: string | null) =>
+          Effect.gen(function* () {
+            const { queue } = yield* meta;
+
+            yield* endTurn((current) => current.queue, true, by);
+
+            return queue.map(({ text }) => text);
+          }),
 
         /**
          * Start the workspace ahead of a message. A thread that never ran a turn has no
@@ -6261,7 +6326,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...current,
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
-              carry: carryOf(kept, "rewound"),
+              carry: carryOf(kept, "rewound", current.summary.kind),
               ran: [],
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
@@ -6282,7 +6347,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const now = yield* meta;
 
               if (now.carry !== undefined)
-                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles") });
+                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles", now.summary.kind) });
             }
 
             yield* noted(
@@ -6322,7 +6387,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...current,
               seq,
               generation: 1,
-              carry: carryOf(copied, "forked"),
+              carry: carryOf(copied, "forked", current.summary.kind),
               baseBranch,
               baseThread,
             });
