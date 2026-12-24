@@ -55,4 +55,4 @@ An agent can also write a small program that calls tools many times, for example
 
 ## Start a thread on an event
 
-Some servers can send events. On **Plugins**, choose the project. Under **Events** of a connection, choose an event and say what the thread should do. Farstep starts a thread each time it happens.
+Some servers can send events, such as a new issue. Make an [automation](/use/automations/#events-of-a-connected-server) that starts when the server reports one.

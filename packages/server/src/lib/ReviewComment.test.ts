@@ -68,7 +68,7 @@ it("tells the result, and on a public repository no detail that can do harm", ()
     expect(text).not.toMatch(/https?:|TOKEN|@sam|<img|^\s*\/merge/m);
   }
 
-  expect(open).not.toMatch(/sign-in|file is empty|Ran it/);
+  expect(open).not.toMatch(/sign-in|file is empty|Ran it|Export/);
   expect(closed).toMatch(/No sign-in check[\s\S]*Anybody can read it/);
   expect(closed).toContain("The file is empty.");
   expect(ReviewComment.textOf({ ...REVIEW, state: "failed" }, false, 1)).toBeNull();
@@ -76,14 +76,14 @@ it("tells the result, and on a public repository no detail that can do harm", ()
 
 it("changes its comment, and writes a new one when somebody deleted it", async () => {
   const asked: Array<string> = [];
-  let gone = false;
+  let answer = 200;
 
   const host = GitHubHost.make((method, path) => {
     asked.push(`${method} ${path}`);
 
     return Effect.succeed(
-      method === "PATCH" && gone
-        ? { status: 404, text: `{"message":"Not Found"}` }
+      method === "PATCH" && answer !== 200
+        ? { status: answer, text: `{"message":"No"}` }
         : { status: 200, text: method === "GET" ? `{"private":true}` : `{"id":5}` },
     );
   });
@@ -97,12 +97,15 @@ it("changes its comment, and writes a new one when somebody deleted it", async (
 
   expect(await post(null)).toBe(5);
   expect(await post(5)).toBe(5);
-  gone = true;
+  answer = 404;
   expect(await post(4)).toBe(5);
+  answer = 502;
+  await expect(post(3)).rejects.toThrow("502");
   expect(asked.filter((line) => !line.startsWith("GET"))).toEqual([
     "POST /repos/acme/app/issues/7/comments",
     "PATCH /repos/acme/app/issues/comments/5",
     "PATCH /repos/acme/app/issues/comments/4",
     "POST /repos/acme/app/issues/7/comments",
+    "PATCH /repos/acme/app/issues/comments/3",
   ]);
 });

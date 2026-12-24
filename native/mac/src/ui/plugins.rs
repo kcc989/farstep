@@ -5,7 +5,7 @@ use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
 use super::general::select_box;
-use super::mcp::{events, monogram, short_url, status_text};
+use super::mcp::{monogram, short_url, status_text};
 use super::parts::{icon, label, list_box, page_head, quiet_button, segmented, settings_scroll};
 use super::{edits, mcp, skills};
 use crate::app::{Route, State};
@@ -182,8 +182,7 @@ fn uses_row(s: &State, p: &Palette, connection: &McpConnection, chosen: bool, en
         line = line.child(row().min_w(160.0).gap(8.0).justify_end().items_center().children(choose).child(flip));
     }
     let picked = entry.filter(|_| open).map(|entry| tools(p, connection, entry));
-    let listed = (on && active).then(|| events(s, p, &connection.id)).flatten();
-    let under = [picked, listed].into_iter().flatten().map(|part| col().w_full().pl(48.0).child(part));
+    let under = picked.map(|part| col().w_full().pl(48.0).child(part));
     col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0).child(line).children(under)
 }
 

@@ -13,7 +13,8 @@ import type { Host } from "./GitHost.ts";
  * The result of a review agent as a comment on the pull request: one for each agent, which later
  * rounds change. Models wrote the words after they read code that is not trusted, and everybody
  * can read a public repository. So the comment never has output, screenshots or addresses, and on
- * a public repository it has no notes and no findings: they can tell of a weakness.
+ * a public repository it has no notes and no findings, and only counts what failed: each of these
+ * can tell of a weakness that is still open.
  */
 
 const TEXT_LIMIT = 1000;
@@ -44,7 +45,9 @@ const RESULT: Readonly<Record<Proof["result"], string>> = {
 const ORDER: ReadonlyArray<Proof["result"]> = ["failed", "blocked", "passed"];
 
 const proofLines = (proof: ReadonlyArray<Proof>, open: boolean) =>
-  ORDER.flatMap((result) => proof.filter((item) => item.result === result)).map((item) => {
+  ORDER.flatMap((result) =>
+    proof.filter((item) => item.result === result && !(open && result === "failed")),
+  ).map((item) => {
     const why = item.result === "passed" || open ? "" : plain(item.notes);
 
     return `- **${RESULT[item.result]}**: ${plain(item.title)}${why === "" ? "" : `. ${why}`}`;
@@ -96,7 +99,11 @@ export const post = (
 
     return yield* host.editComment(slug, number, before, text).pipe(
       Effect.as(before),
-      // Somebody deleted it.
-      Effect.catch(() => host.addComment(slug, number, text)),
+      // Somebody deleted it. After any other fault, a second comment would be one too many.
+      Effect.catch((error) =>
+        error.message.includes("answered 404")
+          ? host.addComment(slug, number, text)
+          : Effect.fail(error),
+      ),
     );
   });

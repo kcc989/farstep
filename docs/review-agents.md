@@ -181,8 +181,8 @@ agent, and later rounds change that comment (`lib/ReviewComment.ts`). A review t
 none.
 
 - The comment has the count, and each scenario with its result. It never has output, screenshots or
-  addresses. On a public repository it also leaves out notes, summary and findings, because they can
-  tell of a weakness that is still open. They are on the change's card in Farstep.
+  addresses. On a public repository it also leaves out notes, summary, findings and the names of
+  failed scenarios (it says how many), because they can tell of a weakness that is still open. They are on the change's card in Farstep.
 - It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
 - It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
 

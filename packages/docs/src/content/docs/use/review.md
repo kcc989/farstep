@@ -41,7 +41,7 @@ After a few merged changes, Farstep offers once in the project chat to draft the
 
 Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open.
 
-**On the pull request**, each review agent writes its result in one comment and changes it after new commits. In a public repository, the comment has only the count and the names of the scenarios, because a finding can tell of a weakness. The details are on the change's card in Farstep. To stop the comments, set **Change GitHub** to ask or off in [controls](/agents/controls/).
+**On the pull request**, each review agent writes its result in one comment and changes it after new commits. In a public repository, the comment says how many scenarios failed but not which ones, and it has no findings, because they can tell of a weakness. The details are on the change's card in Farstep. To stop the comments, set **Change GitHub** to ask or off in [controls](/agents/controls/).
 
 ## Explanations
 

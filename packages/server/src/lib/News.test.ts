@@ -240,6 +240,20 @@ it("leaves the threads of a goal to the goal, and works on again to the thread",
   expect(turns).toEqual([]);
 });
 
+it("tells of a goal's change that waits for the owner, and not of one that merged", async () => {
+  const { news, turns, world, turn, look } = project();
+
+  world.goal = true;
+  world.checks = { state: "success", text: "" };
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toHaveLength(1);
+
+  await run(news.merged(ThreadId.make("thr_a")));
+  await look();
+  expect(turns).toHaveLength(1);
+});
+
 it("stops after many turns with no word from a person", async () => {
   const { turns, turn, look, ended } = project();
 
