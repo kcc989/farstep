@@ -105,6 +105,7 @@ import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
+import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
 import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
@@ -5263,9 +5264,12 @@ const cors = {
   "access-control-allow-headers":
     "authorization, content-type, traceparent, tracestate, b3, x-claim-code",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "access-control-expose-headers": VERSION_HEADER,
 };
 
 const withCors = (response: Response) => {
+  response.headers.set(VERSION_HEADER, process.env["FARSTEP_DEV_VERSION"] ?? "dev");
+
   for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
 
   return response;

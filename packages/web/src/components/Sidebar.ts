@@ -20,6 +20,7 @@ import {
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
+import { UpdateLine } from "./DeploymentUpdate.ts";
 import { FocusField } from "./Focus.ts";
 import * as Session from "../client/Session.ts";
 import { AppRoute, Section } from "../routes.ts";
@@ -575,6 +576,7 @@ export const SidebarNoDeps = Html.component({
             ? null
             : h.div.class("side-error").attr("role", "alert").children(model.error),
         ),
+      UpdateLine(h, { key: "update" }),
       account,
     );
   },

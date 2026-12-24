@@ -140,6 +140,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { VERSION_HEADER } from "@farstep/contract/Version";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -158,6 +159,7 @@ import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
@@ -250,7 +252,7 @@ const CORS = {
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   "access-control-allow-headers":
     "authorization, content-type, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
-  "access-control-expose-headers": "content-type, content-length",
+  "access-control-expose-headers": `content-type, content-length, ${VERSION_HEADER}`,
   "access-control-max-age": "86400",
 };
 
@@ -614,7 +616,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     compatibility: { flags: ["global_fetch_strictly_public"] },
     env: {
       FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
-      // The commit, so logs show which build a Durable Object runs. CI sets GITHUB_SHA.
+      // The commit, so logs show which build a Durable Object runs, and clients see that it
+      // changed. CI sets GITHUB_SHA.
       FARSTEP_BUILD: Config.String("GITHUB_SHA").pipe(Config.withDefault("local")),
       // Optional: `bun run setup` sets it so only the new owner can claim. Empty: first token claims.
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
@@ -654,6 +657,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const codeAccess = CodeRepo.makeAccess(codeRepos);
     const env = yield* WorkerEnvironment;
     const vault = yield* VaultClient.make;
+    const buildVersion = yield* Build.version;
 
     // Bound only when a sender is set at deploy time; at run time the client just reads the env.
     const mailer = EMAIL_FROM === "" && !isRuntime() ? null : yield* Cloudflare.Email.Send(Mailer);
@@ -7506,7 +7510,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const signedIn = (request: HttpServerRequest.HttpServerRequest, url: URL) =>
       Effect.gen(function* () {
         if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
-          return withCors(yield* yield* rpc);
+          return HttpServerResponse.setHeader(
+            withCors(yield* yield* rpc),
+            VERSION_HEADER,
+            buildVersion(),
+          );
 
         // Carry this sign-in to another address of the deployment (see SignInOn in the web app).
         if (url.pathname === "/sign-in-code" && request.method === "POST") {

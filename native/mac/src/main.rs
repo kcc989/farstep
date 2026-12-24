@@ -54,6 +54,7 @@ mod theme;
 mod transcripts;
 mod ui;
 mod update;
+mod version;
 mod web;
 mod web_view;
 mod window;

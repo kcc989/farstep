@@ -12205,6 +12205,10 @@ a.game:hover .game-logo-image img {
   color: var(--danger);
 }
 
+.side-update {
+  padding: 8px 12px 0;
+}
+
 .st-glyph {
   color: var(--ink-2);
 }

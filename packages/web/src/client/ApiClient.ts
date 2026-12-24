@@ -1,4 +1,5 @@
 import { Api } from "@farstep/contract/Api";
+import { VERSION_HEADER } from "@farstep/contract/Version";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,9 +19,15 @@ export class ApiClient extends Context.Service<
         Effect.sync(() =>
           RpcClient.layerProtocolHttp({
             url: `${Session.apiUrl()}/rpc`,
-            transformClient: HttpClient.mapRequest((request) =>
-              HttpClientRequest.setHeaders(request, Session.apiHeaders()),
-            ),
+            transformClient: (client) =>
+              client.pipe(
+                HttpClient.mapRequest((request) =>
+                  HttpClientRequest.setHeaders(request, Session.apiHeaders()),
+                ),
+                HttpClient.tap(({ headers }) =>
+                  Effect.sync(() => Session.noteVersion(headers[VERSION_HEADER])),
+                ),
+              ),
           }),
         ),
       ),

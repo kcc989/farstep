@@ -35,6 +35,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 ## Rules
 
 - A change of the contract must still read what older versions stored: new fields are optional.
+- The Mac app and a deployment update at different times, in either order. `bun scripts/contract-check.ts`
+  finds a change of the contract that breaks one of them (`docs/versions.md`).
 - Containers can run an older image than the server, so a change of `workspace/bin` keeps the old
   call working.
 - The repository is public. No secrets, and no weakness that is not corrected yet, in code,

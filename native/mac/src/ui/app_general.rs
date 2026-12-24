@@ -1,14 +1,16 @@
-//! Settings > General (`General.ts`): how Farstep looks and works on this Mac, and its updates.
+//! Settings > General (`General.ts`): how Farstep looks and works on this Mac, its updates and the
+//! deployment's.
 
 use rune::{Color, El, col, el, row};
 
 use super::controls::switch;
-use super::flat::{line, page, primary, rows, section, segments, soft_button};
+use super::flat::{line, note, page, primary, rows, section, segments, soft_button};
 use super::parts::{elevate, label};
 use crate::app::{Appearance, State, flip_detail, flip_suggests};
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 use crate::update::Offer;
+use crate::version::Older;
 
 /// Sidebar, sheet, line and text of the drawings. They show what each theme looks like, so they
 /// are the same in both.
@@ -125,6 +127,12 @@ pub fn view(s: &State, p: &Palette) -> El {
         Offer::Install => primary(p, "Install").key("update-install").on_press(crate::update::restart_now),
         Offer::Restart => primary(p, "Restart to update").key("update-install").on_press(crate::update::restart_now),
     });
-    let updates = section(p, "Updates", None, [line(p, None, "Farstep for Mac", &status, offer)]);
-    page("general-page", connect_card(s, p).into_iter().chain([appearance, chats, updates]))
+    let known = crate::version::here();
+    let behind = (known.older == Some(Older::App)).then(|| {
+        note(p, "The deployment is newer than this app, so some things do not show here until the app updates.")
+    });
+    let updates =
+        section(p, "Updates", None, std::iter::once(line(p, None, "Farstep for Mac", &status, offer)).chain(behind));
+    let deployment = super::version::view(s, p, &known);
+    page("general-page", connect_card(s, p).into_iter().chain([appearance, chats, updates]).chain(deployment))
 }

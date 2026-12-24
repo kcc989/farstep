@@ -1691,7 +1691,8 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::update::when_idle(s, tx);
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
-    poll_sides(s, clock, tx) || under || signed_in
+    let version = crate::version::track(s);
+    poll_sides(s, clock, tx) || under || signed_in || version
 }
 
 /// Both sides, then where the right side sends the page.
