@@ -14,19 +14,19 @@ use crate::theme::sans;
 use crate::web::duration;
 
 fn dot(p: &Palette) -> El {
-    el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())
+    el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())
 }
 
 fn hollow(p: &Palette) -> El {
-    el().size(9.0, 9.0).radius(999.0).border(1.5, p.ink3.c())
+    el().size(9.0, 9.0).radius(tokens::RADIUS_PILL).border(1.5, p.ink3.c())
 }
 
 fn meta(p: &Palette, text: impl Into<String>) -> El {
-    label(text, sans(12.5, 18.75, 400.0), p.ink3.c())
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
 }
 
 fn body(text: impl Into<String>, weight: f32, ink: rune::Color) -> El {
-    label(text, sans(13.5, 20.25, weight), ink).wrap()
+    label(text, sans(tokens::TYPE_UI, 21.0, weight), ink).wrap()
 }
 
 /// `.goal`: the card, or nothing when the project has no goal.
@@ -55,7 +55,7 @@ fn head(p: &Palette, goal: &Goal, open: bool) -> El {
     };
     let proposed = goal.state == GoalState::Proposed;
     let met = goal.criteria.iter().filter(|item| item.result == CriterionResult::Passed).count();
-    let title = label(if proposed { "Proposed goal" } else { "Goal" }, sans(13.5, 20.25, 600.0), p.ink.c());
+    let title = label(if proposed { "Proposed goal" } else { "Goal" }, sans(tokens::TYPE_UI, 21.0, 600.0), p.ink.c());
     let outcome = if open { String::new() } else { goal.outcome.replace('\n', " ") };
     row()
         .w_full()
@@ -65,7 +65,13 @@ fn head(p: &Palette, goal: &Goal, open: bool) -> El {
         .items_center()
         .child(el().min_w(14.0).center().child(glyph))
         .child(title)
-        .child(label(outcome, sans(13.5, 20.25, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+        .child(
+            label(outcome, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .truncate(),
+        )
         .children((!proposed).then(|| meta(p, format!("{} · {met}/{} met", goals::status(goal), goal.criteria.len()))))
         .child(icon(if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_UP_W2 }, 14.0, p.ink3.c()))
         .key("goal-head")
@@ -96,14 +102,24 @@ fn work(p: &Palette, project_id: &str, item: &GoalWork, room: bool) -> El {
         GoalPhase::Waiting | GoalPhase::Review => dot(p),
         GoalPhase::Stuck | GoalPhase::Ready | GoalPhase::Blocked => hollow(p),
     };
-    let phase = label(goals::phase_label(item), sans(12.5, 18.75, 400.0), if asks { p.signal.c() } else { p.ink3.c() });
+    let phase = label(
+        goals::phase_label(item),
+        sans(tokens::TYPE_META, 18.75, 400.0),
+        if asks { p.signal.c() } else { p.ink3.c() },
+    );
     let line = row()
         .w_full()
         .gap(9.0)
         .items_center()
         .child(el().w(14.0).center().child(glyph))
-        .child(label(format!("#{}", item.number.0), sans(13.5, 20.25, 400.0), p.ink3.c()))
-        .child(label(&item.title, sans(13.5, 20.25, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+        .child(label(format!("#{}", item.number.0), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()))
+        .child(
+            label(&item.title, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .truncate(),
+        )
         .child(phase)
         .key(format!("goal-work-{}", item.issue_id));
     match item.thread_id.clone() {
@@ -213,7 +229,7 @@ fn field(
     height: f32,
     pick: fn(&mut Form) -> &mut TextEdit,
 ) -> El {
-    let input = text_input(text, sans(13.5, 20.25, 400.0))
+    let input = text_input(text, sans(tokens::TYPE_UI, 21.0, 400.0))
         .key(key)
         .label(name)
         .w_full()

@@ -87,7 +87,7 @@ pub fn working_dots(ink: Color) -> El {
     const STOPS: &[(f32, f32)] = &[(0.0, 0.3), (0.3, 1.0), (0.6, 0.3), (1.0, 0.3)];
     row().gap(3.0).items_center().children((0..4).map(|index| {
         let phase = index as f32 * 0.125;
-        el().size(3.5, 3.5).radius(999.0).fill(ink).cycle(Cycle {
+        el().size(3.5, 3.5).radius(tokens::RADIUS_PILL).fill(ink).cycle(Cycle {
             period: 1.2,
             phase,
             stops: STOPS,
@@ -108,7 +108,12 @@ pub fn clock_time(at: f64) -> String {
 
 /// `.turn-tool`: a 28px icon under a message, or in its toolbar.
 pub fn tool_button(p: &Palette, glyph: &'static Icon, name: &str) -> El {
-    el().size(28.0, 28.0).center().radius(6.0).hover_fill(p.sunken.c()).child(icon(glyph, 15.0, p.ink3.c())).help(name)
+    el().size(28.0, 28.0)
+        .center()
+        .radius(tokens::RADIUS_SMALL)
+        .hover_fill(p.sunken.c())
+        .child(icon(glyph, 15.0, p.ink3.c()))
+        .help(name)
 }
 
 /// Copies a message; a check stands in its place for a moment.
@@ -155,8 +160,8 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
         return icon(&icons::FAILED_W22, 15.0, p.danger.c());
     }
     match state {
-        ThreadState::WaitingOnYou => el().size(8.0, 8.0).radius(999.0).fill(p.signal.c()),
-        ThreadState::Idle => el().size(9.0, 9.0).radius(999.0).border(1.5, p.ink3.c()),
+        ThreadState::WaitingOnYou => el().size(8.0, 8.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
+        ThreadState::Idle => el().size(9.0, 9.0).radius(tokens::RADIUS_PILL).border(1.5, p.ink3.c()),
         ThreadState::ReadyForReview => icon(&icons::READY_W2, 15.0, ink2),
         ThreadState::Landing => icon(&icons::MERGE_W2, 15.0, ink2),
         ThreadState::Resolved => icon(&icons::CHECK_W2, 15.0, ink2),
@@ -282,7 +287,7 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
         .px(10.0)
         .gap(6.0)
         .items_center()
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
         .child(label(shown, style, p.ink.c()));
     if option.is_none() {
@@ -331,7 +336,7 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(label(title, sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c()))
-        .child(label(sub, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
     let head = row().w_full().items_end().gap(12.0).child(text);
     match side {
         Some(side) => head.child(side),
@@ -350,8 +355,8 @@ pub fn window_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El 
     let text = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(label(title, sans(18.0, 19.8, 600.0).tracking(-0.36), p.ink.c()))
-        .child(label(sub, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(title, sans(tokens::TYPE_HEADING, 19.8, 600.0).tracking(-0.36), p.ink.c()))
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
     row().w_full().items_end().gap(12.0).child(text).children(side)
 }
 
@@ -382,12 +387,18 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 ) -> El {
     let segments = choices.iter().map(|&(choice, text)| {
         let on = choice == selected;
-        let base = row().h(30.0).px(12.0).center().radius(8.0);
+        let base = row().h(30.0).px(12.0).center().radius(tokens::RADIUS_CONTROL);
         let base = if on { elevate(base.fill(p.raised.c()), p.control) } else { base };
         base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink2.c() }))
             .on_press(move |s: &mut State| pick(s, choice))
     });
-    row().padding(3.0).gap(2.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).children(segments)
+    row()
+        .padding(3.0)
+        .gap(2.0)
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .children(segments)
 }
 
 /// `.set-list`: a raised group of rows, a hairline between each.
@@ -423,13 +434,9 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
         })));
     }
     if !text.is_empty() {
-        body = body.child(
-            el().py(10.0)
-                .px(16.0)
-                .radius(18.0)
-                .fill(look::bubble(s, p))
-                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)),
-        );
+        body = body.child(el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(
+            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true),
+        ));
     }
     row().w_full().justify_end().child(body)
 }
@@ -488,7 +495,7 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
         .border_layout()
         .child(icon(&icons::FILE, 15.0, p.ink2.c()))
         .child(label(name, sans(13.0, 13.0, 400.0), p.ink.c()).shrink().truncate())
-        .child(label(format_bytes(size), sans(12.0, 12.0, 400.0), p.ink3.c()))
+        .child(label(format_bytes(size), sans(tokens::TYPE_META, 12.5, 400.0), p.ink3.c()))
 }
 
 /// Files waiting in the composer, each with a round remove button (`.attach-staged`).
@@ -508,7 +515,7 @@ pub fn staged_files(s: &State, p: &Palette) -> El {
         let remove = el()
             .size(20.0, 20.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.ink.c())
             .child(icon(&icons::CLOSE_W24, 11.0, p.raised.c()))
             .on_press(move |s: &mut State| {
@@ -527,7 +534,8 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
         .iter()
         .map(|message| {
             let act = |name: &str| {
-                label(name, sans(12.5, 18.75, 500.0), p.ink2.c()).key(format!("{name}-{}", message.request_id))
+                label(name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c())
+                    .key(format!("{name}-{}", message.request_id))
             };
             let id = || message.request_id.clone();
             let (now, edit, remove) = (id(), id(), id());
@@ -537,7 +545,7 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
                 .justify_end()
                 .mt(6.0)
                 .gap(12.0)
-                .child(label("Waiting", sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label("Waiting", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
                 .child(act("Send now").on_press(move |s: &mut State| crate::app::send_now(s, now.clone())));
             // A file that is already in storage cannot go back in the composer here.
             if message.attachments.is_empty() {

@@ -100,7 +100,7 @@ fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>>
 /// `.controls-from`: "from Settings" when a lower layer set the value.
 fn from_note(p: &Palette, scope: ControlsScope, source: Option<ControlsScope>) -> Option<El> {
     let source = source.filter(|source| *source != scope)?;
-    Some(label(format!("from {}", scope_label(source)), sans(12.0, 18.0, 400.0), p.ink3.c()))
+    Some(label(format!("from {}", scope_label(source)), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
 }
 
 /// `.controls-section-title`: small, uppercase.
@@ -108,20 +108,20 @@ fn section_head(p: &Palette, title: &str, note: Option<El>) -> El {
     row()
         .gap(8.0)
         .items_center()
-        .child(label(title.to_uppercase(), sans(12.0, 18.0, 600.0).tracking(0.24), p.ink3.c()))
+        .child(label(title.to_uppercase(), sans(tokens::TYPE_META, 18.75, 600.0).tracking(0.24), p.ink3.c()))
         .children(note)
 }
 
 /// `.controls-row-hint` as a `p`: 12px above and below.
 fn hint_line(p: &Palette, text: &str) -> El {
-    label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap().my(12.0)
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().my(12.0)
 }
 
 /// `.switch`: ink when on, the track when off.
 pub fn switch(p: &Palette, on: bool) -> El {
-    let knob =
-        elevate(el().size(16.0, 16.0).radius(999.0).fill(p.sheet.c()), KNOB).absolute(if on { 17.0 } else { 3.0 }, 3.0);
-    el().size(36.0, 22.0).radius(999.0).fill(if on { p.ink.c() } else { p.track.c() }).child(knob)
+    let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
+        .absolute(if on { 17.0 } else { 3.0 }, 3.0);
+    el().size(36.0, 22.0).radius(tokens::RADIUS_PILL).fill(if on { p.ink.c() } else { p.track.c() }).child(knob)
 }
 
 /// `.controls-row`: a raised line with a hairline inside.
@@ -140,19 +140,26 @@ fn control_row(p: &Palette, compact: bool) -> El {
 }
 
 fn row_text(p: &Palette, text: &str, hint: Option<&str>, tool: bool) -> El {
-    let style = if tool { mono(12.5, 18.75, 500.0) } else { sans(14.0, 21.0, 500.0) };
+    let style = if tool { mono(tokens::TYPE_CODE, 18.75, 500.0) } else { sans(14.0, 21.0, 500.0) };
     col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(2.0)
         .child(label(text, style, p.ink.c()).truncate())
-        .children(hint.map(|hint| label(hint, sans(12.0, 18.0, 400.0), p.ink3.c())))
+        .children(hint.map(|hint| label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())))
 }
 
 /// A `select` at 13px: the sunken box with the up-down chevron.
 fn select(p: &Palette, text: &str, width: Option<f32>) -> El {
-    let base = row().h(38.0).px(8.0).gap(6.0).items_center().radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c());
+    let base = row()
+        .h(38.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c());
     let base = match width {
         Some(width) => base.min_w(width),
         None => base.w_full(),
@@ -373,12 +380,13 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             } else {
                 format!("{} tool{}", tools.len(), if tools.len() == 1 { "" } else { "s" })
             };
-            let tile =
-                row().size(40.0, 40.0).center().radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
-                    monogram(&name),
-                    mono(12.0, 14.0, 600.0),
-                    p.ink.c(),
-                ));
+            let tile = row()
+                .size(40.0, 40.0)
+                .center()
+                .radius(tokens::RADIUS_BUTTON)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(label(monogram(&name), mono(tokens::TYPE_CODE, 14.0, 600.0), p.ink.c()));
             let mut expand = row()
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -387,7 +395,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
                 .items_center()
                 .child(tile)
                 .child(label(&name, sans(14.0, 21.0, 500.0), if on { p.ink.c() } else { p.ink3.c() }).truncate())
-                .child(label(count, sans(12.0, 18.0, 400.0), p.ink3.c()));
+                .child(label(count, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
             if !tools.is_empty() {
                 let toggled = name.clone();
                 expand = expand.child(icon(&icons::CHEVRON_DOWN, 14.0, p.ink2.c())).on_press(move |s: &mut State| {
@@ -429,8 +437,8 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
 
     // Foot: which layer this is, or why the last change failed, and Reset.
     let notice = match &s.controls_error {
-        Some(error) => label(error, sans(12.0, 18.0, 400.0), p.danger.c()),
-        None => label(scope_hint(scope), sans(12.0, 18.0, 400.0), p.ink3.c()),
+        Some(error) => label(error, sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()),
+        None => label(scope_hint(scope), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()),
     };
     let mut foot = row().w_full().gap(12.0).items_center().child(notice.shrink().wrap()).child(el().grow(1.0));
     if !general && !layer_empty(own, scope) {
@@ -651,7 +659,7 @@ pub fn tools_popover(s: &State, p: &Palette) -> El {
         .w_full()
         .mb(8.0)
         .items_center()
-        .child(label("THIS CHAT", sans(12.0, 18.0, 600.0).tracking(0.24), p.ink3.c()))
+        .child(label("THIS CHAT", sans(tokens::TYPE_META, 18.75, 600.0).tracking(0.24), p.ink3.c()))
         .child(el().grow(1.0))
         .child(close);
     let body = col()

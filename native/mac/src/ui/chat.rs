@@ -213,12 +213,14 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
             .radius(tokens::RADIUS_CONTROL)
             .child(icon(glyph, 15.0, if on { p.ink.c() } else { p.ink3.c() }))
             .children(
-                (on || !short).then(|| label(text, sans(13.5, 20.25, 500.0), if on { p.ink.c() } else { p.ink3.c() })),
+                (on || !short).then(|| {
+                    label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), if on { p.ink.c() } else { p.ink3.c() })
+                }),
             )
             .children(count.map(|count| {
-                row().h(17.0).min_w(17.0).px(5.0).center().radius(999.0).fill(p.signal.c()).child(label(
+                row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.signal.c()).child(label(
                     count.to_string(),
-                    sans(11.0, 17.0, 600.0),
+                    sans(tokens::TYPE_MICRO, 17.0, 600.0),
                     p.sheet.c(),
                 ))
             }));
@@ -265,9 +267,9 @@ fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
     let dot = hidden && s.data.threads.iter().any(is_waiting);
     icon_button(p, &icons::PANEL_RIGHT)
-        .children(
-            dot.then(|| el().size(7.0, 7.0).radius(999.0).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)),
-        )
+        .children(dot.then(|| {
+            el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)
+        }))
         .help(if hidden { "Open the side panel" } else { "Close the side panel" })
         .key("panel-toggle")
         .on_press(|s: &mut State| {
@@ -403,7 +405,7 @@ fn project_buttons(s: &State, p: &Palette) -> Option<El> {
             .h(30.0)
             .px(12.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.raised.c())
             .border(1.0, p.line.c())
             .hover_fill(p.sunken.c())
@@ -433,7 +435,7 @@ fn message(s: &State, p: &Palette, at: &At, reactions: &[Reaction], text: &str, 
         row().padding(3.0).gap(1.0).items_center().radius(tokens::RADIUS_CONTROL).fill(p.raised.c()),
         p.control,
     )
-    .child(label(when, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
+    .child(label(when, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
     .child(reactions::button(s, p, &at.id, reactions))
     .child(tool_button(p, &icons::REPLY, "Reply").key(format!("reply-{}", at.id)).on_press(reply))
     .child(copy_button(s, p, &at.id, text))
@@ -472,11 +474,11 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(el().w(11.0))
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
-        .child(label(title, sans(15.0, 22.5, 400.0), p.ink3.c()));
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()));
     let mark = thread.and_then(|thread| match thread.state {
         ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
         ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
-        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(999.0).fill(p.signal.c())),
+        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
         ThreadState::Idle => None,
     });
     if let Some(mark) = mark {
@@ -500,7 +502,7 @@ fn from_thread_head(p: &Palette, title: &str) -> El {
 
 /// `.from-thread-meta`: the pull request link and the test count under a report.
 fn report_meta(p: &Palette, report: &WorkerReport) -> El {
-    let style = sans(12.5, 18.75, 400.0);
+    let style = sans(tokens::TYPE_META, 18.75, 400.0);
     let mut meta = row().mt(8.0).gap(14.0);
     if let Some(url) = &report.pr_url {
         let number = url.rsplit('/').next().unwrap_or("");
@@ -562,7 +564,7 @@ fn filter_menu(s: &mut State, tx: &mut Tx) {
 
 /// `.rail-threads`: a search box, a filter and a plain list of threads.
 fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
-    let input = text_input(&s.thread_query, sans(13.5, 20.25, 400.0))
+    let input = text_input(&s.thread_query, sans(tokens::TYPE_UI, 21.0, 400.0))
         .key("thread-search")
         .label("Search threads")
         .placeholder("Search threads", p.ink3.c())
@@ -605,7 +607,8 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             Filter::Waiting => "Nothing needs you.",
             Filter::Resolved => "No resolved threads.",
         };
-        let text = label(text, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(220.0);
+        let text =
+            label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(220.0);
         col().w_full().grow(1.0).center().child(text)
     } else {
         col()
@@ -631,7 +634,7 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).
 fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let changes = changes::of(thread);
     let open: Vec<_> = changes.iter().filter(|change| changes::is_open(change)).collect();
     let status = changes::status(thread, &s.data.change_checks, &s.data.change_reviews, s.now);
@@ -664,7 +667,7 @@ fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
 
 /// `.rail-thread`: a thread's state, title, open change and age.
 fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
     let open = Route::Thread(thread.project_id.clone(), thread.id.clone());
     let meta = if sign_in {
@@ -674,7 +677,7 @@ fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
     } else {
         label(ago(thread.updated_at.0, s.now), small, p.ink3.c())
     };
-    let title = label(&thread.title, sans(13.5, 20.25, 400.0), p.ink.c());
+    let title = label(&thread.title, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c());
     let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
     row()
         .key(format!("panel-{}", thread.id))

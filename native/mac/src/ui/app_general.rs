@@ -53,10 +53,10 @@ fn theme(s: &State, p: &Palette, choice: Appearance, name: &str) -> El {
         Appearance::Light => vec![drawing(LIGHT, 168.0)],
         Appearance::Dark => vec![drawing(DARK, 168.0)],
     };
-    let preview = row().size(168.0, 96.0).radius(12.0).clip_rounded(12.0).children(halves);
+    let preview = row().size(168.0, 96.0).radius(tokens::RADIUS_CARD).clip_rounded(12.0).children(halves);
     let ring = if on { (2.0, p.ink.c()) } else { (1.0, p.line.c()) };
     // The ring stands off the picture, so the picture keeps its place when it is picked.
-    let framed = el().padding(4.0).radius(16.0).border(ring.0, ring.1).child(preview);
+    let framed = el().padding(4.0).radius(tokens::RADIUS_COMPOSER).border(ring.0, ring.1).child(preview);
     let style = sans(13.0, 19.5, if on { 500.0 } else { 400.0 });
     col()
         .key(format!("theme-{name}"))

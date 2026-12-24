@@ -111,13 +111,14 @@ export const connectPage = (url: URL, accessToken: string) => {
 
   const handoff: Handoff = { port, state, access: accessToken, web: url.origin };
 
+  // The dark colors of packages/design/src/Tokens.ts, by hand: this Worker imports nothing.
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Connect the app</title>
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,sans-serif;background:#161616;color:#ededed}
-main{max-width:420px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0 8px}p{color:#a0a0a0;margin:0 0 24px}
-button{font:inherit;font-weight:600;padding:10px 20px;border-radius:10px;border:1px solid #3a3a3a;background:#ededed;color:#161616;cursor:pointer}
+body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,sans-serif;background:#181918;color:#ededea}
+main{max-width:420px;padding:32px;text-align:center}h1{font-size:20px;margin:0 0 8px}p{color:#b0b0aa;margin:0 0 24px}
+button{font:inherit;font-weight:600;padding:10px 20px;border-radius:9px;border:0;background:#ededea;color:#171716;cursor:pointer}
 </style></head><body><main>
 <h1>Connect the app</h1>
 <p id="text">Checking that you are signed in to Farstep here.</p>

@@ -28,7 +28,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
     let find = |state: Progress| tasks.iter().find(|task| task.state == state);
     let now = find(Progress::Working).or_else(|| find(Progress::Waiting));
     let done = tasks.iter().filter(|task| task.state == Progress::Done).count();
-    let meta = sans(12.5, 18.75, 400.0);
+    let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let head = row()
         .w_full()
         .h(38.0)
@@ -37,7 +37,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
         .items_center()
         .child(spinner(13.0, p, p.primary.c()))
         .child(
-            label(now.map_or("Finishing", |task| task.title.as_str()), sans(13.5, 20.25, 400.0), p.ink.c())
+            label(now.map_or("Finishing", |task| task.title.as_str()), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())
                 .grow(1.0)
                 .flex_basis(0.0)
                 .min_w(0.0)
@@ -48,13 +48,14 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
         .key("tasks")
         .on_press(|s: &mut State| s.tasks_open = !s.tasks_open);
     let rows = tasks.iter().map(|task| {
-        let mark = el().size(13.0, 13.0).mt(3.0).radius(999.0).center();
+        let mark = el().size(13.0, 13.0).mt(3.0).radius(tokens::RADIUS_PILL).center();
         let (mark, ink, weight) = match task.state {
             Progress::Done => (mark.child(icon(&icons::CHECK_W24, 12.0, p.ink3.c())), p.ink3.c(), 400.0),
             Progress::Working => (mark.border(4.0, p.ink.c()), p.ink.c(), 500.0),
             Progress::Waiting => (mark.border(1.5, p.ink3.c()), p.ink2.c(), 400.0),
         };
-        let title = label(&task.title, sans(13.5, 20.25, weight), ink).wrap().grow(1.0).flex_basis(0.0).min_w(0.0);
+        let title =
+            label(&task.title, sans(tokens::TYPE_UI, 21.0, weight), ink).wrap().grow(1.0).flex_basis(0.0).min_w(0.0);
         row().w_full().py(4.0).gap(9.0).child(mark).child(title)
     });
     let list = s.tasks_open.then(|| {
@@ -81,11 +82,11 @@ fn jump(s: &State, p: &Palette) -> El {
             .items_center()
             .fill(p.notice.c())
             .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.on_notice.c()))
-            .child(label("New messages", sans(13.5, 20.25, 500.0), p.on_notice.c()))
+            .child(label("New messages", sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.on_notice.c()))
     } else {
         el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
     };
-    let button = elevate(button.radius(999.0), p.control)
+    let button = elevate(button.radius(tokens::RADIUS_PILL), p.control)
         .key("jump-latest")
         .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
     row().w_full().justify_center().mb(8.0).child(button)
@@ -100,7 +101,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
         Some(url) => format!("#{}", changes::number(url)),
         None => format!("+{} −{}", change.insertions.0, change.deletions.0),
     };
-    let style = sans(13.5, 20.25, 500.0);
+    let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
     let chip = row()
         .h(38.0)

@@ -17,7 +17,7 @@ use crate::memory::{
 };
 use crate::theme::{mix, mono, sans};
 
-const META: f32 = 12.0;
+const META: f32 = tokens::TYPE_META;
 
 fn small(p: &Palette, text: &str, primary: bool) -> El {
     button(p, text, primary, 32.0)
@@ -40,7 +40,7 @@ fn toolbar(s: &State, p: &Palette) -> El {
     .radius(tokens::RADIUS_CONTROL)
     .child(icon(&icons::SEARCH, 15.0, p.ink3.c()))
     .child(
-        text_input(&s.memory.query, sans(13.5, 20.25, 400.0))
+        text_input(&s.memory.query, sans(tokens::TYPE_UI, 21.0, 400.0))
             .key("mem-search")
             .label("Search memory")
             .placeholder("Search memory", p.ink3.c())
@@ -60,11 +60,15 @@ fn topic_row(p: &Palette, path: &str, topic: &Topic, change: Option<&Change>, se
         title = title.child(icon(&icons::BOOK, 14.0, p.ink3.c()));
     }
     title = title.child(
-        label(&topic.title, sans(13.5, 20.25, 500.0), if topic.is_index { p.ink3.c() } else { p.ink.c() })
-            .grow(1.0)
-            .flex_basis(0.0)
-            .shrink()
-            .truncate(),
+        label(
+            &topic.title,
+            sans(tokens::TYPE_CONTROL, 19.5, 500.0),
+            if topic.is_index { p.ink3.c() } else { p.ink.c() },
+        )
+        .grow(1.0)
+        .flex_basis(0.0)
+        .shrink()
+        .truncate(),
     );
     if let Some(change) = change {
         title = title.child(label(ago(change.at, now), sans(META, 18.0, 400.0), p.ink3.c()));
@@ -76,9 +80,9 @@ fn topic_row(p: &Palette, path: &str, topic: &Topic, change: Option<&Change>, se
         .pb(10.0)
         .px(12.0)
         .gap(2.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .child(title)
-        .child(label(&topic.description, sans(12.5, 18.125, 400.0), p.ink3.c()).wrap().max_lines(2))
+        .child(label(&topic.description, sans(tokens::TYPE_META, 18.125, 400.0), p.ink3.c()).wrap().max_lines(2))
         .on_press(move |s: &mut State| memory::pick_topic(s, picked.clone()));
     let body = if selected { body.fill(p.bubble.c()) } else { body.hover_fill(p.sunken.c()) };
     if topic.is_index {
@@ -100,10 +104,10 @@ fn change_row(p: &Palette, change: &Change, title: &str, selected: bool, exists:
     let mut line = row()
         .w_full()
         .min_w(0.0)
-        .child(label(format!("{} ", change.verb), sans(13.5, 20.25, 400.0), p.ink2.c()))
-        .child(label(title, sans(13.5, 20.25, 500.0), p.ink.c()).shrink().truncate());
+        .child(label(format!("{} ", change.verb), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2.c()))
+        .child(label(title, sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c()).shrink().truncate());
     if !exists {
-        line = line.child(label(" (deleted)", sans(13.5, 20.25, 400.0), p.ink3.c()));
+        line = line.child(label(" (deleted)", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()));
     }
     let text = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(1.0).child(line).child(label(
         format!("{} · {}", change.who, ago(change.at, now)),
@@ -116,7 +120,7 @@ fn change_row(p: &Palette, change: &Change, title: &str, selected: bool, exists:
         .py(10.0)
         .px(12.0)
         .gap(10.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .child(dot(p, change.verb == "Deleted"))
         .child(text)
         .on_press(move |s: &mut State| memory::pick_change(s, path.clone(), commit.clone()));
@@ -128,7 +132,7 @@ fn list_note(p: &Palette, text: impl Into<String>) -> El {
 }
 
 fn hint(p: &Palette, text: impl Into<String>, bad: bool) -> El {
-    label(text, sans(12.5, 18.75, 400.0), if bad { p.danger.c() } else { p.ink3.c() })
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), if bad { p.danger.c() } else { p.ink3.c() })
         .grow(1.0)
         .flex_basis(0.0)
         .shrink()
@@ -154,7 +158,13 @@ fn pane_head(p: &Palette, title: &str, actions: Vec<El>) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(label(title, sans(18.0, 24.3, 600.0), p.ink.c()).grow(1.0).flex_basis(0.0).shrink().truncate())
+        .child(
+            label(title, sans(tokens::TYPE_HEADING, 24.3, 600.0), p.ink.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .shrink()
+                .truncate(),
+        )
         .child(row().gap(2.0).children(actions))
 }
 
@@ -165,13 +175,13 @@ fn pane_meta(p: &Palette, path: &str, rest: String) -> El {
         .mt(-6.0)
         .mb(4.0)
         .items_center()
-        .child(label(path, mono(12.0, 18.75, 400.0), p.ink3.c()))
-        .child(label(rest, sans(12.5, 18.75, 400.0), p.ink3.c()).shrink().truncate())
+        .child(label(path, mono(tokens::TYPE_CODE, 19.531, 400.0), p.ink3.c()))
+        .child(label(rest, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink().truncate())
 }
 
 /// `.mem-body-input`: the text of a topic, in a field.
 fn body_input(s: &State, p: &Palette, monospace: bool, placeholder: &str) -> El {
-    let style = if monospace { mono(13.0, 20.8, 400.0) } else { sans(14.5, 23.2, 400.0) };
+    let style = if monospace { mono(13.0, 20.8, 400.0) } else { sans(tokens::TYPE_PROSE, 24.8, 400.0) };
     text_input(&s.memory.draft, style)
         .key("mem-body")
         .label("What to remember")
@@ -180,7 +190,7 @@ fn body_input(s: &State, p: &Palette, monospace: bool, placeholder: &str) -> El 
         .grow(1.0)
         .py(12.0)
         .px(14.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .placeholder(placeholder, p.ink3.c())
@@ -206,7 +216,7 @@ fn pane_box() -> El {
 
 /// The form of a new topic: a title, the text, and where it is saved.
 fn compose(s: &State, p: &Palette, scoped: bool, taken: &[String]) -> El {
-    let title = text_input(&s.memory.title, sans(18.0, 27.0, 600.0))
+    let title = text_input(&s.memory.title, sans(tokens::TYPE_HEADING, 27.0, 600.0))
         .key("mem-title")
         .label("Title")
         .w_full()
@@ -246,7 +256,7 @@ fn history(s: &State, p: &Palette, path: &str) -> El {
     }
     let rows = versions.iter().enumerate().map(|(index, version)| {
         let (file, commit) = (path.to_owned(), version.commit.clone());
-        let mut line = row().items_center().child(label(version.verb, sans(13.5, 20.25, 400.0), p.ink2.c()));
+        let mut line = row().items_center().child(label(version.verb, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2.c()));
         if Some(version.commit.as_str()) == newest {
             line = line.child(
                 row()
@@ -256,7 +266,7 @@ fn history(s: &State, p: &Palette, path: &str) -> El {
                     .radius(tokens::RADIUS_PILL)
                     .fill(p.sunken.c())
                     .border(1.0, p.line.c())
-                    .child(label("Current", sans(11.5, 17.25, 400.0), p.ink3.c())),
+                    .child(label("Current", sans(tokens::TYPE_MICRO, 16.5, 400.0), p.ink3.c())),
             );
         }
         let text = col().grow(1.0).min_w(0.0).gap(1.0).child(line).child(label(
@@ -270,7 +280,7 @@ fn history(s: &State, p: &Palette, path: &str) -> El {
             .py(10.0)
             .px(12.0)
             .gap(10.0)
-            .radius(10.0)
+            .radius(tokens::RADIUS_BUTTON)
             .child(dot(p, version.verb == "Deleted"))
             .child(text)
             .on_press(move |s: &mut State| memory::pick_version(s, file.clone(), commit.clone()));
@@ -296,7 +306,7 @@ fn history(s: &State, p: &Palette, path: &str) -> El {
     match content {
         None => view = view.child(note(p, "The topic was deleted in this version.")),
         Some(content) => {
-            view = view.child(prose_sized(&topic_of(path, content).body, p, 15.0));
+            view = view.child(prose_sized(&topic_of(path, content).body, p, tokens::TYPE_PROSE));
             if Some(showing) != newest {
                 let (file, text) = (path.to_owned(), content.clone());
                 let restore = small(p, "Restore this version", true).key("mem-restore");
@@ -344,7 +354,7 @@ fn reader(s: &State, p: &Palette, file: &MemoryFile, change: Option<&Change>) ->
     } else if topic.body.is_empty() {
         note(p, "This topic is empty.")
     } else {
-        prose_sized(&topic.body, p, 15.0)
+        prose_sized(&topic.body, p, tokens::TYPE_PROSE)
     };
     pane_box().child(pane_head(p, &topic.title, actions)).child(pane_meta(p, &file.path, rest)).child(body)
 }
@@ -366,7 +376,7 @@ fn empty_state(p: &Palette, scoped: bool) -> El {
                 .size(40.0, 40.0)
                 .mb(6.0)
                 .center()
-                .radius(12.0)
+                .radius(tokens::RADIUS_CARD)
                 .fill(p.sunken.c())
                 .border(1.0, p.line.c())
                 .child(icon(&icons::BOOK, 20.0, p.ink2.c())),
@@ -562,7 +572,7 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
     ));
 
     let diff_line = |added: Option<bool>, text: String, first: bool| {
-        let style = sans(13.5, 20.25, 400.0);
+        let style = sans(tokens::TYPE_UI, 21.0, 400.0);
         let mut line = row().w_full().py(7.0).px(12.0).gap(10.0);
         if !first {
             line = line.border_sides([1.0, 0.0, 0.0, 0.0], p.line.c()).border_layout();
@@ -570,11 +580,11 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
         match added {
             Some(true) => line
                 .fill(mix(p.ink, p.raised, 0.04))
-                .child(label("+", mono(13.5, 20.25, 400.0), p.ink3.c()).w(10.0))
+                .child(label("+", mono(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).w(10.0))
                 .child(label(text, style, p.ink.c()).grow(1.0).flex_basis(0.0).shrink().wrap()),
             Some(false) => {
                 let end = text.len();
-                line.child(label("−", mono(13.5, 20.25, 400.0), p.ink3.c()).w(10.0)).child(
+                line.child(label("−", mono(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).w(10.0)).child(
                     label(text, style, p.ink3.c()).grow(1.0).flex_basis(0.0).shrink().wrap().strike(
                         0,
                         end,
@@ -589,11 +599,13 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
         None => {
             let text = format!("The whole topic ({})", change.path);
             let end = text.len();
-            vec![row().w_full().py(7.0).px(12.0).child(label(text, sans(13.5, 20.25, 400.0), p.ink3.c()).strike(
-                0,
-                end,
-                Some(mix(p.ink3, p.raised, 0.6)),
-            ))]
+            vec![row().w_full().py(7.0).px(12.0).child(
+                label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).strike(
+                    0,
+                    end,
+                    Some(mix(p.ink3, p.raised, 0.6)),
+                ),
+            )]
         }
         Some(content) => {
             let changed = changed_lines(change.previous.as_deref(), Some(content));

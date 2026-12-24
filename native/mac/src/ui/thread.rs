@@ -375,7 +375,7 @@ pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
 /// `.thread-head`: crumb, title, state pill and Resolve.
 fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &ThreadSummary, title_at: f32) -> El {
     let glyph = match thread.state {
-        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()),
+        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
         ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
         _ => icon(&icons::CLOCK_W22, 12.0, p.ink2.c()),
     };
@@ -389,7 +389,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(glyph)
-        .child(label(state_label(thread.state), sans(12.0, 18.0, 500.0), pill_ink));
+        .child(label(state_label(thread.state), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
@@ -417,11 +417,11 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                 .h(32.0)
                 .px(10.0)
                 .items_center()
-                .radius(8.0)
+                .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .border(1.0, p.line.c())
                 .child(
-                    text_input(edit, sans(15.0, 21.0, 600.0))
+                    text_input(edit, sans(tokens::TYPE_PROSE, 21.0, 600.0))
                         .key(s.at("thread-rename"))
                         .label("Thread title")
                         .color(p.ink.c())
@@ -512,13 +512,13 @@ fn turn_tools(shown: bool, tools: impl IntoIterator<Item = El>) -> El {
 }
 
 fn turn_time(p: &Palette, at: f64) -> El {
-    label(clock_time(at), sans(12.5, 18.75, 400.0), p.ink3.c()).px(6.0).group_opacity(0.0, 1.0)
+    label(clock_time(at), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).px(6.0).group_opacity(0.0, 1.0)
 }
 
 /// An owner message while it is edited, in its own place (`editBox`).
 fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
     let right = s.right;
-    let input = text_input(text, sans(14.5, 22.475, 400.0))
+    let input = text_input(text, sans(tokens::TYPE_PROSE, 24.025, 400.0))
         .key(s.at("turn-edit"))
         .label("Edit message")
         .w_full()
@@ -538,13 +538,23 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .w_full()
         .gap(6.0)
         .items_center()
-        .child(label(note, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap().pl(4.0).grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(
+            label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
+                .wrap()
+                .pl(4.0)
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0),
+        )
         .child(button(p, "Cancel", false, 32.0).key("edit-cancel").on_press(|s: &mut State| s.editing = None))
         .child(button(p, "Send", true, 32.0).key("edit-send").on_press(submit_edit));
-    elevate(col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(18.0).fill(p.raised.c()), p.control)
-        .child(input)
-        .children(files)
-        .child(foot)
+    elevate(
+        col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(tokens::RADIUS_COMPOSER).fill(p.raised.c()),
+        p.control,
+    )
+    .child(input)
+    .children(files)
+    .child(foot)
 }
 
 /// What a block is in its turn, for the space above it.
@@ -683,10 +693,10 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results),
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text } => {
-                let meta = sans(12.5, 18.75, 400.0);
+                let meta = sans(tokens::TYPE_META, 18.75, 400.0);
                 let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
                     title_of(thread_id).unwrap_or(title),
-                    sans(12.5, 18.75, 500.0),
+                    sans(tokens::TYPE_META, 18.75, 500.0),
                     p.ink.c(),
                 ));
                 col()
@@ -751,9 +761,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                         .min_w(0.0)
                         .gap(1.0)
                         .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                        .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c())),
+                        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
                 )
-                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()));
+                .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
                 if opens {
                     card.key(format!("artifact-{id}"))
                         .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
@@ -847,8 +857,8 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         .radius(tokens::RADIUS_CARD)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(el().size(7.0, 7.0).radius(999.0).fill(p.signal.c()))
-        .child(label(reason, sans(13.5, 20.25, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
+        .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
+        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
     if let Some(url) = thread.reauth_url.clone() {
         banner = banner.child(button(p, "Sign in again", false, 32.0).key("banner-sign-in").on_press(
             move |_: &mut State, tx: &mut Tx| {
@@ -880,7 +890,7 @@ fn plan_of(input: &str) -> String {
 /// One answer with the number key that picks it (`choice`).
 fn choice(p: &Palette, text: &str, number: &str, primary: bool) -> El {
     let ink = if primary { p.on_ink.c() } else { p.ink3.c() };
-    button(p, text, primary, 36.0).gap(8.0).child(label(number, sans(12.0, 16.0, 400.0), ink).opacity(0.7))
+    button(p, text, primary, 36.0).gap(8.0).child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), ink).opacity(0.7))
 }
 
 /// An answer with no border, for one that should not stand out.
@@ -893,7 +903,7 @@ fn quiet_choice(p: &Palette, text: &str, number: &str) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.sunken.c())
         .child(label(text, sans(13.0, 16.0, 500.0), p.ink2.c()))
-        .child(label(number, sans(12.0, 16.0, 400.0), p.ink3.c()).opacity(0.7))
+        .child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()).opacity(0.7))
 }
 
 /// `ApprovalCard`: allow a tool call once, for the chat, or deny it and say what to do instead.
@@ -953,7 +963,7 @@ fn approval_card(
     } else if let Some(text) = super::merging::grant_asked(tool, input) {
         label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap().w_full()
     } else {
-        label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
+        label(input_preview(input), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c())
             .wrap()
             .selectable(true)
             .w_full()
@@ -981,7 +991,7 @@ fn approval_card(
                     .h(36.0)
                     .py(7.0)
                     .px(12.0)
-                    .radius(10.0)
+                    .radius(tokens::RADIUS_BUTTON)
                     .fill(p.sunken.c())
                     .border(1.0, p.line.c())
                     .on_edit(move |s: &mut State| s.side(right).deny_text())
@@ -1107,9 +1117,9 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
 
 /// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.
 fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
-    let from = label("Forwarded from project chat", sans(12.5, 18.75, 400.0), p.ink3.c());
+    let from = label("Forwarded from project chat", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
     let note = (!forwarded.note.is_empty()).then(|| {
-        label(format!("With a note: {}", forwarded.note), sans(12.5, 18.75, 400.0), p.ink2.c())
+        label(format!("With a note: {}", forwarded.note), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
             .wrap()
             .align(rune::Align::End)
             .shrink()
@@ -1176,8 +1186,8 @@ const KNOB: &[Shadow] =
 
 /// `.pr-autofix`: whether the thread fixes failing CI and review comments by itself.
 fn auto_fix_row(p: &Palette, on: bool) -> El {
-    let knob =
-        elevate(el().size(16.0, 16.0).radius(999.0).fill(p.sheet.c()), KNOB).absolute(if on { 17.0 } else { 3.0 }, 3.0);
+    let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
+        .absolute(if on { 17.0 } else { 3.0 }, 3.0);
     let track = if on { p.ink.c() } else { p.track.c() };
     let hint = if on { "Fixes CI and review comments" } else { "Off" };
     row()
@@ -1189,10 +1199,10 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
         .border_layout()
         .child(col().gap(2.0).child(label("Auto-fix", sans(13.0, 19.5, 600.0), p.ink.c())).child(label(
             hint,
-            sans(12.0, 18.0, 400.0),
+            sans(tokens::TYPE_META, 18.75, 400.0),
             p.ink3.c(),
         )))
-        .child(el().size(36.0, 22.0).radius(999.0).fill(track).child(knob))
+        .child(el().size(36.0, 22.0).radius(tokens::RADIUS_PILL).fill(track).child(knob))
 }
 
 /// `.pr-card`: the pull request, its checks and the two actions.
@@ -1221,11 +1231,11 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
                 .child(el().grow(1.0))
                 .child(label(status, small, p.ink3.c())),
         )
-        .child(label(&thread.title, sans(14.5, 19.575, 600.0), p.ink.c()))
+        .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()))
         .child(
             label(
                 format!("{} → {base}", thread.branch.as_deref().unwrap_or("branch")),
-                mono(12.0, 16.0, 400.0),
+                mono(tokens::TYPE_CODE, 16.0, 400.0),
                 p.ink3.c(),
             )
             .truncate(),
@@ -1243,7 +1253,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
                 .items_center()
                 .child(icon(glyph, 13.0, color))
                 .child(label(&check.name, small, p.ink.c()).grow(1.0).truncate())
-                .child(label(check_note(check), sans(12.0, 18.0, 400.0), p.ink3.c()))
+                .child(label(check_note(check), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         })));
     }
     card = card
@@ -1253,7 +1263,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
     let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
     let host = url.to_owned();
     let view = row().w_full().justify_center().child(
-        label("View on GitHub", sans(12.5, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
+        label("View on GitHub", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
             move |_: &mut State, tx: &mut Tx| {
                 let _ = tx.open_url_redacted(&host);
             },
@@ -1286,7 +1296,7 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
     // A reviewer has no branch of its own and sends no report.
     let own = thread.kind == ThreadKind::Worker;
     let facts = col()
-        .child(el().mb(6.0).child(label("Thread", sans(12.5, 18.75, 500.0), p.ink3.c())))
+        .child(el().mb(6.0).child(label("Thread", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())))
         .child(fact("Started by", project.to_owned()))
         .child(fact("Model", model))
         .child(fact("Credential", credential))

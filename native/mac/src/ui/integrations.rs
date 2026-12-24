@@ -379,7 +379,7 @@ fn linear(s: &State, p: &Palette, room: f32) -> Option<El> {
     };
     let heading = at.map(|at| {
         let name = ["Create the app in Linear", "Paste its keys", "Approve it"][at - 1];
-        label(name, sans(15.0, 22.5, 600.0), p.ink.c())
+        label(name, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c())
     });
     let children = [
         at.map(|at| steps(p, at, 3)),

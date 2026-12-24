@@ -24,7 +24,7 @@ pub fn section(p: &Palette, title: &str, side: Option<El>, children: impl IntoIt
         .min_h(if side.is_some() { 32.0 } else { 0.0 })
         .mb(6.0)
         .items_center()
-        .child(label(title, sans(15.0, 22.5, 600.0), p.ink.c()).grow(1.0))
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).grow(1.0))
         .children(side);
     col().w_full().child(head).children(children)
 }
@@ -110,14 +110,14 @@ pub fn segments<T: Copy + PartialEq + 'static>(
 ) -> El {
     let segments = choices.iter().map(|&(choice, text)| {
         let on = Some(choice) == selected;
-        let base = row().h(28.0).px(12.0).center().radius(8.0);
+        let base = row().h(28.0).px(12.0).center().radius(tokens::RADIUS_CONTROL);
         let base = if on { base.fill(p.side_selected.c()) } else { base };
         let pick = pick.clone();
         base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink3.c() }))
             .key(format!("segment-{text}"))
             .on_press(move |s: &mut State| pick(s, choice))
     });
-    row().padding(2.0).gap(2.0).radius(10.0).fill(p.bubble.c()).children(segments)
+    row().padding(2.0).gap(2.0).radius(tokens::RADIUS_BUTTON).fill(p.bubble.c()).children(segments)
 }
 
 /// `.st-more`: a quiet line that opens what almost nobody needs.
@@ -148,7 +148,7 @@ pub fn tile(logo: &'static Icon, size: f32) -> El {
 /// `.avatar`: the first letter of a name.
 pub fn avatar(p: &Palette, name: &str, size: f32) -> El {
     let first: String = name.trim().chars().take(1).flat_map(char::to_uppercase).collect();
-    el().size(size, size).radius(999.0).fill(p.avatar.c()).center().child(label(
+    el().size(size, size).radius(tokens::RADIUS_PILL).fill(p.avatar.c()).center().child(label(
         if first.is_empty() { "·".to_owned() } else { first },
         sans(size * 0.4, size * 0.6, 600.0),
         p.ink.c(),
@@ -165,7 +165,7 @@ pub fn input(p: &Palette, key: &'static str, title: &str, edit: &TextEdit, code:
         .min_h(38.0)
         .py(8.0)
         .px(12.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .placeholder(placeholder, p.ink3.c())
@@ -179,7 +179,7 @@ pub fn share(input: El) -> El {
 
 /// `.field`: a small label over an input.
 pub fn field(p: &Palette, title: &str, input: El) -> El {
-    col().w_full().gap(6.0).child(label(title, sans(12.5, 18.75, 500.0), p.ink2.c())).child(input)
+    col().w_full().gap(6.0).child(label(title, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c())).child(input)
 }
 
 /// `.button-row`.
@@ -196,11 +196,11 @@ pub fn copy_row(s: &State, p: &Palette, id: &'static str, value: &str) -> El {
         .h(36.0)
         .px(12.0)
         .items_center()
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(
-            label(value, mono(12.5, 18.75, 400.0), p.ink.c())
+            label(value, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c())
                 .selectable(true)
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -235,20 +235,23 @@ pub fn dialog(
         .gap(12.0)
         .items_center()
         .child(tile(logo, 40.0))
-        .child(label(title, sans(17.0, 25.5, 600.0), p.ink.c()).grow(1.0))
+        .child(label(title, sans(tokens::TYPE_HEADING, 27.0, 600.0), p.ink.c()).grow(1.0))
         .child(icon_button(p, &icons::CLOSE).help("Close").key("service-close").on_press(close));
     let inner = col().w_full().padding(24.0).gap(16.0).child(head).children(body);
-    let sheet = elevate(col().w(520.0).max_h(room - 48.0).radius(18.0).fill(p.sheet.c()).clip_rounded(18.0), p.e2)
-        .child(
-            col()
-                .key("service-scroll")
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(inner),
-        )
-        .key("service-dialog")
-        .modal(true, close);
+    let sheet = elevate(
+        col().w(520.0).max_h(room - 48.0).radius(tokens::RADIUS_COMPOSER).fill(p.sheet.c()).clip_rounded(18.0),
+        p.e2,
+    )
+    .child(
+        col()
+            .key("service-scroll")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(inner),
+    )
+    .key("service-dialog")
+    .modal(true, close);
     col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(p.scrim.c()).center().child(sheet)
 }

@@ -34,6 +34,12 @@ colors:
   ink-3-dark: "#86867F"
   on-ink: "#FFFFFF"
   on-ink-dark: "#171716"
+  code-keyword: "#7A3E9D"
+  code-keyword-dark: "#C9A3E6"
+  code-string: "#3D6B3A"
+  code-string-dark: "#A3C99B"
+  code-number: "#8A5A00"
+  code-number-dark: "#DCB878"
   hue-gray: "#66665F"
   hue-gray-dark: "#A5A59E"
   hue-violet: "#6D4AD8"
@@ -55,9 +61,14 @@ typography:
     fontWeight: 600
     lineHeight: 1.1
     letterSpacing: "-0.02em"
+  card-title:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "20px"
+    fontWeight: 600
+    lineHeight: 1.3
   heading:
     fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
-    fontSize: "15px"
+    fontSize: "18px"
     fontWeight: 600
     lineHeight: 1.4
   prose:
@@ -85,12 +96,19 @@ typography:
     fontSize: "12.5px"
     fontWeight: 400
     lineHeight: 1.5
+  micro:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1.4
 rounded:
+  small: "6px"
   control: "8px"
   button: "9px"
   card: "12px"
   sheet: "14px"
   composer: "18px"
+  window: "20px"
   pill: "999px"
 spacing:
   hair: "2px"
@@ -131,7 +149,7 @@ components:
   input:
     backgroundColor: "{colors.sunken}"
     textColor: "{colors.ink}"
-    rounded: "10px"
+    rounded: "{rounded.button}"
     padding: "8px 12px"
     height: "38px"
   card:
@@ -193,6 +211,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 - **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
 - **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
+- **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
 
 ### Neutral
 
@@ -221,18 +240,24 @@ Figtree is round and light, so small gray text stays friendly. Size and shade ma
 ### Hierarchy
 
 - **Title** (600, 26px, 1.1, -0.02em): the one title of a page.
-- **Heading** (600, 15px, 1.4): a section, or a heading in the text of an agent. Answers do not have large headings.
-- **Prose** (400, 15.5px, 1.5): the text of an agent.
+- **Card title** (600, 20px, 1.3): the name of a settings page, a large number on a card.
+- **Heading** (600, 18px, 1.4): a section of a page. A heading in the text of an agent has the size of the prose, because an answer does not have large headings.
+- **Prose** (400, 15.5px, 1.5): the text of an agent, the owner's messages and the message box.
 - **UI** (400, 14px, 1.5): rows, menus, settings.
 - **Control** (500, 13px): buttons, tabs, segments.
 - **Meta** (400, 12.5px): times, hints, the second line of a row.
 - **Code** (400, 12.5px, Geist Mono): code, commands, branches, files.
+- **Micro** (500, 11px): counts, badges and letters in a small tile. Nothing is smaller.
 
 Numbers that change, such as time and cost, use tabular figures.
 
 ### Named Rules
 
 **The One Sans Rule.** All text is Figtree. Code, branches, commands and file names are Geist Mono. There is no serif anywhere, the name of the product included.
+
+**The Small Set Rule.** A text size or a corner is one of the tokens. Do not write a number of pixels between two of them.
+
+Three places have sizes of their own: the headings of farstep.dev, the titles of the pages that agents make (24px to 30px), and the temperature on a weather card (44px).
 
 ## Layout
 
@@ -262,7 +287,7 @@ Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft
 
 ## Shapes
 
-- Corners are soft and follow size: 8px for icon buttons and tabs, 9px for buttons and rows of the sidebar, 10px for fields, 12px for cards and menus, 18px for the message box and messages, 20px for windows.
+- Corners are soft and follow size: 6px for a chip in the text, a key or a small tile, 8px for icon buttons and tabs, 9px for buttons, fields and rows of the sidebar, 12px for cards and menus, 18px for the message box and messages, 20px for windows. A shape under 5px, such as the stop square or a bar of a chart, is a drawing and keeps its own corner.
 - Full rounds (999px) are for send, chips, pills, dots and switches.
 - Icons are outlines on a 24 unit grid, drawn at about 17px with a 1.8 stroke and round ends.
 - The logo is the plain circle with three steps. In the app it has no tile behind it.
@@ -304,7 +329,7 @@ Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then th
 
 ### Fields
 
-Sunken, 10px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.
+Sunken, 9px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.
 
 ### Navigation
 

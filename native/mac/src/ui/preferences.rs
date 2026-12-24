@@ -72,8 +72,15 @@ fn starter(p: &Palette, text: &'static str) -> El {
 }
 
 fn about(s: &State, p: &Palette) -> El {
-    let field =
-        row().w_full().h(110.0).py(10.0).px(12.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(
+    let field = row()
+        .w_full()
+        .h(110.0)
+        .py(10.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(
             text_input(&s.pref_text, sans(14.0, 21.0, 400.0))
                 .key("preferences-about")
                 .label("About you")
@@ -89,16 +96,20 @@ fn about(s: &State, p: &Palette) -> El {
 fn answers(s: &State, p: &Palette) -> El {
     let shown = s.pref_preview.unwrap_or(s.pref_style);
     let name = name_of(shown);
-    let ask =
-        row().w_full().justify_end().child(row().py(8.0).px(14.0).radius(16.0).fill(look::bubble(s, p)).child(label(
+    let ask = row().w_full().justify_end().child(
+        row().py(8.0).px(14.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(label(
             "Why did the deploy fail?",
             sans(14.0, 21.0, 400.0),
             p.ink.c(),
-        )));
-    let answer = row()
-        .w_full()
-        .max_w(560.0)
-        .child(label(sample(shown), sans(15.0, 24.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0));
+        )),
+    );
+    let answer = row().w_full().max_w(560.0).child(
+        label(sample(shown), sans(tokens::TYPE_PROSE, 24.8, 400.0), p.ink.c())
+            .wrap()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0),
+    );
     // As tall as the longest answer, so nothing below it moves.
     let card = elevate(
         col().w_full().min_h(244.0).mt(12.0).padding(18.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),

@@ -37,7 +37,7 @@ pub fn offer(s: &State, p: &Palette, room: bool) -> Option<El> {
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(label("Write down how to build this project?", sans(13.5, 20.25, 600.0), p.ink.c()).wrap())
+        .child(label("Write down how to build this project?", sans(tokens::TYPE_UI, 21.0, 600.0), p.ink.c()).wrap())
         .child(label(about, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap());
     let buttons = row()
         .gap(6.0)

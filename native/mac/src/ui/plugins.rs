@@ -100,13 +100,13 @@ pub fn connection_line(p: &Palette, connection: &McpConnection, status: String, 
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(label(monogram(&connection.name), mono(11.0, 14.0, 600.0).tracking(0.44), p.ink.c()));
+        .child(label(monogram(&connection.name), mono(tokens::TYPE_MICRO, 14.0, 600.0).tracking(0.44), p.ink.c()));
     let name = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(&connection.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-        .child(label(short_url(&connection.url), mono(12.0, 18.0, 400.0), p.ink3.c()).truncate());
+        .child(label(short_url(&connection.url), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate());
     let tint = if signal { p.signal.c() } else { p.ink2.c() };
     row()
         .w_full()
@@ -131,7 +131,7 @@ fn tool_box(p: &Palette, connection_id: &str, tool: &str, on: bool) -> El {
         .gap(8.0)
         .items_center()
         .child(mark)
-        .child(label(tool, mono(12.5, 18.75, 400.0), p.ink.c()))
+        .child(label(tool, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()))
         .key(format!("tool-{tool}"))
         .on_press(move |s: &mut State| plugins::use_tool(s, &id, &name, !on))
 }
