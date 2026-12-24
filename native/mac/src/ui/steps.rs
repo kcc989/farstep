@@ -69,9 +69,11 @@ pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], results: &Re
     hosts
 }
 
-/// Opens or closes the row with `key`, and fetches the icons it now shows.
+/// Opens or closes the row with `key`, and fetches the icons it now shows. All of it shows at
+/// once: the glide of the transcript is for text that is being written.
 pub fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
-    move |s: &mut State, _: &mut Tx| {
+    move |s: &mut State, tx: &mut Tx| {
+        tx.instant();
         if !s.open_steps.remove(&key) {
             s.open_steps.insert(key.clone());
         }

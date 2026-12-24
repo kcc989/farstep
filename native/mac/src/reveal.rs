@@ -436,4 +436,41 @@ mod tests {
         assert!(start - last > 100.0, "the view follows the text: {start} to {last}");
         assert!(largest < 12.0, "{largest}");
     }
+
+    /// A tool call that the reader opens is there in full in the next frame.
+    #[test]
+    fn a_tool_call_opens_at_once() {
+        let mut s = crate::app::State { opening: Opening::Done, ..Default::default() };
+        s.data.thread = serde_json::from_str(
+            r#"{"id":"t","projectId":"p","kind":"orchestrator","title":"x","state":"Idle","updatedAt":1}"#,
+        )
+        .ok();
+        let input = "{\"command\":\"ls\"}\n".repeat(20);
+        let call = serde_json::json!({ "_tag": "ToolCall", "id": "c1", "at": 1, "callId": "c1", "name": "bash", "input": input });
+        s.data.entries =
+            vec![entry("1", "Old text here."), serde_json::from_value(call).unwrap(), entry("2", "After.")];
+        let view = |s: &crate::app::State, _: &mut rune::Cx<crate::app::State>| {
+            let palette = &crate::generated::tokens::LIGHT;
+            rune::col().w_full().h_full().child(crate::ui::thread::conversation(s, palette, false, 24.0))
+        };
+        let mut app = rune::Runtime::new(s, view, (900.0, 1000.0), rune::Env::new(true, 1.0));
+        for _ in 0..10 {
+            app.frame(1.0 / 60.0);
+        }
+        // The text under the tool call, from the tool call's summary.
+        let below = |app: &rune::Runtime<crate::app::State>| {
+            app.find("fork-2").expect("the text").1 - app.find("steps-c1").expect("the summary").1
+        };
+        for (key, least) in [("steps-c1", 30.0), ("step-c1", 300.0)] {
+            let before = below(&app);
+            app.click(key);
+            app.frame(1.0 / 60.0);
+            let first = below(&app);
+            for _ in 0..60 {
+                app.frame(1.0 / 60.0);
+            }
+            assert!(first - before > least, "{key} opens: {before} to {first}");
+            assert!((below(&app) - first).abs() < 1.0, "{key} still moves: {first} to {}", below(&app));
+        }
+    }
 }
