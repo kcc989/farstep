@@ -5758,6 +5758,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               // Subscribe before the replay is read: an entry written between the read and the
               // subscription would reach this watcher only on its next connection.
               const subscription = yield* PubSub.subscribe(events);
+
               // The answer in progress as it is now: the subscription has what comes after.
               const draft =
                 writing === null || (writing.sent === "" && makingPage === null)
