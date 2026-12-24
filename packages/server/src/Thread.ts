@@ -156,6 +156,7 @@ import {
   UpcallBody,
   vendorHosts,
 } from "./lib/Props.ts";
+import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
@@ -600,6 +601,19 @@ const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
+/** The failed turn that runs again when the usage limit resets. */
+const GoOn = Schema.Struct({
+  requestId: Schema.String,
+  /** Limits in a row, with no turn that ended well between. */
+  times: Schema.Number,
+});
+
+const GO_ON = "go-on";
+
+interface GoOnArm {
+  at: (resetsAt: number) => Effect.Effect<void, never, RuntimeContext>;
+}
+
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
 
@@ -996,6 +1010,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The turn that ended with an error, by its request. */
       let faulted: string | null = null;
+
+      /** The turn that a used-up plan ended, and why the thread waits then. */
+      let limited: { readonly requestId: string; readonly reason: string } | null = null;
+
+      // The callback is made after the events of a turn that it follows, so they read it here.
+      const goOnArm: GoOnArm = { at: () => Effect.void };
 
       /** The provider summarized the conversation in this turn: later prompt updates may be gone. */
       let compacted = false;
@@ -2379,8 +2399,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? append(Entry.cases.Notice.make({ id: "", at: 0, text: AUTO_COMPACT_NOTICE }))
               : Effect.void;
           },
-          TurnEnded: (value) =>
-            value.error === null ? Effect.void : showFault(Fault.ended(value.error)),
+          TurnEnded: (value) => (value.error === null ? Effect.void : showEnded(value.error)),
         }).pipe(Effect.asVoid);
 
       /** Say that the turn ended with an error. The turn is kept, to run again. */
@@ -2388,6 +2407,52 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           faulted = (yield* meta).turn?.requestId ?? null;
           yield* append(Fault.notice(fault));
+        });
+
+      /** The agent or its model ended the turn with an error. */
+      const showEnded = (error: string) =>
+        Effect.gen(function* () {
+          if (!UsageLimit.isUsageLimit(error)) return yield* showFault(Fault.ended(error));
+
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          const windows =
+            choice === null
+              ? []
+              : yield* credentials
+                  .getByName(choice.credentialId)
+                  .planUsage(true)
+                  .pipe(
+                    Effect.map((usage) => usage?.windows ?? []),
+                    Effect.timeout("15 seconds"),
+                    Effect.catchCause(() => Effect.succeed([])),
+                  );
+
+          const resetsAt = UsageLimit.resetOf(error, windows, choice?.model ?? "", Date.now());
+          const waits = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
+          const times = (waits?.times ?? 0) + 1;
+
+          const goesOn =
+            resetsAt !== null &&
+            current.turn !== null &&
+            // A review that ends without a result is started again by its own rules.
+            current.summary.kind !== "reviewer" &&
+            controlsOf(current).goOn &&
+            times <= UsageLimit.GO_ON_LIMIT;
+
+          const fault = Fault.limited(error, resetsAt, goesOn);
+
+          yield* showFault(fault);
+
+          if (current.turn === null) return;
+
+          limited = { requestId: current.turn.requestId, reason: Fault.textOf(fault) };
+
+          if (!goesOn) return;
+
+          yield* kv.put(GoOn, GO_ON, { requestId: current.turn.requestId, times });
+          yield* goOnArm.at(resetsAt);
         });
 
       /** Show partial text to the watchers. Nothing is stored. */
@@ -2916,7 +2981,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
-          yield* setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
+          yield* setState(
+            stateOfReport(report, changes),
+            limited?.requestId === turn.requestId ? limited.reason : Report.waitingReasonOf(report),
+          );
 
           if (!(yield* stands(turn))) return;
 
@@ -3758,6 +3826,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const { failedTurn: _before, ...after } = yield* meta;
           const over: Meta = { ...after, turn: null };
 
+          // A turn that ended well: the next limit is a new one.
+          if (faulted !== turn.requestId) yield* kv.remove(GO_ON);
+
           yield* saveMeta(
             faulted === turn.requestId && after.turn !== null
               ? { ...over, failedTurn: after.turn }
@@ -3894,6 +3965,80 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               discard: true,
             },
           );
+        });
+
+      /** A paused turn (or queued work) that waits for the owner runs again, or one that failed. */
+      const resumeWork = Effect.gen(function* () {
+        const current = yield* meta;
+        const { failedTurn: failed, ...rest } = current;
+
+        if (
+          failed !== undefined &&
+          current.turn === null &&
+          current.queue.length === 0 &&
+          current.summary.state !== "Resolved"
+        ) {
+          const began = (yield* entriesAfter(failed.startSeq ?? current.seq)).some(
+            (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
+          );
+
+          const again: Queued = {
+            requestId: crypto.randomUUID(),
+            source: sourceOf(failed),
+            text: failed.text,
+            attachments: failed.attachments ?? [],
+            ...Runs.authored(failed.author),
+            ...passedOn(failed.forwarded),
+            again: { prefix: failed.prefix ?? "", began },
+          };
+
+          // Its messages are in the transcript already, so only the agent gets them again.
+          yield* saveMeta({
+            ...rest,
+            queue: [
+              again,
+              ...(failed.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
+            ],
+          });
+          yield* setState("Working");
+
+          return yield* kick;
+        }
+
+        if (current.summary.state !== "WaitingOnYou") return;
+
+        if (current.turn === null && current.queue.length === 0) return;
+
+        yield* kick;
+      });
+
+      /** The usage limit reset: run the turn that it ended again, unless something came between. */
+      const goOn = yield* Alchemy.makeCallback(
+        "go-on",
+        Effect.fn(function* (requestId: string) {
+          const current = yield* meta;
+
+          if (current.failedTurn?.requestId !== requestId) return;
+
+          // Turned off while it waited.
+          if (!controlsOf(current).goOn) return;
+
+          yield* resumeWork;
+        }),
+      );
+
+      goOnArm.at = (resetsAt) =>
+        Effect.gen(function* () {
+          const waits = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
+
+          if (waits === null) return;
+
+          yield* goOn
+            .schedule("limit", {
+              after: Math.max(0, resetsAt - Date.now()) + UsageLimit.SPARE_MS,
+              payload: waits.requestId,
+            })
+            .pipe(Effect.orDie);
         });
 
       /**
@@ -7274,50 +7419,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** A paused turn (or queued work) waiting on the owner runs again, or one that failed. */
-        resume: () =>
-          Effect.gen(function* () {
-            const current = yield* meta;
-            const { failedTurn: failed, ...rest } = current;
-
-            if (
-              failed !== undefined &&
-              current.turn === null &&
-              current.queue.length === 0 &&
-              current.summary.state !== "Resolved"
-            ) {
-              const began = (yield* entriesAfter(failed.startSeq ?? current.seq)).some(
-                (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
-              );
-
-              const again: Queued = {
-                requestId: crypto.randomUUID(),
-                source: sourceOf(failed),
-                text: failed.text,
-                attachments: failed.attachments ?? [],
-                ...Runs.authored(failed.author),
-                ...passedOn(failed.forwarded),
-                again: { prefix: failed.prefix ?? "", began },
-              };
-
-              // Its messages are in the transcript already, so only the agent gets them again.
-              yield* saveMeta({
-                ...rest,
-                queue: [
-                  again,
-                  ...(failed.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
-                ],
-              });
-              yield* setState("Working");
-
-              return yield* kick;
-            }
-
-            if (current.summary.state !== "WaitingOnYou") return;
-
-            if (current.turn === null && current.queue.length === 0) return;
-
-            yield* kick;
-          }),
+        resume: () => resumeWork,
 
         setModel: (choice: ModelChoice | null) =>
           Effect.gen(function* () {

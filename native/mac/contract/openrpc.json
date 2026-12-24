@@ -7706,6 +7706,21 @@
                             },
                             "retry": {
                               "type": "boolean"
+                            },
+                            "resetsAt": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -9856,6 +9871,21 @@
                                 },
                                 "retry": {
                                   "type": "boolean"
+                                },
+                                "resetsAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -12003,6 +12033,21 @@
                               },
                               "retry": {
                                 "type": "boolean"
+                              },
+                              "resetsAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -25825,6 +25870,9 @@
                 "webSearch": {
                   "type": "boolean"
                 },
+                "goOn": {
+                  "type": "boolean"
+                },
                 "skills": {
                   "type": "boolean"
                 },
@@ -25871,6 +25919,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -25924,6 +25975,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -26077,6 +26131,16 @@
                   }
                 ]
               },
+              "goOn": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "skills": {
                 "anyOf": [
                   {
@@ -26159,6 +26223,9 @@
                 "webSearch": {
                   "type": "boolean"
                 },
+                "goOn": {
+                  "type": "boolean"
+                },
                 "skills": {
                   "type": "boolean"
                 },
@@ -26205,6 +26272,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -26258,6 +26328,9 @@
                       ]
                     },
                     "webSearch": {
+                      "type": "boolean"
+                    },
+                    "goOn": {
                       "type": "boolean"
                     },
                     "skills": {
@@ -26356,6 +26429,16 @@
                 ]
               },
               "webSearch": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "goOn": {
                 "anyOf": [
                   {
                     "type": "boolean"

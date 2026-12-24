@@ -111,6 +111,7 @@ const rulePatch = (keys: ReadonlyArray<string>, rule: ToolRule | null): Controls
 
 const EditorMessage = UiSchema.TaggedEnum({
   ToggledSkills: { on: Schema.Boolean },
+  ToggledGoOn: { on: Schema.Boolean },
   ToggledSkill: { name: Schema.String, on: Schema.Boolean },
   ToggledServer: { name: Schema.String, on: Schema.Boolean },
   PickedRule: { keys: Schema.Array(Schema.String), rule: Schema.String },
@@ -257,6 +258,7 @@ export const ControlsEditor = Html.component({
     init: () => ({ open: null, error: null }),
     update: {
       ToggledSkills: ($, { on }) => $.run(save($.props, { skills: on })),
+      ToggledGoOn: ($, { on }) => $.run(save($.props, { goOn: on })),
       ToggledSkill: ($, { name, on }) => $.run(save($.props, { skill: { [name]: on } })),
       ToggledServer: ($, { name, on }) => $.run(save($.props, { servers: { [name]: on } })),
       PickedRule: ($, { keys, rule }) => {
@@ -268,6 +270,7 @@ export const ControlsEditor = Html.component({
       ClearedLayer: ($, { servers, rules, skill }) => {
         const patch: ControlsPatch = {
           webSearch: null,
+          goOn: null,
           skills: null,
           skill: Object.fromEntries(skill.map((name) => [name, null])),
           servers: Object.fromEntries(servers.map((name) => [name, null])),
@@ -294,26 +297,43 @@ export const ControlsEditor = Html.component({
           const active = props.servers.filter((server) => server.status !== "pending");
 
           return h.div.class("controls", props.compact && "compact").children(
-            h.div
-              .class("controls-section")
-              .children(
-                h.div
-                  .class("controls-section-head")
-                  .children(h.span.class("controls-section-title").children("Capabilities")),
-                row(
+            h.div.class("controls-section").children(
+              h.div
+                .class("controls-section-head")
+                .children(h.span.class("controls-section-title").children("Capabilities")),
+              row(
+                h,
+                "go-on",
+                "Go on after a usage limit",
+                props.compact
+                  ? null
+                  : "Work that a limit stopped goes on by itself when it resets.",
+                fromNote(
                   h,
-                  "skills",
-                  "Skills",
-                  props.compact ? null : "Agents load the project's skills when a task fits.",
-                  fromNote(h, scope, skillsSource),
-                  switchButton(
-                    h,
-                    "Skills",
-                    effective.skills,
-                    EditorMessage.ToggledSkills({ on: !effective.skills }),
-                  ),
+                  scope,
+                  sourceOf(view, (layer) => layer.goOn !== undefined),
+                ),
+                switchButton(
+                  h,
+                  "Go on after a usage limit",
+                  effective.goOn,
+                  EditorMessage.ToggledGoOn({ on: !effective.goOn }),
                 ),
               ),
+              row(
+                h,
+                "skills",
+                "Skills",
+                props.compact ? null : "Agents load the project's skills when a task fits.",
+                fromNote(h, scope, skillsSource),
+                switchButton(
+                  h,
+                  "Skills",
+                  effective.skills,
+                  EditorMessage.ToggledSkills({ on: !effective.skills }),
+                ),
+              ),
+            ),
 
             props.skills.length === 0 || !effective.skills
               ? null

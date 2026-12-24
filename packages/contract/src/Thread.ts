@@ -375,6 +375,8 @@ export const Fault = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   /** The message can go to the agent again (`ResumeThread`), while this is the newest entry. */
   retry: Schema.Boolean,
+  /** When the usage limit that stopped the agent resets, in Unix milliseconds. */
+  resetsAt: Schema.optionalKey(Schema.Number),
 });
 
 export type Fault = typeof Fault.Type;

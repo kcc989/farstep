@@ -797,6 +797,8 @@ pub struct Fault {
     #[serde(default)]
     pub detail: Option<String>,
     pub retry: bool,
+    #[serde(rename = "resetsAt", default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<Num>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2254,6 +2256,8 @@ pub struct Controls {
     pub effort: Option<Effort>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
+    #[serde(rename = "goOn", default, skip_serializing_if = "Option::is_none")]
+    pub go_on: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2289,6 +2293,8 @@ pub struct ControlsPatch {
     pub effort: Option<Option<Effort>>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub web_search: Option<Option<bool>>,
+    #[serde(rename = "goOn", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub go_on: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub skills: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

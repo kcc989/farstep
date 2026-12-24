@@ -92,6 +92,17 @@ export const HUNG: Fault = {
   retry: false,
 };
 
+/** The plan is used up. `goesOn`: Farstep runs the turn again when the limit resets. */
+export const limited = (error: string, resetsAt: number | null, goesOn: boolean): Fault => ({
+  title: "The usage limit of the plan is reached",
+  hint: goesOn
+    ? "The agent goes on by itself when the limit resets. To go on sooner, choose another model and try again."
+    : "Try again when the limit resets, or choose another model.",
+  detail: cut(error),
+  retry: true,
+  ...(resetsAt === null ? undefined : { resetsAt }),
+});
+
 /** A turn that ended with no text from the model and no error. */
 export const NO_REPLY: Fault = {
   title: "The model did not reply",
