@@ -2779,6 +2779,17 @@ pub struct ToolCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeatedCalls {
+    pub eligible: Num,
+    pub episodes: Num,
+    #[serde(rename = "maxDepth")]
+    pub max_depth: Num,
+    pub ineligible: Num,
+    pub inconclusive: Num,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -2820,6 +2831,8 @@ pub struct Run {
     pub tools: Vec<ToolCount>,
     #[serde(rename = "toolErrors")]
     pub tool_errors: Num,
+    #[serde(rename = "repeatedCalls", default, skip_serializing_if = "Option::is_none")]
+    pub repeated_calls: Option<RepeatedCalls>,
     #[serde(rename = "firstEntryId")]
     pub first_entry_id: Num,
     #[serde(rename = "lastEntryId")]
