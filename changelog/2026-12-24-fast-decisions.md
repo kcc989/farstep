@@ -1,5 +1,5 @@
-New: Try a small, fast model for clear decisions
+New: Clear messages go to their thread faster
 
-Settings > Models > Fast decisions can send a clear message straight to its thread, and read the
-result when an agent gives no report. Both are off. A trial compares the small model with your agent
-first, and you choose who was right where they differ.
+In a project chat, a small, fast model now sends a clear message straight to its thread. It also reads
+the result when an agent gives no report, so the thread does not stop to ask you. To turn this off, go
+to Settings > Models > Fast decisions.

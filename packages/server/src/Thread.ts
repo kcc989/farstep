@@ -186,7 +186,6 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
-import * as Trial from "./lib/Trial.ts";
 import {
   beforeMessage,
   aroundMessage,
@@ -322,8 +321,8 @@ export const TurnContext = Schema.Struct({
    * (`recentOf`).
    */
   freshTurns: Schema.optionalKey(Schema.Boolean),
-  /** The space of the person who turned a part of System One on, or its trial. Null: all is off. */
-  trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** The space of the person for whom System One decides something. Null: all is off. */
+  fast: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
@@ -2970,21 +2969,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
 
-      /** What System One does here for the person whose project this is (lib/Trial.ts). */
-      const trialModes = (current: Meta) => {
-        const space = current.context?.trial ?? null;
+      /** What System One decides here, as the person whose project this is set it. */
+      const fastDecisions = (current: Meta) => {
+        const off = { routes: false, results: false };
+        const space = current.context?.fast ?? null;
 
         return space === null
-          ? Effect.succeed({ routes: "off", results: "off" } as const)
+          ? Effect.succeed(off)
           : owners
               .getByName(space)
-              .trialModes()
-              .pipe(Effect.orElseSucceed(() => ({ routes: "off", results: "off" }) as const));
+              .fastDecisions()
+              .pipe(Effect.orElseSucceed(() => off));
       };
 
       /**
        * A person's message to the project chat that System One sends to its thread, with no turn
-       * of the agent. False: the agent has to look at it. In a trial it always does.
+       * of the agent. False: the agent has to look at it.
        */
       const routedAlone = (current: Meta, turn: Turn) =>
         Effect.gen(function* () {
@@ -2997,13 +2997,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           )
             return false;
 
-          const mode = (yield* trialModes(current)).routes;
-
-          if (mode === "off") return false;
+          if (!(yield* fastDecisions(current)).routes) return false;
 
           const recent = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
 
-          const ask = upcallAsk(
+          const sentTo = yield* upcallAsk(
             current.summary.projectId,
             UpcallBody.cases.Route.make({
               threadId: current.summary.id,
@@ -3018,20 +3016,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       : [],
                 )
                 .slice(-SAID_BEFORE),
-              on: mode === "on",
             }),
           );
 
-          if (mode === "trial") {
-            // The agent does not wait for it: the trial changes nothing for the person.
-            yield* Effect.forkDetach(ask);
-
-            return false;
-          }
-
-          const sentTo = (yield* ask) ?? "";
-
-          if (sentTo === "") return false;
+          if ((sentTo ?? "") === "") return false;
 
           if (!(yield* stands(turn))) return true;
 
@@ -3041,28 +3029,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The agent hears of it with its next turn.
           yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
           yield* setState("Idle");
-          yield* tellRouted(current, turn, false);
+          yield* tellRouted(current, turn);
           yield* learnTurn(current, turn, "");
 
           return true;
         });
 
-      /** The project chat is done with a message, so the trial can compare where it went. */
-      const tellRouted = (current: Meta, turn: Turn, failed: boolean) =>
+      /** The project chat is done with a message. */
+      const tellRouted = (current: Meta, turn: Turn) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Routed.make({
             threadId: current.summary.id,
             requestId: turn.requestId,
-            message: askedIn(turn).text,
-            failed,
           }),
         );
 
       /** What the small models read in the last message of a turn that ended with no report. */
       const readResult = (current: Meta, turn: Turn, last: string) =>
         Effect.gen(function* () {
-          if ((yield* trialModes(current)).results !== "on") return null;
+          if (!(yield* fastDecisions(current)).results) return null;
 
           const read = yield* SystemOne.result(SystemOne.runOn(ai), askedIn(turn).text, last);
 
@@ -3073,34 +3059,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return read;
         });
-
-      /** In a trial: what the small models would have read, next to what the agent reported. */
-      const compareResults = (current: Meta, turn: Turn, reported: WorkerReport) =>
-        Effect.gen(function* () {
-          if ((yield* trialModes(current)).results !== "trial") return;
-
-          const { seq } = yield* meta;
-          const last = Report.lastWordsIn(yield* entriesAfter(Math.max(0, seq - LAST_STEPS)));
-
-          if (last === null) return;
-
-          const at = Date.now();
-          const small = yield* SystemOne.result(SystemOne.runOn(ai), askedIn(turn).text, last);
-          const smallMs = Date.now() - at;
-          const words = small === null ? null : Trial.wordsOfResults(reported, small);
-
-          yield* owners.getByName(current.context?.trial ?? "").recordTrial(
-            Trial.example({
-              part: "results",
-              at,
-              text: last,
-              now: words?.now ?? "",
-              small: words?.small ?? null,
-              smallMs,
-              nowMs: null,
-            }),
-          );
-        }).pipe(Effect.ignore);
 
       /** What the agent reported in this turn with `work_report`, or null. */
       const reportedIn = (turn: Turn) =>
@@ -3207,12 +3165,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* relayMessages(current, answer, turn);
           yield* learnTurn(current, turn, answer);
-
-          if (submitted !== null && !failed) yield* compareResults(current, turn, given);
         });
 
       /** After an orchestrator turn. Its tool calls started and continued threads already. */
-      const finishOrchestratorTurn = (session: AgentSession, turn: Turn, failed: boolean) =>
+      const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
@@ -3222,8 +3178,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The answer is out: the chat is idle before anything learns from the turn.
           yield* setState("Idle");
 
-          // Messages that joined the turn went somewhere too, so the routes are not of one message.
-          yield* tellRouted(current, turn, failed || (turn.joined ?? []).length > 0);
+          yield* tellRouted(current, turn);
           yield* learnTurn(current, turn, answer);
         });
 
@@ -3714,7 +3669,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done, failed);
           // Its result went to the project with `review_submit`, or as a page.
           else if (current.summary.kind === "reviewer") yield* setState("Idle");
-          else yield* finishOrchestratorTurn(session, done, failed);
+          else yield* finishOrchestratorTurn(session, done);
         });
 
       /**

@@ -193,6 +193,6 @@ pub fn view(s: &State, p: &Palette) -> El {
             .into_iter()
             .chain(claude_chats(s, p))
             .chain([super::controls::thinking(s, p)])
-            .chain(super::trials::section(s, p)),
+            .chain(super::fast::section(s, p)),
     )
 }

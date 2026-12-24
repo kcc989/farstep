@@ -94,7 +94,6 @@ import { formatSearch } from "@farstep/contract/Web";
 import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
-import * as Trial from "../packages/server/src/lib/Trial.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
@@ -144,7 +143,7 @@ import {
 import type { AutoNotice } from "@farstep/contract/AutoNotice";
 import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
-import { type TrialMode, TrialPart } from "@farstep/contract/SystemOne";
+import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
   type Attachment,
   Entry,
@@ -1195,56 +1194,7 @@ const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> 
 /** Read-only links, by thread id. */
 const shares = new Map<string, ThreadShare>();
 
-/** Sample trials of System One: one that waits for the person, and one that passed. */
-const trialModes: Record<TrialPart, TrialMode> = { routes: "trial", results: "trial" };
-
-const sampleTried = (part: TrialPart, index: number, tried: Partial<Trial.Tried>) =>
-  [
-    `tried:${part}:${index}`,
-    {
-      ...Trial.example({
-        part,
-        at: Date.now() - (300 - index) * 600_000,
-        text: "",
-        now: "Done",
-        small: index % 3 === 0 ? null : "Done",
-        smallMs: 180 + index,
-        nowMs: part === "routes" ? 9000 + index * 20 : null,
-        ...tried,
-      }),
-      right: tried.right ?? null,
-    },
-  ] as const;
-
-let tried: ReadonlyArray<readonly [string, Trial.Tried]> = [
-  ...Array.from({ length: 61 }, (_, index) => sampleTried("routes", index, {})),
-  sampleTried("routes", 61, {
-    text: "The export also has to work on iPad, people use it in meetings.",
-    now: "Start a new thread",
-    small: "Send to “Fix Safari export button”",
-  }),
-  sampleTried("routes", 62, {
-    text: "Which browsers did you try?",
-    now: "Answer in the project chat",
-    small: "Ask “Fix Safari export button”",
-  }),
-  ...Array.from({ length: 199 }, (_, index) => sampleTried("results", index, {})),
-  sampleTried("results", 199, {
-    text: "The page is ready. The last test still fails on Windows.",
-    now: "Failed",
-    small: "Waits for you",
-    right: "small",
-  }),
-];
-
-const trialsNow = () =>
-  TrialPart.literals.map((part) =>
-    Trial.trialOf(
-      part,
-      trialModes[part],
-      tried.filter(([, record]) => record.part === part),
-    ),
-  );
+let fastDecisions: FastDecisions = { routes: true, results: true };
 
 /** Sample run history: newest first, a few runs per sample thread. */
 const sampleRuns: Array<Run> = [];
@@ -5725,20 +5675,12 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
-  ListTrials: () => Effect.sync(trialsNow),
-  SetTrial: ({ part, mode }) =>
+  GetFastDecisions: () => Effect.sync(() => fastDecisions),
+  SetFastDecision: ({ part, on }) =>
     Effect.sync(() => {
-      trialModes[part] = mode;
+      fastDecisions = { ...fastDecisions, [part]: on };
 
-      if (mode === "off") tried = tried.filter(([, record]) => record.part !== part);
-
-      return trialsNow();
-    }),
-  JudgeTrial: ({ key, right }) =>
-    Effect.sync(() => {
-      tried = tried.map((item) => (item[0] === key ? [key, { ...item[1], right }] : item));
-
-      return trialsNow();
+      return fastDecisions;
     }),
 
   GetMe: (_, { headers }) =>

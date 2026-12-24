@@ -468,7 +468,7 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
 of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
-decides. Each person turns a part on in Settings after a trial of 200 real examples. See
+decides. Both parts are on, and each person can turn them off in Settings. See
 `docs/system-one.md`.
 
 ## Memory

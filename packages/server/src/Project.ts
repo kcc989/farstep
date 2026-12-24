@@ -147,7 +147,6 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
-import * as Trial from "./lib/Trial.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
@@ -237,8 +236,6 @@ const TurnRoutes = Schema.Array(
   Schema.Struct({
     requestId: Schema.String,
     decision: Routing.RouteDecision,
-    at: Schema.optionalKey(Schema.Number),
-    question: Schema.optionalKey(Schema.Boolean),
   }),
 );
 
@@ -248,9 +245,6 @@ const SmallRoute = Schema.Struct({
   route: Schema.NullOr(SystemOne.Route),
   /** The title of a new thread. */
   title: Schema.NullOr(Schema.String),
-  at: Schema.Number,
-  ms: Schema.Number,
-  titles: Schema.Record(Schema.String, Schema.String),
 });
 
 /** Issues that one thread's agent may create in an hour. */
@@ -1274,7 +1268,7 @@ This project is shared, so it has no general memory: use only the project scope,
             environment,
             mem,
             preferences,
-            trial,
+            fast,
             art,
             linearToken,
             reports,
@@ -1292,7 +1286,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 : owner.environment(project.environmentId),
               memoryPrompt,
               owner.preferences(),
-              owner.trialModes(),
+              owner.fastDecisions(),
               artifactPrompt,
               linearAuth,
               reportsPrompt,
@@ -1320,7 +1314,8 @@ This project is shared, so it has no general memory: use only the project scope,
             timeZone: person?.timeZone ?? null,
             commit: person?.commit ?? DEFAULT_COMMIT,
             size: environment?.size ?? DEFAULT_SIZE,
-            trial: trial.routes === "off" && trial.results === "off" ? null : spaceName,
+            // A shared project belongs to no one person whose switch could count.
+            fast: inTeam() || !(fast.routes || fast.results) ? null : spaceName,
             space: spaceName,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -1828,7 +1823,7 @@ This project is shared, so it has no general memory: use only the project scope,
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
-            trial: null,
+            fast: null,
             space: spaceName,
             cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
@@ -2664,10 +2659,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 `one message may start or continue ${Routing.ROUTE_LIMIT} threads, which is the limit. Tell the owner what is left`,
               );
 
-            yield* kv.put(TurnRoutes, key, [
-              ...routes,
-              { requestId, decision, at: Date.now(), question },
-            ]);
+            yield* kv.put(TurnRoutes, key, [...routes, { requestId, decision }]);
           }
 
           if (target !== undefined) {
@@ -3734,15 +3726,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /**
          * A person wrote to the project chat. System One looks where the message goes, among the
-         * threads that there are before the chat does anything. With `on` it goes there, as if
-         * the chat had sent it. Null: the project chat decides.
+         * project's threads, and it goes there as if the chat had sent it. Null: the project
+         * chat decides.
          */
         routeAlone: (
           from: string,
           turnRequestId: string,
           message: string,
           before: ReadonlyArray<SystemOne.Said>,
-          on: boolean,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -3753,7 +3744,6 @@ This project is shared, so it has no general memory: use only the project scope,
             const kept = Option.getOrNull(yield* kv.get(SmallRoute, key));
 
             const look = Effect.gen(function* () {
-              const at = Date.now();
               const workers = (yield* summaries).filter(({ kind }) => kind === "worker");
 
               const route = yield* SystemOne.route(
@@ -3770,10 +3760,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
               const found = {
                 route,
-                at,
-                ms: Date.now() - at,
-                title: on && route?.action === "new" ? yield* threadTitle(message) : null,
-                titles: Object.fromEntries(workers.map(({ id, title }) => [id, title])),
+                title: route?.action === "new" ? yield* threadTitle(message) : null,
               };
 
               yield* kv.put(SmallRoute, key, found);
@@ -3784,7 +3771,7 @@ This project is shared, so it has no general memory: use only the project scope,
             // Asked again after a crash, it gives the same answer: the message goes there once.
             const { route, title } = kept ?? (yield* look);
 
-            if (!on || route === null) return null;
+            if (route === null) return null;
 
             const sent = yield* routeFromChat(
               {
@@ -3802,41 +3789,13 @@ This project is shared, so it has no general memory: use only the project scope,
             return sent.ok ? `“${sent.title}” (${sent.id})` : null;
           }),
 
-        /** The project chat finished with a message: compare where it went with System One's answer. */
-        compareRoutes: (from: string, turnRequestId: string, message: string, failed: boolean) =>
+        /** The project chat is done with a message, so nothing asks again where it went. */
+        forgetRoutes: (from: string, turnRequestId: string) =>
           Effect.gen(function* () {
             if (from !== (yield* info).orchestratorId) return;
 
-            const [taken, look] = [`routes:${turnRequestId}`, `small:${turnRequestId}`];
-            const routes = Option.getOrElse(yield* kv.get(TurnRoutes, taken), () => []);
-            const small = Option.getOrNull(yield* kv.get(SmallRoute, look));
-
-            yield* kv.remove(taken);
-            yield* kv.remove(look);
-
-            if (small === null || failed) return;
-
-            const titles = new Map(Object.entries(small.titles));
-
-            yield* owner
-              .recordTrial(
-                Trial.example({
-                  part: "routes",
-                  at: small.at,
-                  text: message,
-                  now: Trial.wordsOfTaken(
-                    routes.map(({ decision, question }) => ({
-                      threadId: decision.threadId,
-                      question: question === true,
-                    })),
-                    titles,
-                  ),
-                  small: small.route === null ? null : Trial.wordsOfSmall(small.route, titles),
-                  smallMs: small.ms,
-                  nowMs: (routes[0]?.at ?? Date.now()) - small.at,
-                }),
-              )
-              .pipe(Effect.ignore);
+            yield* kv.remove(`routes:${turnRequestId}`);
+            yield* kv.remove(`small:${turnRequestId}`);
           }),
 
         /**

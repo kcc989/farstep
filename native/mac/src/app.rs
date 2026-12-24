@@ -222,8 +222,8 @@ pub struct Data {
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     /// Whether the memory on show learns from threads (`None`: not known).
     pub memory_learning: Option<bool>,
-    /// What small models decide for this person, and the trials.
-    pub trials: Vec<crate::generated::contract::Trial>,
+    /// What a small model decides for this person. None: an older deployment.
+    pub fast: Option<crate::generated::contract::FastDecisions>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -436,7 +436,7 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
-    pub trials_failed: bool,
+    pub fast_failed: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
@@ -762,7 +762,7 @@ impl Default for State {
             project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
-            trials_failed: false,
+            fast_failed: false,
             usage_open: false,
             model_menu: None,
             select: None,
@@ -922,7 +922,7 @@ pub enum Update {
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
     /// A memory save ended: the files and commits as they are now, or it failed.
-    Trials(Option<Vec<crate::generated::contract::Trial>>),
+    Fast(Option<crate::generated::contract::FastDecisions>),
     Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
     /// One memory file's commits, for its history.
     MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
@@ -2105,7 +2105,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
-            Update::Trials(trials) => crate::trials::saved(s, trials),
+            Update::Fast(fast) => crate::fast::saved(s, fast),
             Update::Memory(result) => crate::memory::saved(s, result),
             Update::MemoryVersions(path, versions) => {
                 if s.memory.selected.as_deref() == Some(path.as_str()) {
@@ -2629,7 +2629,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
     if *route == Route::Models {
         // An older deployment does not know the question.
-        data_out.trials = client.call::<crate::generated::contract::ListTrials>(&()).unwrap_or_default();
+        data_out.fast = client.call::<crate::generated::contract::GetFastDecisions>(&()).ok();
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
