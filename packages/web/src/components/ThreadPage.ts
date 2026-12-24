@@ -135,7 +135,7 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { clockOf, MergeWhenReady } from "./Merging.ts";
+import { clockOf, MergeButton } from "./Merging.ts";
 import { needYou, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -272,7 +272,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** The reader comes near the oldest row on the page, or needs them all to search. */
   NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
-  ClickedLand: {},
   MergedFromReview: {},
   ToggledAutoFix: { on: Schema.Boolean },
   PickedModel: { value: Schema.String },
@@ -2104,50 +2103,34 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** How the change stands against newer work on its base; null when there is nothing to say. */
 const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
   if (change.baseState === "conflict")
-    return `Conflicts with newer work on ${change.base}. Merge asks your agent to fix them first.`;
+    return `Conflicts with newer work on ${change.base}. Your agent fixes them when you press Merge.`;
 
   return change.baseState === "behind"
     ? `${change.base} has newer work. The merge puts the two together.`
     : null;
 };
 
-/** The other way to merge: in the queue, when the checks pass. */
-const whenReady = (h: H, summary: ThreadSummary, inline: boolean) =>
-  MergeWhenReady(h, {
-    // The card is on the page twice, and a key is used once.
-    key: `when-ready-${summary.id}-${inline ? "inline" : "rail"}`,
-    props: {
-      projectId: summary.projectId,
-      threadId: summary.id,
-      ready: hasOpenChange(summary) && summary.state === "ReadyForReview",
-    },
-  });
-
 /** The words of the owner's merge button, for all changes of a thread, and what it does. */
 const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   const open = changes.filter((change) => change.state === "open");
-  const [first] = open;
 
   return {
     label: open.length > 1 ? "Merge all" : "Merge",
-    title:
-      open.length > 1
-        ? `Merge the changes to ${open.map((change) => change.repository).join(" and ")}, in this order`
-        : first?.url === null
-          ? `Merge into ${first.base}`
-          : `Merge when ${hostName(first?.url ?? "")} allows`,
+    title: `Merge ${open.length > 1 ? `the changes to ${open.map((change) => change.repository).join(" and ")}` : "it"} when the checks pass. If they failed already, it merges at once.`,
   };
 };
 
-const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
-  const { label, title } = mergeWords(changes);
-
-  return h.button
-    .class("button button-primary")
-    .attr("title", title)
-    .on("click", ThreadPageMessage.ClickedLand())
-    .children(label);
-};
+const mergeButton = (h: H, summary: ThreadSummary, inline: boolean) =>
+  MergeButton(h, {
+    // The card is on the page twice, and a key is used once.
+    key: `merge-${summary.id}-${inline ? "inline" : "rail"}`,
+    props: {
+      projectId: summary.projectId,
+      threadId: summary.id,
+      state: summary.state,
+      ...mergeWords(changesOf(summary)),
+    },
+  });
 
 /**
  * The card of one change: a pull request, or a change to a repository stored in Farstep.
@@ -2240,8 +2223,7 @@ const changeCard = (
         },
       }),
       h.div.class("pr-card-actions").children(
-        alone && open && summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
-        alone && open ? whenReady(h, summary, inline) : null,
+        alone && open ? mergeButton(h, summary, inline) : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2283,12 +2265,7 @@ const changeCards = (
       .class("pr-card", inline && "pr-card-inline")
       .children(
         autoFixRow(h, summary),
-        h.div
-          .class("pr-card-actions")
-          .children(
-            summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
-            whenReady(h, summary, inline),
-          ),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, inline)),
       ),
   ];
 };
@@ -4203,7 +4180,6 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    ClickedLand: ($) => $.run(land($.props.threadId)),
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
     MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
     ToggledAutoFix: ($, { on }) =>

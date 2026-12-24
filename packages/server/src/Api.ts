@@ -224,6 +224,7 @@ import {
   UpcallBody,
 } from "./lib/Props.ts";
 import Merges from "./Merges.ts";
+import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
@@ -687,6 +688,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const pipelines = yield* Pipeline;
     // Only `Thread` uses it, but an object that is not named here is missing at run time.
     yield* Merges;
+    const readies = yield* Ready;
     const ai = yield* SystemOne.AiBinding;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
@@ -4776,6 +4778,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
 
+              yield* readies.getByName(payload.projectId).forget();
               yield* stub.erase();
             }).pipe(asApiError),
 
@@ -5186,19 +5189,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             Effect.gen(function* () {
-              const { stub, summary } = yield* threadOf(payload.threadId);
-              const project = yield* projectOf(summary.projectId);
+              const { summary } = yield* threadOf(payload.threadId);
+              const stub = yield* projectOf(summary.projectId);
+              const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
 
-              yield* project.mergePressed(summary.id, (yield* teamAuthor) ?? null);
-
-              return yield* stub.land((yield* project.get()).mergeMethod ?? "auto");
-            }).pipe(
-              Effect.flatMap((ok) =>
-                ok
-                  ? Effect.void
-                  : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
-              ),
-            ),
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }),
 
           GetMerges: (payload) =>
             projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.merges())),
@@ -6791,6 +6787,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 cursor = listed.truncated ? listed.cursor : undefined;
               } while (cursor !== undefined);
+
+              // The ready workspaces of its projects have what the old setup made.
+              yield* Effect.forEach(
+                yield* owner().projects(),
+                ({ id }) =>
+                  Effect.gen(function* () {
+                    const { environmentId } = yield* projects.getByName(id).get();
+
+                    if (environmentId === payload.environmentId)
+                      yield* readies.getByName(id).forget();
+                  }),
+                { concurrency: 4, discard: true },
+              );
             }),
 
           ListMcpConnections: () => owner().mcpConnections(),

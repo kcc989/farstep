@@ -972,7 +972,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
             },
         ),
     );
-    card = card.children(super::merging::when_ready(s, p, thread)).child(actions).child(view);
+    card = card.children(super::merging::merge_button(s, p, thread)).child(actions).child(view);
     elevate(card, p.e1)
 }
 

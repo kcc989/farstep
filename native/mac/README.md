@@ -225,7 +225,7 @@ A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `sr
 `parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
 (`src/thread_window.rs`): `--window thread-<id>` draws that one.
 
-Merging: the merge rule and a grant are in Project settings, and a change has Merge when ready
+Merging: the merge rule and a grant are in Project settings, and a change has Merge
 (`src/merging.rs`, `src/ui/merging.rs`).
 `parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
 ends the grant. `--scene chat` and `--scene change` render the rest.

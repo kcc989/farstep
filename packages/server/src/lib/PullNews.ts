@@ -31,6 +31,15 @@ export const checksDue = (
   return now - known.at > CHECKS_MS || (known.state === "none" && now - activeAt < CHECKS_MS);
 };
 
+type Known = NonNullable<ThreadChange["checks"]>;
+
+/** Whether a read says more than what the change has. The same again counts only when that is old. */
+export const isNewResult = (known: Known | undefined, read: Known) =>
+  known === undefined ||
+  known.sha !== read.sha ||
+  known.state !== read.state ||
+  (read.state !== "pending" && read.at - known.at > CHECKS_MS);
+
 export interface News {
   readonly state: ThreadChange["state"];
   /** For the chat, and for the agent's next turn. */

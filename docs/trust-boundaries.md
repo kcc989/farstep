@@ -58,7 +58,8 @@ flowchart LR
    a Worker secret, readable by `Project`, `Credential`, `Egress` and `McpGateway` only.
 5. The owner token is a bearer token. `Api` stores only its SHA-256 hash.
 6. Containers start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
-   data out.
+   data out. All threads of a project can start from one saved disk, the ready workspace. No agent runs in
+   the container that makes it, which has no sign-in and pushes nothing (`Ready.ts`).
 7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
    secret, no network API for the program and no public URL. The `Thread` DO makes the
    program's tool calls, after the same gate as any other call.
