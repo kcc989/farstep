@@ -12,23 +12,14 @@
  *   farstep credentials
  *   farstep connect <claude|chatgpt|antigravity> [credentialId]
  *                                               sign in with the provider's CLI in this machine's browser
- *   farstep shadow [on|off]                     System One trial in your space; off deletes its records
- *   farstep shadow <extract|decide> [limit]     unlabeled System One examples
- *   farstep label <key> baseline|system-one|<json>
- *   farstep eval                                accuracy and latency on labeled examples
- *   farstep export <extract|decide>              every record as JSON lines
  */
 import { Api } from "@farstep/contract/Api";
 import { AuthStep } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { ShadowRecord } from "@farstep/contract/SystemOne";
-import { MIN_LABELED, scoredFields, summarize } from "@farstep/contract/SystemOneEval";
 import { Entry, ThreadEvent } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -59,20 +50,6 @@ const protocol = RpcClient.layerProtocolHttp({
 }).pipe(Layer.provide([RpcSerialization.layerNdjson, FetchHttpClient.layer]));
 
 const line = (text: string) => Effect.sync(() => console.log(text));
-
-/** Every shadow record the server keeps: the eval set is small enough to read whole. */
-const ALL_SHADOW = 100_000;
-
-const isKind = Schema.is(ShadowRecord.fields.kind);
-
-const scored = (kind: ShadowRecord["kind"], value: Schema.Json) =>
-  Option.match(scoredFields(kind, value), {
-    onNone: () => "none",
-    onSome: (fields) =>
-      fields.map(({ field, value: scalar }) => `${field}=${JSON.stringify(scalar)}`).join(" "),
-  });
-
-const percent = (value: number | null) => (value === null ? "n/a" : `${(value * 100).toFixed(1)}%`);
 
 const entryLine = (entry: Entry) =>
   Entry.match(entry, {
@@ -244,101 +221,9 @@ const program = Effect.gen(function* () {
       );
     }
 
-    case "shadow": {
-      const [kind = "", limit = "20"] = args;
-
-      if (kind === "")
-        return yield* line(
-          `The System One trial is ${(yield* client.GetShadow()) ? "on" : "off"}.`,
-        );
-
-      if (kind === "on" || kind === "off") {
-        yield* client.SetShadow({ on: kind === "on" });
-
-        return yield* line(
-          kind === "on"
-            ? "The System One trial is on. It records your turns in your own space."
-            : "The System One trial is off, and its records are deleted.",
-        );
-      }
-
-      if (!isKind(kind)) return yield* line("usage: shadow [on|off] | <extract|decide> [limit]");
-
-      const entries = yield* client.ListShadow({ kind, limit: ALL_SHADOW });
-      const unlabeled = entries.filter(({ record }) => record.label === null).slice(-Number(limit));
-
-      for (const { key, record } of unlabeled) {
-        yield* line(key);
-        yield* line(`  input       ${record.input.replaceAll(/\s+/g, " ").slice(0, 240)}`);
-        yield* line(`  baseline    ${scored(kind, record.baseline)}`);
-        yield* line(
-          `  system-one  ${record.systemOneError ?? scored(kind, record.systemOne)} (${record.systemOneMs} ms)`,
-        );
-      }
-
-      return yield* line(`${unlabeled.length} unlabeled of ${entries.length}`);
-    }
-
-    case "label": {
-      const [key = "", choice = ""] = args;
-      const kind = key.split(":")[1] ?? "";
-
-      if (!isKind(kind) || choice === "")
-        return yield* line("usage: label <key> baseline|system-one|<json>");
-
-      const entries = yield* client.ListShadow({ kind, limit: ALL_SHADOW });
-      const found = entries.find((entry) => entry.key === key);
-
-      if (found === undefined) return yield* line(`no record ${key}`);
-
-      const label = yield* Match.value(choice).pipe(
-        Match.when("baseline", () => Effect.succeed(found.record.baseline)),
-        Match.when("system-one", () => Effect.succeed(found.record.systemOne)),
-        Match.orElse(() => Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(choice)),
-      );
-
-      yield* client.LabelShadow({ key, label });
-
-      return yield* line(`labeled ${scored(kind, label)}`);
-    }
-
-    case "eval": {
-      for (const kind of ShadowRecord.fields.kind.literals) {
-        const entries = yield* client.ListShadow({ kind, limit: ALL_SHADOW });
-
-        const summary = summarize(
-          kind,
-          entries.map(({ record }) => record),
-        );
-
-        yield* line(
-          [
-            `${kind}: ${summary.labeled} labeled of ${summary.total} (need ${MIN_LABELED})`,
-            `  accuracy    baseline ${percent(summary.baselineAccuracy)}, system one ${percent(summary.systemOneAccuracy)}`,
-            `  system one  median ${summary.systemOneMedianMs ?? "n/a"} ms, p95 ${summary.systemOneP95Ms ?? "n/a"} ms, ${summary.systemOneErrors} errors`,
-            `  misses      ${summary.systemOneMisses.map(({ field, count }) => `${field} ${count}`).join(", ") || "none"}`,
-            `  adopt       ${summary.enoughExamples && summary.meetsAccuracy ? "accuracy and count met; check latency and false approvals" : "no"}`,
-          ].join("\n"),
-        );
-      }
-
-      return;
-    }
-
-    case "export": {
-      const [kind = ""] = args;
-
-      if (!isKind(kind)) return yield* line("usage: export <extract|decide>");
-
-      for (const entry of yield* client.ListShadow({ kind, limit: ALL_SHADOW }))
-        yield* line(JSON.stringify(entry));
-
-      return;
-    }
-
     default:
       return yield* line(
-        "commands: projects, threads <projectId>, send <threadId> <text>, watch <threadId>, land <threadId>, new-project <name> [owner/repo], credentials, connect <claude|chatgpt|antigravity> [credentialId], shadow <kind> [limit], label <key> <choice>, eval, export <kind>",
+        "commands: projects, threads <projectId>, send <threadId> <text>, watch <threadId>, land <threadId>, new-project <name> [owner/repo], credentials, connect <claude|chatgpt|antigravity> [credentialId]",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -146,7 +146,8 @@ first new prompt over-routed (nudging other threads unasked); one line fixed it.
 Workers are told to ask the owner in their reply, not by messaging the project
 chat.
 
-System One (Clef 2) still picks one action per message; it shadows the first route.
+System One (Clef 2) can send a clear message to one thread with no turn of the chat, for a person who turned
+that on ([system-one.md](system-one.md)). This eval does not cover it.
 
 ## Results with the shared system prompt (2026-12-21, 2 runs per case, OpenRouter)
 
