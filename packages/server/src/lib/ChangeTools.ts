@@ -67,7 +67,21 @@ export interface Deps {
     thread: ThreadSummary,
     repository: string,
     input: string,
+    /** Only words after this time count. */
+    since: number,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /**
+   * What is substantially different since the owner's last yes to this merge, and when that work
+   * came. Null: there was no yes, or it still holds.
+   */
+  readonly changedSince: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<
+    { readonly reason: string; readonly since: number } | null,
+    never,
+    RuntimeContext
+  >;
   /** Why the merge rule, or a grant, does not let this change in; null when it does. */
   readonly mergeProblem: (
     threadId: string,
@@ -203,7 +217,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which brings the change up to date, waits for its checks and then merges it. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
+    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which brings the change up to date, waits for its checks and then merges it. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
     {
       change,
       stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
@@ -635,7 +649,7 @@ const merge = (deps: Deps, target: Target) =>
         : fail(`Not merged: ${problem}`);
     }
 
-    // The commit is in what the owner approves: new work asks again, a repair for the merge not.
+    // The commit is in what the owner approves. Only a substantial change after it asks again.
     const input = JSON.stringify({
       change: refOf(target),
       title: pull?.title ?? thread?.title ?? "",
@@ -643,7 +657,12 @@ const merge = (deps: Deps, target: Target) =>
     });
 
     // Only the queue waits for checks, so words are enough only for what goes in it.
-    const words = thread === undefined ? null : yield* deps.asked(thread, repository, input);
+    const changed = thread === undefined ? null : yield* deps.changedSince(thread.id, repository);
+
+    const words =
+      thread === undefined
+        ? null
+        : yield* deps.asked(thread, repository, input, changed?.since ?? 0);
 
     if (words === null) {
       const card = ApprovalCards.mergeCard(
@@ -658,6 +677,7 @@ const merge = (deps: Deps, target: Target) =>
           checks: ci.state,
           reviews,
           queued: thread !== undefined,
+          changed: changed?.reason ?? null,
         },
         Date.now(),
       );

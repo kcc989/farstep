@@ -177,6 +177,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       }),
     asked: () => Effect.succeed(words),
     mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {

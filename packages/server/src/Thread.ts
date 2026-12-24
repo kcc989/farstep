@@ -542,17 +542,6 @@ const forkable = (entry: Entry) =>
 const READ_PAGE = 200;
 const READ_PAGES = 10;
 
-/** Who can give a thread work that has nothing to do with the repair of its change. */
-const OTHER_WORK: ReadonlySet<MessageSource> = new Set([
-  "person",
-  "route",
-  "thread",
-  "schedule",
-  "event",
-  "issue",
-  "linear",
-]);
-
 /** The earlier conversation as text for a new provider session, such as after a rewind or a fork. */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
@@ -6804,32 +6793,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return MergeWords.heardIn(entries, tool, input);
           }),
 
-        /** Whether anybody but Farstep itself gave this thread work since this time. */
-        otherWork: (since: number) =>
+        /** What people wrote to this thread since this time, also what no agent read yet. */
+        saidSince: (since: number) =>
           Effect.gen(function* () {
             const current = yield* meta;
 
-            if (current.queue.some((item) => OTHER_WORK.has(sourceOf(item)))) return true;
+            const waiting = current.queue.flatMap((item) =>
+              item.waiting === true && sourceOf(item) === "person" ? [item.text] : [],
+            );
+
+            const said: Array<string> = [];
 
             for (let page = 0, end = current.seq; page < READ_PAGES && end > 0; page += 1) {
               const start = Math.max(0, end - READ_PAGE);
               const entries = yield* entriesAfter(start, end - start);
 
-              const found = entries.some(
-                (entry) =>
-                  entry.at > since &&
-                  (Entry.guards.User(entry) ||
-                    (Entry.guards.Message(entry) && entry.direction === "in")),
+              said.unshift(
+                ...entries.flatMap((entry) =>
+                  Entry.guards.User(entry) && entry.at > since && entry.relayed === undefined
+                    ? [entry.text]
+                    : [],
+                ),
               );
 
-              if (found) return true;
-
-              if ((entries[0]?.at ?? 0) <= since) return false;
+              if ((entries[0]?.at ?? 0) <= since) break;
 
               end = start;
             }
 
-            return current.seq > READ_PAGE * READ_PAGES;
+            return [...said, ...waiting];
           }),
 
         /**

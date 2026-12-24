@@ -61,6 +61,11 @@ it("reads no words of an automation, and none from before a no on the card", () 
     ["change", "OK, merge."],
   ]);
 
+  // The change became another one at 6: only what the owner said after that is about it.
+  const later = together([{ lines: there.lines, no: 0, chat: "change" }], 6);
+
+  expect(later).toEqual([]);
+
   // The no was about another change.
   const other = heardIn(chat, TOOL, cardFor("acme/app#8", "b2"));
 
