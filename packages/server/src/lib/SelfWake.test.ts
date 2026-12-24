@@ -81,6 +81,24 @@ it("stops a thread that wakes itself again and again, until the owner writes", a
   expect(await run(wake.remind(5, "Look again"))).toBeNull();
 });
 
+it("tells the agent of a failed check of the commit it handed in, once, and of nothing else", async () => {
+  const { at, heard, wake } = setup();
+
+  await run(wake.follow("acme/app#9", "one"));
+  at(2, "success");
+  await run(wake.lookAtCi);
+
+  expect(heard).toEqual([]);
+
+  for (const minutes of [4, 6]) {
+    await run(wake.follow("acme/app#9", "two"));
+    at(minutes, "failure");
+    await run(wake.lookAtCi);
+  }
+
+  expect(heard).toHaveLength(1);
+});
+
 it("wakes the thread once, when CI ends, and not for a commit whose checks did not start yet", async () => {
   const { at, heard, wake } = setup();
 

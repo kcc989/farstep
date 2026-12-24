@@ -15,6 +15,8 @@ const NOT_BLANK = Schema.String.check(Schema.isPattern(/\S/));
 export const Submitted = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
   summary: NOT_BLANK,
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  body: Schema.optional(Schema.NullOr(Schema.String)),
   prUrl: Schema.optional(Schema.NullOr(Schema.String)),
   testsPassed: Schema.optional(Schema.NullOr(Schema.Number)),
   testsFailed: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -29,7 +31,7 @@ export const Kept = Schema.Struct({ requestId: Schema.String, report: Submitted 
 export const TOOL = {
   name: REPORT_TOOL,
   description:
-    "Report the result of your turn to the owner and the project chat. Call it once at the end of every turn, after your last commit. If you did more work after a call, call it again: the last one counts.",
+    "Report the result of your turn to the owner and the project chat. Call it once at the end of every turn, after your last commit. When the outcome is done, Farstep pushes your commits and opens the pull request if there is none yet, so you need no other call for that. If you did more work after a call, call it again: the last one counts.",
   inputSchema: {
     type: "object",
     properties: {
@@ -43,6 +45,16 @@ export const TOOL = {
         type: "string",
         description:
           "What the owner reads about this thread in the project chat, so write it for a person who has not seen your work: two to four short, plain sentences. Start with the result: what works now, or the answer to the question. Then only what the owner must know or decide, such as a limit or a check that did not run. Leave out your steps, lists of files, names in code and test counts, unless the owner asked for them; the pull request and the tests have their own fields. It replaces your last report, so when a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
+      },
+      title: {
+        type: "string",
+        description:
+          "The title of the pull request that this report opens. Omit it when the thread's title says the same, or when the pull request is open.",
+      },
+      body: {
+        type: "string",
+        description:
+          "The text of the pull request that this report opens, for its reviewer: what was wrong or missing, what you changed, and how you checked it. Omit it for a small change: the summary is used.",
       },
       prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },
