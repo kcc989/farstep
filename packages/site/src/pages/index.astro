@@ -1432,7 +1432,6 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               words.textContent = text;
               note.append(words);
               box.replaceChildren(note);
-              row.classList.add("review-row-noted");
               comments.push(`${row.dataset["line"] ?? ""} ${text}`);
 
               if (send !== null) send.disabled = false;

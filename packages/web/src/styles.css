@@ -8986,11 +8986,6 @@ button.review-row:focus-visible {
   box-shadow: inset 2px 0 0 var(--ink-3);
 }
 
-.review-row-noted,
-button.review-row.review-row-noted:hover {
-  box-shadow: inset 2px 0 0 var(--signal);
-}
-
 .review-num {
   width: 44px;
   flex: none;
@@ -9064,12 +9059,6 @@ button.review-row:focus-visible .review-add-mark {
   background: var(--raised);
   box-shadow: var(--shadow-control);
   gap: 8px;
-}
-
-.review-comment {
-  box-shadow:
-    inset 2px 0 0 var(--signal),
-    var(--shadow-control);
 }
 
 .review-comment-text {

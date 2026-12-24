@@ -243,12 +243,7 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
   return [
     h.button
       .key(`r${index}`)
-      .class(
-        "review-row",
-        row.kind === "add" && "review-add",
-        row.kind === "del" && "review-del",
-        (saved !== undefined || editing || found.length > 0) && "review-row-noted",
-      )
+      .class("review-row", row.kind === "add" && "review-add", row.kind === "del" && "review-del")
       .attr("type", "button")
       .attr("title", "Comment on this line")
       .on(
