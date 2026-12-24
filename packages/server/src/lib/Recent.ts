@@ -1,10 +1,24 @@
 import { Entry } from "@farstep/contract/Thread";
+import { abbreviated, resultOf } from "./Abbreviate.ts";
 import * as Team from "./Team.ts";
 
 /**
  * A thread's conversation as text for a model that has not seen it: the whole of it for a new
  * session (Thread.carryOf), or its recent part for a turn in a new context (`recentOf`).
  */
+
+/** Of one tool result, in characters. */
+const RESULT_LIMIT = 500;
+
+/** Of the last tool result: the verdict of a test or a build stands at its end. */
+const LAST_RESULT_LIMIT = 2_000;
+
+type ToolResult = Extract<Entry, { _tag: "ToolResult" }>;
+
+const labelOf = (result: ToolResult) => (result.isError ? "Tool error: " : "Tool result: ");
+
+const resultLine = (result: ToolResult, limit: number) =>
+  `${labelOf(result)}${resultOf(result.output, limit)}`;
 
 /** The conversation as text, one item for each entry that says something. */
 export const conversationLines = (entries: ReadonlyArray<Entry>) =>
@@ -25,9 +39,7 @@ export const conversationLines = (entries: ReadonlyArray<Entry>) =>
       ],
       Thinking: () => [],
       ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [
-        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
-      ],
+      ToolResult: (value) => [resultLine(value, RESULT_LIMIT)],
       Routed: (value) => [`You ${value.action} thread "${value.title}".`],
       Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
       Message: (value) => [
@@ -102,14 +114,6 @@ export const CARRY_LIMIT = 60_000;
 /** The most of one entry when not all fits, so that one pasted log does not take all the room. */
 const ENTRY_SHARE = 1 / 6;
 
-/** Of the last tool result: the verdict of a test or a build stands at its end. */
-const RESULT_LIMIT = 2_000;
-
-const shortened = (text: string, limit: number) =>
-  text.length <= limit
-    ? text
-    : `${text.slice(0, Math.ceil(limit / 3))}\n[...]\n${text.slice(-Math.floor((limit * 2) / 3))}`;
-
 const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.ToolResult(entry);
 
 /**
@@ -119,8 +123,13 @@ const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.To
  * where something is left out.
  */
 export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
+  const lastResult = entries.findLast(Entry.guards.ToolResult);
+
   const items = entries.flatMap((entry) => {
-    const text = conversationLines([entry]).join("\n\n");
+    const text =
+      entry === lastResult
+        ? resultLine(lastResult, LAST_RESULT_LIMIT)
+        : conversationLines([entry]).join("\n\n");
 
     return text === "" ? [] : [{ entry, text }];
   });
@@ -130,13 +139,17 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
   if (whole.length <= limit) return whole;
 
   const kept = new Map<number, string>();
+  const share = Math.floor(limit * ENTRY_SHARE);
   let room = limit;
 
   /** Keep an entry, or say that there is no room for it. */
-  const keep = (at: number, text: string) => {
+  const keep = (at: number, { entry, text }: (typeof items)[number]) => {
     if (kept.has(at)) return true;
 
-    const short = shortened(text, Math.floor(limit * ENTRY_SHARE));
+    const short =
+      text.length > share && Entry.guards.ToolResult(entry)
+        ? resultLine(entry, share - labelOf(entry).length)
+        : abbreviated(text, share);
 
     if (short.length + 2 > room) return false;
 
@@ -146,32 +159,25 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
     return true;
   };
 
+  // What matters most comes first, for when the room ends.
   const needed = [
     items.findLastIndex(({ entry }) => Entry.guards.User(entry)),
     items.findLastIndex(({ entry }) => Entry.guards.Assistant(entry)),
     items.findIndex(({ entry }) => Entry.guards.User(entry)),
+    items.findIndex(({ entry }) => entry === lastResult),
   ];
 
   for (const at of needed) {
     const item = items[at];
 
-    if (item !== undefined) keep(at, item.text);
+    if (item !== undefined) keep(at, item);
   }
-
-  const last = items.findLastIndex(({ entry }) => Entry.guards.ToolResult(entry));
-  const result = items[last]?.entry;
-
-  if (result !== undefined && Entry.guards.ToolResult(result))
-    keep(
-      last,
-      `${result.isError ? "Tool error" : "Tool result"}: ${shortened(result.output, RESULT_LIMIT)}`,
-    );
 
   const newestFirst = [...items.entries()].toReversed();
 
   for (const steps of [false, true])
-    for (const [at, { entry, text }] of newestFirst)
-      if (isStep(entry) === steps && !keep(at, text)) break;
+    for (const [at, item] of newestFirst)
+      if (isStep(item.entry) === steps && !keep(at, item)) break;
 
   const out: Array<string> = [];
   let missing = 0;

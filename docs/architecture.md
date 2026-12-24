@@ -125,6 +125,14 @@ conversation as text. When that text is too long, it has the first and the last 
 answer, the last result and then the newest messages (`carried` in `lib/Recent.ts`). It says where
 something is left out, and the agent reads that with `thread_read`.
 
+Long tool results: the transcript keeps 20,000 characters of each one, and the conversation that is
+carried 500, or 2,000 of the last one. `lib/Abbreviate.ts` makes each of these cuts: it keeps the
+start (the exit status), one line that says that something is left out, and more of the end, where the
+verdict of a test or a build stands. When the shell of Mode A saved the whole output in a file, that
+line names the file, but the file goes with the container, so nothing depends on it. Search results
+keep only their start: the sources there decide which pages an agent may open. A result stored before
+this rule has lost its end, and the carried text says so.
+
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
