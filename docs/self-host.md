@@ -78,6 +78,10 @@ What is new comes from the files in `changelog/` that the running version does n
 them from GitHub's archive of the two versions (`packages/server/src/lib/Changelog.ts`). A fork with no
 changelog shows its commits.
 
+A newer version with no new entry is not offered: it goes in with the next one that has something new.
+For three hours after an update, the sidebar does not ask for the next one. Settings still has it.
+**Restart** in the Mac app first looks for a newer build than the one it already has.
+
 1. Press **Update**, then **Open Cloudflare**. Compare the code, and approve the sign-in there. It is
    the same sign-in as in the install, for the account that Farstep runs in.
 2. Farstep starts a temporary container in your account, which gets the new version from GitHub and
