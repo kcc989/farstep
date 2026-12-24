@@ -7,6 +7,7 @@ use super::cards;
 use super::composer::{almost_full, composer};
 use super::look::project_icon;
 use super::mcp_input;
+use super::notice::Notice;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
     shared_files, tool_button, user_message, waiting_messages,
@@ -24,8 +25,8 @@ use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    AgentEditRef, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
-    ThreadKind, ThreadState, ThreadSummary,
+    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadKind, ThreadState,
+    ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -74,7 +75,7 @@ enum Block<'a> {
         server: &'a str,
         tool: &'a str,
     },
-    Notice(&'a str, Option<&'a AgentEditRef>),
+    Notice(Notice<'a>),
     /// An agent asked to run a tool, and the answer when there is one.
     Approval {
         approval_id: &'a str,
@@ -183,7 +184,16 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
-            Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
+            Entry::Notice { text, edit, fault, .. } => {
+                let (edit, fault) = (edit.as_ref(), fault.as_ref());
+                let again = match blocks.last_mut() {
+                    Some((_, Block::Notice(last))) => last.repeats(text, edit, fault),
+                    _ => false,
+                };
+                if !again {
+                    blocks.push((id, Block::Notice(Notice { text, edit, fault, times: 1 })));
+                }
+            }
             Entry::Approval { approval_id, tool, input, reason, .. } => blocks.push((
                 id,
                 Block::Approval {
@@ -570,6 +580,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let at_rest = !working && s.data.thread.as_ref().is_some_and(|thread| thread.state != ThreadState::Resolved);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
         entries.iter().map(|entry| (steady_id(entry), entry_at(entry))).collect();
@@ -752,8 +763,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
-            Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
-            Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
+            Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == kinds.len() && at_rest),
             Block::Approval { approval_id, tool, input, reason, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
                 approval_card(s, p, approval_id, tool, input, reason, done)
@@ -823,6 +833,10 @@ pub fn dock(p: &Palette, split: bool, content: El) -> El {
 /// `.banner`: why the thread waits on you, with Sign in again when a credential expired.
 fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref().filter(|thread| thread.state == ThreadState::WaitingOnYou)?;
+    // The error at the end of the chat says it already.
+    if super::notice::ends_with_fault(&s.data.entries) {
+        return None;
+    }
     let reason = thread.waiting_reason.clone()?;
     let mut banner = row()
         .w_full()

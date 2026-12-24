@@ -650,6 +650,15 @@ pub struct AgentEditRef {
     pub edit_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fault {
+    pub title: String,
+    pub hint: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub retry: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpInputRequestMode {
     #[serde(rename = "form")]
@@ -798,6 +807,8 @@ pub enum Entry {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edit: Option<AgentEditRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fault: Option<Fault>,
     },
     #[serde(rename = "McpInput")]
     McpInput {

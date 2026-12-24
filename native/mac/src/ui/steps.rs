@@ -70,7 +70,7 @@ pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], results: &Re
 }
 
 /// Opens or closes the row with `key`, and fetches the icons it now shows.
-fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
+pub fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
     move |s: &mut State, _: &mut Tx| {
         if !s.open_steps.remove(&key) {
             s.open_steps.insert(key.clone());
@@ -80,7 +80,7 @@ fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
 }
 
 /// The chevron of a row: right when closed, down when open (the web app turns it).
-fn chevron(p: &Palette, open: bool) -> El {
+pub fn chevron(p: &Palette, open: bool) -> El {
     icon(if open { &icons::CHEVRON_DOWN_W24 } else { &icons::CHEVRON_RIGHT_W24 }, 12.0, p.ink3.c())
 }
 
@@ -138,7 +138,7 @@ fn source_link(s: &State, p: &Palette, source: &Source) -> El {
 }
 
 /// `.code`: a tool's input or output as it was written.
-fn code(p: &Palette, text: &str) -> El {
+pub fn code(p: &Palette, text: &str) -> El {
     let shown: String = text.chars().take(OUTPUT_LIMIT).collect();
     el().w_full()
         .py(10.0)

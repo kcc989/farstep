@@ -943,12 +943,12 @@ const cliAdapter =
               // The turn ran in this container (live or finished): re-attach to its log.
               if (!restarted && (yield* hasLog(input.requestId))) return;
 
-              // Container died mid-turn: resume the CLI session by ID.
+              // No line of this turn was read: the CLI may never have started, so it gets the
+              // message itself. Else the container died mid-turn: resume the CLI session by ID.
+              const began = (yield* host.offset(input.requestId)) > 1;
+
               yield* host.saveOffset(input.requestId, 1);
-              yield* launch({
-                ...input,
-                text: textAfterRestart(input, sessionId),
-              });
+              yield* launch(began ? { ...input, text: textAfterRestart(input, sessionId) } : input);
             }),
           stream,
           // `stop-turn` ends the CLI and what it started, and marks the turn as over. A

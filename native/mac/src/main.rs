@@ -226,6 +226,11 @@ const SCENES: &[Scene] = &[
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
+    // A thread that restarted and then failed, with the technical text open.
+    ("fault", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
+        s.open_steps.insert("fault-f10".into());
+    }),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
     // The project chat with its usage panel open.

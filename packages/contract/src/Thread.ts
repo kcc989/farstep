@@ -328,7 +328,21 @@ export const autoFixes = (summary: Changed & Pick<ThreadSummary, "autoFix">) => 
 };
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
-export const RESUMED_NOTICE = "Resumed after the container stopped.";
+export const RESUMED_NOTICE = "The workspace restarted, and the agent went on with its work.";
+
+/** What went wrong, for a Notice that tells of an error. */
+export const Fault = Schema.Struct({
+  /** What happened, with no full stop. */
+  title: Schema.String,
+  /** What to do about it, or what the agent does. */
+  hint: Schema.String,
+  /** The error as the machine said it. It can hold private text, so a shared link has none. */
+  detail: Schema.NullOr(Schema.String),
+  /** The message can go to the agent again (`ResumeThread`), while this is the newest entry. */
+  retry: Schema.Boolean,
+});
+
+export type Fault = typeof Fault.Type;
 
 /**
  * One question from an MCP server: an elicitation form (JSON Schema of flat
@@ -560,6 +574,8 @@ export const Entry = Schema.TaggedUnion({
     text: Schema.String,
     /** The change to how agents work that it tells of. */
     edit: Schema.optionalKey(AgentEditRef),
+    /** The error it tells of. `text` says the same for apps that do not know this. */
+    fault: Schema.optionalKey(Fault),
   },
   /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */
   McpInput: {

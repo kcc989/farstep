@@ -28,6 +28,7 @@ mod memory;
 mod merging;
 mod model_menu;
 mod models;
+mod notice;
 mod page;
 pub mod parts;
 mod plugins;

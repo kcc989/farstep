@@ -499,7 +499,12 @@ const program = Effect.gen(function* () {
           }
 
           // Kill only once the turn is under way.
-          yield* nextEntry(routed.threadId, 0, 5 * MINUTE);
+          yield* nextEntry(
+            routed.threadId,
+            0,
+            5 * MINUTE,
+            (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
+          );
           yield* Effect.sleep("5 seconds");
           yield* client.KillContainer({ threadId: routed.threadId });
 

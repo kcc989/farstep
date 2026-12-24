@@ -6411,6 +6411,37 @@
                             "editId"
                           ],
                           "additionalProperties": false
+                        },
+                        "fault": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string"
+                            },
+                            "hint": {
+                              "type": "string"
+                            },
+                            "detail": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "retry": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "hint",
+                            "detail",
+                            "retry"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -8428,6 +8459,37 @@
                                 "editId"
                               ],
                               "additionalProperties": false
+                            },
+                            "fault": {
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "type": "string"
+                                },
+                                "hint": {
+                                  "type": "string"
+                                },
+                                "detail": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "retry": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "title",
+                                "hint",
+                                "detail",
+                                "retry"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -10440,6 +10502,37 @@
                             "required": [
                               "projectId",
                               "editId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "fault": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "hint": {
+                                "type": "string"
+                              },
+                              "detail": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "retry": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "hint",
+                              "detail",
+                              "retry"
                             ],
                             "additionalProperties": false
                           }
