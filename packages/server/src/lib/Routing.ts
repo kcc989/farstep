@@ -127,6 +127,33 @@ export const threadLine = (
       "",
     )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
 
+/** How many resolved threads keep their report in the list. */
+export const RESOLVED_REPORTS = 10;
+
+/**
+ * The thread list of a prompt. A project gets hundreds of resolved threads, so only the newest of
+ * them keep their report. The others keep their id and title, by which the owner may name them.
+ */
+export const threadList = (
+  summaries: ReadonlyArray<Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">>,
+  resolvedReports = RESOLVED_REPORTS,
+) => {
+  const resolved = summaries
+    .filter(({ state }) => state === "Resolved")
+    .toSorted((left, right) => right.updatedAt - left.updatedAt);
+
+  const older = new Set(resolved.slice(resolvedReports).map(({ id }) => id));
+
+  return [
+    ...summaries.map((summary) =>
+      older.has(summary.id) ? `- ${summary.id} "${summary.title}" [Resolved]` : threadLine(summary),
+    ),
+    ...(older.size === 0
+      ? []
+      : ["(Older resolved threads have only their title here. `thread_read` shows their report.)"]),
+  ].join("\n");
+};
+
 export const RouteAction = Schema.Literals(["new", "followup", "answer"]);
 
 export type RouteAction = typeof RouteAction.Type;

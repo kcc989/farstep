@@ -1,3 +1,4 @@
+import { ThreadId } from "@farstep/contract/Ids";
 import { describe, expect, it } from "vitest";
 import {
   forwardedText,
@@ -5,6 +6,8 @@ import {
   onlyAnswered,
   parseMessageBlocks,
   questionsIn,
+  threadLine,
+  threadList,
 } from "./Routing.ts";
 
 describe("parseMessageBlocks", () => {
@@ -40,4 +43,35 @@ it("needs no report from a turn that was only answered questions", () => {
   expect(onlyAnswered([ask("a"), ask("b")], ["a"])).toBe(false);
   expect(onlyAnswered([ask("a"), ask("b")], ["a", "b"])).toBe(true);
   expect(onlyAnswered([work, ask("a")], ["a"])).toBe(false);
+});
+
+it("keeps the report of open threads and of the newest resolved ones, and every title", () => {
+  const threads = Array.from({ length: 500 }, (_, index) => ({
+    id: ThreadId.make(`thr_${index}`),
+    title: `Task ${index}`,
+    state: index === 0 ? ("Idle" as const) : ("Resolved" as const),
+    prUrl: null,
+    branch: null,
+    updatedAt: index,
+    report: {
+      outcome: "done" as const,
+      summary: `Report ${index}. ${"x".repeat(600)}`,
+      prUrl: null,
+      branch: null,
+      testsPassed: null,
+      testsFailed: null,
+      failureCause: null,
+    },
+  }));
+
+  const list = threadList(threads);
+
+  expect(list).toContain("Report 0.");
+  expect(list).toContain("Report 499.");
+  expect(list).toContain("Report 490.");
+  expect(list).not.toContain("Report 489.");
+  expect(list).toContain('- thr_1 "Task 1" [Resolved]\n');
+  // Claude Code gets the prompt as one argument, and Linux takes 128 KiB in one.
+  expect(list.length).toBeLessThan(40_000);
+  expect(threadList(threads.slice(0, 11))).toBe(threads.slice(0, 11).map(threadLine).join("\n"));
 });

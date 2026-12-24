@@ -103,6 +103,24 @@ that another thread has the rest"). With it, 28 of 28 were right, as without it.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 
+## A project with many threads (2026-12-24, Sonnet 5.6)
+
+`ROUTE_EVAL_THREADS=493` adds old resolved threads, some with almost the same name, and three cases about
+one of the oldest. `--resolved-reports 99999` gives each its report, as before `threadList` cut the list.
+9 cases, 3 runs each. Each case was right in each run, also the ones that name an old thread.
+
+| Threads | List               | List, characters | Read in a run | Cost of 27 runs | Median time |
+| ------- | ------------------ | ---------------- | ------------- | --------------- | ----------- |
+| 10      | the same in both   | 2,711            | 43K tokens    | $0.25           | 4.8 s       |
+| 100     | all reports        | 45,640           | not recorded  | $0.59           | 4.7 s       |
+| 100     | 10 of the resolved | 9,278            | 50K tokens    | $0.37           | 3.8 s       |
+| 500     | all reports        | 239,741          | 201K tokens   | $1.88           | 3.7 s       |
+| 500     | 10 of the resolved | 28,375           | 70K tokens    | $0.56           | 4.0 s       |
+
+The short list is cheaper and not faster: most of the prompt comes from the cache. With all reports,
+a project of a few hundred threads also stops working on a Claude subscription, because the prompt is
+one argument of the CLI and Linux takes 128 KiB in one.
+
 ## Results (2026-12-20, 2 runs per case, OpenRouter)
 
 | Model      | Before (one route per reply) | After |
