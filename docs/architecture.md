@@ -331,9 +331,8 @@ Tasks, Apps, Events and Skills extensions.
   chat. Farstep checks the size and digest of each file, and asks again if the skill changes.
 - Sign-in (`lib/McpAuth.ts`) uses the owner's own OAuth client if there is one, then the
   client metadata document at `/mcp/client.json`, then dynamic registration. An owner's client
-  can also sign in as an app (client credentials with a secret). `pi-mcp` finds the provider,
-  registers and begins the sign-in. Farstep asks for the tokens itself, because `pi-mcp` cannot
-  sign in as an app.
+  can also sign in as an app (client credentials with a secret). `pi-mcp` has a sign-in too, but it refuses servers with
+  incomplete metadata that work here, and it cannot sign in as an app.
 - Not supported: the old HTTP+SSE transport of 2024-11-05, the experimental tasks of
   2025-11-25, and enterprise-managed authorization. A server's model requests need an API key
   or Codex credential on the thread.

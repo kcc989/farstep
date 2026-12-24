@@ -236,11 +236,19 @@ const calls = new AsyncLocalStorage<Call>();
 const KIND = "farstep/resultType";
 
 /**
- * pi-mcp answers a result that asks for more at once and holds the call open for it. The
- * owner may take days, so such a result goes to the caller as it is.
+ * What pi-mcp gets to see of a message. It answers a result that asks for more at once and
+ * holds the call open for it. The owner may take days, so such a result goes to the caller as
+ * it is.
  */
-const asComplete = (message: JsonRpcMessage): JsonRpcMessage => {
+const seen = (message: JsonRpcMessage): JsonRpcMessage => {
   if (!("result" in message) || !Predicate.isObject(message.result)) return message;
+
+  // Some older servers leave these out of their handshake, and pi-mcp refuses it then.
+  if ("protocolVersion" in message.result)
+    return {
+      ...message,
+      result: { capabilities: {}, serverInfo: { name: "", version: "" }, ...message.result },
+    };
 
   const { resultType, ...rest } = message.result;
 
@@ -257,7 +265,7 @@ class Transport extends StreamableHttpTransport {
   }
 
   override onMessage(listener: (message: JsonRpcMessage) => void) {
-    return super.onMessage((message) => listener(asComplete(message)));
+    return super.onMessage((message) => listener(seen(message)));
   }
 }
 

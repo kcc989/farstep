@@ -63,7 +63,6 @@ const makeServer = () => {
           result: {
             protocolVersion: "2025-06-18",
             capabilities: { tools: {} },
-            serverInfo: { name: "old", version: "1" },
           },
         },
         { headers: { "mcp-session-id": session } },

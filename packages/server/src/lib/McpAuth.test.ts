@@ -12,9 +12,7 @@ const provider = (
 ) => {
   const sent: Array<{ readonly url: string; readonly body: string }> = [];
 
-  vi.stubGlobal("fetch", async (address: string | URL, init?: RequestInit) => {
-    const input = String(address);
-
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     sent.push({ url: input, body: String(init?.body ?? "") });
 
     if (input === SERVER)
@@ -31,7 +29,6 @@ const provider = (
         issuer: ISSUER,
         authorization_endpoint: `${ISSUER}/authorize`,
         token_endpoint: `${ISSUER}/token`,
-        response_types_supported: ["code"],
         code_challenge_methods_supported: ["S256"],
         ...metadata,
       });
@@ -105,7 +102,7 @@ describe("a sign-in", () => {
     await expect(begin()).rejects.toThrow("PKCE");
 
     provider({ issuer: "https://evil.example.com" });
-    await expect(begin()).rejects.toThrow("issuer mismatch");
+    await expect(begin()).rejects.toThrow("no valid OAuth metadata");
   });
 
   it("accepts a redirect from the provider that it began with only", async () => {
