@@ -78,10 +78,6 @@ const QUESTION = "ask:";
 /** Whether an McpInput entry is a question of Farstep's own. */
 export const isQuestion = (inputId: string) => inputId.startsWith(QUESTION);
 
-/** Until 2026-12-24 a due reminder put its note in the chat. Old chats still have these lines. */
-export const isReminderLine = (entry: Entry) =>
-  Entry.guards.Notice(entry) && entry.text.startsWith("Reminder: ");
-
 const notice = (text: string) => Entry.cases.Notice.make({ id: "", at: 0, text });
 
 export const make = (deps: Deps) => {

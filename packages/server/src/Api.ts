@@ -230,7 +230,7 @@ import {
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
-import { isReminderLine } from "./lib/SelfWake.ts";
+import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
@@ -7352,7 +7352,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const body: SharedThread = {
           title: share.title,
           sharedAt: share.sharedAt,
-          entries: sharedEntriesOf(entries.filter((entry) => !isReminderLine(entry))),
+          entries: sharedEntriesOf(entries.filter((entry) => !isAgentNote(entry))),
         };
 
         return (yield* HttpServerResponse.json(body)).pipe(
