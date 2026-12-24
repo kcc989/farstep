@@ -417,6 +417,13 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
       chat.report = Report.reportOf(given.value, "");
 
+      // As the end of a turn in Thread.ts: "done" opens the change.
+      if (given.value.outcome === "done" && !changes.has(chat.id) && fixed)
+        changes.set(chat.id, {
+          title: given.value.title ?? chat.title,
+          body: given.value.body ?? given.value.summary,
+        });
+
       return "Reported.";
     }
 

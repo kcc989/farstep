@@ -7,7 +7,7 @@ names the cause.
 | Side     | What it adds                                                                 |
 | -------- | ---------------------------------------------------------------------------- |
 | `native` | Nothing: `claude -p` in the repository.                                      |
-| `box`    | Native on the default workspace: 1/2 vCPU, 4 GB.                             |
+| `box`    | Native on the old default: 1/2 vCPU, 4 GB.                                   |
 | `thread` | Farstep's prompt, tools and turn scripts, from the tree of `--main`.         |
 | `today`  | Also the project chat between the owner and the thread, and 1/2 vCPU, 4 GB.  |
 | `fixed`  | The project chat and thread of this checkout, with the machine's full speed. |
@@ -18,6 +18,10 @@ EVAL_UPSTREAM=https://openrouter.ai/api/v1 EVAL_KEY=… EVAL_MODEL=anthropic/cla
   bun scripts/native-eval/all.ts --out /var/tmp/eval --main /var/tmp/before --repeat 1 --limit 20
 ```
 
+- For an Anthropic key: `EVAL_UPSTREAM=https://api.anthropic.com/v1 EVAL_MODEL=claude-sonnet-5-6`.
+  Compare only runs on the same provider: speed and cache differ.
+- Run each side twice at least and read the first run apart: its cache is cold.
+- `box` and `today` use the old default size, to show what the machine costs.
 - Without `EVAL_UPSTREAM` a stand-in answers, which tries the test at no cost.
 - `meter.ts` counts the cost of each call and refuses more at `--limit` (USD). Calls that run at
   that moment still end, so the total can be a little higher.

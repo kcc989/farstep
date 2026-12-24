@@ -31,7 +31,12 @@ const NO_CHECKS_MS = 5 * MINUTE_MS;
 
 const Reminder = Schema.Struct({ id: Schema.String, note: Schema.String });
 
-const Watch = Schema.Struct({ change: Schema.String, since: Schema.Number });
+const Watch = Schema.Struct({
+  change: Schema.String,
+  since: Schema.Number,
+  /** Farstep follows it, the agent did not ask: only a failure wakes the thread. */
+  quiet: Schema.optional(Schema.Boolean),
+});
 
 const Question = Schema.Struct({ inputId: Schema.String, question: Schema.String });
 
@@ -127,7 +132,9 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const key = `ci:${change}`;
 
-      if (Option.isSome(yield* kv.get(Watch, key))) return null;
+      const known = Option.getOrNull(yield* kv.get(Watch, key));
+
+      if (known !== null && known.quiet !== true) return null;
 
       if ((yield* kv.list(Watch, "ci:")).length >= WATCH_LIMIT)
         return `This thread waits for ${WATCH_LIMIT} changes already.`;
@@ -140,6 +147,25 @@ export const make = (deps: Deps) => {
       yield* deps.startCi;
 
       return null;
+    }).pipe(Effect.orDie);
+
+  /**
+   * Follow the checks of a commit that the agent handed in, so that it need not wait for them.
+   * Each commit once: an agent that leaves a failure as it is must not hear of it for ever.
+   */
+  const follow = (change: string, commit: string) =>
+    Effect.gen(function* () {
+      const key = `ci:${change}`;
+      const handedIn = `followed:${change}`;
+
+      if (Option.getOrNull(yield* kv.get(Schema.String, handedIn)) === commit) return;
+
+      yield* kv.put(Schema.String, handedIn, commit);
+
+      if (Option.isSome(yield* kv.get(Watch, key))) return;
+
+      yield* kv.put(Watch, key, { change, since: deps.now(), quiet: true });
+      yield* deps.startCi;
     }).pipe(Effect.orDie);
 
   /** Look at each change this thread waits for; the ones that ended wake it. */
@@ -163,10 +189,15 @@ export const make = (deps: Deps) => {
         continue;
       }
 
+      if (item.quiet === true && (ci?.state !== "failure" || (yield* count) !== null)) {
+        yield* kv.remove(key);
+        continue;
+      }
+
       yield* deps.enqueue(
         "checks",
         `ci:${item.change}:${item.since}`,
-        `${ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
+        `${item.quiet === true ? "A check of your change failed. Fix the cause and report again." : ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
         notice(
           `CI of ${item.change}: ${ended ? (ci.state === "none" ? "no checks" : ci.state === "success" ? "passed" : "failed") : "no result after three hours"}.`,
         ),
@@ -257,5 +288,5 @@ export const make = (deps: Deps) => {
     for (const item of yield* questions) yield* deps.append(yield* close(item.inputId, "cancel"));
   }).pipe(Effect.orDie);
 
-  return { remind, ring, watch, lookAtCi, ask, answer, ownerWrote, questions };
+  return { remind, ring, watch, follow, lookAtCi, ask, answer, ownerWrote, questions };
 };

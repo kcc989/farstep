@@ -2746,15 +2746,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           const current = yield* meta;
           const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
-          const extracted = Report.reportOf(yield* reportedIn(turn), answer);
+          const submitted = yield* reportedIn(turn);
+          const extracted = Report.reportOf(submitted, answer);
 
           const { changes, problems } = yield* ship(
             current,
             extracted.prUrl,
             extracted.outcome === "done"
               ? {
-                  title: current.summary.title,
-                  body: extracted.summary.slice(0, 60_000),
+                  title: submitted?.title?.trim().slice(0, 200) || current.summary.title,
+                  body: (submitted?.body?.trim() || extracted.summary).slice(0, 60_000),
                   still: stands(turn),
                 }
               : null,
@@ -2783,6 +2784,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
             yield* autoFixArm.run;
+          // Off by choice stays off. Not chosen: a failed check still comes back to the agent.
+          else if (report.outcome === "done" && summary.autoFix === undefined)
+            yield* Effect.forEach(
+              pulls,
+              ({ head, url, ...change }) => {
+                const at = url === null ? null : changeAt(url);
+
+                return change.state !== "open" || head === undefined || at === null
+                  ? Effect.void
+                  : selfWake.follow(`${at.repository}#${at.number}`, head);
+              },
+              { discard: true },
+            );
 
           if (!(yield* stands(turn))) return;
 

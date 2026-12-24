@@ -135,7 +135,16 @@ const one = ({ side, task, run }: (typeof jobs)[number]) =>
         `${ALONE}\n${LOOPBACK}\n${side.small ? SMALL : ""}\nexec timeout 2400 bun ${join(import.meta.dirname, "run.ts")} ${side.kind} ${task.id} ${out} ${side.tree} > ${out}/log.txt 2>&1`,
       ],
       {
-        env: { ...process.env, RUN: run, OUT: out, EVAL_METER: SOCKET, EVAL_ALONE: "1" },
+        // Only the meter gets the key: the agents that are tested can read their environment.
+        env: {
+          ...process.env,
+          EVAL_KEY: undefined,
+          FARSTEP_TEST_ANTHROPIC_KEY: undefined,
+          RUN: run,
+          OUT: out,
+          EVAL_METER: SOCKET,
+          EVAL_ALONE: "1",
+        },
         stdio: "inherit",
       },
     );

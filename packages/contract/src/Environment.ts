@@ -21,8 +21,8 @@ export const NetworkAccess = Schema.Literals(["none", "limited", "full"]);
 export type NetworkAccess = typeof NetworkAccess.Type;
 
 /**
- * How large a workspace is. The names are Cloudflare's instance types, but a "standard-1"
- * workspace has more CPU than theirs (Box.ts, `instanceFor`).
+ * How large a workspace is. The names are Cloudflare's instance types, but all "standard"
+ * workspaces have 4 vCPU (Box.ts, `instanceFor`).
  */
 export const WorkspaceSize = Schema.Literals([
   "basic",
@@ -41,8 +41,8 @@ export const DEFAULT_SIZE: WorkspaceSize = "standard-1";
 export const SIZE_LABEL = {
   basic: "1/4 vCPU, 1 GB memory, 4 GB disk",
   "standard-1": "4 vCPU, 4 GB memory, 8 GB disk",
-  "standard-2": "1 vCPU, 6 GB memory, 12 GB disk",
-  "standard-3": "2 vCPU, 8 GB memory, 16 GB disk",
+  "standard-2": "4 vCPU, 6 GB memory, 12 GB disk",
+  "standard-3": "4 vCPU, 8 GB memory, 16 GB disk",
   "standard-4": "4 vCPU, 12 GB memory, 20 GB disk",
 } as const satisfies Record<WorkspaceSize, string>;
 

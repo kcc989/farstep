@@ -12,19 +12,22 @@ import type * as Schema from "effect/Schema";
 const [log = "", limit = "0", socket = ""] = process.argv.slice(2);
 const upstream = process.env["EVAL_UPSTREAM"] ?? "fake";
 
-/** USD for a million tokens of Claude Sonnet 5.6 (openrouter.ai, 2026-12-23). */
-const PRICE = { input: 2, write: 2.5, read: 0.1, output: 10 };
+/** USD for a million tokens of Claude Sonnet 5.6 (platform.claude.com, 2026-12-24). */
+const PRICE = { input: 2, write: 2.5, writeHour: 4, read: 0.1, output: 10 };
 
 interface Usage {
   input_tokens?: number;
   output_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
+  /** The part of the line above that stays in the cache for an hour, at a higher price. */
+  ephemeral_1h_input_tokens?: number;
 }
 
 const costOf = (usage: Usage) =>
   ((usage.input_tokens ?? 0) * PRICE.input +
     (usage.cache_creation_input_tokens ?? 0) * PRICE.write +
+    (usage.ephemeral_1h_input_tokens ?? 0) * (PRICE.writeHour - PRICE.write) +
     (usage.cache_read_input_tokens ?? 0) * PRICE.read +
     (usage.output_tokens ?? 0) * PRICE.output) /
   1_000_000;
@@ -45,6 +48,7 @@ const usageIn = (text: string): Usage => {
     "output_tokens",
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
+    "ephemeral_1h_input_tokens",
   ] as const) {
     const found = [...text.matchAll(new RegExp(`"${name}":(\\d+)`, "g"))].map((one) =>
       Number(one[1]),
@@ -119,8 +123,12 @@ Bun.serve({
 
     const headers = new Headers({
       "content-type": "application/json",
-      authorization: `Bearer ${process.env["EVAL_KEY"] ?? "x"}`,
     });
+
+    const key = process.env["EVAL_KEY"] ?? "x";
+
+    if (new URL(upstream).hostname === "api.anthropic.com") headers.set("x-api-key", key);
+    else headers.set("authorization", `Bearer ${key}`);
 
     for (const name of ["anthropic-version", "anthropic-beta"]) {
       const value = request.headers.get(name);
