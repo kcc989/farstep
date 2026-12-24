@@ -22,6 +22,7 @@ export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
+export const CommentsTag = Query.Tag("comments");
 const MergesTag = Query.Tag("merges");
 
 const InboxTag = Query.Tag("inbox");
@@ -641,6 +642,48 @@ export class SetArtifactTab extends UiRpc.CommandService<SetArtifactTab>()(
   "farstep/SetArtifactTab",
   { group: Api, client: ApiClient, tag: "SetArtifactTab", invalidates: () => [ProjectsTag] },
 ) {}
+
+export class ListDocumentComments extends UiRpc.QueryService<ListDocumentComments>()(
+  "farstep/ListDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListDocumentComments",
+    tags: [CommentsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "60 seconds",
+  },
+) {}
+
+export class ChangeDocumentComment extends UiRpc.CommandService<ChangeDocumentComment>()(
+  "farstep/ChangeDocumentComment",
+  { group: Api, client: ApiClient, tag: "ChangeDocumentComment", invalidates: () => [CommentsTag] },
+) {}
+
+export class SendDocumentComments extends UiRpc.CommandService<SendDocumentComments>()(
+  "farstep/SendDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SendDocumentComments",
+    invalidates: () => [CommentsTag, ThreadsTag],
+  },
+) {}
+
+export class SaveDocument extends UiRpc.CommandService<SaveDocument>()("farstep/SaveDocument", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveDocument",
+  invalidates: () => [ArtifactsTag],
+}) {}
+
+/** An agent of the chat beside the document answered a comment: read the comments again. */
+export class ReadCommentsAgain extends Command.Service<ReadCommentsAgain>()(
+  "farstep/ReadCommentsAgain",
+  { args: {}, success: Schema.Void, invalidates: () => [CommentsTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
 
 /** A thread just saved a page: read the project's tabs and its pages again. */
 export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/ReadPagesAgain", {

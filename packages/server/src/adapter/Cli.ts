@@ -1,7 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
-import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -326,7 +326,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         const main = (line.parent_tool_use_id ?? null) === null;
 
         if (main && line.event?.type === "content_block_start")
-          return line.event.content_block?.name?.endsWith(PAGE_WRITE) === true
+          return writesArtifact(line.event.content_block?.name)
             ? [AgentEvent.cases.Making.make({ title: A_PAGE })]
             : [];
 

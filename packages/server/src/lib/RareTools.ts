@@ -37,7 +37,15 @@ const RARE: Lists = new Map([
   ],
   [
     "artifacts",
-    new Set(["data_delete", "data_get", "data_list", "data_set", "page_use", "tab_set"]),
+    new Set([
+      "comment_reply",
+      "data_delete",
+      "data_get",
+      "data_list",
+      "data_set",
+      "page_use",
+      "tab_set",
+    ]),
   ],
   ["memory", new Set(["memory_delete", "memory_history"])],
 ]);
@@ -62,7 +70,7 @@ const RARE_FOR_WORKER: Lists = new Map([
       "wake_me",
     ]),
   ],
-  // page_guide stays: it is what a page starts with.
+  // page_guide and document_write stay: they are what a page and a write-up start with.
   ["artifacts", new Set(["page_edit", "page_open", "page_read", "page_write"])],
   ["cards", new Set(["map", "scores", "standings", "weather"])],
 ]);

@@ -6,6 +6,7 @@ use rune::{El, ScrollSpec, col, el, row};
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
 use crate::app::{Route, State, ago};
+use crate::document;
 use crate::explain;
 use crate::generated::contract::{
     ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ArtifactView, ProjectIcon,
@@ -43,6 +44,7 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
         .children(title)
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
+        .children(view.and_then(|view| super::document::head_buttons(p, frame?, view)))
         .child(
             icon_button(p, &icons::PIN)
                 .help(if on { "Remove the tab" } else { "Show as a tab" })
@@ -54,6 +56,9 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
         Some((_, Some(None))) => wait("This page could not be loaded."),
+        Some((frame, Some(Some(view)))) if document::text_of(view).is_some() => {
+            super::document::body(s, p, &frame.document, view)
+        }
         Some((frame, Some(Some(_)))) => {
             frame.dark.set(p.canvas == tokens::DARK.canvas);
             el().w_full().grow(1.0).min_h(0.0).native_view(&frame.slot)

@@ -16,13 +16,15 @@ use rune::{NativeView, Tx, Waker};
 use serde_json::{Value, json};
 
 use crate::app::{Route, State, Update, client, now_ms, run_job};
+use crate::document::{self, Pane};
 use crate::generated::contract::{
     ArtifactData, ArtifactDataPayload, ArtifactDataReply, ArtifactDataRequest, ArtifactDataRequestV0,
     ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
-    ArtifactDataRequestV2Op, ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4,
-    ArtifactDataRequestV4Op, ArtifactToolGrant, ArtifactToolReplyStatus, ArtifactView, CallArtifactTool,
-    CallArtifactToolPayload, Entry, GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project,
-    ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload, SetArtifactTabPayloadTab, ThreadKind,
+    ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
+    ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
+    CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
+    GetProjectPayload, Project, ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
+    SetArtifactTabPayloadTab, ThreadKind,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -55,6 +57,8 @@ pub struct Panel {
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
+    /// How many comments the agents of the chat answered.
+    answers: usize,
 }
 
 /// An MCP tool call of the page, or a message it wants to send.
@@ -104,7 +108,8 @@ enum Outcome {
 /// What reaches a frame from its web view and from the threads that call the Api. The number is
 /// the loading of the page it belongs to.
 enum News {
-    View(Option<Box<ArtifactView>>),
+    /// The page, its comments when it is a document, and how many changes of them were made before.
+    View(Option<Box<ArtifactView>>, Option<Vec<DocumentComment>>, u64),
     #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
     Page(u64, Value),
     Done(u64, Job, Outcome),
@@ -143,6 +148,8 @@ pub struct Frame {
     /// What failed in the page's own code. The text comes from the page.
     pub fault: Option<String>,
     pub asked: Asked,
+    /// The comments and the edit, when the page is a document.
+    pub document: Pane,
     sender: Sender<News>,
     inbox: Receiver<News>,
     waker: Option<Waker>,
@@ -387,6 +394,11 @@ fn read_page(client: &Client, project_id: &str, artifact_id: &str) -> Option<Box
     client.call::<GetArtifact>(&payload).ok().map(Box::new)
 }
 
+fn comments_of(client: &Client, view: &ArtifactView) -> Option<Vec<DocumentComment>> {
+    document::text_of(view)?;
+    document::read_comments(client, &view.summary.project_id, &view.summary.id)
+}
+
 impl Frame {
     fn new(project_id: String, artifact_id: String, waker: Option<Waker>) -> Self {
         let (sender, inbox) = channel();
@@ -404,6 +416,7 @@ impl Frame {
             work: Work::default(),
             fault: None,
             asked: Asked::No,
+            document: Pane::default(),
             sender,
             inbox,
             waker,
@@ -419,8 +432,12 @@ impl Frame {
         self.asked_at = now_ms();
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         let (project_id, artifact_id) = (self.project_id.clone(), self.artifact_id.clone());
+        let changes = self.document.changes;
         crate::config::spawn(move || {
-            tell(&sender, waker.as_ref(), News::View(read_page(&client(), &project_id, &artifact_id)));
+            let client = client();
+            let view = read_page(&client, &project_id, &artifact_id);
+            let comments = view.as_ref().and_then(|view| comments_of(&client, view));
+            tell(&sender, waker.as_ref(), News::View(view, comments, changes));
         });
     }
 
@@ -439,9 +456,18 @@ impl Frame {
         while let Ok(news) = self.inbox.try_recv() {
             match news {
                 // A page that is on show stays when the Api can't be reached.
-                News::View(None) if matches!(self.view, Some(Some(_))) => {}
-                News::View(view) => {
-                    self.view = Some(view);
+                News::View(None, ..) if matches!(self.view, Some(Some(_))) => {}
+                News::View(view, comments, changes) => {
+                    // What was read before a change of the person is old.
+                    if changes == self.document.changes {
+                        self.document.comments = comments.or(self.document.comments.take());
+                        self.view = Some(view);
+                    } else {
+                        self.asked_at = 0.0;
+                    }
+                    if let Some(Some(view)) = &self.view {
+                        self.document.restore(view);
+                    }
                     changed = true;
                 }
                 News::Page(epoch, message) if epoch == self.epoch => match job_of(&message) {
@@ -494,6 +520,10 @@ impl Frame {
     /// new version or another theme.
     fn mount(&mut self, tx: &mut Tx) {
         let Some(Some(view)) = &self.view else { return };
+        if document::text_of(view).is_some() {
+            self.document.keep_sometimes(view, tx);
+            return;
+        }
         let wanted = (view.current.version.0, self.dark.get());
         if self.loaded == Some(wanted) {
             return;
@@ -634,7 +664,9 @@ pub fn show_now(s: &mut State, client: &Client, artifact_id: &str, fault: Option
     s.page.listed = true;
     let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
     let mut frame = Frame::new(project_id.clone(), artifact_id.to_owned(), None);
-    frame.view = Some(read_page(client, &project_id, artifact_id));
+    let view = read_page(client, &project_id, artifact_id);
+    frame.document.comments = view.as_ref().and_then(|view| comments_of(client, view));
+    frame.view = Some(view);
     frame.fault = fault.map(str::to_owned);
     s.page.frame = Some(frame);
 }
@@ -691,11 +723,13 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
         };
     let wanted = on_show(s).filter(|_| there).map(str::to_owned).zip(s.route.project_id());
     let Some((artifact_id, project_id)) = wanted else {
+        document::keep(s);
         s.page.frame = None;
         return false;
     };
     let project_id = project_id.to_owned();
     if s.page.frame.as_ref().is_none_or(|on| on.artifact_id != artifact_id || on.project_id != project_id) {
+        document::keep(s);
         s.page.frame = Some(Frame::new(project_id, artifact_id, Some(waker)));
     }
     let Some(frame) = &mut s.page.frame else { return false };
@@ -707,6 +741,17 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+/// How many comments on documents the agents of the chat answered (`dataChanges`).
+fn answered_comments(entries: &[Entry]) -> usize {
+    let calls = entries.iter().filter_map(|entry| match entry {
+        Entry::ToolCall { call_id, name, .. } if name == "mcp__artifacts__comment_reply" => Some(call_id),
+        _ => None,
+    });
+    let has_result =
+        |id: &&String| entries.iter().any(|entry| matches!(entry, Entry::ToolResult { call_id, .. } if call_id == *id));
+    calls.filter(has_result).count()
+}
+
 /// A new card says that a thread just saved a page or changed a tab: read both again.
 fn see_cards(s: &mut State) {
     let newest = s.data.entries.iter().rev().find_map(|entry| match entry {
@@ -715,7 +760,12 @@ fn see_cards(s: &mut State) {
     });
     let (newest, page) = newest.unzip();
     let first = s.page.seen.is_none();
+    let answers = answered_comments(&s.data.entries);
+    let has_answer = std::mem::replace(&mut s.page.answers, answers) != answers && !first;
     if s.page.seen.as_ref() == Some(&newest) {
+        if has_answer {
+            read_again(s);
+        }
         return;
     }
     s.page.seen = Some(newest);
@@ -762,6 +812,7 @@ pub fn try_page() {
                 id: artifact_id.clone(),
                 project_id: "project".into(),
                 title: title.clone(),
+                format: None,
                 tools: None,
                 version: Num(1.0),
                 thread_id: thread_id.clone(),
@@ -773,6 +824,8 @@ pub fn try_page() {
                 version: Num(1.0),
                 title,
                 html: include_str!("../assets/try-page.html").into(),
+                markdown: None,
+                edited: None,
                 thread_id,
                 at: Num(0.0),
             },

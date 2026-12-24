@@ -25,10 +25,11 @@ import {
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
+import { DocumentBody, untilLoaded } from "./Lazy.ts";
 import { ArtifactBridge, ArtifactHost, BridgeEvent, ToolQuestion } from "./ArtifactBridge.ts";
 
 /**
- * One artifact: an HTML page an agent made. It renders in a sandboxed frame
+ * One artifact: an HTML page an agent made, or a document (Document.ts). A page renders in a sandboxed frame
  * with an opaque origin and a strict content policy, beside the chat as a
  * panel or alone on its own page (its link). The owner steps through
  * versions, reads the code, copies the link or downloads the file. A page that
@@ -42,7 +43,7 @@ const Message = UiSchema.TaggedEnum({
   Copied: {},
   ClickedClose: {},
   /** Show the page as a tab in the project's side panel, or take the tab away. */
-  ClickedTab: { on: Schema.Boolean, title: Schema.String },
+  ClickedTab: { on: Schema.Boolean, title: Schema.String, document: Schema.Boolean },
   ChangedTab: {},
   FailedTab: {},
   ToggledTools: {},
@@ -59,6 +60,8 @@ const Message = UiSchema.TaggedEnum({
   /** Make the page of a change again, at its newest commit. */
   ClickedUpdate: { threadId: Schema.String, repository: Schema.String },
   AskedUpdate: {},
+  /** The person saved an edit of the document: show the newest version from now on. */
+  SavedDocument: {},
 });
 
 const Events = UiSchema.TaggedEnum({ Closed: {} });
@@ -74,7 +77,22 @@ const CopyLink = Command.make("farstep/CopyLink", { args: { text: Schema.String 
 const linkOf = (projectId: string, artifactId: string) =>
   `${globalThis.location.origin}${AppRoute.Artifact.href({ params: { projectId, artifactId } })}`;
 
-const fileName = (view: ArtifactView) => `${view.summary.id}-v${view.current.version}.html`;
+const isDocument = (view: ArtifactView) => view.current.markdown !== undefined;
+
+const fileName = (view: ArtifactView) =>
+  `${view.summary.id}-v${view.current.version}.${isDocument(view) ? "md" : "html"}`;
+
+const downloadOf = ({ current }: ArtifactView) =>
+  current.markdown === undefined
+    ? `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(current.html))}`
+    : `data:text/markdown;charset=utf-8,${encodeURIComponent(current.markdown)}`;
+
+const ageOf = ({ current }: ArtifactView) => {
+  const age = ago(current.at, Date.now());
+  const who = current.edited === undefined ? "Updated" : "Edited by ";
+
+  return `${who}${current.edited === undefined ? "" : (current.edited.author?.name ?? "you")} ${age === "now" ? "just now" : `${age} ago`}`;
+};
 
 const versionStepper = (h: H, view: ArtifactView) => {
   const index = view.versions.indexOf(view.current.version);
@@ -104,7 +122,9 @@ const versionStepper = (h: H, view: ArtifactView) => {
     );
 };
 
-const modeSwitch = (h: H, mode: "preview" | "code") =>
+const DOCUMENT_MODES = { preview: "Text", code: "Markdown" } as const;
+
+const modeSwitch = (h: H, mode: "preview" | "code", document: boolean) =>
   h.div
     .class("artifact-modes")
     .attr("role", "tablist")
@@ -116,7 +136,7 @@ const modeSwitch = (h: H, mode: "preview" | "code") =>
           .attr("role", "tab")
           .attr("aria-selected", mode === item ? "true" : "false")
           .on("click", Message.PickedMode({ mode: item }))
-          .children(item === "preview" ? "Preview" : "Code"),
+          .children(document ? DOCUMENT_MODES[item] : item === "preview" ? "Preview" : "Code"),
       ),
     );
 
@@ -310,7 +330,10 @@ const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: bo
     .attr("title", label)
     .attr("aria-pressed", on ? "true" : "false")
     .disabled(full)
-    .on("click", Message.ClickedTab({ on: !on, title: view.summary.title }))
+    .on(
+      "click",
+      Message.ClickedTab({ on: !on, title: view.summary.title, document: isDocument(view) }),
+    )
     .children(icon(h, "pin", 16));
 };
 
@@ -438,12 +461,12 @@ export const ArtifactPanel = Html.component({
         ),
       SentFix: ($, { sent }) => $.evolve({ asked: sent ? "sent" : "failed" }),
       ClickedClose: ($) => $.emit(Events.Closed()),
-      ClickedTab: ($, { on, title }) =>
+      ClickedTab: ($, { on, title, document }) =>
         $.evolve({ tabFailed: false }).run(
           SetArtifactTab.make({
             projectId: ProjectId.make($.props.projectId),
             artifactId: ArtifactId.make($.props.artifactId),
-            tab: on ? { name: tabNameOf(title), icon: "chart" } : null,
+            tab: on ? { name: tabNameOf(title), icon: document ? "book" : "chart" } : null,
           }).pipe(
             Command.match({
               onSuccess: () => Message.ChangedTab(),
@@ -484,6 +507,7 @@ export const ArtifactPanel = Html.component({
           ),
         ),
       AskedUpdate: ($) => $.model,
+      SavedDocument: ($) => $.evolve({ version: null }),
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
@@ -512,16 +536,14 @@ export const ArtifactPanel = Html.component({
                         )
                         .attr("aria-label", "Back to the project")
                         .children(icon(h, "back", 18))
-                    : icon(h, "artifact", 16),
+                    : icon(h, isDocument(view) ? "file" : "artifact", 16),
                 h.div
                   .class("artifact-title-block")
                   .children(
                     h.props.tab === true
                       ? null
                       : h.h2.class("artifact-title").children(view.current.title),
-                    h.span
-                      .class("artifact-sub")
-                      .children(`Updated ${ago(view.current.at, Date.now())} ago`),
+                    h.span.class("artifact-sub").children(ageOf(view)),
                   ),
                 h.span.class("spacer"),
                 view.tools.length === 0
@@ -536,7 +558,7 @@ export const ArtifactPanel = Html.component({
                         view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
                       ),
                 view.versions.length > 1 && h.props.tab !== true ? versionStepper(h, view) : null,
-                h.props.tab === true ? null : modeSwitch(h, model.mode),
+                h.props.tab === true ? null : modeSwitch(h, model.mode, isDocument(view)),
                 tabButton(
                   h,
                   AsyncResult.getOrElse(h.queries.project, () => null),
@@ -551,10 +573,7 @@ export const ArtifactPanel = Html.component({
                   .children(icon(h, model.copied ? "check" : "link", 16)),
                 h.a
                   .class("icon-button")
-                  .attr(
-                    "href",
-                    `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`,
-                  )
+                  .attr("href", downloadOf(view))
                   .attr("download", fileName(view))
                   .attr("aria-label", "Download")
                   .attr("title", "Download")
@@ -588,9 +607,16 @@ export const ArtifactPanel = Html.component({
               view.explains?.old === true && view.current.version === view.summary.version
                 ? oldBar(h, view.explains)
                 : null,
-              model.mode === "preview"
-                ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
-                : h.pre.class("code artifact-code").children(view.current.html),
+              isDocument(view)
+                ? DocumentBody(h, {
+                    fallback: untilLoaded(h),
+                    key: `document-${view.summary.id}`,
+                    props: { view, mode: model.mode, revision: h.props.dataRevision ?? 0 },
+                    onEmit: { Saved: () => Message.SavedDocument() },
+                  })
+                : model.mode === "preview"
+                  ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
+                  : h.pre.class("code artifact-code").children(view.current.html),
               model.question === null ? null : questionCard(h, model.question),
             ],
           }),

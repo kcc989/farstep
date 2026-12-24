@@ -604,12 +604,12 @@ const activityOf = (view: ThreadView): string => {
   return running === undefined ? stepsLive([], false) : stepsLive([stepNameOf(running)], true);
 };
 
-/** How many times the agents of this thread changed the saved data of a page. */
+/** How many times the agents of this thread changed the saved data of a page, or answered a comment. */
 const dataChanges = (entries: ReadonlyArray<Entry>) => {
   const calls = new Set(
     entries.flatMap((entry) =>
       Entry.guards.ToolCall(entry) &&
-      /^mcp__artifacts__(data_set|data_delete|page_use)$/.test(entry.name)
+      /^mcp__artifacts__(data_set|data_delete|page_use|comment_reply)$/.test(entry.name)
         ? [entry.callId]
         : [],
     ),
@@ -1259,6 +1259,30 @@ const explainable = (summary: ThreadSummary | null, repository: string | null) =
   };
 };
 
+const kindOf = (entry: Extract<Entry, { _tag: "Artifact" }>) =>
+  entry.format === "markdown" ? "Document" : "Artifact";
+
+/** The newest card of a document follows its newest version, which can be a person's own edit. */
+const versionToOpen = (
+  entries: ReadonlyArray<Entry>,
+  open: { readonly artifactId: string; readonly version: number },
+) =>
+  entries.some(
+    (entry) =>
+      Entry.guards.Artifact(entry) &&
+      entry.format === "markdown" &&
+      entry.artifactId === open.artifactId &&
+      entry.version === open.version,
+  ) &&
+  !entries.some(
+    (entry) =>
+      Entry.guards.Artifact(entry) &&
+      entry.artifactId === open.artifactId &&
+      entry.version > open.version,
+  )
+    ? null
+    : open.version;
+
 const pageCard = (
   h: H,
   entry: Extract<Entry, { _tag: "Artifact" }>,
@@ -1275,14 +1299,18 @@ const pageCard = (
       ThreadPageMessage.OpenedArtifact({ artifactId: entry.artifactId, version: entry.version }),
     )
     .children(
-      h.span.class("artifact-card-tile").children(icon(h, "artifact", 18)),
+      h.span
+        .class("artifact-card-tile")
+        .children(icon(h, entry.format === "markdown" ? "file" : "artifact", 18)),
       h.span
         .class("artifact-card-text")
         .children(
           h.span.class("artifact-card-title").children(entry.title),
           h.span
             .class("artifact-card-sub")
-            .children(entry.version === 1 ? "Artifact" : `Artifact · version ${entry.version}`),
+            .children(
+              entry.version === 1 ? kindOf(entry) : `${kindOf(entry)} · version ${entry.version}`,
+            ),
         ),
       h.span.class("artifact-card-open").children("Open"),
     );
@@ -4898,7 +4926,7 @@ export const ThreadPageNoDeps = Html.component({
                       props: {
                         projectId: h.props.projectId,
                         artifactId: model.artifact.artifactId,
-                        version: model.artifact.version,
+                        version: versionToOpen(value.entries, model.artifact),
                         standalone: false,
                         dataRevision: dataChanges(value.entries),
                       },

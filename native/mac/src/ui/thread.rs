@@ -26,8 +26,8 @@ use crate::changes;
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadChange,
-    ThreadKind, ThreadState, ThreadSummary,
+    ArtifactFormat, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
+    ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -66,6 +66,7 @@ enum Block<'a> {
         artifact_id: &'a str,
         title: &'a str,
         version: f64,
+        is_document: bool,
     },
     /// An MCP server asked the person for input.
     Input(mcp_input::Request<'a>),
@@ -164,9 +165,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::Artifact { artifact_id, tab: Some(change), .. } => {
                 blocks.push((id, Block::Tab { artifact_id, change }));
             }
-            Entry::Artifact { artifact_id, title, version, .. } => {
-                blocks.push((id, Block::Artifact { artifact_id, title, version: version.0 }))
-            }
+            Entry::Artifact { artifact_id, title, version, format, .. } => blocks.push((
+                id,
+                Block::Artifact {
+                    artifact_id,
+                    title,
+                    version: version.0,
+                    is_document: *format == Some(ArtifactFormat::Markdown),
+                },
+            )),
             Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
                 let Some(request) = requests.first() else { continue };
                 blocks.push((
@@ -728,11 +735,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(message_prose(s, text, p))
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
-            Block::Artifact { artifact_id, title, version } => {
+            Block::Artifact { artifact_id, title, version, is_document } => {
                 // Only a thread has a place for the page beside its chat.
                 let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
                 let open = artifact_id.to_owned();
-                let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
+                let (kind, glyph) =
+                    if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
+                let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
                 let card = elevate(
                     row()
                         .w_full()
@@ -753,7 +762,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                         .radius(tokens::RADIUS_CONTROL)
                         .fill(p.sunken.c())
                         .border(1.0, p.line.c())
-                        .child(icon(&icons::ARTIFACT, 18.0, p.ink2.c())),
+                        .child(icon(glyph, 18.0, p.ink2.c())),
                 )
                 .child(
                     col()

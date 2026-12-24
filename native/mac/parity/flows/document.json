@@ -1,0 +1,12 @@
+[
+  { "t": 1.0, "type": "tap", "key": "s9" },
+  { "t": 3.0, "type": "tap", "key": "doc-comment-0" },
+  { "t": 3.4, "type": "type", "text": "Say who this is for." },
+  { "t": 5.0, "type": "tap", "key": "doc-add" },
+  { "t": 6.5, "type": "tap", "key": "doc-resolve-a1" },
+  { "t": 8.0, "type": "tap", "key": "doc-send" },
+  { "t": 9.5, "type": "tap", "key": "doc-edit" },
+  { "t": 10.0, "type": "type", "text": "Read this first. " },
+  { "t": 12.0, "type": "tap", "key": "doc-save" },
+  { "t": 13.5, "type": "mark", "name": "end" }
+]

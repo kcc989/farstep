@@ -1,6 +1,6 @@
 ---
 title: Artifacts and cards
-description: Pages that agents make for you, such as reports, dashboards and trackers, and cards in answers.
+description: Pages and documents that agents make for you, such as dashboards, trackers, plans and reports, and cards in answers.
 ---
 
 ## Artifacts
@@ -13,7 +13,7 @@ It opens in a panel beside the chat and has its own link in your deployment. Ask
 
 Farstep opens each page in a browser before you do, at the width of a phone and of a wide window. When the page has an error, the agent gets it and corrects the page. If something still fails while you use a page, a bar above it shows the error: press **Ask for a fix**.
 
-The **Context** tab of a project lists all its pages.
+The **Context** tab of a project lists all its pages and documents.
 
 **Agents can use a page too.** They click, type and read as you do, and what they save on the page is there for you:
 
@@ -41,9 +41,24 @@ A [shared chat link](/use/chats/#share-and-export) shows only an artifact's titl
 | ---------------------- | ----------------------------------------------- |
 | Artifacts in a project | 200                                             |
 | Versions kept          | 50                                              |
-| Size of a page         | 100,000 characters                              |
+| Size of a page         | 100,000 characters, a document too              |
+| Comments on a document | 200, and 20 replies to each                     |
 | Tabs in a project      | 5                                               |
 | Saved values           | 1,000 for each artifact, 32,000 characters each |
+
+## Documents
+
+For text that you want to read, correct and comment on, an agent writes a document in place of a page: a plan, a report, a spec or notes.
+
+> Compare the ways to add offline support, and write a plan that I can comment on.
+
+A document opens beside the chat, as a page does, with its own link and its earlier versions.
+
+**Change the text yourself.** On the web, click in the text and type. Select some words to make them bold, a heading or a list. **Markdown** above the text shows its source, and you can change that too. In the Mac app, press the pen to edit the Markdown. Press **Save** (⌘S) to make a new version. If the agent saved one in the meantime, Farstep tells you and asks which one to keep.
+
+**Comment on it.** Select words and press **Comment**. In the Mac app, point at a paragraph and press the comment button beside it. **Add** makes a comment on the whole document. When you are ready, press **Send** at the foot of the document: the agent gets all your comments in one message, changes the text and answers each comment. Reply to go on, or press **Resolve** when it is done.
+
+The download button gives you the document as a Markdown file.
 
 ## Cards
 

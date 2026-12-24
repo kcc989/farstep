@@ -19,6 +19,8 @@ interface Flow {
   readonly scene: string;
   /** Words in the window at the end. */
   readonly shows: string;
+  /** The window, when its 1280x1000 does not hold what the flow presses. */
+  readonly size?: string;
   /** Settings of the sample data (scripts/dev-api.ts). */
   readonly data?: Readonly<Record<string, string>>;
 }
@@ -27,8 +29,9 @@ const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },
-  context: { scene: "chat", shows: "Context" },
+  context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
+  document: { scene: "thread", shows: "Read this first." },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },
@@ -68,7 +71,11 @@ const waitFor = async (address: string) => {
   throw new Error(`${address} does not answer.`);
 };
 
-const play = async (name: string, { scene, shows, data }: Flow, port: number) => {
+const play = async (
+  name: string,
+  { scene, shows, size = "1280x1000", data }: Flow,
+  port: number,
+) => {
   const api = `http://localhost:${port}`;
 
   const server = Bun.spawn(["bun", "scripts/dev-api.ts"], {
@@ -86,7 +93,7 @@ const play = async (name: string, { scene, shows, data }: Flow, port: number) =>
         APP,
         "--scene", scene,
         "--script", `native/mac/parity/flows/${name}.json`,
-        "--size", "1280x1000",
+        "--size", size,
         "--scale", "1",
         "--at", "mark:end",
         "--snap", `${OUT}/${name}.png`,

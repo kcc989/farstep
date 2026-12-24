@@ -768,6 +768,14 @@ pub enum EntryMessageDirection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactFormat {
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "markdown")]
+    Markdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ArtifactTabChangeChange {
     #[serde(rename = "added")]
     Added,
@@ -937,6 +945,8 @@ pub enum Entry {
         artifact_id: String,
         title: String,
         version: Num,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<ArtifactFormat>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tab: Option<ArtifactTabChange>,
     },
@@ -2776,6 +2786,8 @@ pub struct ArtifactSummary {
     pub project_id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ArtifactFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ArtifactTool>>,
     pub version: Num,
     #[serde(rename = "threadId")]
@@ -2797,14 +2809,24 @@ pub struct GetArtifactPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactVersionEdited {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactVersion {
     #[serde(rename = "artifactId")]
     pub artifact_id: String,
     pub version: Num,
     pub title: String,
     pub html: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
     #[serde(rename = "threadId")]
     pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<ArtifactVersionEdited>,
     pub at: Num,
 }
 
@@ -2869,6 +2891,127 @@ pub struct SetArtifactTabPayload {
     pub tab: Option<SetArtifactTabPayloadTab>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDocumentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub markdown: String,
+    pub base: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDocumentSuccess {
+    pub saved: bool,
+    pub summary: ArtifactSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentReply {
+    pub by: ReactionBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+    pub text: String,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentComment {
+    pub id: String,
+    pub quote: String,
+    pub nth: Num,
+    pub text: String,
+    pub version: Num,
+    pub at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+    pub replies: Vec<DocumentReply>,
+    pub waiting: bool,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV0Op {
+    #[serde(rename = "add")]
+    Add,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV0 {
+    pub op: CommentChangeV0Op,
+    pub quote: String,
+    pub nth: Num,
+    pub text: String,
+    pub version: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV1Op {
+    #[serde(rename = "reply")]
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV1 {
+    pub op: CommentChangeV1Op,
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV2Op {
+    #[serde(rename = "resolve")]
+    Resolve,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV2 {
+    pub op: CommentChangeV2Op,
+    pub id: String,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV3Op {
+    #[serde(rename = "delete")]
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV3 {
+    pub op: CommentChangeV3Op,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CommentChange {
+    V0(CommentChangeV0),
+    V1(CommentChangeV1),
+    V2(CommentChangeV2),
+    V3(CommentChangeV3),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeDocumentCommentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub change: CommentChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendDocumentCommentsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ArtifactDataRequestV0Op {
     #[serde(rename = "get")]
@@ -2894,15 +3037,9 @@ pub struct ArtifactDataRequestV1 {
     pub json: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ArtifactDataRequestV2Op {
-    #[serde(rename = "delete")]
-    Delete,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactDataRequestV2 {
-    pub op: ArtifactDataRequestV2Op,
+    pub op: CommentChangeV3Op,
     pub key: String,
 }
 
@@ -5641,6 +5778,44 @@ impl Rpc for SetArtifactTab {
     const TAG: &'static str = "SetArtifactTab";
     type Payload = SetArtifactTabPayload;
     type Success = Project;
+}
+
+/// The `SaveDocument` RPC.
+pub struct SaveDocument;
+
+impl Rpc for SaveDocument {
+    const TAG: &'static str = "SaveDocument";
+    type Payload = SaveDocumentPayload;
+    type Success = SaveDocumentSuccess;
+}
+
+pub type ListDocumentCommentsPayload = DeleteArtifactPayload;
+
+/// The `ListDocumentComments` RPC.
+pub struct ListDocumentComments;
+
+impl Rpc for ListDocumentComments {
+    const TAG: &'static str = "ListDocumentComments";
+    type Payload = ListDocumentCommentsPayload;
+    type Success = Vec<DocumentComment>;
+}
+
+/// The `ChangeDocumentComment` RPC.
+pub struct ChangeDocumentComment;
+
+impl Rpc for ChangeDocumentComment {
+    const TAG: &'static str = "ChangeDocumentComment";
+    type Payload = ChangeDocumentCommentPayload;
+    type Success = Vec<DocumentComment>;
+}
+
+/// The `SendDocumentComments` RPC.
+pub struct SendDocumentComments;
+
+impl Rpc for SendDocumentComments {
+    const TAG: &'static str = "SendDocumentComments";
+    type Payload = SendDocumentCommentsPayload;
+    type Success = Vec<DocumentComment>;
 }
 
 /// The `ArtifactData` RPC.

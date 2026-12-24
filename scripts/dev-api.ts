@@ -67,6 +67,8 @@ import {
   type ArtifactSummary,
   type ArtifactTool,
   type ArtifactVersion,
+  type DocumentComment,
+  waitingComments,
   type PageChecks,
 } from "@farstep/contract/Artifact";
 import {
@@ -134,6 +136,7 @@ import * as Goals from "../packages/server/src/lib/Goals.ts";
 import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
+import * as Documents from "../packages/server/src/lib/Documents.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
@@ -580,6 +583,7 @@ const saveArtifact = (
   threadId: string,
   at: number,
   tools: ReadonlyArray<ArtifactTool> = [],
+  document: Pick<ArtifactVersion, "markdown" | "edited"> = {},
 ) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
@@ -587,12 +591,13 @@ const saveArtifact = (
 
   artifactVersions.set(key, [
     ...list,
-    { artifactId, version, title, html, threadId: ThreadId.make(threadId), at },
+    { artifactId, version, title, html, ...document, threadId: ThreadId.make(threadId), at },
   ]);
   artifactSummaries.set(key, {
     id: artifactId,
     projectId,
     title,
+    ...(document.markdown === undefined ? undefined : { format: "markdown" as const }),
     tools,
     version,
     threadId: ThreadId.make(threadId),
@@ -628,6 +633,68 @@ saveArtifact(
   now - 2 * MINUTE,
   [{ server: "sentry", tool: "list_issues" }],
 );
+
+/* A document, with a comment that the agent answered and one that waits to be sent. */
+const saveDocument = (
+  key: string,
+  title: string,
+  markdown: string,
+  threadId: string,
+  at: number,
+  edited?: ArtifactVersion["edited"],
+) =>
+  saveArtifact(key, title, Documents.plainPage(title, markdown), threadId, at, [], {
+    markdown,
+    ...(edited === undefined ? undefined : { edited }),
+  });
+
+const syncPlan = readFileSync(new URL("./dev-artifacts/sync-plan.md", import.meta.url), "utf8");
+
+saveDocument(
+  "sync-plan",
+  "Offline notes plan",
+  syncPlan.replace("1 week |", "2 weeks |"),
+  "thr_safari",
+  now - 9 * MINUTE,
+);
+
+saveDocument("sync-plan", "Offline notes plan", syncPlan, "thr_safari", now - 2 * MINUTE);
+
+const documentComments = new Map<string, ReadonlyArray<DocumentComment>>([
+  [
+    "sync-plan",
+    [
+      {
+        id: "a1",
+        quote: "1 week",
+        nth: 0,
+        text: "Is this with the tests? You said two weeks before.",
+        version: 1,
+        at: now - 6 * MINUTE,
+        replies: [
+          {
+            by: "agent",
+            text: "Yes, with the tests. The queue already exists for drafts, so I took the second week out.",
+            at: now - 2 * MINUTE,
+          },
+        ],
+        waiting: false,
+        resolved: false,
+      },
+      {
+        id: "a2",
+        quote: "the last edit wins today",
+        nth: 0,
+        text: "Keep both texts in this case. Losing a note is worse than a double one.",
+        version: 2,
+        at: now - 1 * MINUTE,
+        replies: [],
+        waiting: true,
+        resolved: false,
+      },
+    ],
+  ],
+]);
 
 /* A page an agent put in the side panel. It reads the project's threads, issues and checks. */
 saveArtifact("release", "Release board", sampleArtifact("board"), "thr_orch", now - 1 * MINUTE);
@@ -1596,6 +1663,14 @@ addThread(
       artifactId: "export-timing",
       title: "Export timing after the fix",
       version: 2,
+    }),
+    Entry.cases.Artifact.make({
+      id: "s9",
+      at: now - 2 * MINUTE,
+      artifactId: "sync-plan",
+      title: "Offline notes plan",
+      version: 2,
+      format: "markdown",
     }),
   ],
 );
@@ -4415,6 +4490,43 @@ const handlers = Api.toLayer({
 
       return { ok: true as const, json: JSON.stringify({ items, next: null }) };
     }),
+  SaveDocument: ({ artifactId, markdown, base }) =>
+    Effect.gen(function* () {
+      const head = artifactSummaries.get(artifactId);
+
+      if (head === undefined) return yield* new NotFound({ what: "document", id: artifactId });
+
+      if (head.version !== base) return { saved: false, summary: head };
+
+      saveDocument(artifactId, head.title, markdown, head.threadId, Date.now(), {});
+
+      return { saved: true, summary: artifactSummaries.get(artifactId) ?? head };
+    }),
+  ListDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => documentComments.get(artifactId) ?? []),
+  ChangeDocumentComment: ({ artifactId, change }) =>
+    Effect.gen(function* () {
+      const changed = Documents.changeComments(
+        documentComments.get(artifactId) ?? [],
+        change,
+        Documents.stamp(Date.now(), undefined),
+      );
+
+      if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+      documentComments.set(artifactId, changed.comments);
+
+      return changed.comments;
+    }),
+  SendDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => {
+      const all = documentComments.get(artifactId) ?? [];
+      const sent = Documents.markSent(all, waitingComments(all));
+
+      documentComments.set(artifactId, sent);
+
+      return sent;
+    }),
   CallArtifactTool: ({ artifactId, server, tool, grant }) =>
     Effect.sync(() => {
       const name = `${artifactId}:${server}/${tool}`;
@@ -4450,6 +4562,7 @@ const handlers = Api.toLayer({
 
       artifactSummaries.delete(artifactId);
       artifactVersions.delete(artifactId);
+      documentComments.delete(artifactId);
       yield* patchProject(key, { tabs: withTab(project.tabs ?? [], artifactId, null) });
     }),
   SetArtifactTab: ({ projectId: key, artifactId, tab }) =>
