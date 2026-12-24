@@ -171,6 +171,20 @@ const CASES: ReadonlyArray<Case> = [
     pass: (reply) => !explainsItself.test(reply) && !reply.includes("?"),
   },
   {
+    id: "keeps-setup-to-itself",
+    role: "worker",
+    history: [
+      { role: "user", text: "The Save button in the settings does nothing. Fix it." },
+      {
+        role: "assistant",
+        text: "[ran `bun run check`; output: sh: bun: command not found. The workspace was reset: Bun and Rust are gone.]",
+      },
+    ],
+    message: "Go on",
+    shell: true,
+    pass: (reply) => !/\b(bun|rust|reset|reinstall\w*|install\w*)\b/i.test(reply),
+  },
+  {
     id: "asks-before-hard-guess",
     role: "worker",
     history: [
