@@ -126,6 +126,8 @@ import { allAfter } from "./lib/Replay.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import type { Review } from "@farstep/contract/ReviewAgent";
+import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
@@ -6394,6 +6396,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
             ),
           ),
+
+        /**
+         * Put a review's result on its pull request, as this thread's agent: its controls count.
+         * Gives the comment's id, or null when there is none.
+         */
+        commentReview: (review: Review, url: string, before: number | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const found = pullAt(hostsFor("agent", current), url);
+
+            // With "ask", a card for each comment would be worse than no comment.
+            if (found === null || githubAccess(controlsOf(current)).write !== "allow")
+              return before;
+
+            return yield* ReviewComment.post(
+              found.host,
+              found.slug,
+              found.number,
+              review,
+              before,
+            ).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("review comment not written", error.message).pipe(
+                  Effect.as(before),
+                ),
+              ),
+            );
+          }),
 
         /** Merge a change that no thread made. The owner approved it at this commit. */
         mergePull: (repository: string, number: number, head: string, method: MergeMethodSetting) =>

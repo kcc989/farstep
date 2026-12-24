@@ -39,7 +39,9 @@ Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at
 
 After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**, which shows the files that your repository has and drafts only the missing ones.
 
-Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
+Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open.
+
+**On the pull request**, each review agent writes its result in one comment and changes it after new commits. In a public repository, the comment has only the count and the names of the scenarios, because a finding can tell of a weakness. The details are on the change's card in Farstep. To stop the comments, set **Change GitHub** to ask or off in [controls](/agents/controls/).
 
 ## Explanations
 
@@ -89,7 +91,7 @@ Press **Merge**, or type `/land`.
 
 The change goes in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
-After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
+After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If it finds one after the merge, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 
 If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
 

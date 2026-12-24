@@ -9,3 +9,6 @@ when an agent for them is on. An agent that you turn off starts no more reviews.
 Your agent now starts a missing review itself and does not ask you to do it. When the merge rule needs
 proof that a change works, the agent gets it from the Verifier before it asks you anything. With no
 review agent on, the agent does not talk about reviews or ask you to start one.
+
+Each review agent now writes its result on the pull request, in one comment that it keeps up to date.
+When a review finds a serious problem after the change merged, the project chat tells you.

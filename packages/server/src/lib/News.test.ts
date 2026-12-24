@@ -77,6 +77,7 @@ const project = () => {
     reviewing: false,
     queued: false,
     held: "",
+    found: "",
     goal: false,
   };
 
@@ -102,6 +103,7 @@ const project = () => {
     lookedAfter: () => Effect.sync(() => world.goal),
     checks: () => Effect.sync(() => world.checks),
     reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
+    foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),
     merging: () =>
       Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
     authorOf: () => Effect.sync(() => undefined),
@@ -281,4 +283,18 @@ it("tells at once why a merge stopped that the owner said yes to", async () => {
   world.queued = true;
   await look();
   expect(turns).toHaveLength(1);
+});
+
+it("tells the project chat what a review found after the merge", async () => {
+  const { news, turns, world, change, look } = project();
+
+  await change(finished("thr_a"));
+  await look();
+  turns.length = 0;
+
+  world.found = "The verifier saw this fail: Start a thread";
+  await run(news.found(ThreadId.make("thr_a")));
+  await look();
+  expect(turns[0]).toContain("Start a thread");
+  expect(turns[0]).toContain("merged already");
 });

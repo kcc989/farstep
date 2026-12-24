@@ -174,10 +174,25 @@ owner's Merge button always works; the card says what is open. The merge queue w
 that runs, and leaves a change with a failed scenario or an open high finding to the owner. A merge
 rule can also need proof ([merging.md](merging.md)).
 
+## The result on the pull request
+
+When a review ends, its result goes on the pull request (merge request) as one comment for each
+agent, and later rounds change that comment (`lib/ReviewComment.ts`). A review that crashed writes
+none.
+
+- The comment has the count, and each scenario with its result. It never has output, screenshots or
+  addresses. On a public repository it also leaves out notes, summary and findings, because they can
+  tell of a weakness that is still open. They are on the change's card in Farstep.
+- It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
+- It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
+
+A change can merge before its review ends, because a person's yes does not wait for it. If that
+review then finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
+
 ## Limits
 
 - Only changes of Farstep threads. Pull requests that other people open are not reviewed.
-- Findings are not posted on GitHub, and there is no GitHub check.
+- There is no GitHub check, and findings are not on their lines in the pull request.
 - A review that has no result after an hour counts as lost and holds nothing up.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.

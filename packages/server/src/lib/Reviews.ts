@@ -97,6 +97,9 @@ const reviewOfKey = (id: string) => `review-of:${id}`;
 /** An agent asked for a review of this thread's change, which starts when no turn runs. */
 const wantedKey = (thread: string) => `review-wanted:${thread}`;
 
+/** The comment with the result of a review, on its pull request. */
+export const commentKey = (id: string) => `review-comment:${id}`;
+
 /** What is known about running one repository. */
 const notesKey = (repository: string) => `run-notes:${repository.toLowerCase()}`;
 
@@ -862,6 +865,7 @@ export const make = (deps: Deps) => {
             (stored) =>
               Effect.gen(function* () {
                 yield* kv.remove(reviewKey(stored.id));
+                yield* kv.remove(commentKey(stored.id));
                 yield* kv.remove(reviewOfKey(stored.reviewerId));
                 yield* kv.remove(reviewerKey(stored.reviewerId));
                 yield* deps
