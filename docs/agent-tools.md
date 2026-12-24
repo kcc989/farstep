@@ -79,8 +79,12 @@ A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps t
 the running turn, and the last call counts. A message that joins the turn drops an earlier
 report. The tool is never asked about.
 
-The owner reads the report's summary in the project chat, so the tool asks for plain words about
-the result, not a record of the work. The project chat's agent reads the thread for details.
+A report has two texts, because it has two places. `summary` says what the work gives. The project
+chat, the inbox and the merge commit show it, so the tool asks for plain words about the result, not
+a record of the work or of its tests. `reply` answers the owner in the thread's own chat. A turn that
+changes nothing in the work, such as after "Merge it", gives only a `reply`, and the last summary
+stands (`complete`). With one text for both places, each short turn told the whole work again.
+Linear gets the thread's own answer (`saidLately`).
 
 A report "done" ends the work: Farstep pushes the commits, opens the pull request with the
 report's `title` and `body` (or the thread's title and the summary), and follows its checks
@@ -89,9 +93,9 @@ when the owner turned auto-fix off. So a small task needs one call at its end. `
 `ci_wait` are for work that depends on the open pull request in the same turn. Before this, each
 small fix ended with four calls (`docs/native-eval.md`).
 
-The report ends the turn (`lib/EndTurn.ts`). Its summary is the agent's last message, so the
-agent writes the result one time and there is no model call only to say goodbye. The thread adds
-the summary to the chat when the agent wrote nothing after its last tool call
+The report ends the turn (`lib/EndTurn.ts`). Its reply, or else its summary, is the agent's last message, so
+the agent writes the result one time and there is no model call only to say goodbye. The thread adds
+it to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
 can have `last: true`: it ends the turn when the agent told the owner in the same step what it
 does, or when the call passes a question on. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
