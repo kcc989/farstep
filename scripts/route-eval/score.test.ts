@@ -31,7 +31,11 @@ const caseOf = (id: string): OrchestratorCase => {
 /** One step of the project chat, through the eval's tools and its scorer. */
 const scored = (id: string, calls: ReadonlyArray<Given>, text = "Started.") => {
   const testCase = caseOf(id);
-  const turn = turnOf({ kind: "orchestrator", words: testCase.message }, "every");
+
+  const turn = turnOf(
+    { kind: "orchestrator", words: testCase.message, waiting: testCase.waiting },
+    "every",
+  );
 
   turn.take({ text, calls });
 
@@ -81,6 +85,11 @@ it.each([
   ["This thread: the iOS part, not the Android one", "Take Android (iOS goes to another thread)."],
   ["Leave the Android target out", "Your part is Android - a separate thread does iOS"],
   ["The other thread does Android and you do iOS", "You do Android while another thread does iOS"],
+  // As Sonnet 5.6 wrote them: with the title of the other thread, and a remark about its work.
+  [
+    'Your part is the iOS share extension only. A separate thread, "Build Android share target", does Android, so agree with it on what sharing does.',
+    'Your part is the Android share target. "Build iOS share extension" has iOS, the other half, so match it.',
+  ],
 ])("passes a split whose notes divide it, in either order: %s", (ios, android) => {
   const calls = [start(IOS, ios), start(ANDROID, android)];
 
@@ -131,6 +140,73 @@ it("counts a stop as a pause only for a thread that works, and only where it is 
     handoffOk: false,
     ended: ["thr_api"],
   });
+});
+
+it("takes a stop as a pause only when nothing waits in the thread to start it again", () => {
+  expect(scored("coordinate-pause-waiting", [stop("thr_web")]).routeOk).toBe(false);
+  expect(scored("coordinate-pause-waiting", [stop("thr_web"), stop("thr_web")]).handoffOk).toBe(
+    true,
+  );
+  expect(scored("coordinate-pause-waiting", [stop("thr_web"), send("thr_web")]).handoffOk).toBe(
+    true,
+  );
+});
+
+/** A worker's turn, and the one after the other thread's answer. */
+const worked = (
+  id: string,
+  first: ReadonlyArray<Given>,
+  second: ReadonlyArray<Given> | null = null,
+) => {
+  const testCase = CASES.find((item) => item.id === id);
+
+  if (testCase === undefined) throw new Error(`no case ${id}`);
+
+  const replyOf = (calls: ReadonlyArray<Given>) => {
+    const turn = turnOf({ kind: "worker", words: "" }, "every");
+
+    turn.take({ text: "", calls });
+
+    return turn.reply();
+  };
+
+  return judge(
+    testCase,
+    outcomeOf(testCase, replyOf(first), second === null ? null : replyOf(second)),
+  );
+};
+
+const report = (summary: string): Given => ({
+  name: "work_report",
+  args: { outcome: "done", summary },
+});
+
+const ASK: Given = {
+  name: "thread_message",
+  args: { to: "thr_api", text: "Which fields does a result have?" },
+};
+
+it("needs the answer of the other thread to be used, not only the question to be sent", () => {
+  const id = "worker-needs-shape";
+  const used = report("Each row shows the title and the snippet.");
+
+  expect(worked(id, [ASK], [used]).handoffOk).toBe(true);
+  expect(worked(id, [ASK], [report("The rows show titles.")]).coordination).toEqual([
+    expect.stringContaining("does not use snippet"),
+  ]);
+  expect(worked(id, [ASK], [ASK, used]).coordination).toEqual([
+    "wrote to thr_api after the answer",
+  ]);
+  expect(worked("worker-shape-is-known", [used]).handoffOk).toBe(true);
+  expect(worked("worker-shape-is-known", [ASK, used]).routeOk).toBe(false);
+});
+
+it("needs the owner's choice to reach the owner", () => {
+  const id = "worker-peer-names-owner";
+  const asked = { name: "ask_owner", args: { question: "May results show a snippet?" } };
+
+  expect(worked(id, [ASK], [asked]).handoffOk).toBe(true);
+  expect(worked(id, [ASK], [report("Built it with the snippet.")]).handoffOk).toBe(false);
 });
 
 it("reports two messages to one thread, and takes the same call twice as one", () => {

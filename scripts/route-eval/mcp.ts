@@ -5,14 +5,12 @@
  */
 import { createInterface } from "node:readline";
 import type * as Schema from "effect/Schema";
-import { answer, type Caller, type Handoff, toolsOf } from "./tools.ts";
+import { answer, type Answer, type Caller, toolsOf } from "./tools.ts";
 
-const handoffs: Array<Handoff> = [];
+const answers: Array<Answer> = [];
 
-const caller: Caller = {
-  kind: process.env["ROUTE_EVAL_KIND"] === "worker" ? "worker" : "orchestrator",
-  words: process.env["ROUTE_EVAL_WORDS"] ?? "",
-};
+// SAFETY: route-eval.ts writes it.
+const caller = JSON.parse(process.env["ROUTE_EVAL_CALLER"] ?? "") as Caller;
 
 interface Request {
   readonly id?: string | number;
@@ -42,9 +40,9 @@ const resultOf = ({ method, params }: Request) => {
     };
 
   if (method === "tools/call") {
-    const reply = answer(caller, params?.name ?? "", params?.arguments ?? {}, handoffs);
+    const reply = answer(caller, params?.name ?? "", params?.arguments ?? {}, answers);
 
-    if (reply.handoff !== null) handoffs.push(reply.handoff);
+    answers.push(reply);
 
     return { content: [{ type: "text", text: reply.text }], isError: reply.isError };
   }

@@ -140,6 +140,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
   const threads = Effect.succeed([
     thread("thr_chat", "orchestrator"),
     thread("thr_a", "worker"),
+    { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
     withChanges(thread("thr_two", "worker"), [
       { ...STORED, repository: "notes", url: null },
@@ -263,7 +264,12 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
     },
     edits: { customize: () => unused, read: () => unused, list: unused },
     threads,
-    act: (id, action) => Effect.sync(() => void acts.push(`${action} ${id}`)),
+    act: (id, action) =>
+      Effect.sync(() => {
+        acts.push(`${action} ${id}`);
+
+        return action === "stop" ? ["Also do\nthe Mac app"] : [];
+      }),
     rename: (id, title) => Effect.sync(() => void acts.push(`rename ${id} ${title}`)),
     start: (title, _task, wanted) =>
       Effect.sync(() => {
@@ -395,6 +401,11 @@ it("lets only the project chat stop, resolve, reopen and rename threads", async 
     true,
   );
   expect((await chat.call("thread_update", { threadId: "thr_a" })).isError).toBe(true);
+
+  // The stop ends the turn, and what waits starts the next one: that is no pause.
+  expect(
+    (await chat.call("thread_update", { threadId: "thr_busy", action: "stop" })).text,
+  ).toContain('it goes on now with what waited there: "Also do the Mac app"');
 
   const worker = setup({ threadId: "thr_a", kind: "worker" });
 
