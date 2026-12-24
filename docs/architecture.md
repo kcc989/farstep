@@ -67,6 +67,8 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 - An approval or a question has its buttons in the inbox only when all of it can be read there
   (`ask.whole`). Else the item opens the thread.
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
+- The server says what each item is about (`asks`) and names its buttons by what they open or do
+  (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
 - **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
   each person.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the

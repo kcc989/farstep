@@ -39,6 +39,8 @@ const FLOWS = {
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
+  // The button of a finished change opens its diff.
+  "inbox-changes": { scene: "home", shows: "Review changes" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },

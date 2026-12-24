@@ -512,6 +512,8 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
+    /// The thread whose diff opens as soon as the thread is here.
+    pub changes_of: Option<String>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
     /// The pages that explain a change.
@@ -744,6 +746,7 @@ impl Default for State {
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
+            changes_of: None,
             review_agents: crate::reviews::Agents::default(),
             explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
@@ -1994,10 +1997,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
+                crate::review::open_asked(s);
             }
             Update::Event(event) => {
                 s.read = true;
                 apply(&mut s.data, *event);
+                crate::review::open_asked(s);
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;

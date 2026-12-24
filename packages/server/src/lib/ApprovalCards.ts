@@ -259,6 +259,8 @@ const toolCard = ({ input, page, stopped, tool }: Asked): AskCard => {
   };
 };
 
+const Variables = Schema.Record(Schema.String, Schema.String);
+
 /** What an agent wants to change in an environment. */
 export interface SettingsChange {
   readonly setupScript?: string | undefined;
@@ -266,7 +268,7 @@ export interface SettingsChange {
   readonly packageManagers?: boolean | undefined;
   readonly addHosts?: ReadonlyArray<string> | undefined;
   readonly removeHosts?: ReadonlyArray<string> | undefined;
-  readonly setVariables?: { readonly [name: string]: string } | undefined;
+  readonly setVariables?: typeof Variables.Type | undefined;
 }
 
 const NETWORK = {
@@ -279,7 +281,7 @@ const NETWORK = {
     question: "Let agents reach the whole internet?",
     says: "Agents can read from any address and send data to it",
   },
-} as const satisfies Record<Environment["network"], object>;
+} as const satisfies Record<Environment["network"], { question: string; says: string }>;
 
 interface Part {
   /** The question when nothing else changes. */

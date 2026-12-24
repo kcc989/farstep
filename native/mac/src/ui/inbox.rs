@@ -7,7 +7,7 @@ use super::look::project_icon;
 use super::parts::{button, icon, icon_button, label};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
-use crate::beside::{go, open_thread};
+use crate::beside::{go, open_changes, open_thread};
 use crate::generated::contract::{
     AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxGroup, InboxItem, InboxKind,
     Project, ThreadAsk, ThreadAskKind,
@@ -45,6 +45,17 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem, room: bool) {
     }
 }
 
+/// The button that opens an item. One change shows its diff at once.
+fn open_button(p: &Palette, item: &InboxItem, room: bool, words: &str) -> El {
+    let changes = item.change.as_ref().is_some_and(|change| change.count.0 == 1.0);
+    // An older server does not say what the button opens.
+    let words = item.opens.as_deref().unwrap_or(words);
+    act(p, item, ("open", words, false), move |s, tx, item| match &item.thread_id {
+        Some(thread_id) if changes => open_changes(s, room, item.project_id.clone(), thread_id.clone()),
+        _ => open(s, tx, item, room),
+    })
+}
+
 /// One button of an item. Its key is the item's with `name`.
 fn act(
     p: &Palette,
@@ -66,8 +77,8 @@ fn is_whole(ask: &ThreadAsk) -> bool {
 fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Vec<El> {
     // A yes is only for what the person can read here.
     if !is_whole(ask) {
-        let text = if ask.kind == ThreadAskKind::Approval { "Read it" } else { "Answer" };
-        return vec![act(p, item, ("open", text, false), move |s, tx, item| open(s, tx, item, room))];
+        let words = if ask.kind == ThreadAskKind::Approval { "See all of it" } else { "Answer in the thread" };
+        return vec![open_button(p, item, room, words)];
     }
     if ask.kind == ThreadAskKind::Question {
         let answer = |(index, text): (usize, &String)| {
@@ -87,21 +98,24 @@ fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Ve
 
 /// What the person can do here. All other items open.
 fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
-    let opens =
-        |text: &str, primary: bool| act(p, item, ("open", text, primary), move |s, tx, item| open(s, tx, item, room));
+    let opens = |words: &str| open_button(p, item, room, words);
     match item.kind {
         InboxKind::Ask => item.ask.as_ref().map(|ask| ask_actions(p, item, ask, room)).unwrap_or_default(),
-        InboxKind::Signin => vec![opens("Sign in", true)],
-        InboxKind::Stopped => vec![opens("Open", false)],
+        InboxKind::Signin => {
+            vec![act(p, item, ("open", "Sign in", true), move |s, tx, item| open(s, tx, item, room))]
+        }
+        InboxKind::Stopped => vec![opens("Open the thread")],
         InboxKind::Change => {
             let ready = item.change.as_ref().is_some_and(|change| change.ready);
-            let merge = ready.then(|| act(p, item, ("merge", "Merge", false), |s, _, item| inbox::merge(s, item)));
-            [opens("Review", false)].into_iter().chain(merge).collect()
+            let one = item.change.as_ref().is_some_and(|change| change.count.0 == 1.0);
+            let words = item.merges.as_deref().unwrap_or("Merge");
+            let merge = ready.then(|| act(p, item, ("merge", words, false), |s, _, item| inbox::merge(s, item)));
+            [opens(if one { "See the changes" } else { "Open the thread" })].into_iter().chain(merge).collect()
         }
         InboxKind::Reminder => {
             vec![
-                opens("Open", false),
-                act(p, item, ("done", "Done", false), |s, _, item| inbox::finish_reminder(s, item)),
+                opens("Open the thread"),
+                act(p, item, ("done", "Clear the reminder", false), |s, _, item| inbox::finish_reminder(s, item)),
             ]
         }
         InboxKind::Broken => {
@@ -110,7 +124,7 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
             };
             vec![
                 answer("dismiss", "Go on without a revert", AnswerBrokenMergePayloadAnswer::Dismiss),
-                answer("revert", "Revert", AnswerBrokenMergePayloadAnswer::Revert),
+                answer("revert", "Revert the merge", AnswerBrokenMergePayloadAnswer::Revert),
             ]
         }
         InboxKind::Edit => {
@@ -119,7 +133,7 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
             };
             vec![
                 decide("dismiss", "Dismiss", AgentEditAction::Dismiss),
-                decide("apply", "Apply", AgentEditAction::Apply),
+                decide("apply", "Apply the change", AgentEditAction::Apply),
             ]
         }
     }
@@ -199,6 +213,7 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
         .min_w(0.0)
         .gap(3.0)
         .child(head)
+        .children(item.asks.as_ref().map(|words| text(words, p.ink.c())))
         .children(item.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(lines)))
         .children(item.note.as_ref().map(|words| text(words, p.ink2.c())))
         .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
@@ -212,7 +227,12 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
                 .map(|to| ask::link(p, format!("inbox-{}-link", item.id), &to.label, &to.url)),
         )
         .children(ask.into_iter().flat_map(|ask| choice_lines(p, ask)))
-        .children(item.change.as_ref().map(|change| change_line(p, &format!("inbox-{}", item.id), change)))
+        .children(item.change.clone().map(|mut change| {
+            if item.asks.is_some() {
+                change.status.clear();
+            }
+            change_line(p, &format!("inbox-{}", item.id), &change)
+        }))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())))
 }
 
@@ -299,7 +319,7 @@ pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>
         let rows = items.iter().map(|item| item_row(s, p, item, shown));
         col().w_full().child(row().pb(10.0).child(head)).children(rows)
     };
-    let main: Vec<El> = [(InboxGroup::Waiting, "Waiting on you"), (InboxGroup::Review, "Ready for review")]
+    let main: Vec<El> = [(InboxGroup::Waiting, "Waiting on you"), (InboxGroup::Review, "Finished changes")]
         .into_iter()
         .filter_map(|(group, title)| {
             let found = in_group(group);

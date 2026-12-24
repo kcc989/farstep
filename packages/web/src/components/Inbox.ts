@@ -20,7 +20,7 @@ import {
   RemindThread,
   SetInboxLater,
 } from "../client/Rpc.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { factRows } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
@@ -32,7 +32,7 @@ import { ago } from "../ui/View.ts";
 const Item = { id: Schema.String, version: Schema.String };
 
 const InboxMessage = UiSchema.TaggedEnum({
-  Opened: { projectId: Schema.String, threadId: Schema.String },
+  Opened: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
   Answered: { ...Item, threadId: Schema.String, inputId: Schema.String, answer: Schema.String },
   Decided: {
     ...Item,
@@ -63,7 +63,7 @@ const InboxMessage = UiSchema.TaggedEnum({
 
 const InboxEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the list. */
-  Beside: { projectId: Schema.String, threadId: Schema.String },
+  Beside: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
 });
 
 type Msg = typeof InboxMessage.Type;
@@ -108,25 +108,32 @@ const hrefOf = (item: InboxItem) => {
 };
 
 /** Beside the list where there is room; else the link works as any other. */
-const opens = (item: InboxItem) => (press: Html.PointerPayload) =>
-  item.threadId === null ||
-  item.kind === "signin" ||
-  item.kind === "edit" ||
-  press.meta ||
-  press.ctrl ||
-  press.shift ||
-  press.alt ||
-  !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-    ? undefined
-    : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId });
+const opens =
+  (item: InboxItem, changes = false) =>
+  (press: Html.PointerPayload) =>
+    item.threadId === null ||
+    item.kind === "signin" ||
+    item.kind === "edit" ||
+    press.meta ||
+    press.ctrl ||
+    press.shift ||
+    press.alt ||
+    !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
+      ? undefined
+      : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId, changes });
 
-const openButton = (h: H, item: InboxItem, label: string) =>
-  h.a
+/** `label`: for a server that does not say what the button opens. */
+const openButton = (h: H, item: InboxItem, label: string) => {
+  // One change shows its diff at once.
+  const changes = item.change?.count === 1;
+
+  return h.a
     .key("open")
     .class("button button-small")
-    .attr("href", hrefOf(item))
-    .on("click", opens(item), { preventDefault: true })
-    .children(label);
+    .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
+    .on("click", opens(item, changes), { preventDefault: true })
+    .children(item.opens ?? label);
+};
 
 /** The answers to a call from a server that did not write them. */
 const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };
@@ -186,7 +193,10 @@ const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, neve
   if (ask === null || threadId === null) return [];
 
   // A yes is only for what the person can read here.
-  if (!isWhole(ask)) return [openButton(h, item, ask.kind === "approval" ? "Read it" : "Answer")];
+  if (!isWhole(ask))
+    return [
+      openButton(h, item, ask.kind === "approval" ? "See all of it" : "Answer in the thread"),
+    ];
 
   if (ask.kind === "question")
     return ask.options.map((answer) =>
@@ -220,20 +230,32 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
           .children("Sign in"),
       ];
     case "stopped":
-      return [openButton(h, item, "Open")];
+      return [openButton(h, item, "Open the thread")];
     case "change":
       return [
-        openButton(h, item, "Review"),
+        openButton(h, item, item.change?.count === 1 ? "See the changes" : "Open the thread"),
         ...(item.change?.ready === true && threadId !== null
-          ? [button(h, "Merge", InboxMessage.ClickedMerge({ id, version, threadId }))]
+          ? [
+              button(
+                h,
+                item.merges ?? "Merge",
+                InboxMessage.ClickedMerge({ id, version, threadId }),
+              ),
+            ]
           : []),
       ];
     case "reminder":
       return [
-        openButton(h, item, "Open"),
+        openButton(h, item, "Open the thread"),
         ...(threadId === null
           ? []
-          : [button(h, "Done", InboxMessage.FinishedReminder({ id, version, threadId }))]),
+          : [
+              button(
+                h,
+                "Clear the reminder",
+                InboxMessage.FinishedReminder({ id, version, threadId }),
+              ),
+            ]),
       ];
     case "broken": {
       if (ref === null) return [];
@@ -243,7 +265,7 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
 
       return [
         button(h, "Go on without a revert", answer("dismiss")),
-        button(h, "Revert", answer("revert")),
+        button(h, "Revert the merge", answer("revert")),
       ];
     }
 
@@ -253,7 +275,10 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
       const decide = (action: "apply" | "dismiss") =>
         InboxMessage.DecidedEdit({ id, version, projectId, editId: ref, action });
 
-      return [button(h, "Dismiss", decide("dismiss")), button(h, "Apply", decide("apply"))];
+      return [
+        button(h, "Dismiss", decide("dismiss")),
+        button(h, "Apply the change", decide("apply")),
+      ];
     }
   }
 };
@@ -297,12 +322,15 @@ const row = (
             .children(item.title),
           h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
         ),
+        item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
         item.text === null
           ? null
           : h.p.class("inbox-reason", item.ask?.whole === true && "inbox-note").children(item.text),
         item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
         ...(item.ask === null ? [] : askBody(h, item.ask)),
-        item.change === null ? null : changeLine(h, item.change),
+        item.change === null
+          ? null
+          : changeLine(h, item.asks === undefined ? item.change : { ...item.change, status: "" }),
         shown.error === null
           ? null
           : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
@@ -322,7 +350,7 @@ const row = (
 
 const groupTitle: Record<InboxGroup, string> = {
   waiting: "Waiting on you",
-  review: "Ready for review",
+  review: "Finished changes",
   suggested: "Suggested by your agents",
 };
 
@@ -380,7 +408,8 @@ export const InboxPage = Html.component({
   .make({
     init: () => ({ answered: [], suggested: false, later: false, error: null }),
     update: {
-      Opened: ($, { projectId, threadId }) => $.emit(InboxEvents.Beside({ projectId, threadId })),
+      Opened: ($, { changes, projectId, threadId }) =>
+        $.emit(InboxEvents.Beside({ projectId, threadId, changes })),
       Answered: ($, { answer, id, inputId, threadId, version }) =>
         $.evolve(gone($.model.answered, { id, version })).run(
           AnswerMcpInput.make({

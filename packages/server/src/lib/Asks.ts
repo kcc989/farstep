@@ -57,6 +57,18 @@ const Command = Schema.fromJsonString(Schema.Struct({ command: Schema.String }))
 /** Questions whose card says more than the input does. */
 const IN_THREAD: ReadonlyArray<string> = [PLAN_KEY, `mcp__project__${GRANT_TOOL}`];
 
+/** What the thread has that is not here. */
+const OPENS = new Map<string, string>([
+  ["bash", "Read the command"],
+  ["code_mode", "Read the program"],
+  [PLAN_KEY, "Read the plan"],
+  [`mcp__project__${GRANT_TOOL}`, "See what it allows"],
+]);
+
+const opensOf = (tool: string, card: AskCard | undefined) =>
+  OPENS.get(tool) ??
+  (card !== undefined && card.code !== null ? "Read the script" : "See all of it");
+
 /**
  * A card, short enough for a list. The start of a long script tells nobody what it does, so it
  * stays out when the agent says that in words. Never the raw input: the thread has it.
@@ -108,6 +120,7 @@ export const ofApproval = (pending: {
       card?.covered !== false &&
       detail.length <= DETAIL_LIMIT &&
       (reason ?? "").length <= TEXT_LIMIT,
+    opens: opensOf(tool, card),
   };
 
   return shown === undefined ? ask : { ...ask, card: shown };
@@ -134,6 +147,7 @@ export const ofQuestion = (question: {
     detail: null,
     reason: null,
     whole: fits && question.question.length <= TEXT_LIMIT,
+    opens: options.length > 0 && !fits ? "See the answers" : "Write an answer",
   };
 
   return fits && choices !== undefined ? { ...ask, choices } : ask;
@@ -143,9 +157,10 @@ export const ofQuestion = (question: {
 export const ofInput = (input: { readonly id: string; readonly server: string }): ThreadAsk => ({
   kind: "input",
   id: input.id,
-  text: `${input.server} needs your input to finish a tool call.`,
+  text: `${input.server} needs some details from you before the agent can go on.`,
   options: [],
   detail: null,
   reason: null,
   whole: false,
+  opens: "Give the details",
 });

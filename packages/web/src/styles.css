@@ -11660,6 +11660,14 @@ button.ask-choice:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.inbox-asks {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .inbox-reason {
   display: -webkit-box;
   overflow: hidden;

@@ -108,7 +108,7 @@ Only a person can change the rule or allow a time. An agent cannot.
 
 ### When a merge breaks the default branch
 
-If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert** in the inbox or the Threads panel, or **Go on without a revert**.
+If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert the merge** in the inbox, or **Revert** in the Threads panel, or **Go on without a revert**.
 
 ## Code stored in Farstep
 
