@@ -19,7 +19,7 @@ export const steps = [
   },
   {
     title: "Threads ask when they need you",
-    why: "Answer its question, and it goes on. The other threads do not wait.",
+    why: "Answer it there or in your Inbox, and it goes on. The other threads do not wait.",
     still: "question",
   },
   {
@@ -39,12 +39,12 @@ export const steps = [
   },
   {
     title: "It learns how you work",
-    why: "Correct the same thing twice, and an agent can save a rule. You see it, with Undo.",
+    why: "Correct the same thing twice, and an agent can suggest a rule. It waits for your yes.",
     still: "learned",
   },
   {
     title: "Merge when you are happy",
-    why: "The checks passed and you read the change. The merge is yours.",
+    why: 'Press Merge, or write "merge it when it passes" in the chat. The agent waits for the checks.',
     still: "home",
   },
   {
@@ -78,6 +78,7 @@ export type BeatName =
   | "sent"
   | "revised"
   | "learned"
+  | "applied"
   | "merged"
   | "home"
   | "end";
@@ -182,7 +183,14 @@ export const beats: ReadonlyArray<Beat> = [
     name: "learned",
     step: 7,
     view: "search",
-    ms: 5000,
+    ms: 3800,
+    press: '.agent-edit [data-set="rule-applied"]',
+  },
+  {
+    name: "applied",
+    step: 7,
+    view: "search",
+    ms: 2200,
     press: '.pr-card [data-set="merged"]',
   },
   { name: "merged", step: 8, view: "search", ms: 2800, press: back },
@@ -207,6 +215,7 @@ const spans: ReadonlyArray<{ flag: string; from: BeatName; until?: BeatName }> =
   { flag: "sent", from: "sent" },
   { flag: "revised", from: "revised" },
   { flag: "learned", from: "learned" },
+  { flag: "rule-applied", from: "applied" },
   { flag: "merged", from: "merged" },
 ];
 
@@ -231,7 +240,12 @@ export const flagsAt = (index: number) => {
 
   return {
     on: spans.flatMap((span) => (shows(span) ? [span.flag] : [])),
-    off: spans.flatMap((span) => (shows(span) ? [] : [span.flag])),
+    // The reader can say no to the rule. In the story the person says yes.
+    off: [
+      "rule-dismissed",
+      "rule-undone",
+      ...spans.flatMap((span) => (shows(span) ? [] : [span.flag])),
+    ],
   };
 };
 

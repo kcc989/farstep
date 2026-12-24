@@ -102,8 +102,8 @@ const tabs = [
                 <Icon name={tab.icon} size={15} />
                 <span class="rail-tab-name">{tab.name}</span>
                 {project === "Storefront" && index === 0 && (
-                  <span class="rail-tab-count" aria-label="1 needs you" data-if="waiting">
-                    1
+                  <span class="rail-tab-count" data-count="needs">
+                    2
                   </span>
                 )}
               </button>
@@ -167,12 +167,6 @@ const tabs = [
             >
               Resolve
             </button>
-            <Tip icon="globe" label="Browser" tip="Watch the agent's browser, or take it over." />
-            <Tip
-              icon="fork"
-              label="Fork thread"
-              tip="Start a new thread with a copy of this one."
-            />
           </>
         )}
         <Tip

@@ -1,0 +1,139 @@
+---
+import { DOCS } from "../install";
+import ChangeLine from "./ChangeLine.astro";
+import Icon from "./Icon.astro";
+import { safariChoices } from "./content";
+
+/** The Inbox of the app, with what waits in the sample project, and what an inbox is for. */
+const later = "Put this away for a day. It comes back sooner if it changes.";
+---
+
+<section class="inbox" data-view="inbox" data-title="Inbox" data-kind="page" hidden>
+  <div class="inbox-page">
+    <div class="explain">
+      <h2 class="page-title">Inbox</h2>
+      <p>
+        Everything that waits for you, from all your projects, in one list. Answer a question, allow
+        a tool or merge a change right here, and the agents go on.{" "}
+        <a href={`${DOCS}/use/threads/#see-what-needs-you-in-all-projects`}>Read more</a>
+      </p>
+    </div>
+    <div class="inbox-groups">
+      <section data-if="waiting">
+        <h3 class="inbox-label">Waiting on you · 1</h3>
+        <ul class="inbox-list">
+          <li class="inbox-item inbox-wide">
+            <span class="inbox-lead project-icon hue-teal">
+              <Icon name="chart" />
+            </span>
+            <div class="inbox-text">
+              <div class="inbox-head">
+                <a class="inbox-title" href="#safari">
+                  Fix sign-in on Safari
+                </a>
+                <span class="inbox-from">Storefront · 2m</span>
+              </div>
+              <p class="inbox-reason inbox-note">Keep people signed in for 7 or 30 days?</p>
+              <ul class="inbox-choices">
+                {safariChoices.map(({ label, says }) => (
+                  <li>
+                    <span>{label}</span> {says}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div class="inbox-actions">
+              <button
+                class="icon-button inbox-later"
+                type="button"
+                title="Later"
+                aria-label="Later: Fix sign-in on Safari"
+                data-tip={later}
+              >
+                <Icon name="clock" size={16} />
+              </button>
+              {safariChoices.map(({ label }) => (
+                <button
+                  class="button button-small"
+                  type="button"
+                  data-set="answered"
+                  data-clear="waiting"
+                  data-answer={label}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </li>
+        </ul>
+      </section>
+      <section data-if="ready" data-unless="merged">
+        <h3 class="inbox-label">Ready for review · 1</h3>
+        <ul class="inbox-list">
+          <li class="inbox-item">
+            <span class="inbox-lead project-icon hue-teal">
+              <Icon name="chart" />
+            </span>
+            <div class="inbox-text">
+              <div class="inbox-head">
+                <a class="inbox-title" href="#search">
+                  Make search faster
+                </a>
+                <span class="inbox-from">Storefront · 3m</span>
+              </div>
+              <ChangeLine />
+            </div>
+            <div class="inbox-actions">
+              <button
+                class="icon-button inbox-later"
+                type="button"
+                title="Later"
+                aria-label="Later: Make search faster"
+                data-tip={later}
+              >
+                <Icon name="clock" size={16} />
+              </button>
+              <a class="button button-small" href="#search">
+                Review
+              </a>
+              <button class="button button-small" type="button" data-set="merged">
+                Merge
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <div class="inbox-none" data-quiet hidden>
+        <h3>Nothing needs you</h3>
+        <p>Questions and finished changes of all projects show up here.</p>
+      </div>
+      <section data-unless="notes-applied notes-dismissed notes-undone">
+        <h3 class="inbox-label">Suggested by your agents · 1</h3>
+        <ul class="inbox-list">
+          <li class="inbox-item">
+            <span class="inbox-lead">
+              <Icon name="gear" />
+            </span>
+            <div class="inbox-text">
+              <div class="inbox-head">
+                <a class="inbox-title" href="#yours">
+                  Skill: release-notes
+                </a>
+                <span class="inbox-from">All projects · 1h</span>
+              </div>
+              <p class="inbox-reason">You asked for shorter release notes two times.</p>
+            </div>
+            <div class="inbox-actions">
+              <button class="button button-small" type="button" data-set="notes-dismissed">
+                Dismiss
+              </button>
+              <button class="button button-small" type="button" data-set="notes-applied">
+                Apply
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</section>

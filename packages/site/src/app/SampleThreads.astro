@@ -1,0 +1,123 @@
+---
+import ChangeLine from "./ChangeLine.astro";
+import Icon from "./Icon.astro";
+import Working from "./Working.astro";
+
+/** The threads of the sample project by whose turn it is: the reader's first. */
+---
+
+<p class="rail-none" data-unless="split" hidden>
+  No threads yet. Ask for some work and it shows up here.
+</p>
+<div data-if="split">
+  <section class="rail-group" data-if="waiting">
+    <h2 class="rail-group-label">Waiting on you · 1</h2>
+    <div class="rail-thread">
+      <span class="rail-thread-glyph">
+        <span class="glyph glyph-waiting"></span>
+      </span>
+      <div class="rail-thread-text">
+        <div class="rail-thread-head">
+          <a class="rail-thread-title" href="#safari">
+            Fix sign-in on Safari
+          </a>
+          <span class="rail-thread-meta">2m</span>
+        </div>
+        <span class="rail-thread-change">Keep people signed in for 7 or 30 days?</span>
+      </div>
+    </div>
+  </section>
+  <section class="rail-group" data-if="ready" data-unless="merged">
+    <h2 class="rail-group-label">Ready for review · 1</h2>
+    <div class="rail-thread">
+      <span class="rail-thread-glyph">
+        <span class="glyph">
+          <Icon name="ready" size={15} />
+        </span>
+      </span>
+      <div class="rail-thread-text">
+        <div class="rail-thread-head">
+          <a class="rail-thread-title" href="#search">
+            Make search faster
+          </a>
+          <span class="rail-thread-meta">3m</span>
+        </div>
+        <div class="rail-thread-foot">
+          <ChangeLine />
+        </div>
+      </div>
+      <button class="button rail-thread-button" type="button" data-set="merged">
+        Merge
+      </button>
+    </div>
+  </section>
+  <section class="rail-group">
+    <h2 class="rail-group-label">
+      Working · <span data-count="working">1</span>
+    </h2>
+    <div data-unless="waiting" hidden>
+      <div class="rail-thread">
+        <span class="rail-thread-glyph">
+          <span class="glyph">
+            <Working />
+          </span>
+        </span>
+        <div class="rail-thread-text">
+          <div class="rail-thread-head">
+            <a class="rail-thread-title" href="#safari">
+              Fix sign-in on Safari
+            </a>
+            <span class="rail-thread-meta">2m</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div data-unless="ready" hidden>
+      <div class="rail-thread">
+        <span class="rail-thread-glyph">
+          <span class="glyph">
+            <Working />
+          </span>
+        </span>
+        <div class="rail-thread-text">
+          <div class="rail-thread-head">
+            <a class="rail-thread-title" href="#search">
+              Make search faster
+            </a>
+            <span class="rail-thread-meta">3m</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="rail-thread">
+      <span class="rail-thread-glyph">
+        <span class="glyph">
+          <Working />
+        </span>
+      </span>
+      <div class="rail-thread-text">
+        <div class="rail-thread-head">
+          <span class="rail-thread-title">Update dependencies</span>
+          <span class="rail-thread-meta">1m</span>
+        </div>
+        <span class="rail-thread-change">Runs the tests</span>
+      </div>
+    </div>
+  </section>
+  <section class="rail-group" data-if="merged" hidden>
+    <h2 class="rail-group-label">Merged lately · 1</h2>
+    <div class="rail-thread">
+      <span class="rail-thread-glyph">
+        <Icon name="check" size={15} />
+      </span>
+      <div class="rail-thread-text">
+        <div class="rail-thread-head">
+          <a class="rail-thread-title" href="#search">
+            Make search faster
+          </a>
+          <span class="rail-thread-meta">now</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
