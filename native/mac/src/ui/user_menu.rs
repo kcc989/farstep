@@ -179,9 +179,12 @@ pub fn view(s: &State, p: &Palette, leaving: Option<&Option<String>>) -> El {
             .map(|one| if leaving == Some(&one.id) { question(p, one) } else { deployment(p, one, one.id == here) });
         std::iter::once(title).chain(known).chain([add, separator(p)]).chain(pages).collect()
     } else {
-        let out = item(p, "menu-sign-out", &icons::LOG_OUT, "Sign out", None)
-            .on_press(|s: &mut State| leave_deployment(s, config::here().id));
-        pages.into_iter().chain([separator(p), add, out]).collect()
+        // Signed out already: the page shows how to sign in.
+        let out = config::token().is_some().then(|| {
+            item(p, "menu-sign-out", &icons::LOG_OUT, "Sign out", None)
+                .on_press(|s: &mut State| leave_deployment(s, config::here().id))
+        });
+        pages.into_iter().chain([separator(p), add]).chain(out).collect()
     };
     elevate(col().w(WIDTH).padding(6.0).gap(1.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group)
         .role("menu")
