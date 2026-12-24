@@ -7,6 +7,9 @@
 // when the agent has written to the owner in the same step, or passed the owner's question to a
 // thread, which writes the answer. A call that failed does not come
 // here. It never ends a turn of a project with a Stop hook or plugins: their hook would not run.
+// The same holds for Claude Code's own `/goal`, which looks at the work when the turn ends. A report
+// that says "blocked" or "failed" ends the turn all the same: the owner is needed, and the goal
+// goes on with their next message.
 "use strict";
 
 const fs = require("node:fs");
@@ -60,13 +63,22 @@ const hasOwnHooks = (cwd) =>
       return settings?.hooks?.Stop !== undefined || plugins.includes(true);
     });
 
+/** Whether `/goal` is set and not met: the conversation's last word on it says so. */
+const hasGoal = (transcript) => {
+  const last = read(transcript ?? "")
+    .split("\n")
+    .findLast((line) => line.includes('"type":"goal_status"'));
+  return last !== undefined && parse(last)?.attachment?.met === false;
+};
+
 const main = () => {
   const asked = parse(fs.readFileSync(0, "utf8"));
   if (asked === null) return;
   if (hasOwnHooks(asked.cwd)) return;
 
   const end = () => console.log(JSON.stringify({ continue: false, stopReason: "The turn is done." }));
-  if (asked.tool_name.endsWith("__work_report")) return end();
+  if (asked.tool_name.endsWith("__work_report"))
+    return asked.tool_input?.outcome === "done" && hasGoal(asked.transcript_path) ? undefined : end();
   if (asked.tool_input?.last !== true) return;
   if (asked.tool_input.question === true) return end();
 

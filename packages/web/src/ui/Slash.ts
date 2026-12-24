@@ -173,8 +173,8 @@ export const rowsOf = (
   customizations: ReadonlyArray<Customization>,
   worker: boolean,
   mentions: Mentions = NO_MENTIONS,
-  /** A project's chat, which can plan a goal. */
-  goals = false,
+  /** What `/goal` puts in the draft; null where nothing can work toward one. */
+  goal: string | null = null,
 ): ReadonlyArray<MenuRow> => {
   const token = tokenOf(draft);
 
@@ -232,13 +232,13 @@ export const rowsOf = (
         item: SlashItem.cases.Builtin.make({ name: builtin.name }),
       });
 
-  if (goals && matches(token.query, "goal"))
+  if (goal !== null && matches(token.query, "goal"))
     rows.push({
       key: "b:goal",
       label: "/goal [outcome]",
       detail: "Work toward an outcome until it is met",
       group: "Farstep",
-      item: SlashItem.cases.Insert.make({ text: "Goal: " }),
+      item: SlashItem.cases.Insert.make({ text: goal }),
     });
 
   if (matches(token.query, "compact"))

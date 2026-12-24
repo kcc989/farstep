@@ -143,7 +143,8 @@ export type EventOccurrence = typeof EventOccurrence.Type;
 
 const PollResult = Schema.Struct({
   events: Schema.Array(EventOccurrence),
-  cursor: Schema.NullOr(Schema.String),
+  // An absent cursor is the same as null, everywhere in this extension.
+  cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
   truncated: Schema.optionalKey(Schema.Boolean),
   hasMore: Schema.optionalKey(Schema.Boolean),
   nextPollMs: Schema.optionalKey(Schema.Number),
@@ -153,6 +154,14 @@ const SubscribeResult = Schema.Struct({
   id: Schema.String,
   refreshBefore: Schema.NullOr(Schema.String),
   cursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  truncated: Schema.optionalKey(Schema.Boolean),
+  /** How the deliveries went since the last refresh. */
+  deliveryStatus: Schema.optionalKey(
+    Schema.Struct({
+      active: Schema.Boolean,
+      lastError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
 });
 
 const DiscoverResult = Schema.Struct({
@@ -592,11 +601,11 @@ export const headerParams = (inputSchema: JsonObject | undefined) => {
   return walk(inputSchema, []) && marks === found.length ? found : null;
 };
 
-/** Mcp-Param headers for the arguments that the tool's schema marks. */
-const paramHeaders = (tool: Tool, args: JsonObject) => {
+/** Mcp-Param headers for the arguments that the schema of a tool or an event marks. */
+const paramHeaders = (inputSchema: JsonObject | undefined, args: JsonObject) => {
   const headers: Record<string, string> = {};
 
-  for (const { path, header } of headerParams(tool.inputSchema) ?? []) {
+  for (const { path, header } of headerParams(inputSchema) ?? []) {
     let value: Schema.Json | undefined = args;
 
     for (const key of path) {
@@ -670,9 +679,12 @@ export const callTool = (
   args: JsonObject,
   retry?: { readonly inputResponses: JsonObject; readonly requestState: string | null },
 ) =>
-  request(server, "tools/call", callParams(tool, args, retry), paramHeaders(tool, args)).pipe(
-    Effect.flatMap(outcomeOf),
-  );
+  request(
+    server,
+    "tools/call",
+    callParams(tool, args, retry),
+    paramHeaders(tool.inputSchema, args),
+  ).pipe(Effect.flatMap(outcomeOf));
 
 export const getTask = (server: Server, taskId: string) =>
   request(server, "tasks/get", { taskId }).pipe(
@@ -718,36 +730,53 @@ export const readResource = (server: Server, uri: string) =>
     Effect.flatMap(decodeReadResult),
   );
 
+/** The server's event types, without those whose `x-mcp-header` marks break the rules. */
 export const listEvents = (server: Server) =>
-  request(server, "events/list", {}).pipe(
-    Effect.flatMap((result) => decode(Schema.Struct({ events: Schema.Array(EventType) }), result)),
-    Effect.map((result) => result.events),
+  listAll(server, "events/list", "events", EventType).pipe(
+    Effect.map((events) => events.filter((event) => headerParams(event.inputSchema) !== null)),
   );
 
-export const pollEvents = (server: Server, name: string, args: JsonObject, cursor: string | null) =>
-  request(server, "events/poll", { name, arguments: args, cursor, maxEvents: 50 }).pipe(
+/** An event with the arguments of one subscription; the schema says which go in headers. */
+export interface EventCall {
+  readonly name: string;
+  readonly args: JsonObject;
+  readonly inputSchema: JsonObject | undefined;
+}
+
+const eventRequest = (server: Server, method: string, event: EventCall, params: JsonObject) =>
+  request(
+    server,
+    method,
+    { name: event.name, arguments: event.args, ...params },
+    paramHeaders(event.inputSchema, event.args),
+  );
+
+/** `maxAgeMs`: skip events that are older, when the cursor is from long ago. */
+export const pollEvents = (
+  server: Server,
+  event: EventCall,
+  cursor: string | null,
+  maxAgeMs: number,
+) =>
+  eventRequest(server, "events/poll", event, { cursor, maxAgeMs, maxEvents: 50 }).pipe(
     Effect.flatMap((result) => decode(PollResult, result)),
   );
 
 export const subscribeWebhook = (
   server: Server,
-  name: string,
-  args: JsonObject,
+  event: EventCall,
   cursor: string | null,
-  url: string,
-  secret: string,
+  maxAgeMs: number,
+  { url, secret }: { readonly url: string; readonly secret: string },
 ) =>
-  request(server, "events/subscribe", {
-    name,
-    arguments: args,
+  eventRequest(server, "events/subscribe", event, {
     cursor,
+    maxAgeMs,
     delivery: { mode: "webhook", url, secret },
   }).pipe(Effect.flatMap((result) => decode(SubscribeResult, result)));
 
-export const unsubscribeWebhook = (server: Server, name: string, args: JsonObject, url: string) =>
-  request(server, "events/unsubscribe", { name, arguments: args, delivery: { url } }).pipe(
-    Effect.asVoid,
-  );
+export const unsubscribeWebhook = (server: Server, event: EventCall, url: string) =>
+  eventRequest(server, "events/unsubscribe", event, { delivery: { url } }).pipe(Effect.asVoid);
 
 /** A tool's App resource, in the nested form or the deprecated flat one. */
 export const appResourceOf = (meta: JsonObject | undefined) => {
