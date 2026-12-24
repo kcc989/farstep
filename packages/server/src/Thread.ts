@@ -3166,8 +3166,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
             yield* autoFixArm.run;
-          // Off by choice stays off. Not chosen: a failed check still comes back to the agent.
-          else if (report.outcome === "done" && summary.autoFix === undefined)
+          // Off by choice stays off. Not chosen: a failed check still comes back to the agent, also
+          // when it waits for its owner with something else. At a usage limit no turn could run.
+          else if (summary.autoFix === undefined && limited?.requestId !== turn.requestId)
             yield* Effect.forEach(
               pulls,
               ({ head, url, ...change }) => {

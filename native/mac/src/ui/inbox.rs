@@ -45,9 +45,10 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem, room: bool) {
     }
 }
 
-/// The button that opens an item. One change shows its diff at once.
+/// The button that opens an item. Its thread can be open beside the list already, so of a change
+/// the press shows the diff.
 fn open_button(p: &Palette, item: &InboxItem, room: bool, words: &str) -> El {
-    let changes = item.change.as_ref().is_some_and(|change| change.count.0 == 1.0);
+    let changes = item.change.is_some();
     // An older server does not say what the button opens.
     let words = item.opens.as_deref().unwrap_or(words);
     act(p, item, ("open", words, false), move |s, tx, item| match &item.thread_id {
@@ -107,10 +108,9 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
         InboxKind::Stopped => vec![opens("Open the thread")],
         InboxKind::Change => {
             let ready = item.change.as_ref().is_some_and(|change| change.ready);
-            let one = item.change.as_ref().is_some_and(|change| change.count.0 == 1.0);
             let words = item.merges.as_deref().unwrap_or("Merge");
             let merge = ready.then(|| act(p, item, ("merge", words, false), |s, _, item| inbox::merge(s, item)));
-            [opens(if one { "See the changes" } else { "Open the thread" })].into_iter().chain(merge).collect()
+            [opens("See the changes")].into_iter().chain(merge).collect()
         }
         InboxKind::Reminder => {
             vec![

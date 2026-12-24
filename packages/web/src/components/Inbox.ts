@@ -124,8 +124,8 @@ const opens =
 
 /** `label`: for a server that does not say what the button opens. */
 const openButton = (h: H, item: InboxItem, label: string) => {
-  // One change shows its diff at once.
-  const changes = item.change?.count === 1;
+  // The thread can be open beside the list already, so its diff is what the press shows.
+  const changes = item.change !== null;
 
   return h.a
     .key("open")
@@ -233,7 +233,7 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
       return [openButton(h, item, "Open the thread")];
     case "change":
       return [
-        openButton(h, item, item.change?.count === 1 ? "See the changes" : "Open the thread"),
+        openButton(h, item, "See the changes"),
         ...(item.change?.ready === true && threadId !== null
           ? [
               button(
