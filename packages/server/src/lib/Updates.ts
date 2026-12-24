@@ -516,7 +516,11 @@ export const make = (store: Store, settings: Settings) => {
     if (run.stage !== "clean") {
       const token = run.stage === "approve" ? { ...run, secret: "" } : run;
 
-      return failed(token, `Cloudflare did not answer. ${afterStop(run)}`, messageOf(error));
+      return failed(
+        token,
+        `Cloudflare refused a step or did not answer. ${afterStop(run)}`,
+        messageOf(error),
+      );
     }
 
     const left = `Farstep could not remove the temporary Worker "${name}". Delete it on Cloudflare, under Workers & Pages.`;
