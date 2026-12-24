@@ -115,6 +115,11 @@ impl Client {
         Self { url, token, agent, owner, reads: Reads::Server }
     }
 
+    /// Whether it has a sign-in to send.
+    pub fn signed_in(&self) -> bool {
+        self.token.is_some()
+    }
+
     /// The same client, which gives the last answer when the server can't be reached.
     pub fn or_kept(self) -> Self {
         Self { reads: Reads::ServerOrKept, ..self }

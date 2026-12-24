@@ -1011,6 +1011,10 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.loaded = false;
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
+    // Signed out: the page says how to sign in at once, not after the load.
+    if crate::config::token().is_none() {
+        s.data.denied = true;
+    }
     s.data.reviews.clear();
     s.data.explanations.clear();
     s.route = route.clone();
@@ -2200,10 +2204,16 @@ pub fn client() -> Client {
 /// With `transcript`, it also reads what the thread on show holds so far; without, the caller
 /// follows the thread with `WatchThread`, which starts with the same.
 pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
+    // Signed out: there is nothing to ask.
+    if !client.signed_in() {
+        return Data { projects_read: Some(false), denied: true, loaded: true, ..Data::default() };
+    }
     // An Api that can't be reached leaves the screens empty; say why on stderr.
     let projects = client.call::<ListProjects>(&()).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
     let projects_read = Some(projects.is_ok());
-    let denied = matches!(projects, Err(RpcError::Denied(_)));
+    // A new Mac with no server to reach has no deployment yet: it signs in first.
+    let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
+    let denied = matches!(projects, Err(RpcError::Denied(_))) || none_yet;
     let projects = projects.unwrap_or_default();
     let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
     let mut data_out =

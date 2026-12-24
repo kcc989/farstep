@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use rune::TextEdit;
 
-use crate::app::{ConnectLink, Data, Route, State, Voice, navigate, now_ms};
+use crate::app::{ConnectLink, Route, State, Voice, navigate, now_ms};
 use crate::browser::Handoff;
 use crate::config::{self, Config, DEFAULT_API, Deployment};
 
@@ -138,15 +138,19 @@ pub fn list() -> Vec<Deployment> {
 }
 
 /// Saves a change of the deployments. When another one is in use after it, the app shows that one.
+/// When the one in use is signed out, the app shows an empty page and forgets all that is kept of it.
 fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
     let mut saved = config::read();
     let before = saved.here.clone();
     act(&mut saved);
     let moves = saved.here.id != before.id;
-    if moves {
-        // Everything on show is put away for the deployment it belongs to.
+    let leaves = !moves && before.token.is_some() && saved.here.token.is_none();
+    if moves || leaves {
         crate::window::close(s);
         crate::beside::close(s);
+    }
+    if moves {
+        // Everything on show is put away for the deployment it belongs to.
         crate::drafts::save(s);
         crate::transcripts::keep(s);
         crate::cache::save();
@@ -157,6 +161,10 @@ fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
     }
     if moves {
         show(s, &before, &saved);
+    } else if leaves {
+        crate::cache::forget();
+        put_on_show(s, Box::default());
+        navigate(s, s.route.clone());
     }
     s.deployments = saved.clone().all();
     s.server = TextEdit::new(config::api_url());
@@ -168,11 +176,8 @@ fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
     true
 }
 
-/// Trades the page of the deployment `before` for the page of the one in use now.
-fn show(s: &mut State, before: &Deployment, saved: &Config) {
-    let known = s.parked.remove(&saved.here.id);
-    let fresh = known.is_none();
-    let mut page = known.unwrap_or_default();
+/// Puts `page` on show in place of the page now, which it gives back stopped.
+fn put_on_show(s: &mut State, mut page: Box<State>) -> Box<State> {
     // What belongs to the app and to no deployment.
     page.live.follow(&s.live);
     std::mem::swap(&mut page.update, &mut s.update);
@@ -189,6 +194,14 @@ fn show(s: &mut State, before: &Deployment, saved: &Config) {
     page.layer = None;
     page.apps.clear();
     page.page.frame = None;
+    page
+}
+
+/// Trades the page of the deployment `before` for the page of the one in use now.
+fn show(s: &mut State, before: &Deployment, saved: &Config) {
+    let known = s.parked.remove(&saved.here.id);
+    let fresh = known.is_none();
+    let page = put_on_show(s, known.unwrap_or_default());
     if saved.others.iter().any(|other| other.id == before.id) {
         s.parked.insert(before.id.clone(), page);
     }
@@ -235,12 +248,14 @@ pub fn sign_out(s: &mut State, id: Option<String>) {
             s.parked.remove(&id);
             config::on(gone, crate::cache::forget);
         }
+        // The last one: its address stays, so that the person can sign in to it again.
         None => {
-            if change(s, |saved| saved.here.token = None) {
+            let out = |saved: &mut Config| {
+                saved.here.token = None;
+                saved.here.access_token = None;
+            };
+            if change(s, out) {
                 s.device_notice = Some("Signed out. Sign in with your browser, or paste a token.".into());
-                crate::cache::clear();
-                s.data = Data::default();
-                navigate(s, s.route.clone());
             }
         }
     }
@@ -347,7 +362,8 @@ fn of_browser(handoff: Handoff) -> Deployment {
 
 #[cfg(test)]
 mod tests {
-    use super::of_browser;
+    use super::{of_browser, put_on_show};
+    use crate::app::{Route, State};
     use crate::browser::Handoff;
     use crate::config::{Config, Deployment};
 
@@ -398,6 +414,17 @@ mod tests {
         let evil = Deployment { api_url: Some("https://evil.example".into()), ..Deployment::default() };
         saved.sign_in(evil, None, "2".into());
         assert_eq!((saved.here.token.clone(), saved.others[0].token.as_deref()), (None, Some("t1")));
+    }
+
+    #[test]
+    fn a_page_put_on_show_keeps_only_what_belongs_to_the_app() {
+        let mut s = State { route: Route::Project("p".into()), sidebar_hidden: true, ..State::default() };
+        s.data.person = Some("Casey".into());
+        s.set_draft("half a thought".into());
+        let old = put_on_show(&mut s, Box::default());
+        assert_eq!((s.route.clone(), s.data.person.clone(), s.draft.text.as_str()), (Route::Home, None, ""));
+        assert!(s.sidebar_hidden);
+        assert_eq!((old.data.person.as_deref(), old.draft.text.as_str()), (Some("Casey"), "half a thought"));
     }
 
     #[test]

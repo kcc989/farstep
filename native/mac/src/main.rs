@@ -103,6 +103,12 @@ type Scene = (&'static str, fn(&mut State));
 /// (`native/mac/parity/run.sh`). Each loads the dev Api's sample project.
 const SCENES: &[Scene] = &[
     ("home", |s| open(s, Route::Home)),
+    // No deployment is signed in on this Mac.
+    ("signed-out", |s| {
+        s.data = app::load(&rpc::Client::new(config::api_url(), None), &Route::Home, false);
+        s.route = Route::Home;
+        s.device_notice = Some("Signed out. Sign in with your browser, or paste a token.".into());
+    }),
     ("chat", |s| open(s, Route::Project("proj_farstep".into()))),
     ("sidebar-hidden", |s| {
         open(s, Route::Project("proj_farstep".into()));
