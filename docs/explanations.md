@@ -18,7 +18,8 @@ with their costs, and what to look at before the merge. The page is a normal art
 - A later commit makes the page **old**: the card and the review pane say so. **Update** asks the
   thread for a new one.
 
-There is no setting. An owner who wants no such pages says so in the project's instructions.
+An owner who wants no such pages says so in the project's instructions. A project that had the pages
+turned off with the switch of before 2026-12-24 gets no request for one either; the button still works.
 
 ## The skill
 
@@ -40,5 +41,5 @@ such a page, the `Project` object keeps a record for (thread, repository) (`lib/
 
 A read-only thread of its own, the _guide_, wrote each page with the tool `explain_page`, and a
 project had a switch and a model for it. Its pages still open from the card, and the threads go with
-the thread that they explained. `GetExplainSettings` and `SaveExplainSettings` stay for older apps
-and always answer the same.
+the thread that they explained. `GetExplainSettings` and `SaveExplainSettings` stay for older apps,
+which still show the switch. The model that they save is not used.

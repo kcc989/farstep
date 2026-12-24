@@ -5,6 +5,7 @@ import {
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
+import type { ExplainSettings } from "@farstep/contract/Explain";
 import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
@@ -3641,6 +3642,10 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         explanations: (threadId: ThreadId | null) => explanations.list(threadId),
+
+        explainSettings: () => explanations.settings,
+
+        saveExplainSettings: (settings: ExplainSettings) => explanations.saveSettings(settings),
 
         /**
          * A Linear mention or delegation: a new worker thread, or in a conversation,

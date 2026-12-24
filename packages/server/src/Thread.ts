@@ -5715,7 +5715,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
-        keepReport: (given: Report.Submitted) =>
+        keepReport: (given: Report.Submitted, wantsPage: boolean) =>
           Effect.gen(function* () {
             const current = yield* meta;
             const { summary, turn } = current;
@@ -5729,7 +5729,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
             // Only work that is new has a summary: "Merge it" needs no page.
-            if (given.outcome !== "done" || !given.summary?.trim() || summary.kind !== "worker")
+            if (
+              !wantsPage ||
+              given.outcome !== "done" ||
+              !given.summary?.trim() ||
+              summary.kind !== "worker"
+            )
               return null;
 
             if (Option.isSome(yield* kv.get(Schema.Boolean, EXPLAIN_ASKED))) return null;

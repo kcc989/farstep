@@ -35,7 +35,6 @@ import {
   type Environment,
   type NetworkSecret,
 } from "@farstep/contract/Environment";
-import { DEFAULT_EXPLAIN } from "@farstep/contract/Explain";
 import {
   DEFAULT_POLICY,
   hostMatches,
@@ -2585,7 +2584,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return refused;
               }),
-            report: (report) => stub.keepReport(report),
+            report: (report) =>
+              Effect.flatMap(project.explainSettings(), ({ auto }) =>
+                stub.keepReport(report, auto),
+              ),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
             threads: project.threads(),
@@ -5828,10 +5830,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
               asApiError,
             ),
 
-          // Until 2026-12-24 a project had settings for these pages, which older apps still read.
-          GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
+          // Until 2026-12-24 a project had a switch for these pages. Older apps still show it.
+          GetExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explainSettings()),
+              asApiError,
+            ),
 
-          SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
+          SaveExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveExplainSettings(payload.settings)),
+              asApiError,
+            ),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(

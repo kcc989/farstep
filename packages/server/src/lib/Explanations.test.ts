@@ -6,6 +6,7 @@ import { ArtifactId, type ArtifactSummary } from "@farstep/contract/Artifact";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { expect, it } from "vitest";
 import { EXPLAIN_GUIDE } from "./ExplainGuide.ts";
 import { changeOf, isLargeSize, make } from "./Explanations.ts";
@@ -23,6 +24,9 @@ const service = () => {
 
   const pages = make(
     {
+      get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
+        // SAFETY: the test reads each key with the schema that wrote it.
+        Effect.sync(() => Option.fromNullishOr(stored.get(key) as S["Type"] | undefined)),
       put: (_schema, key, value) => Effect.sync(() => void stored.set(key, value)),
       remove: (key) => Effect.sync(() => stored.delete(key)),
       list: <S extends { readonly Type: unknown }>(_schema: S, prefix: string) =>
@@ -49,6 +53,15 @@ const page: ArtifactSummary = {
   createdAt: 1,
   updatedAt: 1,
 };
+
+it("keeps the pages off for an owner who turned them off", async () => {
+  const { stored, pages } = service();
+
+  expect((await run(pages.settings)).auto).toBe(true);
+
+  stored.set("explain-settings", { auto: false, model: null });
+  expect((await run(pages.settings)).auto).toBe(false);
+});
 
 it("links a change to the page whose head names it, and to no other page", async () => {
   const { pages } = service();

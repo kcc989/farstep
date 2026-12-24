@@ -1,8 +1,9 @@
 import type { ArtifactSummary } from "@farstep/contract/Artifact";
-import { Explanation, isLarge } from "@farstep/contract/Explain";
+import { DEFAULT_EXPLAIN, Explanation, ExplainSettings, isLarge } from "@farstep/contract/Explain";
 import type { ThreadId } from "@farstep/contract/Ids";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { quote } from "./Box.ts";
 import type * as Kv from "./Kv.ts";
 import type { Place } from "./WorkTree.ts";
@@ -13,7 +14,9 @@ import type { Place } from "./WorkTree.ts";
  * that its card links to the page and says when a newer commit made it old.
  */
 
-type Store = Pick<Effect.Success<typeof Kv.make>, "put" | "list" | "remove">;
+type Store = Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
+
+const SETTINGS = "explain-settings";
 
 const PREFIX = "explain:";
 
@@ -64,6 +67,21 @@ export const make = (
     kv.list(Explanation, thread === null ? PREFIX : `${PREFIX}${thread}:`);
 
   return {
+    /**
+     * Until 2026-12-24 a project had a switch for these pages. An owner who turned them off gets no
+     * request for one, and an older app can still use the switch.
+     */
+    settings: kv.get(ExplainSettings, SETTINGS).pipe(
+      Effect.map(Option.getOrElse(() => DEFAULT_EXPLAIN)),
+      Effect.map(({ auto }) => ({ auto, model: null })),
+    ),
+
+    saveSettings: ({ auto }: ExplainSettings) => {
+      const next = { auto, model: null };
+
+      return kv.put(ExplainSettings, SETTINGS, next).pipe(Effect.as(next));
+    },
+
     /** The pages. Until 2026-12-24 a record could also be of work with no page yet. */
     list: (thread: ThreadId | null) =>
       Effect.map(all(thread), (rows) =>
