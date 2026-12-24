@@ -15,8 +15,10 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 ## Checks
 
 - `bun install` once, then `bun run check`: format, lint, types, stack and tests. It takes about
-  a minute, and CI runs the same.
+  20 seconds, and CI runs the same.
 - While you work, run one test file: `bunx vitest run packages/server/src/lib/ToolSearch.test.ts`.
+- Test files share their workers (`vitest.config.ts`), so a test must not leave a change behind. One
+  that stubs a global, `process.env`, a module or the clock gets a worker of its own.
 - `bun run fix` corrects format and most lint errors.
 - Write a test for a rule or for a bug that you corrected. Do not write tests that repeat the code.
 
