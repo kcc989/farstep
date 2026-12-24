@@ -38,6 +38,7 @@ import { icon } from "../ui/Icons.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { FocusField } from "./Focus.ts";
 import { clockOf } from "./Merging.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /* ---------- Words ---------- */
 
@@ -158,32 +159,21 @@ const ruleRow = (h: H, view: ControlsView, scope: ControlsScope, { label, keys }
       scope,
       sourceOf(view, (layer) => layerRule(layer, keys) !== null),
     ),
-    h.select
-      .class("controls-rule")
-      .attr("aria-label", `${label}: rule`)
-      .on("change", ({ value }) => EditorMessage.PickedRule({ keys, rule: value }))
-      .children(
-        h.option
-          .attr("value", "")
-          .selected(own === null)
-          .children(below === null ? "Default" : `Default (${ruleText[below]})`),
-        // Two web rules that differ, from before they were one row.
-        own === "mixed"
-          ? h.option
-              .key("mixed")
-              .attr("value", "mixed")
-              .selected(true)
-              .disabled(true)
-              .children("Mixed")
-          : null,
-        ToolRule.literals.map((rule) =>
-          h.option
-            .key(rule)
-            .attr("value", rule)
-            .selected(own === rule)
-            .children(ruleLabel[rule]),
-        ),
-      ),
+    Dropdown(h, {
+      key: `rule-${keys.join(" ")}`,
+      props: {
+        label: `${label}: rule`,
+        options: [
+          { value: "", label: below === null ? "Default" : `Default (${ruleText[below]})` },
+          // Two web rules that differ, from before they were one row.
+          ...(own === "mixed" ? [{ value: "mixed", label: "Mixed", disabled: true }] : []),
+          ...ToolRule.literals.map((rule) => ({ value: rule, label: ruleLabel[rule] })),
+        ],
+        value: own ?? "",
+        look: "controls-rule",
+      },
+      onEmit: { Picked: ({ value }) => EditorMessage.PickedRule({ keys, rule: value }) },
+    }),
   );
 };
 
@@ -603,24 +593,22 @@ export const ThinkingSection = Html.component({
                   ? "Each model uses its own default."
                   : "Longer is slower and uses more tokens.",
             },
-            h.select
-              .class("st-select")
-              .attr("aria-label", "How long agents think")
-              .on("change", ({ value }) => ThinkingMessage.PickedEffort({ effort: value }))
-              .children(
-                h.option
-                  .key("auto")
-                  .attr("value", "")
-                  .selected(effort === undefined)
-                  .children("Auto"),
-                Effort.literals.map((level) =>
-                  h.option
-                    .key(level)
-                    .attr("value", level)
-                    .selected(effort === level)
-                    .children(EFFORT_LABELS[level]),
-                ),
-              ),
+            Dropdown(h, {
+              key: "effort",
+              props: {
+                label: "How long agents think",
+                options: [
+                  { value: "", label: "Auto" },
+                  ...Effort.literals.map((level) => ({
+                    value: level,
+                    label: EFFORT_LABELS[level],
+                  })),
+                ],
+                value: effort ?? "",
+                look: "st-select",
+              },
+              onEmit: { Picked: ({ value }) => ThinkingMessage.PickedEffort({ effort: value }) },
+            }),
           ),
           notSaved(h, model.failed),
         ),

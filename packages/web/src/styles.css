@@ -34,8 +34,7 @@ a {
 
 button,
 input,
-textarea,
-select {
+textarea {
   color: inherit;
   font: inherit;
 }
@@ -2374,7 +2373,7 @@ button.model-picker {
 
 input:not([type="checkbox"], [type="radio"]),
 textarea,
-select {
+.dropdown-button {
   width: 100%;
   min-height: 38px;
   padding: 8px 12px;
@@ -2392,17 +2391,86 @@ textarea {
   resize: vertical;
 }
 
-select {
-  padding-right: 36px;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2386867F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
-  background-position: right 12px center;
-  background-repeat: no-repeat;
+/* ---------- Dropdown ---------- */
+
+.dropdown {
+  width: 100%;
+  min-width: 0;
+}
+
+.dropdown-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  gap: 8px;
+  text-align: left;
+}
+
+.dropdown-button .icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.dropdown-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.dropdown-value {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The browser gives a popover a box of its own. The panel inside has the look. */
+.dropdown-layer,
+.dropdown-scrim {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.dropdown-layer {
+  overflow: visible;
+}
+
+.dropdown-scrim::backdrop,
+.dropdown-layer::backdrop {
+  display: none;
+}
+
+.dropdown-panel {
+  min-width: max(var(--anchor-width, 0px), 160px);
+  max-width: min(420px, calc(100vw - 16px));
+  max-height: min(360px, var(--available-height));
+  padding: 6px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--e2);
+  color: var(--ink);
+  outline: none;
+  overflow-y: auto;
+}
+
+.dropdown-row:hover {
+  background: transparent;
+}
+
+.dropdown-row[data-highlighted] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.dropdown-row[data-disabled] {
+  color: var(--ink-3);
+  cursor: default;
 }
 
 input:focus,
 textarea:focus,
-select:focus {
+.dropdown-button:focus,
+.dropdown-button[aria-expanded="true"] {
   box-shadow:
     inset 0 0 0 1px var(--ink-3),
     0 0 0 3px color-mix(in srgb, var(--signal) 18%, transparent);
@@ -6549,8 +6617,22 @@ input.search-input:focus {
     max-height: 70dvh;
   }
 
-  .model-menu-scrim {
+  .model-menu-scrim,
+  .dropdown-scrim {
     background: var(--scrim);
+  }
+
+  /* The kit places the layer beside its button with inline styles. */
+  .dropdown-layer {
+    position: fixed !important;
+    width: auto !important;
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom)) !important;
+    transform: none !important;
+  }
+
+  .dropdown-panel {
+    max-width: none;
+    max-height: 70dvh;
   }
 
   .model-submenu {
@@ -7594,8 +7676,12 @@ input.search-input:focus {
 .controls-rule {
   width: auto;
   min-width: 96px;
-  height: 30px;
   flex: none;
+}
+
+.controls-rule .dropdown-button {
+  height: 30px;
+  min-height: 30px;
   padding: 0 8px;
   font: 500 13px var(--font-sans);
 }
@@ -11233,7 +11319,8 @@ a.game:hover .game-logo-image img {
 .msg-menu,
 .model-menu-panel,
 .model-submenu,
-.tools-popover {
+.tools-popover,
+.dropdown-panel {
   transform-origin: top right;
   transition:
     opacity var(--duration) var(--ease-out),
@@ -11262,6 +11349,10 @@ a.game:hover .game-logo-image img {
 
 .msg-menu.user-menu {
   transform-origin: bottom;
+}
+
+.dropdown-panel {
+  transform-origin: var(--transform-origin);
 }
 
 .model-menu-panel.plus-panel:not(.below),
@@ -11392,7 +11483,8 @@ a.game:hover .game-logo-image img {
   }
 
   .auth-sheet,
-  .model-menu-panel {
+  .model-menu-panel,
+  .dropdown-panel {
     transition: translate 300ms var(--ease-drawer);
 
     @starting-style {
@@ -11416,6 +11508,7 @@ a.game:hover .game-logo-image img {
     .model-menu-panel,
     .model-submenu,
     .tools-popover,
+    .dropdown-panel,
     .sheet-scrim,
     .auth-sheet,
     .file-preview-sheet,
@@ -11663,7 +11756,7 @@ a.game:hover .game-logo-image img {
   gap: 10px;
 }
 
-.explain-model select {
+.explain-model .dropdown {
   min-width: 0;
   max-width: 340px;
   flex: 1;
@@ -12237,6 +12330,9 @@ a.game:hover .game-logo-image img {
 .st-select {
   width: auto;
   min-width: 130px;
+}
+
+.st-select .dropdown-button {
   min-height: 34px;
   padding-block: 4px;
 }

@@ -47,6 +47,7 @@ import { messageAttachments } from "./Attachments.ts";
 import { ExplainSetting } from "./Explain.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
 import { field } from "../ui/View.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
@@ -644,22 +645,18 @@ const agentForm = (
       field(
         h,
         "Model",
-        h.select
-          .attr("aria-label", "Model")
-          .on("change", ({ value }) => PageMessage.PickedModel({ value }))
-          .children(
-            h.option
-              .attr("value", "")
-              .selected(agent.model === null)
-              .children("The model of the project's threads"),
-            options.map((option) =>
-              h.option
-                .key(option.value)
-                .attr("value", option.value)
-                .selected(option.value === current)
-                .children(optionName(option)),
-            ),
-          ),
+        Dropdown(h, {
+          key: "model",
+          props: {
+            label: "Model",
+            options: [
+              { value: "", label: "The model of the project's threads" },
+              ...options.map((option) => ({ value: option.value, label: optionName(option) })),
+            ],
+            value: current,
+          },
+          onEmit: { Picked: ({ value }) => PageMessage.PickedModel({ value }) },
+        }),
       ),
       h.div
         .class("review-agent-fix")
