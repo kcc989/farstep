@@ -88,6 +88,7 @@ import {
   AgentEvent,
   attachmentNote,
   CredentialRejected,
+  PICTURE_NOTE,
   type Adapter,
   type AgentSession,
   type SessionContext,
@@ -314,7 +315,7 @@ const textOf = (message: Message) =>
 /** What a tool gave, for the transcript: a picture is named, so its result does not look empty. */
 const shownOf = (message: Message) =>
   message.role === "toolResult" && message.content.some((part) => part.type === "image")
-    ? `${textOf(message)}[The model got the picture.]`
+    ? `${textOf(message)}${PICTURE_NOTE}`
     : textOf(message);
 
 /** Map one Pi transcript entry to agent events. `window` is the model's context window. */

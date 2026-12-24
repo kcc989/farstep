@@ -84,6 +84,27 @@ export const ToolCount = Schema.Struct({ name: Schema.String, count: Schema.Numb
 
 export type ToolCount = typeof ToolCount.Type;
 
+/**
+ * How often a run read the same files again with the same results. Counts only: no input, path or
+ * result is kept. What could not be compared is not in them, so they are a lower limit.
+ */
+export const RepeatedCalls = Schema.Struct({
+  /** Reads of the workspace that were compared. */
+  eligible: Schema.Number,
+  /** Times that one, two or three reads came three times in a row or more. */
+  episodes: Schema.Number,
+  /** The most times in a row in one episode; 0 with no episode. */
+  maxDepth: Schema.Number,
+  /** Finished calls of all other tools: shells, edits, web, MCP. Never compared. */
+  ineligible: Schema.Number,
+  /** Calls or results that could not be used: no clear id, no result, cut, or at the same time. */
+  inconclusive: Schema.Number,
+  /** The run was picked up again, or too many calls were open: a part may be missing or counted twice. */
+  incomplete: Schema.Boolean,
+});
+
+export type RepeatedCalls = typeof RepeatedCalls.Type;
+
 /** The longest prompt text a run keeps. */
 export const RUN_PROMPT_LIMIT = 240;
 
@@ -124,6 +145,8 @@ export const Run = Schema.Struct({
   /** Tools the run called, most used first. */
   tools: Schema.Array(ToolCount),
   toolErrors: Schema.Number,
+  /** Missing on runs from before it was measured, which is not the same as zero. */
+  repeatedCalls: Schema.optionalKey(RepeatedCalls),
   /** The thread entries the run covers, for a link into the transcript. */
   firstEntryId: Schema.Number,
   lastEntryId: Schema.Number,

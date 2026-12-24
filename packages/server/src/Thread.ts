@@ -175,6 +175,7 @@ import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
+import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
@@ -1018,6 +1019,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
+      // What the tool calls of the run are compared with. Never stored: it holds what they read.
+      let watched: Repeats.State | null = null;
 
       /**
        * What this object last set up in the running container: the egress it armed and
@@ -2296,6 +2299,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               lastEntryId: current.seq,
             }),
           );
+          watched = Repeats.begin(turn.requestId);
         });
 
       const changeRun = (change: (draft: Runs.Draft) => Runs.Draft | null) =>
@@ -2318,6 +2322,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* kv.remove("run");
 
+          const ended = Runs.counted(draft.value, watched);
+
+          watched = null;
+
           const current = yield* meta;
           const spend = current.summary.spend ?? NO_SPEND;
           const thread = yield* setSummary({ spend: { ...spend, runs: spend.runs + 1 } });
@@ -2325,7 +2333,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* upcall(
             thread.projectId,
             UpcallBody.cases.Run.make({
-              run: Runs.finish(draft.value, {
+              run: Runs.finish(ended, {
                 thread,
                 endedAt: Date.now(),
                 lastEntryId: current.seq,
@@ -2550,7 +2558,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         return AgentEvent.guards.Making(event)
           ? recordDelta("", event.title)
           : Effect.andThen(
-              changeRun((draft) => Runs.note(draft, event)),
+              changeRun((draft) => {
+                const next = Runs.follow(draft, watched, event);
+
+                watched = next.watched;
+
+                return next.draft;
+              }),
               recordEvent(event),
             );
       };
@@ -2897,6 +2911,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           });
 
           if (!taken) return;
+
+          if (watched !== null) watched = Repeats.newInput(watched);
 
           // A report from before this message says nothing about it.
           yield* kv.remove(REPORTED);
@@ -3363,7 +3379,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* setRunning(false);
             }
 
-            yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
+            yield* changeRun((draft) => {
+              const next = Runs.resumed(draft, watched);
+
+              watched = next.watched;
+
+              return next.draft;
+            });
             yield* session.resume(input);
             yield* setRunning(true);
 
