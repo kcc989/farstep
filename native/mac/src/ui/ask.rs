@@ -22,19 +22,21 @@ use crate::theme::{mono, sans};
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 4] = [
+const ALWAYS_ASKED: [&str; 5] = [
     "mcp__project__workflow_push",
     "mcp__project__change_merge",
     "mcp__project__settings_update",
+    "mcp__project__network_request",
     "mcp__project__merge_grant",
 ];
 
 /// `TOOL_KEYS`, for a question from a server that did not write a card.
-const TOOL_LABELS: [(&str, &str); 14] = [
+const TOOL_LABELS: [(&str, &str); 15] = [
     ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
     ("mcp__project__change_merge", "Merge this change"),
     ("mcp__project__merge_grant", "Merge finished changes without asking"),
     ("mcp__project__settings_update", "Change the project's settings"),
+    ("mcp__project__network_request", "Allow a blocked address"),
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),

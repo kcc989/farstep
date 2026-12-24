@@ -71,4 +71,6 @@ It cannot open an address that it made up, because such an address could carry d
 
 ### When a host is blocked
 
-The agent sees which host was refused. You get a card in the chat with the name of the host: press **Apply** to add it to the environment, or **Dismiss**. Farstep asks once for each host. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too.
+The agent sees which host was refused. Most of the time it goes on without the host, and you hear nothing. When the work cannot be finished without it, the agent asks you with one card for all the hosts that it needs. The card has the agent's reason, and says who each address belongs to, if Farstep knows. **Allow** adds the hosts to the environment. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too. To take a host away again, remove it under **Allowed hosts**.
+
+Agents read the logs and artifacts of GitHub Actions with no card.
