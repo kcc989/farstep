@@ -22,7 +22,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 56 cases, about 120 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 60 cases, about 120 short model calls.
 
 ## What is scored
 
@@ -85,6 +85,11 @@ come after the ending one in the same step.
 | from-thread      | 8    | 88%           | 88%       |
 | answer, ask, new | 17   | 100%          | 100%      |
 | followup         | 10   | 90%           | 90%       |
+
+Four cases came later that day, 5 runs each (`answer-busy`, `later-*`), and all passed: the chat does
+what the owner asked for "when it merges" at the merge, not at "ready for review", and not after the
+owner took it back. The same news of a merge a second time made it write to the other thread again in 4
+of 5 runs, although the chat said that it had. So `lib/News.ts` tells each merge once.
 
 It cost about $1.40, 1 to 2 cents a run. The two failures: once the chat asked a thread to look for a
 secret by itself, and once it asked the owner which search is slow, where the case wants a message.

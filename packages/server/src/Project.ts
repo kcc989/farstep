@@ -203,6 +203,8 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
 
 interface MergeNews {
   stopped: MergeQueue.Deps["stopped"];
+  /** `merge` names the merge, which can be told more than once. */
+  merged: (threadId: ThreadId, merge: string) => Effect.Effect<void, never, RuntimeContext>;
   found: MergeQueue.Deps["stopped"];
 }
 
@@ -1972,6 +1974,7 @@ This project is shared, so it has no general memory: use only the project scope,
       // The news is made after the queue that it reads.
       const mergeNews: MergeNews = {
         stopped: () => Effect.void,
+        merged: () => Effect.void,
         found: () => Effect.void,
       };
 
@@ -2234,6 +2237,10 @@ This project is shared, so it has no general memory: use only the project scope,
       ): Effect.Effect<void, never, RuntimeContext> =>
         Effect.gen(function* () {
           yield* noteGithubOnce;
+
+          // Ahead of the check below: a run that broke off after it would lose the news.
+          if (draft.name === "change.merged" && draft.threadId !== null)
+            yield* mergeNews.merged(draft.threadId, draft.key);
 
           if (!(yield* automations.emit(draft, chain))) return;
 
@@ -2953,6 +2960,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
       newsRunner.run = news.look;
       mergeNews.stopped = news.stopped;
+      mergeNews.merged = news.merged;
       mergeNews.found = news.found;
 
       /** Whether this thread is the project chat, which plans the goal. */
@@ -3597,14 +3605,7 @@ This project is shared, so it has no general memory: use only the project scope,
           ticket: string,
           head: string,
           result: MergeQueue.MergeResult,
-        ) =>
-          merges
-            .ended(threadId, repository, ticket, head, result)
-            .pipe(
-              Effect.andThen(
-                MergeQueue.MergeResult.guards.Merged(result) ? news.merged(threadId) : Effect.void,
-              ),
-            ),
+        ) => merges.ended(threadId, repository, ticket, head, result),
 
         answerBrokenMerge: (recordId: string, answer: "revert" | "dismiss") =>
           merges.answerBroken(recordId, answer),
