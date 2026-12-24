@@ -153,8 +153,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     files = paths;
   };
 
-  const be = (state: ThreadSummary["state"]) => {
-    thread = { ...thread, state };
+  const be = (state: ThreadSummary["state"], more: Partial<ThreadSummary> = {}) => {
+    const { ask: _ask, ...rest } = thread;
+
+    thread = { ...rest, state, ...more };
   };
 
   const whileSending = (effect: typeof sending) => {
@@ -360,6 +362,46 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   await flow.answer({ summary: "", findings: [], proof: [played()] });
   expect(await state(c)).toBe("passed");
   expect(await state(a)).toBe("old");
+});
+
+it("sends failed scenarios to a thread that waits with its own report, not to one that is held", async () => {
+  const flow = await project(VERIFIER);
+  const needs = "Connect an account, so that I can test the preview.";
+
+  const report: ThreadSummary["report"] = {
+    outcome: "blocked",
+    summary: needs,
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  await flow.push("a".repeat(40), "p1");
+  flow.be("WaitingOnYou", { report, waitingReason: "The credential failed: expired" });
+  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
+  expect(flow.asked).toEqual([]);
+
+  const ask = {
+    kind: "question" as const,
+    id: "ask:1",
+    text: needs,
+    options: [],
+    detail: null,
+    reason: null,
+    whole: true,
+  };
+
+  flow.be("WaitingOnYou", { waitingReason: needs, ask });
+  await run(flow.reviews.advance(author));
+  expect(flow.asked).toEqual([]);
+
+  // The card is gone, and only the agent's own words hold the thread.
+  flow.be("WaitingOnYou");
+  await run(flow.reviews.advance(author));
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toContain(needs);
 });
 
 it("keeps a proof for each repository of one thread", async () => {
