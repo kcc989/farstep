@@ -62,6 +62,8 @@ const project = () => {
   const waits: Array<string> = [];
   const started: Array<string> = [];
   let proved = false;
+  let problem: string | null = null;
+  let own: After = { state: "success", text: "" };
   let after: After = { state: "pending", text: "" };
   let now = 1_000_000;
   let ids = 0;
@@ -99,7 +101,7 @@ const project = () => {
             },
           ],
     filesOf: (id) => Effect.sync(() => files.get(id) ?? ["src/app.ts"]),
-    reviews: () => Effect.sync(() => ({ running: false, problem: null, proved })),
+    reviews: () => Effect.sync(() => ({ running: false, problem, proved })),
     start: (thread, ticket) =>
       Effect.sync(() => {
         tickets.push({ thread, ticket });
@@ -109,6 +111,7 @@ const project = () => {
     look: () => Effect.void,
     ask: (id, _request, text) => Effect.sync(() => void asked.push(`${id}: ${text}`)),
     waitForOwner: (id) => Effect.sync(() => void waits.push(id)),
+    checks: () => Effect.sync(() => own),
     checksAfter: () => Effect.sync(() => after),
     startThread: (title) =>
       Effect.sync(() => {
@@ -165,6 +168,9 @@ const project = () => {
     pass: (ms: number) => (now += ms),
     now: () => now,
     prove: () => (proved = true),
+    find: (text: string) => (problem = text),
+    ownChecks: (next: After) => (own = next),
+    press: (id: string) => run(queue.press(ThreadId.make(id), null)),
     checks: (next: After) => (after = next),
   };
 };
@@ -317,8 +323,9 @@ it("only offers a revert when a person merged the change", async () => {
   const flow = project();
 
   await flow.finish("a", "h1");
-  await run(flow.queue.pressed(ThreadId.make("a"), null));
-  await run(flow.queue.ended(ThreadId.make("a"), "notes", null, "h1", merged));
+  await flow.press("a");
+  await run(flow.queue.advance);
+  await flow.end(merged);
   flow.checks({ state: "failure", text: "test failed" });
   await run(flow.queue.advance);
   expect(flow.started).toHaveLength(0);
@@ -342,4 +349,47 @@ it("waits for proof when the rule needs it, and goes on when the verifier ends",
   await run(flow.queue.reviewEnded(ThreadId.make("a")));
   await run(flow.queue.advance);
   expect(flow.tickets).toHaveLength(1);
+});
+
+it("lets a person merge a change with a problem that they saw, and no other", async () => {
+  const good = project();
+
+  await good.finish("a", "h1");
+  await good.press("a");
+  await run(good.queue.advance);
+  expect(good.tickets.at(-1)?.ticket.asIs).toBe(false);
+
+  const failed = project();
+
+  await failed.finish("a", "h1");
+  failed.ownChecks({ state: "failure", text: "- test failed" });
+  await failed.press("a");
+  await run(failed.queue.advance);
+  expect(failed.tickets.at(-1)?.ticket.asIs).toBe(true);
+  // Nobody saw what the repair of a conflict made of it.
+  await failed.end(MergeResult.cases.Conflict.make({ base: "main" }));
+  await failed.finish("a", "h2");
+  expect(failed.tickets.at(-1)?.ticket).toMatchObject({ head: "h2", asIs: false });
+
+  const found = project();
+
+  await found.finish("a", "h1");
+  await found.finish("b", "h2");
+  await found.press("b");
+  await run(found.queue.advance);
+  found.find("A review found a problem.");
+  // It does not wait for the merge that runs.
+  await found.press("a");
+  await run(found.queue.advance);
+  expect(found.tickets.map((item) => item.thread)).toEqual(["b", "a"]);
+
+  const refused = project();
+
+  await refused.finish("a", "h1");
+  await refused.press("a");
+  await run(refused.queue.advance);
+  await refused.end(MergeResult.cases.Refused.make({ reason: "A review is missing." }));
+  await refused.press("a");
+  await run(refused.queue.advance);
+  expect(refused.tickets.at(-1)?.ticket.asIs).toBe(true);
 });

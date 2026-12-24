@@ -6,8 +6,8 @@ use rune::TextEdit;
 use crate::app::{State, Update, run_jobs};
 use crate::generated::contract::{
     AnswerBrokenMerge, AnswerBrokenMergePayload, AnswerBrokenMergePayloadAnswer, GetMerges, GetProjectPayload,
-    GrantMerges, GrantMergesPayload, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, Merges, Num, QueueMerge,
-    QueueMergePayload, SaveMergeRule, SaveMergeRulePayload,
+    GrantMerges, GrantMergesPayload, LandThread, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, Merges, Num,
+    QueueMerge, QueueMergePayload, SaveMergeRule, SaveMergeRulePayload, WatchThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -203,6 +203,14 @@ fn set_grant(s: &mut State, until: Option<Num>, all_paths: bool) {
     change(s, move |client, project_id| {
         let payload = GrantMergesPayload { project_id, until, all_paths };
         client.call::<GrantMerges>(&payload).map_err(|e| error_text(e, FAILED))
+    });
+}
+
+/// Merges a thread's changes, for a person who sees their checks and reviews.
+pub fn merge(s: &mut State, thread_id: String) {
+    change(s, move |client, project_id| {
+        client.call::<LandThread>(&WatchThreadPayload { thread_id }).map_err(|e| error_text(e, FAILED))?;
+        client.call::<GetMerges>(&GetProjectPayload { project_id }).map_err(|e| error_text(e, FAILED))
     });
 }
 

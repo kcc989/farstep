@@ -68,6 +68,8 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
   each person.
+- `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
+  merge queue, the news and the lists use it, and it keeps the result on the change.
 - `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
   holds for a change on a Git host. That read does not move the thread in the lists.
 
@@ -198,8 +200,7 @@ Exception, Mode B only: the subscription credential of the CLI that runs in the 
 clicks a line to comment on it; comments wait in the pane (and in the browser's storage)
 until "Send review" gives them to the agent as one message, each with its file, line and
 the line's text. The agent then works on them like on any other message. With nothing
-written, the pane has the merge of a change that is ready: Merge on the web, Merge when
-ready in the Mac app, as on the change's card.
+written, the pane has the Merge of a change that is ready, as on the change's card.
 
 There are two diff sources. For a GitHub repository the diff comes from GitHub through
 `Egress`, so the token stays there: with a pull request it is the request's files; before

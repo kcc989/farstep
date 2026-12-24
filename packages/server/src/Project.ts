@@ -404,6 +404,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           Effect.catchCause(() => Effect.succeed(null)),
         );
 
+    /** The checks of a commit, read by the thread that made it. Null: not now. */
+    const checksAt = (id: ThreadId, repository: string, commit: string) =>
+      threads
+        .getByName(id)
+        .commitChecks(repository, commit)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
     /** A resolved thread runs nothing: a message to it would wait there for ever. */
     const openFor = (target: ThreadSummary) =>
       target.state === "Resolved" ? threads.getByName(target.id).reopen() : Effect.void;
@@ -1922,6 +1929,7 @@ This project is shared, so it has no general memory: use only the project scope,
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        checks: checksAt,
         checksAfter: (record) =>
           Effect.gen(function* () {
             const repo = (yield* info).repositories.find((item) => item.slug === record.repository);
@@ -2784,11 +2792,7 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             return (yield* goals.holds(id)) || (yield* isChecker(id));
           }),
-        checks: (id, repository, commit) =>
-          threads
-            .getByName(id)
-            .commitChecks(repository, commit)
-            .pipe(Effect.catchCause(() => Effect.succeed(null))),
+        checks: checksAt,
         reviews: reviews.standing,
         merging: merges.standing,
         authorOf,
@@ -3393,7 +3397,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
 
-        mergePressed: (threadId: ThreadId, by: Author | null) => merges.pressed(threadId, by),
+        pressMerge: (threadId: ThreadId, by: Author | null) => merges.press(threadId, by),
 
         mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
           merges.mayMerge(threadId, repository, ticket),
@@ -3401,7 +3405,7 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeEnded: (
           threadId: ThreadId,
           repository: string,
-          ticket: string | null,
+          ticket: string,
           head: string,
           result: MergeQueue.MergeResult,
         ) =>
@@ -3409,9 +3413,7 @@ This project is shared, so it has no general memory: use only the project scope,
             .ended(threadId, repository, ticket, head, result)
             .pipe(
               Effect.andThen(
-                ticket !== null && MergeQueue.MergeResult.guards.Merged(result)
-                  ? news.merged(threadId)
-                  : Effect.void,
+                MergeQueue.MergeResult.guards.Merged(result) ? news.merged(threadId) : Effect.void,
               ),
             ),
 

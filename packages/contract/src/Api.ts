@@ -550,8 +550,8 @@ const CancelPipeline = Rpc.make("CancelPipeline", {
 });
 
 /**
- * Merge a worker's pull request, or its change request for a repository stored
- * in Farstep. The thread shows Landing until the merge is done.
+ * Merge a worker's changes through the merge queue, for a person who sees their checks and
+ * reviews: a problem that is there already does not stop it. Else it is as `QueueMerge`.
  */
 const LandThread = Rpc.make("LandThread", {
   payload: { threadId: ThreadId },

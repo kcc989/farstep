@@ -346,7 +346,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
         )
         .children(super::explain::on_card(s, p, thread))
         .children(findings(s, p, thread))
-        .children(super::merging::when_ready(s, p, thread))
+        .children(super::merging::merge_button(s, p, thread))
         .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
     elevate(card, p.e1)
 }
