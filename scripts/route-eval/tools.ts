@@ -70,6 +70,8 @@ export interface Caller {
   readonly words: string;
   /** The messages that wait in a thread, by its id. Each stop starts the next one. */
   readonly waiting?: Readonly<Record<string, ReadonlyArray<string>>> | undefined;
+  /** A thread that takes no question now. */
+  readonly busy?: string | undefined;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>> | undefined;
 }
@@ -213,6 +215,11 @@ export const answer = (
 
     if (question && THREADS.some((thread) => thread.id === to && thread.state === "Resolved"))
       return failed("Not sent: the thread is resolved. Answer the owner yourself.");
+
+    if (question && caller.busy === to)
+      return failed(
+        "Not sent: the thread cannot read a message before its present step or turn ends. Answer the owner yourself, from its report and thread_read",
+      );
 
     return THREADS.some((thread) => thread.id === to) ||
       (caller.kind === "worker" && to === "project")

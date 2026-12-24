@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | System One models (Decide, Extract) and gateway logging for API-key model calls.                                                                                                                                                           |
+| Workers AI + AI Gateway | Binding                            | System One models and gateway logging for API-key model calls.                                                                                                                                                                             |
 
 ## Thread model
 
@@ -464,11 +464,10 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 ## System One
 
-Two Effect services with swappable backends: `Decide` (Clef 2 on Workers AI by default,
-Jev optional) and `Extract` (Clairic on Workers AI). Every call site has an LLM fallback on
-the thread's own credential. A call site moves to System One only after it beats the LLM
-baseline on 200+ labeled real examples, on accuracy and latency. See
-`docs/system-one.md` for the numbers.
+Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
+of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
+decides. Each person turns a part on in Settings after a trial of 200 real examples. See
+`docs/system-one.md`.
 
 ## Memory
 

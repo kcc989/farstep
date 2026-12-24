@@ -58,6 +58,7 @@ pub(crate) mod thread;
 mod thread_menu;
 mod threads;
 mod tools;
+mod trials;
 mod usage;
 mod user_menu;
 mod version;

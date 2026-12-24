@@ -206,6 +206,7 @@ const setup = (
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
+    goalAsks: () => Effect.succeed(false),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
         landed.push(

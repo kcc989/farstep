@@ -120,11 +120,26 @@ export const UpcallBody = Schema.TaggedUnion({
     head: Schema.String,
     result: MergeResult,
   },
+  /**
+   * A person wrote to the project chat: System One looks where the message goes. With `on` the
+   * message goes there, and the answer's text says where. Empty: the project chat decides.
+   */
+  Route: {
+    threadId: Schema.String,
+    requestId: Schema.String,
+    message: Schema.String,
+    before: Schema.Array(
+      Schema.Struct({ from: Schema.Literals(["person", "project chat"]), text: Schema.String }),
+    ),
+    on: Schema.Boolean,
+  },
   /** The project chat finished with a message: its routes are compared with System One's. */
   Routed: {
     threadId: Schema.String,
     requestId: Schema.String,
     message: Schema.String,
+    /** The turn ended with an error, so what it did is no decision. */
+    failed: Schema.optionalKey(Schema.Boolean),
   },
   /** A thread sent a message to another thread of its project. */
   Relay: {
