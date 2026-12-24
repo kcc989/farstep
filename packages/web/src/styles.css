@@ -751,6 +751,13 @@ button.side-row {
   gap: 16px;
 }
 
+/* Out of the flow, so that it adds no gap (client/Older.ts). */
+.transcript-older {
+  position: absolute;
+  top: 0;
+  height: 1px;
+}
+
 /* One turn reads as one piece: its steps and its text stand closer than two turns do. */
 .transcript > .block-steps + .block-agent,
 .transcript > .block-agent + .block-steps {

@@ -115,6 +115,7 @@ import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
+import { allAfter } from "./lib/Replay.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
@@ -5757,8 +5758,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               // Subscribe before the replay is read: an entry written between the read and the
               // subscription would reach this watcher only on its next connection.
               const subscription = yield* PubSub.subscribe(events);
+
+              // The answer in progress as it is now: the subscription has what comes after.
+              const draft =
+                writing === null || (writing.sent === "" && makingPage === null)
+                  ? []
+                  : [
+                      ThreadEvent.cases.Delta.make({
+                        entryId: writing.entryId,
+                        text: writing.sent,
+                        offset: 0,
+                        ...(makingPage === null ? undefined : { making: makingPage }),
+                      }),
+                    ];
+
               const current = yield* meta;
-              const replay = yield* entriesAfter(after, 2000);
 
               // A workspace that stopped unused waits for a person: a chat left open connects
               // again by itself. Opening the chat or its message box starts it (`warm`).
@@ -5770,23 +5784,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ...(current.rewoundFrom === undefined
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
-                ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
-                ...(writing === null || (writing.sent === "" && makingPage === null)
-                  ? []
-                  : [
-                      ThreadEvent.cases.Delta.make({
-                        entryId: writing.entryId,
-                        text: writing.sent,
-                        offset: 0,
-                        ...(makingPage === null ? undefined : { making: makingPage }),
-                      }),
-                    ]),
               ];
 
               // An entry can come twice: its id says so, and the later one has the newer reactions.
-              return Stream.concat(
-                Stream.fromIterable(head),
-                Stream.fromSubscription(subscription),
+              return Stream.fromIterable(head).pipe(
+                Stream.concat(
+                  allAfter(entriesAfter, after).pipe(
+                    Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+                  ),
+                ),
+                Stream.concat(Stream.fromIterable(draft)),
+                Stream.concat(Stream.fromSubscription(subscription)),
               );
             }),
           ),
