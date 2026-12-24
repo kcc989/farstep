@@ -88,13 +88,21 @@ export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: stri
  * owner says "merge it" in the one and "wait" in the other. Nothing from before a no on a card:
  * that no is newer than those words.
  */
-export const together = (chats: ReadonlyArray<Heard & { readonly chat: Line["chat"] }>) => {
+export const together = (
+  chats: ReadonlyArray<Heard & { readonly chat: Line["chat"] }>,
+  /** What the owner said before this is about earlier work. */
+  since = 0,
+) => {
   const no = Math.max(0, ...chats.map((heard) => heard.no));
 
-  return chats
-    .flatMap(({ chat, lines }) => lines.map((line): Line => ({ ...line, chat })))
-    .filter((line) => Date.parse(line.at) > no)
-    .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return (
+    chats
+      .flatMap(({ chat, lines }) => lines.map((line): Line => ({ ...line, chat })))
+      .filter((line) => Date.parse(line.at) > no)
+      // The agent's words stay: they show what a later "yes" is about.
+      .filter((line) => line.from === "agent" || Date.parse(line.at) > since)
+      .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  );
 };
 
 const SYSTEM = `An agent wants to merge one change into the default branch of a repository. You decide if the owner asked for this merge in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES merges something that nobody wanted.

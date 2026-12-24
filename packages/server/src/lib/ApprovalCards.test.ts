@@ -99,6 +99,7 @@ const merge = (over: Partial<Merge>) =>
       checks: "success",
       reviews: [review({})],
       queued: true,
+      changed: null,
       ...over,
     },
     1000,
@@ -116,6 +117,12 @@ it("recommends a merge only when a review found nothing in this commit", () => {
     { checks: "pending" as const },
   ])
     expect(merge(over).once.recommended).toBeUndefined();
+});
+
+it("says what is different since an earlier yes", () => {
+  expect(merge({ changed: "It adds a page." }).facts[0]?.text).toBe(
+    "Since your yes: It adds a page.",
+  );
 });
 
 it("says that a review crashed, and that a merge waits for its checks", () => {

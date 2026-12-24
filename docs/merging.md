@@ -63,8 +63,7 @@ It is always a card when:
 - the owner wrote a message in one of these chats that its agent did not read yet,
 - no model answers.
 
-Both hold until the change is merged, through what its agent repairs for the merge (see
-[A yes lasts](#a-yes-lasts)). Other work needs `change_merge` again, which reads the words again.
+Both hold until the change is merged or is substantially different (see [A yes lasts](#a-yes-lasts)).
 
 When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
 change out of the queue. New words put it back.
@@ -95,10 +94,15 @@ up to three times; then a person looks at it.
 
 A person's yes to a merge (words, a card or a button) means "merge it", not "merge this commit":
 
-- **It lasts through a repair** of a conflict, of failed checks or of what a review found. The queue
-  asks again only when the result is more than the repair: somebody gave the thread other work since
-  then (`otherWork`), or the repair changes a file that always asks and that the change did not touch
-  before. A new commit with no repair asks again too.
+- **It lasts until the change is substantially different.** `lib/MergeSeen.ts` keeps the added and
+  removed lines of the change at the yes and compares them with those of each new commit. Newer work
+  of the base is not in these lines, so with nothing else new no model is asked. Else a second model,
+  not the agent that wrote the code, says if the difference is minor (fitting in newer work, a fix for
+  a check, a small correction) or substantial. The measure is always the commit of the yes, so many
+  small steps cannot add up unseen.
+- **It asks again**, and says in one line what is different, when the model finds a substantial
+  difference or gives no answer, when a file that always asks is different, or when the lines cannot
+  be compared or are too many. Then only words from after the new work, a card or a button count.
 - **It does not wait for a review that still runs.** Reviews take minutes, start again after each
   repair, and the base moves on meanwhile. The checks must pass. A serious finding in this commit
   that is there before the merge stops it, also in the last question (`MayMerge`). The agent repairs
@@ -134,6 +138,8 @@ watches the default branch after it, up to an hour. When its checks or deploy fa
 
 ## Limits
 
+- The comparison with an earlier yes does not see a new picture or other binary file under the same
+  name, because the host shows no lines of it.
 - The rule is about merges. GitHub runs a workflow from any branch as soon as it is pushed, and that
   workflow gets the secrets of the repository. Keep a secret that matters in a GitHub environment
   that only the default branch can use. `.github/**` always asks at first, but only before a merge.
