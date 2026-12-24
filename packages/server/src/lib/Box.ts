@@ -127,19 +127,18 @@ export const machineFor = (
 };
 
 /**
- * How long a workspace stays up with nothing to do. The platform counts it from when the
- * Durable Object went quiet; with no timeout it stops the container a few seconds after each
- * answer, and the next message pays for a full start, the clones and the setup again. An open
- * chat or a timer keeps the object awake, so the Thread counts the same time itself
- * (Thread.ts, `stopUnused`).
+ * How long a workspace stays up with nothing to do. An open chat or a timer keeps the Durable
+ * Object awake, so the Thread counts this time itself (Thread.ts, `stopUnused`). Opening the chat
+ * starts the workspace again from its save.
  */
-export const IDLE_MS = 15 * 60 * 1000;
+export const IDLE_MS = 5 * 60 * 1000;
 
 /**
- * The same for a workspace that someone only opened. When they write after all, their message
- * box starts it again.
+ * When the platform stops a container by itself, counted from when the Durable Object went quiet.
+ * With no timeout it does so a few seconds after each answer. It saves nothing, so it is much
+ * longer than the time between two looks of the Thread.
  */
-export const OPENED_MS = 5 * 60 * 1000;
+const PLATFORM_IDLE_MS = 15 * 60 * 1000;
 
 /**
  * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
@@ -238,7 +237,7 @@ export const startTimed = (
 
     // Set on every call: a restarted Durable Object starts without a timeout.
     yield* box
-      .setInactivityTimeout(IDLE_MS)
+      .setInactivityTimeout(PLATFORM_IDLE_MS)
       .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
 
     const t2 = Date.now();
@@ -296,7 +295,7 @@ const BUSY_LOAD = 0.1;
 
 /** What an unused workspace still has to do, as one line for `readUse`. */
 const USE = [
-  "cut -d' ' -f2 /proc/loadavg",
+  "cut -d' ' -f1 /proc/loadavg",
   `{ [ -f ${SAVED_FILE} ] && [ -z "$(find /workspace /var/farstep/turn-* -newer ${SAVED_FILE} -print -quit 2>/dev/null)" ]; } && echo saved || echo changed`,
 ].join("; ");
 
@@ -308,8 +307,8 @@ export const readUse = (output: string) => {
 };
 
 /**
- * Whether a workspace that no turn uses is still at work (its load over five minutes), and
- * whether its last save has all its files.
+ * Whether a workspace that no turn uses is still at work, and whether its last save has all its
+ * files. The load is of the last minute: that of five minutes would still count the turn.
  */
 export const use = (box: ContainerClient) =>
   Effect.map(run(box, ["sh", "-c", USE]), (out) => readUse(out.stdout));

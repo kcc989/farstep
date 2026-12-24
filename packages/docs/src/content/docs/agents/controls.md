@@ -31,7 +31,7 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 An agent's tools for these actions ask you each time:
 
-- **Merge this change.** The agent does not ask when you wrote it in the project chat or in the change's thread, such as "merge it when it passes". It still asks for [files that always ask](/use/review/#let-finished-changes-merge-by-themselves). Your yes lasts while the agent fixes a conflict, a failed check or a review finding. After other new work, it needs a new yes. To take it back, write "wait, do not merge it". It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
+- **Merge this change.** The agent does not ask when you wrote it in the project chat or in the change's thread, such as "merge it when it passes". It still asks for [files that always ask](/use/review/#let-finished-changes-merge-by-themselves). Your yes lasts through minor changes, such as a fixed conflict or a failed check. If the code changes substantially after it, the agent asks again and says what is different. To take it back, write "wait, do not merge it". It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
 - **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
 

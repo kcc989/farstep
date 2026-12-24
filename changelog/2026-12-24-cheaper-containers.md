@@ -1,5 +1,5 @@
 Better: Farstep uses less container time on Cloudflare
 
-A container stops 2 minutes after a review, 5 minutes after you only opened a thread, and at once
-after a sign-in to Claude or a look at the usage of an Antigravity plan. Project chats run in a
-smaller container.
+A container stops after 5 minutes with no use, not 15, and 2 minutes after a review. Its files are
+saved, and it starts again when you open the thread. Project chats and sign-ins run in smaller
+containers.

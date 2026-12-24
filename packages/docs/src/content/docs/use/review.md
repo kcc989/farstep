@@ -89,7 +89,7 @@ Press **Merge**, or type `/land`.
 
 The change goes in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
-After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If something stops the merge, the project chat tells you what it is.
+After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 
 If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
 

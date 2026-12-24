@@ -203,6 +203,7 @@ const setup = (
       }),
     asked: () => Effect.succeed(words),
     mergeProblem: () => Effect.succeed(problem),
+    changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {

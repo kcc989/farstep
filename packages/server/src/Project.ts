@@ -133,7 +133,9 @@ import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
+import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
@@ -401,20 +403,23 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const threads = yield* Thread;
 
     /** Every path that a change touches; null when not all could be read. */
-    const filesOf = (id: ThreadId, repository: string) =>
+    const diffOf = (id: ThreadId, repository: string) =>
       threads
         .getByName(id)
         .diff(repository)
         .pipe(
-          Effect.map(({ diff }) =>
-            diff === null || diff.truncated
-              ? null
-              : diff.files.flatMap((file) =>
-                  file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-                ),
-          ),
+          Effect.map(({ diff }) => (diff === null || diff.truncated ? null : diff.files)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+
+    const filesOf = (id: ThreadId, repository: string) =>
+      Effect.map(
+        diffOf(id, repository),
+        (files) =>
+          files?.flatMap((file) =>
+            file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+          ) ?? null,
+      );
 
     /** The checks of a commit, read by the thread that made it. Null: not now. */
     const checksAt = (id: ThreadId, repository: string, commit: string) =>
@@ -1963,7 +1968,25 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
           ),
-        otherWork: (id, since) => threads.getByName(id).otherWork(since),
+        diffOf,
+        saidSince: (id, since) => threads.getByName(id).saidSince(since),
+        substantial: (threadId, compared) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+
+            const run: AutoMode.RunModel<never> = (model, body) =>
+              Effect.tryPromise(() =>
+                // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                binding.run(model as Parameters<typeof binding.run>[0], body, {
+                  gateway: { id },
+                }),
+              );
+
+            const task = (yield* threads.getByName(threadId).firstUserText()) ?? "";
+
+            return yield* MergeSeen.substantial(run, { ...compared, task });
+          }),
         stopped: (id) => mergeNews.stopped(id),
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
@@ -3493,6 +3516,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         mergeNeedsCard: (threadId: ThreadId, repository: string) =>
           merges.needsCard(threadId, repository),
+
+        mergeChanged: (threadId: ThreadId, repository: string) =>
+          merges.changedSince(threadId, repository),
 
         leaveQueue: (threadId: ThreadId, byAgent = false) => merges.leave(threadId, byAgent),
 

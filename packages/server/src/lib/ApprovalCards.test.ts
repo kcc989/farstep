@@ -100,6 +100,7 @@ const merge = (over: Partial<Merge>) =>
       reviews: [review({})],
       reviewable: true,
       queued: true,
+      changed: null,
       ...over,
     },
     1000,
@@ -122,6 +123,12 @@ it("recommends a merge only when a review found nothing in this commit", () => {
 it("tells of a missing review only when the project has a review agent on", () => {
   expect(merge({ reviews: [] }).facts[1]?.text).toBe("No review ran");
   expect(merge({ reviews: [], reviewable: false }).facts).toHaveLength(1);
+});
+
+it("says what is different since an earlier yes", () => {
+  expect(merge({ changed: "It adds a page." }).facts[0]?.text).toBe(
+    "Since your yes: It adds a page.",
+  );
 });
 
 it("says that a review crashed, and that a merge waits for its checks", () => {

@@ -350,6 +350,8 @@ export interface Merge {
   readonly reviewable: boolean;
   /** The merge queue does it, which waits for checks. */
   readonly queued: boolean;
+  /** What is substantially different since the owner said yes to it before. */
+  readonly changed: string | null;
 }
 
 const CHECKS: Readonly<Record<CiState, AskFact>> = {
@@ -413,6 +415,7 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     question: `Merge “${short(merge.title)}” into ${base}?`,
     link: merge.link,
     facts: [
+      ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       CHECKS[checks],
       ...(reviews.length === 0 && merge.reviewable
         ? [fact(null, "No review ran")]

@@ -2339,7 +2339,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
-          asked: (thread, repository, input) =>
+          changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
 
@@ -2369,7 +2370,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 input,
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
-                MergeWords.together(heard.filter((said) => said !== null)),
+                MergeWords.together(
+                  heard.filter((said) => said !== null),
+                  since,
+                ),
               );
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
