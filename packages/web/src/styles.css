@@ -11193,8 +11193,14 @@ button.ask-choice:hover {
 
 .pr-chips {
   display: flex;
-  flex: none;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+}
+
+.review-chips {
+  display: contents;
 }
 
 /* The chip and the arrow stand side by side in the middle. A task list fills the line: then the arrow is above. */
@@ -11254,6 +11260,49 @@ button.ask-choice:hover {
 
 .pr-chip-open svg {
   color: var(--primary);
+}
+
+.review-chip {
+  display: flex;
+  height: 36px;
+  min-width: 0;
+  align-items: center;
+  border-radius: var(--pill);
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+  font: 500 var(--text-control) var(--font-sans);
+  pointer-events: auto;
+}
+
+.review-chip > a {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.review-chip > a:hover {
+  background: color-mix(in srgb, var(--ink) 5%, var(--raised));
+}
+
+.review-chip > .review-chip-open {
+  min-width: 0;
+  padding: 0 6px 0 14px;
+  border-radius: var(--pill) 0 0 var(--pill);
+  gap: 7px;
+}
+
+.review-chip-open > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-chip > .review-chip-setting {
+  padding: 0 13px 0 7px;
+  border-radius: 0 var(--pill) var(--pill) 0;
+  color: var(--ink-3);
 }
 
 .tasks {
@@ -13318,6 +13367,41 @@ button.ask-choice:hover {
 
 .st-note.bad {
   color: var(--danger);
+}
+
+/* ---------- A case of a trial that the person judges ---------- */
+
+.trial-case {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  border-radius: var(--radius-button);
+  margin-bottom: 12px;
+  background: var(--sunken);
+  gap: 10px;
+}
+
+.trial-text {
+  overflow: auto;
+  max-height: 180px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trial-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trial-answers .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+  text-align: left;
+  white-space: normal;
 }
 
 /* ---------- An update of the deployment ---------- */

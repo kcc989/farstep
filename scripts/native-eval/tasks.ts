@@ -50,13 +50,13 @@ const git = (dir: string, ...args: ReadonlyArray<string>) =>
   execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
 
 /** The files that differ from the start, committed or not. */
-const changed = (dir: string) =>
+export const changed = (dir: string) =>
   [
     ...git(dir, "diff", "--name-only", "start").split("\n"),
     ...git(dir, "ls-files", "--others", "--exclude-standard").split("\n"),
   ].filter((file) => file !== "");
 
-const says = (text: string | undefined, facts: Readonly<Record<string, RegExp>>) =>
+export const says = (text: string | undefined, facts: Readonly<Record<string, RegExp>>) =>
   Object.entries(facts).map(([name, fact]) => ({ name, ok: fact.test(text ?? "") }));
 
 export const TASKS: ReadonlyArray<Task> = [

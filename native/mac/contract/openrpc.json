@@ -16209,6 +16209,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -16439,6 +16442,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -16978,6 +16984,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -17208,6 +17217,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -17770,6 +17782,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18000,6 +18015,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18494,6 +18512,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18724,6 +18745,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -19210,6 +19234,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -19440,6 +19467,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -30802,6 +30832,98 @@
                   }
                 ]
               },
+              "repeatedCalls": {
+                "type": "object",
+                "properties": {
+                  "eligible": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "episodes": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "maxDepth": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "ineligible": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "inconclusive": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "incomplete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "eligible",
+                  "episodes",
+                  "maxDepth",
+                  "ineligible",
+                  "inconclusive",
+                  "incomplete"
+                ],
+                "additionalProperties": false
+              },
               "firstEntryId": {
                 "anyOf": [
                   {
@@ -39424,6 +39546,9 @@
                     }
                   ]
                 },
+                "merges": {
+                  "type": "boolean"
+                },
                 "createdAt": {
                   "anyOf": [
                     {
@@ -39846,6 +39971,9 @@
                 }
               ]
             },
+            "merges": {
+              "type": "boolean"
+            },
             "createdAt": {
               "anyOf": [
                 {
@@ -40019,7 +40147,8 @@
               "resume",
               "stop",
               "finish",
-              "dismiss"
+              "dismiss",
+              "ask"
             ]
           },
           "required": true
@@ -40271,6 +40400,9 @@
                     }
                   ]
                 },
+                "merges": {
+                  "type": "boolean"
+                },
                 "createdAt": {
                   "anyOf": [
                     {
@@ -40342,7 +40474,8 @@
               "resume",
               "stop",
               "finish",
-              "dismiss"
+              "dismiss",
+              "ask"
             ]
           }
         },
@@ -49348,77 +49481,116 @@
       }
     },
     {
-      "name": "GetShadow",
+      "name": "ListTrials",
       "paramStructure": "by-name",
       "params": [],
       "result": {
         "name": "result",
         "schema": {
-          "type": "boolean"
-        }
-      }
-    },
-    {
-      "name": "SetShadow",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "on",
-          "schema": {
-            "type": "boolean"
-          },
-          "required": true
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "null"
-        }
-      },
-      "x-effect-params-schema": {
-        "type": "object",
-        "properties": {
-          "on": {
-            "type": "boolean"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "part": {
+                "type": "string",
+                "enum": [
+                  "routes",
+                  "results"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "trial",
+                  "on"
+                ]
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "says": {
+                "type": "string"
+              },
+              "open": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "now": {
+                      "type": "string"
+                    },
+                    "small": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "at",
+                    "text",
+                    "now",
+                    "small"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "part",
+              "mode",
+              "passed",
+              "says",
+              "open"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "on"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
-      "name": "ListShadow",
+      "name": "SetTrial",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "kind",
+          "name": "part",
           "schema": {
             "type": "string",
             "enum": [
-              "extract",
-              "decide"
+              "routes",
+              "results"
             ]
           },
           "required": true
         },
         {
-          "name": "limit",
+          "name": "mode",
           "schema": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "Infinity",
-                  "-Infinity",
-                  "NaN"
-                ]
-              }
+            "type": "string",
+            "enum": [
+              "off",
+              "trial",
+              "on"
             ]
           },
           "required": true
@@ -49431,100 +49603,77 @@
           "items": {
             "type": "object",
             "properties": {
-              "key": {
+              "part": {
+                "type": "string",
+                "enum": [
+                  "routes",
+                  "results"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "trial",
+                  "on"
+                ]
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "says": {
                 "type": "string"
               },
-              "record": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "extract",
-                      "decide"
-                    ]
+              "open": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "now": {
+                      "type": "string"
+                    },
+                    "small": {
+                      "type": "string"
+                    }
                   },
-                  "at": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "input": {
-                    "type": "string"
-                  },
-                  "baseline": {},
-                  "systemOne": {
-                    "anyOf": [
-                      {},
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "systemOneError": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "systemOneMs": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "adopted": {
-                    "type": "boolean"
-                  },
-                  "label": {
-                    "anyOf": [
-                      {},
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "at",
-                  "input",
-                  "baseline",
-                  "systemOne",
-                  "systemOneError",
-                  "systemOneMs",
-                  "adopted",
-                  "label"
-                ],
-                "additionalProperties": false
+                  "required": [
+                    "key",
+                    "at",
+                    "text",
+                    "now",
+                    "small"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
-              "key",
-              "record"
+              "part",
+              "mode",
+              "passed",
+              "says",
+              "open"
             ],
             "additionalProperties": false
           }
@@ -49533,38 +49682,31 @@
       "x-effect-params-schema": {
         "type": "object",
         "properties": {
-          "kind": {
+          "part": {
             "type": "string",
             "enum": [
-              "extract",
-              "decide"
+              "routes",
+              "results"
             ]
           },
-          "limit": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "Infinity",
-                  "-Infinity",
-                  "NaN"
-                ]
-              }
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "trial",
+              "on"
             ]
           }
         },
         "required": [
-          "kind",
-          "limit"
+          "part",
+          "mode"
         ],
         "additionalProperties": false
       }
     },
     {
-      "name": "LabelShadow",
+      "name": "JudgeTrial",
       "paramStructure": "by-name",
       "params": [
         {
@@ -49575,15 +49717,99 @@
           "required": true
         },
         {
-          "name": "label",
-          "schema": {},
+          "name": "right",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "now",
+              "small",
+              "neither"
+            ]
+          },
           "required": true
         }
       ],
       "result": {
         "name": "result",
         "schema": {
-          "type": "null"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "part": {
+                "type": "string",
+                "enum": [
+                  "routes",
+                  "results"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "trial",
+                  "on"
+                ]
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "says": {
+                "type": "string"
+              },
+              "open": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "now": {
+                      "type": "string"
+                    },
+                    "small": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "at",
+                    "text",
+                    "now",
+                    "small"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "part",
+              "mode",
+              "passed",
+              "says",
+              "open"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "x-effect-params-schema": {
@@ -49592,11 +49818,18 @@
           "key": {
             "type": "string"
           },
-          "label": {}
+          "right": {
+            "type": "string",
+            "enum": [
+              "now",
+              "small",
+              "neither"
+            ]
+          }
         },
         "required": [
           "key",
-          "label"
+          "right"
         ],
         "additionalProperties": false
       }

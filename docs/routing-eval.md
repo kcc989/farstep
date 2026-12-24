@@ -15,12 +15,14 @@ bun scripts/route-eval.ts --backend openrouter --model anthropic/claude-haiku-5.
 bun scripts/route-eval.ts --only split,from-thread --out eval.json
 ```
 
+To compare two files of `--out`, see [offline-eval.md](offline-eval.md).
+
 In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 53 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 60 cases, about 120 short model calls.
 
 ## What is scored
 
@@ -53,8 +55,15 @@ These are reported apart: titles (3 to 6 words, sentence case, no end stop), one
 threads, several messages to one thread, and unasked stops.
 
 A stop counts as a pause in `coordinate-pause-both` (`stops` in the case). In Farstep, a stop ends
-the running turn, and a message that waits in the thread then runs. No message waits in the
-eval's threads, so there the pause lasts.
+the running turn, and a message that waits in the thread then runs. So in `coordinate-pause-waiting`
+one stop is no pause: the result of the call names the message, and the chat must stop the thread
+again or write to it.
+
+A worker case can go on after the first turn (`answer` in a case): when the worker asks the other
+thread, it gets that thread's answer as its next message. The run passes when its report uses the
+answer, or when it asks the owner for a choice that only the owner has, and when it does not write
+back only to say thanks. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
+second turn starts from the text of the first, not from a kept session.
 
 `bunx vitest run scripts/route-eval` checks the scorer, with no model.
 
@@ -66,20 +75,31 @@ asks for it, and Pi only when each of them does. The `claude` backend counts as 
 `openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
 come after the ending one in the same step.
 
-## Results with tool calls (2026-12-24, Sonnet 5.6, `claude` backend)
+## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
-| Categories                            | Runs | Right |
-| ------------------------------------- | ---- | ----- |
-| answer, new, followup, split          | 124  | 100%  |
-| coordinate (measured one step before) | 18   | 83%   |
-| worker-message (the same)             | 21   | 86%   |
+| Categories       | Runs | Threads right | All right |
+| ---------------- | ---- | ------------- | --------- |
+| split            | 28   | 100%          | 100%      |
+| coordinate       | 18   | 100%          | 100%      |
+| worker-message   | 27   | 100%          | 100%      |
+| from-thread      | 8    | 88%           | 88%       |
+| answer, ask, new | 17   | 100%          | 100%      |
+| followup         | 10   | 90%           | 90%       |
 
-These are from the scorer before `parts`, so its "right" for a split only means that the threads were
-right and that the words were somewhere in the handoffs. No run has used the new scorer yet.
+Four cases came later that day, 5 runs each (`answer-busy`, `later-*`), and all passed: the chat does
+what the owner asked for "when it merges" at the merge, not at "ready for review", and not after the
+owner took it back. The same news of a merge a second time made it write to the other thread again in 4
+of 5 runs, although the chat said that it had. So `lib/News.ts` tells each merge once.
 
-Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
-chat stops the threads with a tool and sends no message, which counts as right since then. In `worker-needs-shape` the worker
-says in its report what it does not know, and does not ask the other thread.
+It cost about $1.40, 1 to 2 cents a run. The two failures: once the chat asked a thread to look for a
+secret by itself, and once it asked the owner which search is slow, where the case wants a message.
+
+A person read the notes of all splits. The first version of the word rules failed 10 of the 28, and
+each of these notes was right, so the rules were corrected and the saved runs scored again. The
+same for the worker that tells the other thread "I ask the owner, you need not".
+
+**Tried and left out**: a longer rule for the note of a split ("give every thread its part, and say
+that another thread has the rest"). With it, 28 of 28 were right, as without it.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 
@@ -108,7 +128,8 @@ first new prompt over-routed (nudging other threads unasked); one line fixed it.
 Workers are told to ask the owner in their reply, not by messaging the project
 chat.
 
-System One (Clef 2) still picks one action per message; it shadows the first route.
+System One (Clef 2) can send a clear message to one thread with no turn of the chat, for a person who turned
+that on ([system-one.md](system-one.md)). This eval does not cover it.
 
 ## Results with the shared system prompt (2026-12-21, 2 runs per case, OpenRouter)
 

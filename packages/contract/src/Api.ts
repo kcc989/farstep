@@ -114,7 +114,7 @@ import {
   Person,
   Role,
 } from "./User.ts";
-import { ShadowEntry } from "./SystemOne.ts";
+import { Trial, TrialMode, TrialPart, TrialRight } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
@@ -2017,26 +2017,22 @@ const ListNotifications = Rpc.make("ListNotifications", {
   error: ApiError,
 });
 
-// System One eval set
+// System One (docs/system-one.md)
 
-const GetShadow = Rpc.make("GetShadow", { success: Schema.Boolean, error: ApiError });
+/** The caller's trials, one for each part that a small model can decide. */
+const ListTrials = Rpc.make("ListTrials", { success: Schema.Array(Trial), error: ApiError });
 
-/** Turn the caller's System One trial on or off. Off deletes its records. */
-const SetShadow = Rpc.make("SetShadow", {
-  payload: { on: Schema.Boolean },
-  success: Schema.Void,
+/** `on` needs a trial that passed. `off` deletes the records of the part. */
+const SetTrial = Rpc.make("SetTrial", {
+  payload: { part: TrialPart, mode: TrialMode },
+  success: Schema.Array(Trial),
   error: ApiError,
 });
 
-const ListShadow = Rpc.make("ListShadow", {
-  payload: { kind: Schema.Literals(["extract", "decide"]), limit: Schema.Number },
-  success: Schema.Array(ShadowEntry),
-  error: ApiError,
-});
-
-const LabelShadow = Rpc.make("LabelShadow", {
-  payload: { key: Schema.String, label: Schema.Json },
-  success: Schema.Void,
+/** The caller says which answer of an open case was right. */
+const JudgeTrial = Rpc.make("JudgeTrial", {
+  payload: { key: Schema.String, right: TrialRight },
+  success: Schema.Array(Trial),
   error: ApiError,
 });
 
@@ -2342,10 +2338,9 @@ export class Api extends RpcGroup.make(
   ListMcpEventSubscriptions,
   WatchNotifications,
   ListNotifications,
-  GetShadow,
-  SetShadow,
-  ListShadow,
-  LabelShadow,
+  ListTrials,
+  SetTrial,
+  JudgeTrial,
   GetMe,
   UpdateMe,
   ListDevices,

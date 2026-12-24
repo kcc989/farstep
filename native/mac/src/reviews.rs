@@ -124,6 +124,12 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
 }
 
+/// What a review that runs does, for a person who may not know of it (`runningText`).
+pub fn running_text(review: &Review) -> String {
+    let does = if review.agent_id == VERIFIER { "testing" } else { "reading" };
+    format!("{} is {does} this change", review.agent_name)
+}
+
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()

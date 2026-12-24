@@ -9,6 +9,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { revisionOf, suiteOf } from "../offline-eval/revision.ts";
 import { BASE, type Task, TASKS } from "./tasks.ts";
 
 const { values } = parseArgs({
@@ -39,6 +40,21 @@ const SIDES = [
   { name: "today", kind: "flow", tree: values.main, small: true },
   { name: "fixed", kind: "flow", tree: ROOT, small: false },
 ].filter((side) => values.sides === "" || values.sides.split(",").includes(side.name));
+
+/** What was tested, for a comparison of saved results (docs/offline-eval.md). */
+const suite = suiteOf("native");
+
+const revisions = new Map(
+  SIDES.map(({ tree }) => [tree, existsSync(join(tree, ".git")) ? revisionOf(tree) : "unknown"]),
+);
+
+const upstream = process.env["EVAL_UPSTREAM"] ?? "fake";
+
+const tested = {
+  suite,
+  provider: URL.canParse(upstream) ? new URL(upstream).hostname : upstream,
+  model: process.env["EVAL_MODEL"] ?? "claude-sonnet-5-6",
+};
 
 const tasks = TASKS.filter(
   (task) => values.tasks === "" || values.tasks.split(",").includes(task.id),
@@ -118,6 +134,7 @@ const jobs = Array.from({ length: Number(values.repeat) }, (_, repeat) =>
 const one = ({ side, task, run }: (typeof jobs)[number]) =>
   new Promise<void>((done) => {
     const out = join(values.out, run);
+    const startedAt = Date.now();
 
     prepare(task, join(out, "box/workspace"));
 
@@ -157,7 +174,20 @@ const one = ({ side, task, run }: (typeof jobs)[number]) =>
       const result = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
 
       if (result !== null)
-        writeFileSync(file, JSON.stringify({ ...result, side: side.name }, null, 2));
+        writeFileSync(
+          file,
+          JSON.stringify(
+            {
+              ...result,
+              ...tested,
+              side: side.name,
+              revision: revisions.get(side.tree),
+              startedAt,
+            },
+            null,
+            2,
+          ),
+        );
 
       console.log(
         run,

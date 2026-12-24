@@ -37,9 +37,20 @@ The goal pauses, says why in the project chat, and sends a notification when:
 - the agent needs something only you can give.
 
 **Resume** goes on and forgets the counts of failures. At a limit, raise the limit first.
-A merge still follows the project's rules for merges: a goal does not merge changes. With the
-rule `ask`, the goal goes on when you say yes. The project chat asks you when a change of the goal
-is ready (docs/project-news.md).
+
+## Merges
+
+A merge follows the project's rules for merges. With the rule `ask`, the project chat asks you when a
+change of the goal is ready (docs/project-news.md), and the goal goes on when you say yes. The card
+also has **Merge it, and don't ask again for this goal**. After that, finished changes of this goal
+go into the merge queue by themselves:
+
+- only changes of the goal's own threads, and the revert of one of them;
+- only while the goal is active: a goal that is paused, stopped or met allows nothing;
+- not a change that touches a file that always asks, or that a review found a serious problem in.
+
+The card of the goal says that this is on, and **Ask before merges** ends it. An agent cannot allow
+it: it is an answer of a person to a card, kept with the goal (`merges` in `lib/Goals.ts`).
 
 ## In one thread
 

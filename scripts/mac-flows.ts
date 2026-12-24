@@ -67,6 +67,12 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   "review-agents": { scene: "review-agents", shows: "Review agents" },
   reviews: { scene: "finding-open", shows: "Farstep" },
+  // The chip of a review that runs opens the reviewer's thread.
+  "running-review": {
+    scene: "chat",
+    shows: "The review is saved: one high finding",
+    size: "1440x1000",
+  },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
@@ -74,6 +80,7 @@ const FLOWS = {
   // Picks an effort at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
+  trials: { scene: "models", shows: "When the last message is not clear" },
   settings: { scene: "chat", shows: "half a thought" },
   shortcuts: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;

@@ -265,6 +265,8 @@ pub fn allowed(by: &MergeAllowed) -> String {
         MergeAllowed::Person { by: Some(by) } => format!("Merged by {}", by.name),
         MergeAllowed::Approval { .. } => "Approved in the chat".into(),
         MergeAllowed::Rule => "Allowed by the merge rule".into(),
+        MergeAllowed::Grant { by: None, goal: Some(true), .. } => "Allowed for its goal".into(),
+        MergeAllowed::Grant { by: Some(by), goal: Some(true), .. } => format!("Allowed for its goal by {}", by.name),
         MergeAllowed::Grant { by: None, .. } => "Allowed by a time grant".into(),
         MergeAllowed::Grant { by: Some(by), .. } => format!("Allowed by the time grant of {}", by.name),
     }

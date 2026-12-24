@@ -42,8 +42,9 @@ import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
+import * as Trial from "./lib/Trial.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
-import { ShadowRecord } from "@farstep/contract/SystemOne";
+import { TrialMode, TrialPart, type TrialRight } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
 export const ProjectRef = Schema.Struct({
@@ -144,7 +145,7 @@ const KEEP_NOTIFICATIONS = 200;
 
 /**
  * The owner: the claimed owner token (hash only), the project list,
- * credential IDs, environments, general memory, notifications and the System One shadow log.
+ * credential IDs, environments, general memory, notifications and the trials of System One.
  * One instance, named "owner".
  */
 export default class Owner extends Cloudflare.DurableObject<Owner>()(
@@ -203,7 +204,17 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         return spend;
       });
 
-      const trial = kv.get(Schema.Boolean, "trial").pipe(Effect.map(Option.getOrElse(() => false)));
+      const trialMode = (part: TrialPart) =>
+        kv
+          .get(TrialMode, `trial:${part}`)
+          .pipe(Effect.map(Option.getOrElse((): TrialMode => "off")));
+
+      const trialRecords = (part: TrialPart) => kv.list(Trial.Tried, `tried:${part}:`);
+
+      const trialNow = (part: TrialPart) =>
+        Effect.gen(function* () {
+          return Trial.trialOf(part, yield* trialMode(part), yield* trialRecords(part));
+        });
 
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
@@ -888,50 +899,50 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
-        /** Whether this person takes part in the System One trial. Off until they turn it on. */
-        trial: () => trial,
+        /** What System One does for this person. All is off until they turn it on. */
+        trialModes: () =>
+          Effect.all({ routes: trialMode("routes"), results: trialMode("results") }),
 
-        /** Turning the trial off also deletes the records it kept. */
-        setTrial: (on: boolean) =>
+        trials: () => Effect.forEach(TrialPart.literals, trialNow),
+
+        /** False when `on` has no trial that passed. Off deletes what the trial kept. */
+        setTrial: (part: TrialPart, mode: TrialMode) =>
           Effect.gen(function* () {
-            yield* kv.put(Schema.Boolean, "trial", on);
+            if (mode === "on" && !(yield* trialNow(part)).passed) return false;
 
-            if (on) return;
+            yield* kv.put(TrialMode, `trial:${part}`, mode);
 
-            for (const [key] of yield* kv.list(ShadowRecord, "shadow:")) yield* kv.remove(key);
+            // What the first trial kept: nothing reads it now.
+            for (const [key] of yield* kv.list(Schema.Json, "shadow:")) yield* kv.remove(key);
+
+            if (mode === "off")
+              for (const [key] of yield* trialRecords(part)) yield* kv.remove(key);
+
+            return true;
           }),
 
         /** A turn that ran while the person turned the trial off leaves no record. */
-        recordShadow: (record: ShadowRecord) =>
-          trial.pipe(
-            Effect.flatMap((on) =>
-              on
-                ? kv.put(
-                    ShadowRecord,
-                    `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-                    record,
-                  )
-                : Effect.void,
-            ),
-          ),
+        recordTrial: (record: Trial.Tried) =>
+          Effect.gen(function* () {
+            if ((yield* trialMode(record.part)) !== "trial") return;
 
-        shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>
-          kv
-            .list(ShadowRecord, `shadow:${kind}:`)
-            .pipe(
-              Effect.map((rows) => rows.slice(-limit).map(([key, record]) => ({ key, record }))),
-            ),
+            if ((yield* trialRecords(record.part)).length >= Trial.NEEDED) return;
 
-        labelShadow: (key: string, label: Schema.Json) =>
-          kv.get(ShadowRecord, key).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.succeed(false),
-                onSome: (record) =>
-                  kv.put(ShadowRecord, key, { ...record, label }).pipe(Effect.as(true)),
-              }),
-            ),
-          ),
+            yield* kv.put(
+              Trial.Tried,
+              `tried:${record.part}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
+              record,
+            );
+          }),
+
+        judgeTrial: (key: string, right: TrialRight) =>
+          Effect.gen(function* () {
+            if (!key.startsWith("tried:")) return;
+
+            const record = yield* kv.get(Trial.Tried, key);
+
+            if (Option.isSome(record)) yield* kv.put(Trial.Tried, key, { ...record.value, right });
+          }),
       };
     });
   }),

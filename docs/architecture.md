@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | System One models (Decide, Extract) and gateway logging for API-key model calls.                                                                                                                                                           |
+| Workers AI + AI Gateway | Binding                            | System One models and gateway logging for API-key model calls.                                                                                                                                                                             |
 
 ## Thread model
 
@@ -146,6 +146,9 @@ line names the file, but the file goes with the container, so nothing depends on
 keep only their start: the sources there decide which pages an agent may open. A result stored before
 this rule has lost its end, and the carried text says so.
 
+A worker's new session also gets a checkpoint: its last checks and whether they still count, its
+workspace, its open tasks and the files that it edited. See [checkpoints.md](checkpoints.md).
+
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
@@ -224,6 +227,49 @@ A thread's summary also carries `spend`: cost, tokens and runs since the thread 
 It changes with each usage report, so clients see it live. Cost is what the provider or
 CLI reports; for a subscription it is the API-equivalent cost, and a CLI that reports no
 cost gives zero.
+
+### Repeated calls
+
+A run also counts how often its agent read the same thing again with the same result
+(`packages/server/src/lib/RepeatedCalls.ts`). This is a measurement, to decide whether a step against
+it is worth building. Nothing of it reaches the agent, the transcript or a screen.
+
+- **An episode** begins when a block of one, two or three reads came three times in a row, in the last
+  16 reads. The shortest block counts. Six times the same read is one episode with a depth of six.
+- **The same** is: the tool, the input (the order of object keys does not matter), the result and the
+  error flag.
+- **Only reads of the workspace are compared** (`eligible`). Shells, edits, web pages, CI and MCP tools
+  are only counted (`ineligible`), because the same call again can be right there. Each of them also
+  starts the comparison again, and so do a message that joins the run and a compaction.
+- **A doubt is no evidence** (`inconclusive`): calls at the same time, a missing or used id, a result
+  that is empty, about as long as the 20,000 characters where it is cut or a picture. These start the comparison again too.
+- **`incomplete`** says that the run was picked up again, or had too many open calls. Events can be
+  missing or come twice from there. The counts from before stay.
+- **What is compared stays in memory**, with a limit for each part of it, because it holds paths and
+  file text. Only the six counts are stored, in the draft and then in the record (`repeatedCalls`).
+  They go with writes that happen anyway.
+- A record with no `repeatedCalls` is from before the measurement. That is not a zero.
+
+`FARSTEP_API=… FARSTEP_TOKEN=… bun scripts/repeated-calls.ts` reads the run history and adds the counts
+up for each kind of thread and provider. It changes nothing. An example with made-up numbers:
+
+| kind         | provider            | runs | measured | incomplete | runsWithEpisode | episodes | maxDepth | eligible | ineligible | inconclusive |
+| ------------ | ------------------- | ---- | -------- | ---------- | --------------- | -------- | -------- | -------- | ---------- | ------------ |
+| orchestrator | anthropic           | 40   | 25       | 0          | 1               | 1        | 3        | 60       | 90         | 12           |
+| worker       | claude-subscription | 30   | 20       | 2          | 3               | 4        | 6        | 410      | 980        | 350          |
+
+Here 3 of 20 measured worker runs had an episode. 350 reads were not compared, so there can be more.
+
+What the counts cannot show:
+
+- Whether a repeat was a mistake. A read can wait for a file that another process writes.
+- Repeated shells and MCP calls, and repeats with another call between them.
+- Calls that the thread does not see: those of a program (code mode) or of Pi's subagents, and all
+  calls of a CLI that reports only its answer. Such a run can have zeros.
+- What the tool changes in its own answer. If a CLI answers a second read with "unchanged since the
+  last read", the first read does not count. If the Antigravity CLI writes a new description into the
+  input each time, the calls are not the same.
+- The provider of a run whose credential was removed. The script says `unknown`.
 
 ## Network secrets
 
@@ -411,11 +457,10 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 ## System One
 
-Two Effect services with swappable backends: `Decide` (Clef 2 on Workers AI by default,
-Jev optional) and `Extract` (Clairic on Workers AI). Every call site has an LLM fallback on
-the thread's own credential. A call site moves to System One only after it beats the LLM
-baseline on 200+ labeled real examples, on accuracy and latency. See
-`docs/system-one.md` for the numbers.
+Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
+of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
+decides. Each person turns a part on in Settings after a trial of 200 real examples. See
+`docs/system-one.md`.
 
 ## Memory
 

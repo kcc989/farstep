@@ -346,10 +346,14 @@ export interface Merge {
   readonly commit: string;
   readonly checks: CiState;
   readonly reviews: ReadonlyArray<Review>;
+  /** A review agent is on. With none, a missing review is nothing to tell. */
+  readonly reviewable: boolean;
   /** The merge queue does it, which waits for checks. */
   readonly queued: boolean;
   /** What is substantially different since the owner said yes to it before. */
   readonly changed: string | null;
+  /** It is a step of a goal that asks before each merge: the person can allow all of them. */
+  readonly forGoal: boolean;
 }
 
 const CHECKS: Readonly<Record<CiState, AskFact>> = {
@@ -415,12 +419,19 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     facts: [
       ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       CHECKS[checks],
-      ...(reviews.length === 0 ? [fact(null, "No review ran")] : reviews.slice(0, FACTS_LIMIT)),
+      ...(reviews.length === 0 && merge.reviewable
+        ? [fact(null, "No review ran")]
+        : reviews.slice(0, FACTS_LIMIT)),
     ],
     code: null,
     covered: true,
     once: recommended ? { ...once, recommended } : once,
-    always: null,
+    always: merge.forGoal
+      ? choice(
+          "Merge it, and don't ask again for this goal",
+          "Other changes of the goal merge when their checks and reviews pass. Files that always ask still ask. You can end this on the goal's card.",
+        )
+      : null,
     deny: choice("Don't merge it", "The change stays open."),
   };
 };

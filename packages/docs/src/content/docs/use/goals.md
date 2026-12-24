@@ -9,7 +9,7 @@ A goal is for work that takes several threads and several rounds. Farstep plans 
 2. Your agent proposes a goal on a card over the message box: the outcome, what must be true when it is done, and limits for money, hours and threads.
 3. Press **Start**, or **Edit** it first. Nothing runs before you start it.
 
-Your agent then writes the plan as [issues](/use/issues/). Farstep starts each issue in its own thread when the issues before it are closed. Changes merge as in any other thread. If your project asks you before each merge, the project chat tells you when one is ready, and the goal goes on after your yes.
+Your agent then writes the plan as [issues](/use/issues/). Farstep starts each issue in its own thread when the issues before it are closed. Changes merge as in any other thread. If your project asks you before each merge, the project chat tells you when one is ready, and the goal goes on after your yes. You can also answer **Merge it, and don't ask again for this goal**: the goal's other changes then merge by themselves while it is active. Files that always ask still ask. **Ask before merges** on the goal's card ends this.
 
 When all issues are closed, a separate agent checks each criterion and writes down what it saw. If one is not met, the work goes on.
 

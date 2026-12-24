@@ -7,7 +7,14 @@ import {
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
-import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
+import {
+  isRunning,
+  isVerifier,
+  mergeProblem,
+  type Review as AgentReview,
+  type ReviewAgent,
+  VERIFIER,
+} from "@farstep/contract/ReviewAgent";
 import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -18,7 +25,9 @@ import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
 import type { MergeAsked } from "./MergeQueue.ts";
+import { NO_PROOF } from "./MergeRule.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
+import type { Requested } from "./Reviews.ts";
 
 /**
  * The change and CI tools of the `project` server. A change is a pull request on a Git host or a
@@ -93,6 +102,8 @@ export interface Deps {
     threadId: string,
     repository: string,
   ) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** Whether the thread works for a goal that asks before each merge. */
+  readonly goalAsks: (threadId: string) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Put a thread's change in the merge queue. A string is why not. */
   readonly queueMerge: (
     threadId: string,
@@ -111,6 +122,9 @@ export interface Deps {
   readonly reviews: (
     threadId: string,
   ) => Effect.Effect<ReadonlyArray<AgentReview>, never, RuntimeContext>;
+  /** The project's review agents that are on. */
+  readonly reviewAgents: Effect.Effect<ReadonlyArray<ReviewAgent>, never, RuntimeContext>;
+  readonly requestReview: (threadId: string) => Effect.Effect<Requested, never, RuntimeContext>;
   readonly checks: (
     repository: string,
     sha: string,
@@ -171,6 +185,8 @@ export const tool = (
 
 export const MERGE_TOOL = "change_merge";
 
+export const REVIEW_TOOL = "change_review";
+
 export const TOOLS = [
   tool(
     "change_list",
@@ -213,6 +229,13 @@ export const TOOLS = [
     "Write a comment on a pull request. For a change request stored in Farstep, message its thread.",
     { change, text: { type: "string" } },
     ["text"],
+    false,
+  ),
+  tool(
+    REVIEW_TOOL,
+    "Start a review of a change with the project's review agents. They run by themselves when a turn ends, so call this only when a review is missing or did not finish. A commit that has a result is not reviewed again: you get that result.",
+    { change },
+    [],
     false,
   ),
   tool(
@@ -493,6 +516,34 @@ const reviewsOf = (deps: Deps, target: Target) =>
           ),
         );
 
+const review = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const { thread } = target;
+
+    if (thread === undefined)
+      return fail("Review agents look only at changes of this project's threads.");
+
+    const asked = yield* deps.requestReview(thread.id);
+
+    if (asked.starts === "no") return fail(asked.why);
+
+    if (asked.starts === "later")
+      return ok(
+        thread.id === deps.caller
+          ? "The review starts when your turn ends and your change is open. Finish your work and end your turn: serious findings come back to you."
+          : `The thread "${thread.title}" still works. The review starts when its turn ends.`,
+      );
+
+    const now = yield* reviewsOf(deps, target);
+    const found = ReviewAgents.describe(now, Date.now());
+
+    return ok(
+      now.some((item) => isRunning(item, Date.now()))
+        ? `${found}\n\nSerious findings go to the thread of the change by themselves. Do not wait for the review and do not ask the owner about it.`
+        : found || "No review agent looks at this change: its files do not fit their paths.",
+    );
+  });
+
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
@@ -630,10 +681,12 @@ const merge = (deps: Deps, target: Target) =>
           : `The owner allowed this merge, and the change is in the merge queue. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
 
-    if (
-      thread !== undefined &&
-      (yield* deps.mergeProblem(thread.id, repository, ci.state !== "none")) === null
-    ) {
+    const ruled =
+      thread === undefined
+        ? null
+        : yield* deps.mergeProblem(thread.id, repository, ci.state !== "none");
+
+    if (thread !== undefined && ruled === null) {
       const problem = yield* deps.queueMerge(
         thread.id,
         repository,
@@ -665,6 +718,26 @@ const merge = (deps: Deps, target: Target) =>
         : yield* deps.asked(thread, repository, input, changed?.since ?? 0);
 
     if (words === null) {
+      const on = yield* deps.reviewAgents;
+
+      // Only the proof is missing: the verifier gives it, so the owner gets no question.
+      if (thread !== undefined && ruled === NO_PROOF && on.some(isVerifier)) {
+        const tried = reviews.some((item) => item.agentId === VERIFIER.id && item.head === ci.sha);
+
+        const asked = tried ? null : yield* deps.requestReview(thread.id);
+
+        const runs =
+          asked?.starts === "later" ||
+          (yield* reviewsOf(deps, target)).some(
+            (item) => item.agentId === VERIFIER.id && isRunning(item, Date.now()),
+          );
+
+        if (runs)
+          return ok(
+            `Not merged yet: the merge rule needs proof that the change works, and the ${VERIFIER.name} gets it without the owner. When it passes, a finished change merges by itself. Do not wait for it and do not ask the owner.`,
+          );
+      }
+
       const card = ApprovalCards.mergeCard(
         {
           title: pull?.title ?? thread?.title ?? refOf(target),
@@ -676,8 +749,10 @@ const merge = (deps: Deps, target: Target) =>
           commit: ci.sha,
           checks: ci.state,
           reviews,
+          reviewable: on.length > 0,
           queued: thread !== undefined,
           changed: changed?.reason ?? null,
+          forGoal: thread !== undefined && (yield* deps.goalAsks(thread.id)),
         },
         Date.now(),
       );
@@ -819,6 +894,8 @@ export const call = (deps: Deps, name: string, args: Args) =>
         return yield* diff(deps, target, args.offset ?? 0);
       case "change_comment":
         return yield* comment(target, args.text ?? "");
+      case REVIEW_TOOL:
+        return yield* review(deps, target);
       case MERGE_TOOL:
         return yield* args.stop === true ? stopMerge(deps, target) : merge(deps, target);
       case "ci_status":

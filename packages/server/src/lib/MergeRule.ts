@@ -13,13 +13,24 @@ export interface Facts {
 
 /** Why a change without proof waits. A review that ends can answer it. */
 export const NO_PROOF =
-  'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change.';
+  'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change. If the button is not there, turn on the Verifier in Project settings, Review agents.';
 
 export type Verdict =
   | { readonly allowed: MergeAllowed; readonly reason?: undefined }
   | { readonly allowed: null; readonly reason: string };
 
 const asks = (reason: string): Verdict => ({ allowed: null, reason });
+
+/** The end of a grant for one goal: it ends with the goal, not at a time. */
+const GOAL_UNTIL = Number.MAX_SAFE_INTEGER;
+
+/** What a person allowed for a goal, as a grant for the threads of that goal alone. */
+export const goalGrant = ({ at, by }: Pick<MergeGrant, "at" | "by">): MergeGrant => ({
+  until: GOAL_UNTIL,
+  allPaths: false,
+  by,
+  at,
+});
 
 /** Whether anything but a person can allow a merge now. */
 export const open = (rule: MergeRule, grant: MergeGrant | null, now: number) =>
@@ -60,8 +71,15 @@ export const decide = (
 
   const path = pathProblem(rule, facts.files);
 
-  if (grantHolds(grant, now) && (path === null || grant.allPaths))
-    return { allowed: MergeAllowed.cases.Grant.make({ by: grant.by, until: grant.until }) };
+  if (grantHolds(grant, now) && (path === null || grant.allPaths)) {
+    const given = { by: grant.by, until: grant.until };
+
+    return {
+      allowed: MergeAllowed.cases.Grant.make(
+        grant.until === GOAL_UNTIL ? { ...given, goal: true } : given,
+      ),
+    };
+  }
 
   if (path !== null) return asks(path);
 

@@ -3,12 +3,13 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, spinner};
-use crate::app::State;
+use super::parts::{elevate, icon, label, link, spinner};
+use crate::app::{Route, State};
 use crate::changes;
-use crate::generated::contract::ThreadState;
+use crate::generated::contract::{Review, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::reviews;
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
 
@@ -128,10 +129,62 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
+/// `.review-chip`: each review that runs, and the way to the setting that turned it on
+/// (`RunningReviews`). The change's card is not in view beside a chat.
+fn review_chips(s: &State, p: &Palette) -> Vec<El> {
+    let Some(thread) = s.data.thread.as_ref().filter(|thread| changes::has_open(thread)) else { return Vec::new() };
+    let chip = |review: &Review| {
+        let watch = row()
+            .h_full()
+            .pl(14.0)
+            .pr(6.0)
+            .gap(7.0)
+            .items_center()
+            .shrink()
+            .min_w(0.0)
+            .child(spinner(13.0, p, p.ink.c()))
+            .child(
+                label(reviews::running_text(review), sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c())
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .key(s.at(&format!("review-chip-{}", review.id)))
+            .help("Watch the review");
+        let setting = row()
+            .h_full()
+            .pl(7.0)
+            .pr(13.0)
+            .items_center()
+            .child(icon(&icons::GEAR, 15.0, p.ink3.c()))
+            .key(s.at(&format!("review-chip-setting-{}", review.id)))
+            .help("Choose which agents review your changes");
+        let chip = row()
+            .h(36.0)
+            .max_w_full()
+            .min_w(0.0)
+            .items_center()
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.raised.c())
+            .hover_fill(p.sunken.c())
+            .child(link(watch, Route::Thread(thread.project_id.clone(), review.reviewer_id.clone())))
+            .child(link(setting, Route::ReviewAgents(thread.project_id.clone())));
+        elevate(chip, p.lift)
+    };
+    s.data.reviews.iter().filter(|review| reviews::is_running(review, s.now)).map(chip).collect()
+}
+
+/// `.pr-chips`: they wrap where the thread is narrow.
+fn chips(s: &State, p: &Palette) -> Option<El> {
+    let chip = pr_chip(s, p)?;
+    let line = row().min_w(0.0).shrink().flex_wrap().gap(8.0).justify_center();
+    Some(line.child(chip).children(review_chips(s, p)))
+}
+
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
 /// stand side by side in the middle; a task list fills the line, and then the arrow is above.
 fn status(s: &State, p: &Palette) -> Option<El> {
-    let (tasks, chip) = (task_list(s, p), pr_chip(s, p));
+    let (tasks, chip) = (task_list(s, p), chips(s, p));
     if tasks.is_none() && chip.is_none() {
         return None;
     }

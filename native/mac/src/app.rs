@@ -224,6 +224,8 @@ pub struct Data {
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     /// Whether the memory on show learns from threads (`None`: not known).
     pub memory_learning: Option<bool>,
+    /// What small models decide for this person, and the trials.
+    pub trials: Vec<crate::generated::contract::Trial>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -436,6 +438,7 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
+    pub trials_failed: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
@@ -758,6 +761,7 @@ impl Default for State {
             project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
+            trials_failed: false,
             usage_open: false,
             model_menu: None,
             select: None,
@@ -917,6 +921,7 @@ pub enum Update {
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
     /// A memory save ended: the files and commits as they are now, or it failed.
+    Trials(Option<Vec<crate::generated::contract::Trial>>),
     Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
     /// One memory file's commits, for its history.
     MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
@@ -2097,6 +2102,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
+            Update::Trials(trials) => crate::trials::saved(s, trials),
             Update::Memory(result) => crate::memory::saved(s, result),
             Update::MemoryVersions(path, versions) => {
                 if s.memory.selected.as_deref() == Some(path.as_str()) {
@@ -2494,6 +2500,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope?.to_owned() }).ok()
         });
         let reviews = beside(scope, || thread.and_then(|(project, id)| crate::reviews::list(client, project, id)));
+        // Whether the card of the change can offer a review.
+        let review_agents = beside(scope, || thread.map(|(project, _)| crate::reviews::agents(client, project)));
         let explanations = beside(scope, || thread.and_then(|(project, id)| crate::explain::list(client, project, id)));
         // Every screen: the sidebar counts the ones to renew.
         let credentials = beside(scope, || client.call::<ListCredentials>(&()));
@@ -2536,6 +2544,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             me,
             customization: done(customization),
             reviews: done(reviews).unwrap_or_default(),
+            review_agents: done(review_agents).unwrap_or_default(),
             explanations: done(explanations).unwrap_or_default(),
             credentials: done(credentials).unwrap_or_default(),
             model_settings: done(model_settings),
@@ -2615,6 +2624,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         Route::Account => crate::account::load(client, &mut data_out),
         Route::Team => crate::account::load_team(client, &mut data_out),
         _ => {}
+    }
+    if *route == Route::Models {
+        // An older deployment does not know the question.
+        data_out.trials = client.call::<crate::generated::contract::ListTrials>(&()).unwrap_or_default();
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();

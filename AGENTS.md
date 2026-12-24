@@ -33,6 +33,7 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
   scripted flows after `cargo build`. Linux needs the package `libasound2-dev`. See
   `native/mac/README.md`.
 - A change of what people see goes in both the web app and the Mac app, with a picture of each.
+- Agent behaviour (handoffs, restarts, repairs) before and after: `docs/offline-eval.md`.
 - A real deployment for a test: `docs/test-deployments.md`.
 
 ## Rules

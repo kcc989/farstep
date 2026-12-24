@@ -95,6 +95,7 @@ const projectOf = () => {
       Effect.sync(() => {
         events.push(name);
       }),
+    mergesChanged: Effect.void,
     stopThread: () => Effect.void,
     reviewedBy: () => Effect.succeed(null),
     later: () => Effect.void,
@@ -217,4 +218,33 @@ it("stops the clock and starts nothing while a person paused it", async () => {
   await run(runs.act(id, "resume"));
   await run(runs.advance);
   expect(threads.size).toBe(2);
+});
+
+it("allows merges only for its own threads, while it is active and until a person ends it", async () => {
+  const { addIssue, planned, runs } = projectOf();
+  const id = GoalId.make("goal_1");
+  const own = ThreadId.make("thr_iss_1");
+
+  await run(runs.save(null, draft, true));
+  await run(runs.advance);
+  addIssue(1, []);
+  await run(planned("goal:goal_1:1"));
+  await run(runs.advance);
+  expect(await run(runs.mergesOf(own))).toBe("ask");
+
+  await run(runs.allowMerges(ThreadId.make("thr_other"), null));
+  expect(await run(runs.mergesOf(own))).toBe("ask");
+
+  await run(runs.allowMerges(own, null));
+  expect(await run(runs.mergesOf(own))).toMatchObject({ by: null });
+  expect(await run(runs.mergesOf(ThreadId.make("thr_other")))).toBeNull();
+
+  await run(runs.act(id, "pause"));
+  expect(await run(runs.mergesOf(own))).toBeNull();
+
+  await run(runs.act(id, "resume"));
+  expect(await run(runs.mergesOf(own))).toMatchObject({ by: null });
+
+  await run(runs.act(id, "ask"));
+  expect(await run(runs.mergesOf(own))).toBe("ask");
 });

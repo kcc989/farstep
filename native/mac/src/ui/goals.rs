@@ -146,6 +146,14 @@ fn usage(goal: &Goal) -> String {
     format!("{spent} of {most} · {worked} of {hours} · up to {threads} at once")
 }
 
+/// What a person allowed on the card of one of its merges.
+const MERGES: &str =
+    "Finished changes of this goal merge without asking you while it is active. Files that always ask still ask.";
+
+fn merges(goal: &Goal) -> bool {
+    goal.merges == Some(true) && matches!(goal.state, GoalState::Active | GoalState::Paused)
+}
+
 fn details(s: &State, p: &Palette, goal: &Goal, room: bool) -> El {
     let criteria = col().w_full().gap(6.0).children(goal.criteria.iter().map(|item| criterion(p, item)));
     let issues = (!goal.work.is_empty()).then(|| {
@@ -165,6 +173,7 @@ fn details(s: &State, p: &Palette, goal: &Goal, room: bool) -> El {
         .children(issues.is_some().then(|| meta(p, "Issues").mt(4.0)))
         .children(issues)
         .child(meta(p, usage(goal)).wrap().mt(4.0))
+        .children(merges(goal).then(|| meta(p, MERGES).wrap()))
         .children(s.goal.notice.as_ref().map(|text| body(text, 400.0, p.danger.c())))
         .child(row().gap(8.0).flex_wrap().children(buttons(s, p, goal)))
 }
@@ -198,6 +207,7 @@ fn buttons(s: &State, p: &Palette, goal: &Goal) -> Vec<El> {
             press(s, p, "Stop", Kind::Quiet, |s: &mut State, _: &mut Tx| s.goal.stopping = true)
         }
     };
+    let asks_again = merges(goal).then(|| act("Ask before merges", Kind::Quiet, GoalAction::Ask));
     match goal.state {
         GoalState::Proposed => vec![
             press(s, p, "Start", Kind::Primary, |s: &mut State, _: &mut Tx| goals::start(s)),
@@ -205,7 +215,10 @@ fn buttons(s: &State, p: &Palette, goal: &Goal) -> Vec<El> {
             act("Decline", Kind::Quiet, GoalAction::Dismiss),
         ],
         GoalState::Active => {
-            vec![act("Pause", Kind::Plain, GoalAction::Pause), edit("Edit", Kind::Quiet), stop()]
+            let mut out = vec![act("Pause", Kind::Plain, GoalAction::Pause), edit("Edit", Kind::Quiet)];
+            out.extend(asks_again);
+            out.push(stop());
+            out
         }
         GoalState::Paused => {
             let mut out = if goals::at_limit(goal) {
@@ -213,7 +226,9 @@ fn buttons(s: &State, p: &Palette, goal: &Goal) -> Vec<El> {
             } else {
                 vec![act("Resume", Kind::Primary, GoalAction::Resume), edit("Edit", Kind::Plain)]
             };
-            out.extend([act("Mark as met", Kind::Quiet, GoalAction::Finish), stop()]);
+            out.push(act("Mark as met", Kind::Quiet, GoalAction::Finish));
+            out.extend(asks_again);
+            out.push(stop());
             out
         }
         GoalState::Done | GoalState::Stopped => vec![act("Close", Kind::Plain, GoalAction::Dismiss)],

@@ -64,7 +64,8 @@ const textIn = (args: Schema.JsonObject, ...names: ReadonlyArray<string>) => {
   return value === undefined ? null : plain(value);
 };
 
-const READS = new Set([
+/** Its tools that read files of the workspace. */
+export const READS = new Set([
   "view_file",
   "read_file",
   "list_dir",
