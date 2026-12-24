@@ -349,10 +349,13 @@ fn joined(out: &mut Writer, first: u64) -> bool {
         .filter(|at| out.blocks[*at] == Block::Numbered(0) && !is_soft(out, *at))
         .count();
     let islands: HashSet<usize> = {
-        let starts: Vec<usize> =
-            std::iter::once(0).chain(out.text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+        let starts: Vec<usize> = std::iter::once(0).chain(out.text.match_indices('\n').map(|(at, _)| at + 1)).collect();
         let is_island = |mark: &MarkRange| matches!(&mark.mark, Mark::Pill(id) if id.starts_with(ISLAND));
-        out.marks.iter().filter(|mark| is_island(mark)).map(|m| starts.partition_point(|at| *at <= m.start) - 1).collect()
+        out.marks
+            .iter()
+            .filter(|mark| is_island(mark))
+            .map(|m| starts.partition_point(|at| *at <= m.start) - 1)
+            .collect()
     };
     let between = last + 1..out.blocks.len();
     let fits = |at: usize| match out.blocks[at] {
@@ -380,12 +383,13 @@ fn joined(out: &mut Writer, first: u64) -> bool {
 
 /// Two of these in a row would run into each other in the field.
 fn runs_on(before: Block, after: Block) -> bool {
-    match (before, after) {
-        (Block::Code, Block::Code) | (Block::Quote, Block::Quote) => true,
-        (Block::Bullet(_), Block::Bullet(0)) => true,
-        (Block::Numbered(_), Block::Numbered(0)) => true,
-        _ => false,
-    }
+    matches!(
+        (before, after),
+        (Block::Code, Block::Code)
+            | (Block::Quote, Block::Quote)
+            | (Block::Bullet(_), Block::Bullet(0))
+            | (Block::Numbered(_), Block::Numbered(0))
+    )
 }
 
 impl Doc {
@@ -436,10 +440,7 @@ impl Doc {
         let mut doc = Self { body: out.edit(true), islands, markdown, origins: Vec::new(), languages };
         let lines = doc.lines();
         let ids: Vec<u64> = lines.iter().map(|line| doc.id_of(line)).collect();
-        doc.origins = placed
-            .into_iter()
-            .map(|(source, at)| Origin { source, lines: ids[at].to_vec() })
-            .collect();
+        doc.origins = placed.into_iter().map(|(source, at)| Origin { source, lines: ids[at].to_vec() }).collect();
         doc
     }
 
@@ -667,8 +668,7 @@ impl Doc {
             let line = line.trim_start();
             line.starts_with('[') && line.split_once("]:").is_some_and(|(_, address)| !address.trim().is_empty())
         };
-        let lost: Vec<&str> =
-            self.markdown.lines().filter(is_address).filter(|line| !there.contains(line)).collect();
+        let lost: Vec<&str> = self.markdown.lines().filter(is_address).filter(|line| !there.contains(line)).collect();
         if !lost.is_empty() {
             out = format!("{}\n\n{}\n", out.trim_end(), lost.join("\n"));
         }
@@ -779,7 +779,8 @@ fn list(lines: &[Line], numbers: &[usize], languages: &[&str]) -> String {
             at += count;
             continue;
         }
-        let breaks = line.block.is_list() && at > 0 && lines[at - 1].block == line.block && !lines[at - 1].text.is_empty();
+        let breaks =
+            line.block.is_list() && at > 0 && lines[at - 1].block == line.block && !lines[at - 1].text.is_empty();
         out.push_str(if breaks { "\\\n" } else { "\n\n" });
         out.push_str(&pad);
         out.push_str(&line_text(line, true));
@@ -908,7 +909,8 @@ fn line_text(line: &Line, starts: bool) -> String {
     if has_task {
         // One space stands between the box and the text, however many the field has.
         let (sign, rest) = out.split_at(4);
-        return format!("{sign}{}", rest.trim_start()).trim_end().to_owned() + if rest.trim().is_empty() { " " } else { "" };
+        return format!("{sign}{}", rest.trim_start()).trim_end().to_owned()
+            + if rest.trim().is_empty() { " " } else { "" };
     }
     if starts { start_escaped(&out) } else { out }
 }

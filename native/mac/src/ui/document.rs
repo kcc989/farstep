@@ -198,14 +198,12 @@ pub fn bubble(s: &State, p: &Palette, cx: &Cx<State>) -> Option<El> {
     });
     let comment = tool(p, Face::Word("Comment", 500.0), "Comment on this text", false).on_press(document::comment);
     let bar = row().key("doc-bubble").padding(3.0).gap(1.0).radius(tokens::RADIUS_CONTROL).fill(p.raised.c());
-    Some(
-        elevate(bar, p.e2)
-            .keeps_text_selection()
-            .raise()
-            .children(buttons)
-            .child(comment)
-            .anchored_rect(rect, Side::Top, Align::Center, 6.0),
-    )
+    Some(elevate(bar, p.e2).keeps_text_selection().raise().children(buttons).child(comment).anchored_rect(
+        rect,
+        Side::Top,
+        Align::Center,
+        6.0,
+    ))
 }
 
 /* ---------- The text ---------- */
@@ -327,10 +325,12 @@ fn dressed(p: &Palette, field: El, at: At, marked: Vec<TextHighlight>) -> El {
         .on_input_press(move |s: &mut State, press, tx: &mut Tx| {
             let Some(field) = document::field(s, at) else { return false };
             let link = press.glyph_offset().filter(|_| press.mods().cmd).and_then(|offset| {
-                let link = field.marks().iter().find(|mark| mark.range().contains(&offset) && mark.mark.link_url().is_some());
+                let link =
+                    field.marks().iter().find(|mark| mark.range().contains(&offset) && mark.mark.link_url().is_some());
                 link?.mark.link_url().map(str::to_owned)
             });
-            let link = link.filter(|url| ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)));
+            let link =
+                link.filter(|url| ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)));
             if let Some(url) = &link {
                 let _ = tx.open_url(url.as_str());
             }
@@ -353,8 +353,8 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
     let doc = &edit.doc;
     let field = &doc.body;
     let titled = field.blocks().first() == Some(&Block::Heading(1));
-    let title = (!titled)
-        .then(|| label(&view.current.title, sans(tokens::TYPE_TITLE, 31.2, 600.0), p.ink.c()).wrap().mb(20.0));
+    let title =
+        (!titled).then(|| label(&view.current.title, sans(tokens::TYPE_TITLE, 31.2, 600.0), p.ink.c()).wrap().mb(20.0));
     let comments = pane.comments.as_deref().unwrap_or_default();
     let (closed, open): (Vec<_>, Vec<_>) = comments.iter().partition(|comment| comment.resolved);
 
@@ -562,7 +562,14 @@ fn table_view(p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> 
                     }
                     true
                 });
-            col().key(format!("cell-{column}")).grow(widths[column]).flex_basis(0.0).min_w(0.0).py(6.0).px(10.0).child(input)
+            col()
+                .key(format!("cell-{column}"))
+                .grow(widths[column])
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .py(6.0)
+                .px(10.0)
+                .child(input)
         });
         row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(cells)
     });
@@ -677,10 +684,14 @@ fn field_of(p: &Palette, pane: &Pane) -> El {
             document::stop_writing(s);
             document::back_to_text(s, tx);
         }))
-        .child(if ready { add.on_press(|s: &mut State, tx: &mut Tx| {
-            document::back_to_text(s, tx);
-            document::submit(s);
-        }) } else { add.opacity(0.45) });
+        .child(if ready {
+            add.on_press(|s: &mut State, tx: &mut Tx| {
+                document::back_to_text(s, tx);
+                document::submit(s);
+            })
+        } else {
+            add.opacity(0.45)
+        });
     col().w_full().gap(8.0).child(input).child(foot)
 }
 
