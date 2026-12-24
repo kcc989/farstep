@@ -3797,15 +3797,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const kickWarm = warm.schedule("open", { after: 0, payload: null }).pipe(Effect.ignore);
 
-      /** Queue a turn from inside the thread (an MCP result that arrived later). */
-      const enqueue = (source: MessageSource, requestId: string, text: string, shown: Entry) =>
+      /** Queue a turn from inside the thread. With `shown` null, the chat shows only the answer. */
+      const enqueue = (
+        source: MessageSource,
+        requestId: string,
+        text: string,
+        shown: Entry | null,
+      ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
 
           if (seen === true) return;
 
           yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
-          yield* append(shown);
+
+          if (shown !== null) yield* append(shown);
 
           const current = yield* meta;
 
@@ -5790,6 +5796,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return Stream.fromIterable(head).pipe(
                 Stream.concat(
                   allAfter(entriesAfter, after).pipe(
+                    Stream.filter((entry) => !SelfWake.isReminderLine(entry)),
                     Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
                   ),
                 ),
