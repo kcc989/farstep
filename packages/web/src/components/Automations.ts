@@ -7,13 +7,18 @@ import {
   DEFAULT_MAX_PER_DAY,
   describeTrigger,
   type EventKind,
+  MCP_EVENT,
+  mcpArguments,
+  mcpArgumentTexts,
   type ProjectEvent,
   type Routine,
   Target,
   TARGET_LABEL,
   Trigger,
 } from "@farstep/contract/Automation";
-import { AutomationId, ProjectId } from "@farstep/contract/Ids";
+import { Invalid } from "@farstep/contract/Errors";
+import { AutomationId, McpConnectionId, ProjectId } from "@farstep/contract/Ids";
+import type { McpEventField, McpEventType } from "@farstep/contract/Project";
 import { cronFor, nextRuns, Repeat, repeatOf, WEEKDAYS } from "@farstep/contract/Schedule";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,6 +31,7 @@ import {
   GetErrorAddress,
   ListAutomationRuns,
   ListAutomations,
+  ListMcpEvents,
   ListProjectEvents,
   ListRoutines,
   RunAutomation,
@@ -59,6 +65,9 @@ const Message = UiSchema.TaggedEnum({
   ClosedForm: {},
   ChangedField: { field: FormField, value: Schema.String },
   ChangedFilter: { fact: Schema.String, value: Schema.String },
+  PickedServer: { value: Schema.String },
+  PickedServerEvent: { value: Schema.String },
+  ChangedArgument: { name: Schema.String, value: Schema.String },
   PickedRepeat: { value: Schema.String },
   PickedWeekday: { value: Schema.String },
   PickedTarget: { value: Schema.String },
@@ -90,6 +99,12 @@ const Form = Schema.Struct({
   starts: Schema.String,
   /** What each fact must be like; empty: anything. */
   filters: Schema.Record(Schema.String, Schema.String),
+  /** Only for MCP_EVENT: the connection, its event, and what the event takes. */
+  server: Schema.String,
+  serverEvent: Schema.String,
+  args: Schema.Record(Schema.String, Schema.String),
+  /** The arguments as they are saved. One that the form has no field for stays. */
+  savedArgs: Schema.String,
   target: Target,
   maxPerDay: Schema.String,
   repeat: Repeat,
@@ -109,6 +124,10 @@ const emptyForm = (): Form => ({
   prompt: "",
   starts: "issue.opened",
   filters: {},
+  server: "",
+  serverEvent: "",
+  args: {},
+  savedArgs: "{}",
   target: "thread",
   maxPerDay: String(DEFAULT_MAX_PER_DAY),
   repeat: "weekdays",
@@ -143,11 +162,23 @@ const formOf = (id: string | null, draft: AutomationDraft): Form => {
         timeZone: id === null ? localZone() : timeZone,
       };
     },
-    Event: ({ event, where }): Form => ({
-      ...base,
-      starts: event,
-      filters: Object.fromEntries(where.map((filter) => [filter.fact, filter.like])),
-    }),
+    Event: ({ event, where, mcp }): Form => {
+      const form = {
+        ...base,
+        starts: event,
+        filters: Object.fromEntries(where.map((filter) => [filter.fact, filter.like])),
+      };
+
+      return mcp === undefined
+        ? form
+        : {
+            ...form,
+            server: mcp.connectionId,
+            serverEvent: mcp.event,
+            args: mcpArgumentTexts(mcp.argumentsJson),
+            savedArgs: mcp.argumentsJson,
+          };
+    },
   });
 };
 
@@ -162,18 +193,40 @@ const ownTime = (draft: AutomationDraft): AutomationDraft => ({
 
 const cronOfForm = (form: Form) => cronFor(form.repeat, form.time, form.weekday, form.custom);
 
-const draftOf = (form: Form): AutomationDraft => ({
+type Servers = NonNullable<AutomationList["servers"]>;
+
+/** `servers` and `types` are what the project's connections offer, for an event of a server. */
+const draftOf = (
+  form: Form,
+  servers: Servers,
+  types: ReadonlyArray<McpEventType>,
+): AutomationDraft => ({
   title: form.title,
   prompt: form.prompt,
   on:
     form.starts === SCHEDULE
       ? Trigger.cases.Schedule.make({ cron: cronOfForm(form), timeZone: form.timeZone.trim() })
-      : Trigger.cases.Event.make({
-          event: form.starts,
-          where: Object.entries(form.filters).flatMap(([fact, like]) =>
-            like.trim() === "" ? [] : [{ fact, like: like.trim() }],
-          ),
-        }),
+      : form.starts === MCP_EVENT
+        ? Trigger.cases.Event.make({
+            event: MCP_EVENT,
+            where: [],
+            mcp: {
+              connectionId: McpConnectionId.make(form.server),
+              server: servers.find((item) => item.connectionId === form.server)?.name ?? "",
+              event: form.serverEvent,
+              argumentsJson: mcpArguments(
+                types.find((type) => type.name === form.serverEvent)?.fields ?? [],
+                form.args,
+                form.savedArgs,
+              ),
+            },
+          })
+        : Trigger.cases.Event.make({
+            event: form.starts,
+            where: Object.entries(form.filters).flatMap(([fact, like]) =>
+              like.trim() === "" ? [] : [{ fact, like: like.trim() }],
+            ),
+          }),
   target: form.target,
   maxPerDay: Number(form.maxPerDay),
 });
@@ -207,7 +260,11 @@ const CopyText = Command.make(
 const saved = (closeForm: boolean) =>
   Command.match({
     onSuccess: () => Message.Saved({ problem: null, closeForm }),
-    onFailure: () => Message.Saved({ problem: "Could not save", closeForm }),
+    onFailure: (error) =>
+      Message.Saved({
+        problem: error instanceof Invalid ? error.message : "Could not save",
+        closeForm,
+      }),
   });
 
 const EMPTY: AutomationList = { automations: [], events: [], ideas: [] };
@@ -348,6 +405,9 @@ const row = (
                   .children(
                     `${describeTrigger(automation.on)} · ${TARGET_LABEL[automation.target]}`,
                   ),
+                automation.problem === undefined
+                  ? null
+                  : h.span.class("auto-problem").children(automation.problem),
               ),
             h.span
               .class("auto-status")
@@ -424,6 +484,110 @@ const errorAddress = (h: H, address: string | null) =>
         ),
   );
 
+const argumentField = (
+  h: H,
+  draft: Form,
+  { name, kind, about, required, options }: McpEventField,
+) => {
+  const value = draft.args[name] ?? "";
+  const change = (next: string) => Message.ChangedArgument({ name, value: next });
+
+  return field(
+    h,
+    required ? name : `${name} (optional)`,
+    options.length > 0
+      ? Dropdown(h, {
+          key: `argument-${name}`,
+          props: {
+            label: name,
+            options: [
+              { value: "", label: required ? "Choose" : "Any" },
+              ...options.map((option) => ({ value: option, label: option })),
+            ],
+            value,
+          },
+          onEmit: { Picked: ({ value: next }) => change(next) },
+        })
+      : h.input
+          .class(kind === "json" && "mono")
+          .attr("placeholder", kind === "json" ? "JSON" : "")
+          .value(value)
+          .on("input", (event) => change(event.value)),
+    about === "" ? undefined : about,
+  );
+};
+
+/** Which event of which connected server, and what the event takes. */
+const serverFields = (
+  h: H,
+  draft: Form,
+  servers: Servers,
+  types: AsyncResult.AsyncResult<ReadonlyArray<McpEventType>, unknown>,
+) => {
+  if (servers.length === 0)
+    return h.p
+      .class("field-hint")
+      .children(
+        "This project uses no connected MCP server. ",
+        h.a.attr("href", AppRoute.Plugins.href()).children("Connect one"),
+      );
+
+  const events = AsyncResult.getOrElse(types, (): ReadonlyArray<McpEventType> => []);
+  const chosen = events.find((type) => type.name === draft.serverEvent);
+
+  const note =
+    draft.server === ""
+      ? null
+      : AsyncResult.isFailure(types)
+        ? "Could not read the events of this server."
+        : !AsyncResult.isSuccess(types)
+          ? "Reading the events of this server."
+          : events.length === 0
+            ? "This server reports no events that Farstep can listen to."
+            : null;
+
+  return [
+    h.div.class("field-pair").children(
+      field(
+        h,
+        "Server",
+        Dropdown(h, {
+          key: "server",
+          props: {
+            label: "Server",
+            options: servers.map(({ connectionId, name }) => ({
+              value: connectionId,
+              label: name,
+            })),
+            value: draft.server,
+          },
+          onEmit: { Picked: ({ value }) => Message.PickedServer({ value }) },
+        }),
+      ),
+      field(
+        h,
+        "Event",
+        Dropdown(h, {
+          key: "server-event",
+          props: {
+            label: "Event",
+            options: events.map((type) => ({ value: type.name, label: type.title ?? type.name })),
+            value: draft.serverEvent,
+            disabled: events.length === 0,
+          },
+          onEmit: { Picked: ({ value }) => Message.PickedServerEvent({ value }) },
+        }),
+        note ?? (chosen?.description || undefined),
+      ),
+    ),
+    chosen?.fields === undefined || chosen.fields.length === 0
+      ? null
+      : h.div
+          .class("auto-filters")
+          .children(chosen.fields.map((item) => argumentField(h, draft, item))),
+  ];
+};
+
 const scheduleFields = (h: H, draft: Form) => [
   h.div.class("field-pair").children(
     field(
@@ -493,7 +657,8 @@ const scheduleFields = (h: H, draft: Form) => [
 const form = (
   h: H,
   draft: Form,
-  { events }: AutomationList,
+  { events, servers = [] }: AutomationList,
+  types: AsyncResult.AsyncResult<ReadonlyArray<McpEventType>, unknown>,
   notice: string | null,
   address: string | null,
   now: number,
@@ -501,7 +666,12 @@ const form = (
   const isSchedule = draft.starts === SCHEDULE;
   const kind = events.find((item) => item.name === draft.starts);
   const zone = draft.timeZone.trim();
-  const words = draftOf(draft);
+
+  const words = draftOf(
+    draft,
+    servers,
+    AsyncResult.getOrElse(types, () => []),
+  );
 
   // What is empty yet is said on Create, not while the form is filled in.
   const problem = automationProblem({ ...words, title: "x", prompt: "x" }, now);
@@ -536,7 +706,8 @@ const form = (
         }),
       ),
       isSchedule ? scheduleFields(h, draft) : null,
-      kind === undefined ? null : filterFields(h, draft, kind),
+      draft.starts === MCP_EVENT ? serverFields(h, draft, servers, types) : null,
+      kind === undefined || kind.facts.length === 0 ? null : filterFields(h, draft, kind),
       kind?.facts.includes("from") === true
         ? h.p
             .class("field-hint")
@@ -564,7 +735,9 @@ const form = (
             props: {
               label: "Then",
               options: Target.literals
-                .filter((target) => target !== "same" || !isSchedule)
+                .filter(
+                  (target) => target !== "same" || !(isSchedule || draft.starts === MCP_EVENT),
+                )
                 .map((target) => ({ value: target, label: TARGET_LABEL[target] })),
               value: draft.target,
             },
@@ -736,6 +909,16 @@ export const AutomationsPage = Html.component({
               automationId: AutomationId.make(model.shown),
             },
     },
+    serverEvents: {
+      query: ListMcpEvents,
+      args: ({ props, model }) =>
+        model.form === null || model.form.starts !== MCP_EVENT || model.form.server === ""
+          ? undefined
+          : {
+              projectId: ProjectId.make(props.projectId),
+              connectionId: McpConnectionId.make(model.form.server),
+            },
+    },
     routines: {
       query: ListRoutines,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
@@ -791,7 +974,10 @@ export const AutomationsPage = Html.component({
                     starts: value,
                     // The facts of another event are other ones.
                     filters: {},
-                    target: value === SCHEDULE && draft.target === "same" ? "thread" : draft.target,
+                    target:
+                      (value === SCHEDULE || value === MCP_EVENT) && draft.target === "same"
+                        ? "thread"
+                        : draft.target,
                   }
                 : { ...draft, [name]: value },
         }),
@@ -799,6 +985,23 @@ export const AutomationsPage = Html.component({
         $.evolve({
           form: (draft) =>
             draft === null ? null : { ...draft, filters: { ...draft.filters, [fact]: value } },
+        }),
+      PickedServer: ($, { value }) =>
+        $.evolve({
+          form: (draft) =>
+            draft === null
+              ? null
+              : { ...draft, server: value, serverEvent: "", args: {}, savedArgs: "{}" },
+        }),
+      PickedServerEvent: ($, { value }) =>
+        $.evolve({
+          form: (draft) =>
+            draft === null ? null : { ...draft, serverEvent: value, args: {}, savedArgs: "{}" },
+        }),
+      ChangedArgument: ($, { name, value }) =>
+        $.evolve({
+          form: (draft) =>
+            draft === null ? null : { ...draft, args: { ...draft.args, [name]: value } },
         }),
       PickedRepeat: ($, { value }) =>
         Option.match(Schema.decodeUnknownOption(Repeat)(value), {
@@ -830,7 +1033,12 @@ export const AutomationsPage = Html.component({
 
         if (current === null) return $;
 
-        const draft = draftOf(current);
+        const draft = draftOf(
+          current,
+          AsyncResult.getOrElse($.queries.list, () => EMPTY).servers ?? [],
+          AsyncResult.getOrElse($.queries.serverEvents, () => []),
+        );
+
         const problem = automationProblem(draft, Date.now());
 
         if (problem !== null) return $.evolve({ notice: problem });
@@ -919,7 +1127,9 @@ export const AutomationsPage = Html.component({
                   .on("click", Message.ClickedNew())
                   .children("New automation"),
           ),
-        model.form === null ? null : form(h, model.form, list, model.notice, model.address, now),
+        model.form === null
+          ? null
+          : form(h, model.form, list, h.queries.serverEvents, model.notice, model.address, now),
         model.form === null && model.notice !== null
           ? h.p.class("save-notice").children(model.notice)
           : null,
@@ -954,6 +1164,7 @@ export const AutomationsPage = Html.component({
   .pipe(
     Component.provide([
       ListAutomations.layer,
+      ListMcpEvents.layer,
       ListRoutines.layer,
       ListAutomationRuns.layer,
       ListProjectEvents.layer,

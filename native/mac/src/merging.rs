@@ -54,18 +54,37 @@ pub fn list(client: &Client, project_id: &str) -> Option<Merges> {
     client.call::<GetMerges>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()
 }
 
+/// Reads the queue again now: a turn of the chat on show started or ended, and an answer or an agent
+/// can have put a change in it.
+pub fn refresh(s: &mut State) {
+    let Some(id) = s.route.project_id().map(str::to_owned) else { return };
+    run_jobs(s, move |client, send| {
+        if let Some(now) = list(client, &id) {
+            send(Update::Merges(id, News::Listed(now)));
+        }
+    });
+}
+
+/// Both sides of the window show the same queue.
+fn show(s: &mut State, project_id: &str, now: Merges) {
+    if let Some(other) = s.beside.as_mut().filter(|other| other.route.project_id() == Some(project_id)) {
+        other.data.merges = Some(now.clone());
+    }
+    s.data.merges = Some(now);
+}
+
 /// Applies what a job brought back, when its project is still on show.
 pub fn take(s: &mut State, project_id: &str, news: News) {
     if s.route.project_id() != Some(project_id) {
         return;
     }
     match news {
-        News::Listed(now) => s.data.merges = Some(now),
+        News::Listed(now) => show(s, project_id, now),
         News::Changed(result) => {
             s.merging.busy = false;
             match result {
                 Ok(now) => {
-                    s.data.merges = Some(now);
+                    show(s, project_id, now);
                     fill(s);
                 }
                 // What the person wrote stays in its field.

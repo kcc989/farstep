@@ -4438,7 +4438,12 @@ export const ThreadPageNoDeps = Html.component({
                 ),
                 farstep: project?.sharing !== undefined,
               },
-              summary?.kind === "orchestrator" && project?.kind !== "conversation",
+              // The project chat plans a goal as issues. Another chat uses Claude Code's own command.
+              summary?.kind === "orchestrator" && project?.kind !== "conversation"
+                ? "Goal: "
+                : credential?.provider === "claude-subscription"
+                  ? "/goal "
+                  : null,
             );
 
         const tasks = tasksOf(value.entries);

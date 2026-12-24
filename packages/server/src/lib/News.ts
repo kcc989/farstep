@@ -41,8 +41,11 @@ const TEXT_LIMIT = 1500;
 
 const Pending = Schema.Struct({
   threadId: ThreadId,
-  /** ended: the thread's turn ended. merged: the merge queue merged its change. */
-  kind: Schema.Literals(["ended", "merged"]),
+  /**
+   * ended: the thread's turn ended. merged: the merge queue merged its change. stopped: the
+   * queue left a change to a person who said yes to it already.
+   */
+  kind: Schema.Literals(["ended", "merged", "stopped"]),
   /** Unix milliseconds. */
   since: Schema.Number,
   /** When its checks were first seen as failed. */
@@ -228,19 +231,37 @@ export const make = (deps: Deps) => {
 
       if (thread === null) return { kind: "drop" };
 
-      if (item.kind === "merged") return about(thread, ["Its change merged."]);
+      // The planner of a goal sees by itself what merged, and what ended without a change.
+      const planned = yield* deps.lookedAfter(thread.id);
+
+      if (item.kind === "merged")
+        return planned ? { kind: "drop" } : about(thread, ["Its change merged."]);
+
+      if (item.kind === "stopped") {
+        const { held, queued } = yield* deps.merging(thread.id);
+
+        // The agent goes on with it already, or it merged.
+        if (held === null || queued) return { kind: "drop" };
+
+        return about(thread, [
+          `The owner said yes to its merge, and it did not merge: ${cut(held)}`,
+          "If the owner's words still allow it as it is now, call change_merge again. Else have the thread fix it, or tell the owner what stops it.",
+        ]);
+      }
 
       if (!rests(thread)) return { kind: "drop" };
 
-      if (yield* deps.lookedAfter(thread.id)) return { kind: "drop" };
+      const finished = thread.state === "ReadyForReview" && openChanges(thread).length > 0;
+
+      // Only the owner's yes moves a finished change on, so that is news from a goal too.
+      if (planned && !finished) return { kind: "drop" };
 
       const mark = markOf(thread);
       const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
 
       if (told === mark) return { kind: "drop" };
 
-      if (thread.state === "ReadyForReview" && openChanges(thread).length > 0)
-        return yield* lookAtChange(thread, item);
+      if (finished) return yield* lookAtChange(thread, item);
 
       // The person talks with this thread itself, and sees its answer there.
       if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id)))) {
@@ -288,6 +309,13 @@ export const make = (deps: Deps) => {
     merged: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "merged", since: deps.now(), failedAt: null });
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /** The merge queue stopped with a change that a person said yes to. */
+    stopped: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        yield* save({ threadId, kind: "stopped", since: deps.now(), failedAt: null });
         yield* deps.later(GATHER_MS);
       }),
 
@@ -375,7 +403,13 @@ export const make = (deps: Deps) => {
     /** A thread is deleted. */
     threadGone: (id: ThreadId) =>
       Effect.forEach(
-        [pendingKey("ended", id), pendingKey("merged", id), toldKey(id), attendedKey(id)],
+        [
+          pendingKey("ended", id),
+          pendingKey("merged", id),
+          pendingKey("stopped", id),
+          toldKey(id),
+          attendedKey(id),
+        ],
         (key) => kv.remove(key),
         { discard: true },
       ),

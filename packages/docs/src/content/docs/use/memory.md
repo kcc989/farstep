@@ -9,7 +9,9 @@ Agents save facts that a later thread will need: how you like work done, decisio
 
 When a thread is quiet for a few minutes, a small model reads its new messages and saves what a later agent would need: your decisions, your corrections, and facts that took effort to find. Most threads give nothing new, and then nothing is saved.
 
-The chat does not show what was saved. To see it, open the memory. Your corrections go in a file of their own, **Corrections**, that agents read before similar work.
+The chat does not show what was saved. To see it, open the memory. Your corrections, decisions and preferences are at the top of the **Index**, under **Rules from the owner**. Every agent gets the index with your next message to it, so a rule there needs no search.
+
+When you correct something in the project chat, it also passes your message to the open threads whose work it changes.
 
 - Project memory learns from whole threads.
 - General memory learns only from what you write yourself, not from agents, web pages or repositories. So it saves without asking you.

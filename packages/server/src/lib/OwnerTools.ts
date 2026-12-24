@@ -8,15 +8,18 @@ import {
   describeTrigger,
   EVENT_KINDS,
   EventName,
+  MCP_EVENT,
+  type McpSource,
+  mcpSourceOf,
   Target,
   TARGET_LABEL,
   Trigger,
 } from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
-import { AutomationId } from "@farstep/contract/Ids";
+import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
-import type { Project } from "@farstep/contract/Project";
+import type { McpEventType, Project } from "@farstep/contract/Project";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -56,6 +59,16 @@ export interface Deps {
   readonly automationRuns: (
     id: AutomationId,
   ) => Effect.Effect<ReadonlyArray<AutomationRun>, never, RuntimeContext>;
+  /** The events that a connected server can report. A string is why not. */
+  readonly mcpEvents: (server: string) => Effect.Effect<
+    | string
+    | {
+        readonly connectionId: McpConnectionId;
+        readonly types: ReadonlyArray<McpEventType>;
+      },
+    never,
+    RuntimeContext
+  >;
   readonly project: Effect.Effect<
     Pick<Project, "name" | "instructions" | "repositories">,
     never,
@@ -118,7 +131,13 @@ const AUTOMATION_FIELDS = {
   event: {
     type: "string",
     enum: EventName.literals,
-    description: `What starts it, only in a project. The facts to filter on: ${EVENT_KINDS.map((kind) => `${kind.name} (${kind.facts.join(", ")})`).join("; ")}. The fact outcome is done, blocked, failed or "no report" for a thread, and clear or findings for a review. trigger is push, merge or manual. from is team or outside: work from outside the team starts nothing unless you filter on from.`,
+    description: `What starts it, only in a project. The facts to filter on: ${EVENT_KINDS.map((kind) => `${kind.name} (${kind.facts.join(", ")})`).join("; ")}. The fact outcome is done, blocked, failed or "no report" for a thread, and clear or findings for a review. trigger is push, merge or manual. from is team or outside: work from outside the team starts nothing unless you filter on from. mcp.event is an event of a connected MCP server: give server, and serverEvent with its arguments. Without serverEvent you get the list of the server's events.`,
+  },
+  server: { type: "string", description: "Only with mcp.event: the name of the connected server." },
+  serverEvent: { type: "string", description: "Only with mcp.event: the name of its event." },
+  arguments: {
+    type: "object",
+    description: "Only with mcp.event: what the event's schema takes, such as a filter.",
   },
   where: {
     type: "object",
@@ -335,6 +354,9 @@ export const Args = Schema.Struct({
   action: Schema.optional(Schema.Literals(["on", "off", "delete", "change"])),
   event: Schema.optional(Schema.String),
   where: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  server: Schema.optional(Schema.String),
+  serverEvent: Schema.optional(Schema.String),
+  arguments: Schema.optional(Schema.JsonObject),
   target: Schema.optional(Target),
   maxPerDay: Schema.optional(Schema.Finite),
   question: Schema.optional(Schema.String),
@@ -363,59 +385,105 @@ const AGENT_AUTOMATIONS = 10;
 
 const HOUR_MS = 3_600_000;
 
-/** What starts the automation, from the arguments, else as it is now. A string is why not. */
-const triggerOf = (args: Args, now: Trigger | null, zone: string): Trigger | string => {
-  if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
+/** One event of a server for an agent that must choose. */
+const eventLine = ({ name, description, inputSchema }: McpEventType) =>
+  `- ${name}: ${description.slice(0, 300)} Arguments: ${inputSchema.slice(0, 1500)}`;
 
-  const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
+/** The event of a connected server that the arguments name. A string is why not. */
+const mcpTriggerOf = (deps: Deps, args: Args, now: McpSource | null) =>
+  Effect.gen(function* () {
+    const server = args.server?.trim() ?? now?.server ?? "";
 
-  if (args.event !== undefined) return Trigger.cases.Event.make({ event: args.event, where });
+    if (server === "") return "Give server, the name of a connected MCP server.";
 
-  if (args.cron !== undefined)
-    return Trigger.cases.Schedule.make({
-      cron: args.cron.trim().replace(/\s+/g, " "),
-      timeZone: (args.timeZone ?? "").trim() || zone,
+    const found = yield* deps.mcpEvents(server);
+
+    if (Schema.is(Schema.String)(found)) return found;
+
+    if (found.types.length === 0) return `${server} reports no events that Farstep can listen to.`;
+
+    const event = args.serverEvent?.trim() ?? (args.server === undefined ? now?.event : undefined);
+
+    if (!found.types.some((type) => type.name === event))
+      return `Give serverEvent, one of the events of ${server}:\n${found.types.map(eventLine).join("\n")}`;
+
+    // The arguments of another event are other ones.
+    const kept = now !== null && now.event === event && now.server === server ? now : null;
+
+    return Trigger.cases.Event.make({
+      event: MCP_EVENT,
+      where: [],
+      mcp: {
+        connectionId: found.connectionId,
+        server,
+        event: event ?? "",
+        argumentsJson:
+          args.arguments === undefined
+            ? (kept?.argumentsJson ?? "{}")
+            : JSON.stringify(args.arguments),
+      },
     });
-
-  if (now === null) return "Give an event or a cron schedule.";
-
-  return Trigger.match(now, {
-    Schedule: (schedule): Trigger => ({
-      ...schedule,
-      timeZone: args.timeZone?.trim() ?? schedule.timeZone,
-    }),
-    Event: (event): Trigger => (args.where === undefined ? event : { ...event, where }),
   });
-};
+
+/** What starts the automation, from the arguments, else as it is now. A string is why not. */
+const triggerOf = (deps: Deps, args: Args, now: Trigger | null, zone: string) =>
+  Effect.gen(function* () {
+    if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
+
+    const mcp = now === null ? null : mcpSourceOf(now);
+    const named = args.server ?? args.serverEvent ?? args.arguments;
+
+    if (
+      args.event === MCP_EVENT ||
+      (args.event === undefined && mcp !== null && named !== undefined)
+    )
+      return yield* mcpTriggerOf(deps, args, mcp);
+
+    const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
+
+    if (args.event !== undefined) return Trigger.cases.Event.make({ event: args.event, where });
+
+    if (args.cron !== undefined)
+      return Trigger.cases.Schedule.make({
+        cron: args.cron.trim().replace(/\s+/g, " "),
+        timeZone: (args.timeZone ?? "").trim() || zone,
+      });
+
+    if (now === null) return "Give an event or a cron schedule.";
+
+    return Trigger.match(now, {
+      Schedule: (schedule): Trigger => ({
+        ...schedule,
+        timeZone: args.timeZone?.trim() ?? schedule.timeZone,
+      }),
+      Event: (event): Trigger => (args.where === undefined ? event : { ...event, where }),
+    });
+  });
 
 /** The automation that the arguments ask for. A string is why it is not possible. */
-const draftOf = (
-  deps: Deps,
-  args: Args,
-  now: Automation | null,
-  zone: string,
-): AutomationDraft | string => {
-  const on = triggerOf(args, now?.on ?? null, zone);
+const draftOf = (deps: Deps, args: Args, now: Automation | null, zone: string) =>
+  Effect.gen(function* () {
+    const on = yield* triggerOf(deps, args, now?.on ?? null, zone);
 
-  if (Schema.is(Schema.String)(on)) return on;
+    if (Schema.is(Schema.String)(on)) return on;
 
-  const draft: AutomationDraft = {
-    title: (args.title ?? now?.title ?? "").trim().slice(0, 200),
-    prompt: (args.prompt ?? now?.prompt ?? "").trim(),
-    on,
-    target: args.target ?? now?.target ?? "thread",
-    maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
-  };
+    const draft: AutomationDraft = {
+      title: (args.title ?? now?.title ?? "").trim().slice(0, 200),
+      prompt: (args.prompt ?? now?.prompt ?? "").trim(),
+      on,
+      target: args.target ?? now?.target ?? "thread",
+      maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
+    };
 
-  return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
-};
+    return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
+  });
 
 const automationLine = (automation: Automation) =>
   `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}`;
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const draft = draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
+    const draft = yield* draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -461,7 +529,7 @@ const updateAutomation = (deps: Deps, args: Args) =>
         : ok(`"${found.title}" is ${args.action}.`);
     }
 
-    const draft = draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
+    const draft = yield* draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -478,7 +546,7 @@ const listAutomations = (automations: ReadonlyArray<Automation>) =>
     : automations
         .map(
           (item) =>
-            `- ${item.id} ${automationLine(item)}. ${item.lastRunAt === null ? "Never ran" : `Last run ${new Date(item.lastRunAt).toISOString()}`}${item.lastError === null ? "" : ` (${item.lastError})`}`,
+            `- ${item.id} ${automationLine(item)}. ${item.lastRunAt === null ? "Never ran" : `Last run ${new Date(item.lastRunAt).toISOString()}`}${item.lastError === null ? "" : ` (${item.lastError})`}${item.problem === undefined ? "" : `. ${item.problem}`}`,
         )
         .join("\n");
 

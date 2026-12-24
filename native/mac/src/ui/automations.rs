@@ -10,13 +10,15 @@ use super::parts::{
     button, elevate, icon, label, link, list_box, quiet_button, setting_head, underlined, window_head, window_page,
 };
 use crate::app::{Route, State, ago};
-use crate::automations::{self, Form, TARGETS, describe, target_label};
+use crate::automations::{self, Form, MCP_EVENT, TARGETS, describe, target_label};
 use crate::cron::{self, REPEATS, Repeat};
 use crate::generated::contract::{
-    Automation, AutomationBy, AutomationList, AutomationRun, AutomationRunOutcome, Routine, Target, Trigger,
+    Automation, AutomationBy, AutomationList, AutomationRun, AutomationRunOutcome, McpEventField, McpEventFieldKind,
+    Routine, Target, Trigger,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::plugins::Part;
 use crate::select::Options;
 use crate::theme::{mono, sans};
 
@@ -286,6 +288,102 @@ fn filter_field(p: &Palette, fact: &str, edit: &TextEdit) -> El {
     field(p, &format!("Only when {fact} is"), text, None)
 }
 
+/// The text of one argument of a server's event, reached through the open form.
+fn argument_edit(name: String) -> impl Fn(&mut State) -> &mut TextEdit {
+    move |s: &mut State| {
+        let args = s.automations.form.as_mut().map(|form| &mut form.source.args);
+        match args.and_then(|args| args.iter_mut().find(|(field, _)| field.name == name)) {
+            Some((_, text)) => text,
+            None => &mut s.host_draft,
+        }
+    }
+}
+
+/// What the choice of no value is called.
+fn no_option(required: bool) -> &'static str {
+    if required { "Choose" } else { "Any" }
+}
+
+fn argument_field(p: &Palette, item: &McpEventField, edit: &TextEdit) -> El {
+    let McpEventField { name, kind, about, required, options } = item;
+    let key = format!("automation-argument-{name}");
+    let control = if options.is_empty() {
+        let is_json = *kind == McpEventFieldKind::Json;
+        let hint = if is_json { "JSON" } else { "" };
+        input(p, edit, key, hint, is_json, 38.0, argument_edit(name.clone()))
+    } else {
+        let shown = if edit.text.is_empty() { no_option(*required) } else { &edit.text };
+        let (name, anchor) = (name.clone(), key.clone());
+        select_box(p, shown).key(key).on_press(move |s: &mut State, tx: &mut Tx| pick_argument(s, tx, &name, &anchor))
+    };
+    let title = if *required { name.clone() } else { format!("{name} (optional)") };
+    field(p, &title, control, Some(about.as_str()).filter(|about| !about.is_empty()))
+}
+
+fn pick_argument(s: &mut State, tx: &mut Tx, name: &str, anchor: &str) {
+    let Some(form) = &s.automations.form else { return };
+    let Some((item, edit)) = form.source.args.iter().find(|(field, _)| field.name == name) else { return };
+    let options = item.options.iter().map(|option| (option.as_str(), option.as_str()));
+    let menu = Options::new(std::iter::once(("", no_option(item.required))).chain(options), edit.text.clone());
+    let name = name.to_owned();
+    crate::select::open(s, tx, anchor, menu, move |s: &mut State, picked| {
+        *argument_edit(name)(s) = TextEdit::new(picked);
+    });
+}
+
+/// Which event of which connected server, and what the event takes (`serverFields`).
+fn server_fields(s: &State, p: &Palette, form: &Form, list: &AutomationList) -> Vec<El> {
+    let hint = sans(13.0, 19.5, 400.0);
+    if list.servers.as_ref().is_none_or(Vec::is_empty) {
+        let connect = link(underlined("Connect one", hint, p.ink.c()), Route::Plugins(None, Part::Connections))
+            .key("connect-one");
+        let none = label("This project uses no connected MCP server.", hint, p.ink3.c());
+        return vec![row().w_full().gap(4.0).child(none).child(connect)];
+    }
+    let source = &form.source;
+    let types = automations::server_events(s);
+    let chosen = types.and_then(|types| types.as_ref().ok()?.iter().find(|kind| kind.name == source.event));
+    let note = match types {
+        _ if source.connection_id.is_empty() => None,
+        None => Some("Reading the events of this server."),
+        Some(Err(reason)) => Some(reason.as_str()),
+        Some(Ok(types)) if types.is_empty() => Some("This server reports no events that Farstep can listen to."),
+        Some(Ok(_)) => chosen.map(|kind| kind.description.as_str()).filter(|about| !about.is_empty()),
+    };
+    let event = chosen.and_then(|kind| kind.title.as_deref()).unwrap_or(&source.event);
+    let named = |text: &str| if text.is_empty() { "Choose".to_owned() } else { text.to_owned() };
+    let server = select_box(p, &named(&source.server)).key("automation-server").on_press(pick_server);
+    let event = select_box(p, &named(event)).key("automation-server-event");
+    let event = if types.is_some_and(|types| types.as_ref().is_ok_and(|types| !types.is_empty())) {
+        event.on_press(pick_server_event)
+    } else {
+        event.opacity(0.45)
+    };
+    let mut out = vec![pair(field(p, "Server", server, None), Some(field(p, "Event", event, note)))];
+    for args in source.args.chunks(2) {
+        let mut fields = args.iter().map(|(item, edit)| argument_field(p, item, edit));
+        if let Some(left) = fields.next() {
+            out.push(pair(left, fields.next()));
+        }
+    }
+    out
+}
+
+fn pick_server(s: &mut State, tx: &mut Tx) {
+    let (Some(form), Some(list)) = (&s.automations.form, &s.data.automations) else { return };
+    let servers = list.servers.iter().flatten().map(|item| (item.connection_id.as_str(), item.name.as_str()));
+    let menu = Options::new(servers, form.source.connection_id.clone());
+    crate::select::open(s, tx, "automation-server", menu, automations::pick_server);
+}
+
+fn pick_server_event(s: &mut State, tx: &mut Tx) {
+    let Some(Ok(types)) = automations::server_events(s) else { return };
+    let events = types.iter().map(|kind| (kind.name.as_str(), kind.title.as_deref().unwrap_or(&kind.name)));
+    let selected = s.automations.form.as_ref().map(|form| form.source.event.clone()).unwrap_or_default();
+    let menu = Options::new(events, selected);
+    crate::select::open(s, tx, "automation-server-event", menu, automations::pick_server_event);
+}
+
 /// Where services send errors from production.
 fn error_address(s: &State, p: &Palette) -> El {
     let about = "Let your error tracker, your alerts or your app send errors to this address, as a POST with JSON or \
@@ -329,6 +427,9 @@ fn form_view(s: &State, p: &Palette, form: &Form, list: &AutomationList) -> El {
     out = out.child(field(p, "Title", title, None)).child(field(p, "Starts when", starts, None));
     if form.event.is_none() {
         out = out.children(schedule_fields(p, form));
+    }
+    if form.event.as_deref() == Some(MCP_EVENT) {
+        out = out.children(server_fields(s, p, form, list));
     }
     for facts in form.filters.chunks(2) {
         let mut fields = facts.iter().map(|(fact, edit)| filter_field(p, fact, edit));
@@ -404,8 +505,7 @@ fn pick_start(s: &mut State, tx: &mut Tx) {
 fn pick_target(s: &mut State, tx: &mut Tx) {
     let Some(form) = &s.automations.form else { return };
     let selected = TARGETS.iter().find(|(target, ..)| *target == form.target).map_or("thread", |(_, id, _)| id);
-    // A schedule is about no thread.
-    let offered = TARGETS.iter().filter(|(target, ..)| *target != Target::Same || form.event.is_some());
+    let offered = TARGETS.iter().filter(|(target, ..)| *target != Target::Same || form.has_thread());
     let menu = Options::new(offered.map(|(_, id, title)| (*id, *title)), selected);
     crate::select::open(s, tx, "automation-target", menu, |s: &mut State, picked| {
         let Some(form) = s.automations.form.as_mut() else { return };
@@ -525,9 +625,8 @@ fn automation_row(s: &State, p: &Palette, project_id: &str, item: &Automation, l
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(&item.title, sans(14.0, 21.0, 500.0), title_ink).truncate())
-        .child(
-            label(format!("{} · {}", describe(&item.on, list), target_label(item.target)), small, p.ink3.c()).wrap(),
-        );
+        .child(label(format!("{} · {}", describe(&item.on, list), target_label(item.target)), small, p.ink3.c()).wrap())
+        .children(item.problem.as_ref().map(|problem| label(problem, small, p.danger.c()).wrap()));
     let status = col()
         .grow(1.0)
         .flex_basis(0.0)

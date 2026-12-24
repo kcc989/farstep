@@ -20,7 +20,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 51 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 53 cases, about 100 short model calls.
 
 ## What is scored
 
@@ -38,10 +38,33 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | coordinate     | The owner asks threads to coordinate                                                |
 | worker-message | A worker messages another thread only when their work depends on each other         |
 
-A run passes when its set of routes equals one of the case's accepted sets, and
-every `mustMention` word appears in the handoff text (the forwarded message and the note), which
-checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
-sentence case and no end stop, and reported apart.
+The report has a column for each question:
+
+- **Threads right**: the threads that got a message are one of the case's accepted sets.
+- **Parts right**, for a message with several asks (`parts` in a case): each ask has exactly one
+  owner. Each thread gets the owner's whole message, so only its note says which part is its own.
+  The scorer reads the note alone: the title does not go to the thread, so it does not repair a note.
+- **All right**: both, every `mustMention` word is in the message or a note, and no thread was
+  stopped or resolved unasked.
+
+The scorer reads notes with a few word rules ("another thread owns Android" gives Android away).
+They are a first filter: a failed split prints its notes, so read them before you blame the model.
+These are reported apart: titles (3 to 6 words, sentence case, no end stop), one part for several
+threads, several messages to one thread, and unasked stops.
+
+A stop counts as a pause in `coordinate-pause-both` (`stops` in the case). In Farstep, a stop ends
+the running turn, and a message that waits in the thread then runs. No message waits in the
+eval's threads, so there the pause lasts.
+
+`bunx vitest run scripts/route-eval` checks the scorer, with no model.
+
+## Where a turn ends
+
+The eval uses the server's rule (`lib/EndTurn.ts`) and drops what comes after the end of the turn.
+The harnesses differ when one step has several calls: Claude Code ends the turn when one of them
+asks for it, and Pi only when each of them does. The `claude` backend counts as the first and
+`openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
+come after the ending one in the same step.
 
 ## Results with tool calls (2026-12-24, Sonnet 5.6, `claude` backend)
 
@@ -51,12 +74,12 @@ sentence case and no end stop, and reported apart.
 | coordinate (measured one step before) | 18   | 83%   |
 | worker-message (the same)             | 21   | 86%   |
 
-Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
-chat stops the threads with a tool and sends no message. In `worker-needs-shape` the worker
-says in its report what it does not know, and does not ask the other thread.
+These are from the scorer before `parts`, so its "right" for a split only means that the threads were
+right and that the words were somewhere in the handoffs. No run has used the new scorer yet.
 
-Farstep ends the project chat's turn after a call with `last: true`, so the eval drops what comes
-after one.
+Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
+chat stops the threads with a tool and sends no message, which counts as right since then. In `worker-needs-shape` the worker
+says in its report what it does not know, and does not ask the other thread.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 

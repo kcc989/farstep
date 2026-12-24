@@ -63,6 +63,12 @@ const project = () => {
   const started: Array<string> = [];
   let proved = false;
   let problem: string | null = null;
+  let reviewing = false;
+  let code = "one";
+  let hidden = false;
+  let verdict: string | null = null;
+  const compared: Array<string> = [];
+  const stopped: Array<string> = [];
   let own: After = { state: "success", text: "" };
   let after: After = { state: "pending", text: "" };
   let now = 1_000_000;
@@ -101,7 +107,34 @@ const project = () => {
             },
           ],
     filesOf: (id) => Effect.sync(() => files.get(id) ?? ["src/app.ts"]),
-    reviews: () => Effect.sync(() => ({ running: false, problem, proved })),
+    reviews: () =>
+      Effect.sync(() => ({
+        running: reviewing,
+        problem: reviewing ? null : problem,
+        finding: problem,
+        proved,
+      })),
+    diffOf: (id) =>
+      Effect.sync(() =>
+        hidden
+          ? null
+          : (files.get(id) ?? ["src/app.ts"]).map((path) => ({
+              path,
+              previousPath: null,
+              status: "modified" as const,
+              additions: 1,
+              deletions: 0,
+              patch: `@@ -1 +1,2 @@\n around ${threads.get(id)?.change?.head}\n+${code}`,
+            })),
+      ),
+    saidSince: () => Effect.sync(() => []),
+    substantial: (_id, { differences }) =>
+      Effect.sync(() => {
+        compared.push(differences.map(({ path }) => path).join());
+
+        return differences.length === 0 ? null : verdict;
+      }),
+    stopped: (id) => Effect.sync(() => void stopped.push(id)),
     start: (thread, ticket) =>
       Effect.sync(() => {
         tickets.push({ thread, ticket });
@@ -168,7 +201,27 @@ const project = () => {
     pass: (ms: number) => (now += ms),
     now: () => now,
     prove: () => (proved = true),
-    find: (text: string) => (problem = text),
+    find: (text: string | null) => (problem = text),
+    review: (on: boolean) => (reviewing = on),
+    /** The next commits have this code, and the model says this about it. */
+    write: (next: string, says: string | null) => {
+      code = next;
+      verdict = says;
+    },
+    hide: (on: boolean) => (hidden = on),
+    compared,
+    stopped,
+    /** A person says yes to the commit that is there. */
+    approve: async (id: string, head: string) => {
+      await run(
+        queue.queue(
+          ThreadId.make(id),
+          null,
+          MergeAllowed.cases.Approval.make({ head, patch: null }),
+        ),
+      );
+      await run(queue.advance);
+    },
     ownChecks: (next: After) => (own = next),
     press: (id: string) => run(queue.press(ThreadId.make(id), null)),
     checks: (next: After) => (after = next),
@@ -260,25 +313,170 @@ it("stops a merge that is not ready when its grant ends", async () => {
   expect((await flow.state()).held).toHaveLength(1);
 });
 
-it("holds an approval to what the person saw", async () => {
+const conflict = MergeResult.cases.Conflict.make({ base: "main" });
+
+const stillAllowed = (flow: ReturnType<typeof project>) =>
+  run(flow.queue.allowed(ThreadId.make("a"), "notes"));
+
+it("keeps a yes through newer work of the base and minor changes", async () => {
   const flow = project();
 
   await flow.finish("a", "h1");
-  await run(
-    flow.queue.queue(
-      ThreadId.make("a"),
-      null,
-      MergeAllowed.cases.Approval.make({ head: "h1", patch: null }),
-    ),
-  );
+  await flow.approve("a", "h1");
+  await flow.end(conflict);
+  // Only the lines around the change are new.
   await flow.finish("a", "h2");
+  expect(flow.compared).toEqual([""]);
+  expect(flow.tickets.at(-1)?.ticket.head).toBe("h2");
+
+  await flow.end(conflict);
+  flow.write("one, renamed", null);
+  await flow.finish("a", "h3");
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)?.ticket.head).toBe("h3");
+  // One look for each commit.
+  expect(flow.compared).toEqual(["", "src/app.ts"]);
+  expect(flow.stopped).toEqual([]);
+});
+
+it("asks again when the change is substantially different, until a new yes", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+  const since = () => run(flow.queue.changedSince(id, "notes"));
+
+  await flow.finish("a", "h1");
+  await flow.approve("a", "h1");
+  await flow.end(conflict);
+  flow.pass(60_000);
+  flow.write("two", "It also deletes notes.");
+  await flow.finish("a", "h2");
+  expect(flow.tickets).toHaveLength(1);
+  expect((await flow.state()).held[0]?.reason).toContain("It also deletes notes.");
+  expect(flow.stopped).toEqual(["a"]);
+  // Older words say nothing of the new work.
+  expect(await since()).toEqual({ reason: "It also deletes notes.", since: flow.now() });
+
+  await flow.approve("a", "h2");
+  expect(await since()).toBeNull();
+  expect(flow.tickets.at(-1)?.ticket.head).toBe("h2");
+});
+
+it("measures small steps from the first yes, also when the agent asks again in between", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await flow.approve("a", "h1");
+  await flow.end(conflict);
+  flow.write("two", null);
+  await flow.finish("a", "h2");
+  await flow.approve("a", "h2");
+  await flow.end(conflict);
+  // Back to the code of the first yes: nothing is different from it.
+  flow.write("one", "It is something else.");
+  await flow.finish("a", "h3");
+  expect(flow.compared.at(-1)).toBe("");
+  expect(await stillAllowed(flow)).toBe(true);
+});
+
+it("asks again for a file that always asks, and when a change cannot be read", async () => {
+  const paths = project();
+
+  await paths.finish("a", "h1");
+  await paths.approve("a", "h1");
+  await paths.end(conflict);
+  paths.files.set("a", ["src/app.ts", ".github/workflows/ci.yml"]);
+  await paths.finish("a", "h2");
+  expect((await paths.state()).held[0]?.reason).toContain(".github/workflows/ci.yml");
+  // No model is asked about it.
+  expect(paths.compared).toEqual([]);
+
+  const hidden = project();
+
+  hidden.hide(true);
+  await hidden.finish("a", "h1");
+  await hidden.approve("a", "h1");
+  hidden.hide(false);
+  await hidden.end(conflict);
+  await hidden.finish("a", "h2");
+  expect(hidden.tickets).toHaveLength(1);
+});
+
+it("also compares a change that a person merged with the button", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await flow.press("a");
+  await run(flow.queue.advance);
+  await flow.end(conflict);
+  flow.write("two", "It has a new page.");
+  await flow.finish("a", "h2");
+  expect((await flow.state()).held[0]?.reason).toContain("It has a new page.");
+});
+
+it("does not wait for a review after a yes, but stops for what it found", async () => {
+  const flow = project();
+
+  flow.review(true);
+  await flow.finish("a", "h1");
+  await flow.approve("a", "h1");
+  expect(flow.tickets).toHaveLength(1);
+
+  const may = () =>
+    run(flow.queue.mayMerge(ThreadId.make("a"), "notes", flow.tickets.at(-1)?.ticket.id ?? ""));
+
+  expect(await may()).toBeNull();
+  flow.find("It deletes all notes.");
+  expect(await may()).not.toBeNull();
+  await flow.end(MergeResult.cases.Stopped.make({}));
+  expect(flow.tickets).toHaveLength(1);
+
+  // The review sent it to the agent, and the yes lasts through that repair.
+  flow.find(null);
+  await flow.finish("a", "h2");
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)?.ticket.head).toBe("h2");
+  expect(flow.stopped).toEqual([]);
+});
+
+it("stops an approved merge when the agent does not repair what a review found", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  flow.find("It deletes all notes.");
+  await flow.approve("a", "h1");
   expect(flow.tickets).toHaveLength(0);
-  expect((await flow.state()).held[0]?.head).toBe("h2");
+  expect((await flow.state()).held[0]?.reason).toBe("It deletes all notes.");
+  expect(flow.stopped).toEqual(["a"]);
+});
+
+it("lets an agent take a change out, and new words put it back", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+
+  await flow.finish("a", "h1");
+  await flow.approve("a", "h1");
+  expect(await run(flow.queue.leave(id, true))).toBe(1);
+  expect(await run(flow.queue.leave(id, true))).toBe(0);
+  expect(flow.stopped).toEqual([]);
+  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+});
+
+it("puts a yes on a card in the queue at once, for the commit on the card", async () => {
+  const flow = project();
+  const threadId = ThreadId.make("a");
+  const card = { threadId, repository: "notes", head: "h1", patch: null };
+  const allowed = () => run(flow.queue.allowed(threadId, "notes"));
+
+  await flow.finish("a", "h1");
+  expect(await run(flow.queue.approve({ ...card, head: "h0" }))).toContain("changed");
+  expect([(await flow.state()).queue.length, await allowed()]).toEqual([0, false]);
+
+  expect(await run(flow.queue.approve(card))).toBeNull();
+  expect([(await flow.state()).queue[0]?.threadId, await allowed()]).toEqual(["a", true]);
 });
 
 it("sends a conflict to the thread, lets others go on, and stops after three repairs", async () => {
   const flow = project();
-  const conflict = MergeResult.cases.Conflict.make({ base: "main" });
 
   await run(flow.queue.saveRule(null, AUTO));
   await flow.finish("a", "h1");

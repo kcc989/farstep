@@ -1,4 +1,4 @@
-import type { ThreadId } from "@farstep/contract/Ids";
+import { ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULES,
   grantHolds,
@@ -13,6 +13,7 @@ import {
   type Merges,
   QueuedMerge,
 } from "@farstep/contract/Merge";
+import type { DiffFile } from "@farstep/contract/Review";
 import { Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
 import * as Rule from "./MergeRule.ts";
+import * as MergeSeen from "./MergeSeen.ts";
 
 /**
  * The merge queue of one project. It decides which finished change may merge, and lets one
@@ -38,6 +40,16 @@ export interface OpenChange {
   /** Added and removed lines; null when not known. */
   readonly lines: number | null;
 }
+
+/** The change that a card asks to merge, at the commit that the person sees. */
+export const MergeAsked = Schema.Struct({
+  threadId: ThreadId,
+  repository: Schema.String,
+  head: Schema.String,
+  patch: Schema.NullOr(Schema.String),
+});
+
+export type MergeAsked = typeof MergeAsked.Type;
 
 /** What a thread needs to merge one change. */
 export const Ticket = Schema.Struct({
@@ -88,15 +100,40 @@ export interface Deps {
     thread: ThreadId,
     repository: string,
   ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
-  /** What the review agents say: still at work, a reason not to merge, and if it is proved. */
+  /**
+   * What the review agents say: still at work, a reason not to merge, and if it is proved.
+   * `finding` is a serious problem that one of them saw in this commit, also while others work.
+   */
   readonly reviews: (
     thread: ThreadId,
     repository: string,
   ) => Effect.Effect<
-    { readonly running: boolean; readonly problem: string | null; readonly proved: boolean },
+    {
+      readonly running: boolean;
+      readonly problem: string | null;
+      readonly finding: string | null;
+      readonly proved: boolean;
+    },
     never,
     RuntimeContext
   >;
+  /** Every file of a change with its lines. Null: not all could be read. */
+  readonly diffOf: (
+    thread: ThreadId,
+    repository: string,
+  ) => Effect.Effect<ReadonlyArray<DiffFile> | null, never, RuntimeContext>;
+  /** What people wrote to the thread since this time. */
+  readonly saidSince: (
+    thread: ThreadId,
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
+  /** What is substantially different since the yes, in words for the person, or null. */
+  readonly substantial: (
+    thread: ThreadId,
+    compared: Omit<MergeSeen.Compared, "task">,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** A merge that a person said yes to stopped, and only a person or a new yes moves it. */
+  readonly stopped: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Give a thread the ticket. False: a turn runs in it. */
   readonly start: (
     thread: ThreadId,
@@ -132,6 +169,21 @@ export interface Deps {
   /** Run `advance` after this time. A sooner run that is planned already may move. */
   readonly later: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** A person's yes to a change. It lasts until the change is merged, or is another change. */
+const Yes = Schema.Struct({
+  /** The commit that they said yes to. */
+  head: Schema.String,
+  patch: Schema.NullOr(Schema.String),
+  at: Schema.Number,
+  /** The newest commit, and when it came. */
+  latest: Schema.String,
+  movedAt: Schema.Number,
+  /** The last commit that was compared, and why it needs a new yes; null when it does not. */
+  compared: Schema.NullOr(
+    Schema.Struct({ head: Schema.String, reason: Schema.NullOr(Schema.String) }),
+  ),
+});
 
 const Item = Schema.Struct({
   ...QueuedMerge.fields,
@@ -172,6 +224,10 @@ export const openChanges = (thread: ThreadSummary): ReadonlyArray<OpenChange> =>
 
 const itemKey = (id: string) => `merge:${id}`;
 const heldKey = (id: string) => `merge-held:${id}`;
+const yesKey = (id: string) => `merge-yes:${id}`;
+
+/** What the change was at the yes. It is large, so it is not in the list of the yeses. */
+const seenKey = (id: string) => `merge-seen:${id}`;
 const recordKey = (id: string) => `merge-record:${id}`;
 const idOf = (thread: string, repository: string) => `${thread}:${repository}`;
 
@@ -181,6 +237,8 @@ export const MAX_FIX_ROUNDS = 3;
 const RECORDS_KEPT = 30;
 
 const TAKEN_OUT = "You took it out of the merge queue.";
+
+const CALLED_OFF = "Your agent took it out of the merge queue, because you asked to wait.";
 
 const LOOK_MS = 60_000;
 
@@ -193,6 +251,10 @@ const WATCH_MS = 60 * 60_000;
 
 const byItself = (allowed: MergeAllowed) =>
   MergeAllowed.guards.Rule(allowed) || MergeAllowed.guards.Grant(allowed);
+
+/** Whether a yes to one commit holds for the change as it is now. */
+const covers = (yes: { readonly head: string; readonly patch: string | null }, now: OpenChange) =>
+  yes.head === now.head || (yes.patch !== null && yes.patch === now.patch);
 
 const isDone = (thread: ThreadSummary) =>
   thread.state === "ReadyForReview" &&
@@ -241,12 +303,12 @@ export const make = (deps: Deps) => {
       ? undefined
       : deps.changesOf(thread).find((change) => change.repository === repository);
 
-  /** Leave a change to a person, and say why. */
+  /** Leave a change to a person, and say why. `known`: they hear of it in another way. */
   const hold = (
-    item: Pick<Item, "id" | "threadId" | "repository">,
+    item: Pick<Item, "id" | "threadId" | "repository" | "allowed">,
     head: string,
     reason: string,
-    { forReview = false, refused = false } = {},
+    { forReview = false, refused = false, known = false } = {},
   ) =>
     Effect.gen(function* () {
       yield* kv.remove(itemKey(item.id));
@@ -258,15 +320,113 @@ export const make = (deps: Deps) => {
         forReview,
         refused,
       });
+
+      if (!byItself(item.allowed) && !known) yield* deps.stopped(item.threadId);
     });
 
-  const add = (thread: ThreadSummary, change: OpenChange, allowed: MergeAllowed, asIs = false) =>
+  const yesAt = (id: string) => kv.get(Yes, yesKey(id)).pipe(Effect.map(Option.getOrNull));
+
+  const dropYes = (id: string) => Effect.andThen(kv.remove(yesKey(id)), kv.remove(seenKey(id)));
+
+  const seenNow = (threadId: ThreadId, repository: string, head: string) =>
+    Effect.gen(function* () {
+      const files = yield* deps.diffOf(threadId, repository);
+      const change = changeOf(yield* deps.thread(threadId), repository);
+
+      // A push came between: these files are not known to be the ones of this commit.
+      return files === null || change?.head !== head ? null : yield* MergeSeen.seenFiles(files);
+    });
+
+  /** Keep what a person said yes to. */
+  const keepYes = (threadId: ThreadId, change: OpenChange) =>
+    Effect.gen(function* () {
+      const id = idOf(threadId, change.repository);
+      const at = deps.now();
+
+      yield* kv.remove(seenKey(id));
+      yield* kv.put(Yes, yesKey(id), {
+        head: change.head,
+        patch: change.patch,
+        at,
+        latest: change.head,
+        movedAt: at,
+        compared: null,
+      });
+
+      const files = yield* seenNow(threadId, change.repository, change.head);
+      const now = yield* yesAt(id);
+
+      if (files !== null && now?.head === change.head && now.at === at)
+        yield* kv.put(Schema.Array(MergeSeen.SeenFile), seenKey(id), files);
+    });
+
+  /** Why the change is no longer what a person said yes to; null when it is. */
+  const differs = (threadId: ThreadId, change: OpenChange, yes: typeof Yes.Type) =>
+    Effect.gen(function* () {
+      const id = idOf(threadId, change.repository);
+
+      const before = Option.getOrNull(yield* kv.get(Schema.Array(MergeSeen.SeenFile), seenKey(id)));
+
+      const now = yield* seenNow(threadId, change.repository, change.head);
+
+      if (before === null || now === null) return "Farstep could not compare the new commits.";
+
+      const differences = MergeSeen.differences(before, now);
+      const rule = mergeRuleOf(yield* rules, change.repository);
+
+      const [asking] =
+        Rule.askingFiles(
+          rule,
+          differences.map((file) => file.path),
+        ) ?? [];
+
+      if (asking !== undefined) return `${asking} is different, and it always asks.`;
+
+      return yield* deps.substantial(threadId, {
+        change: (yield* deps.thread(threadId))?.title ?? "",
+        differences,
+        messages: yield* deps.saidSince(threadId, yes.at),
+      });
+    });
+
+  /**
+   * Why a person must say yes again to the change as it is now, or null. `since`: words from
+   * before that time are not about the new work.
+   */
+  const newQuestion = (threadId: ThreadId, change: OpenChange) =>
+    Effect.gen(function* () {
+      const id = idOf(threadId, change.repository);
+      const yes = yield* yesAt(id);
+
+      if (yes === null || covers(yes, change)) return null;
+
+      if (yes.compared?.head === change.head)
+        return yes.compared.reason === null
+          ? null
+          : { reason: yes.compared.reason, since: yes.movedAt };
+
+      const reason = yield* differs(threadId, change, yes);
+      const now = yield* yesAt(id);
+
+      // The comparison took a call: a person can have said yes to the new work, or taken it back.
+      if (now?.at === yes.at)
+        yield* kv.put(Yes, yesKey(id), { ...now, compared: { head: change.head, reason } });
+
+      return reason === null ? null : { reason, since: now?.movedAt ?? yes.movedAt };
+    });
+
+  /** `renews`: a person said yes to exactly this commit, also when an older yes still stands. */
+  const add = (
+    thread: ThreadSummary,
+    change: OpenChange,
+    allowed: MergeAllowed,
+    { asIs = false, renews = false } = {},
+  ) =>
     Effect.gen(function* () {
       const id = idOf(thread.id, change.repository);
       const before = yield* itemAt(id);
 
-      yield* kv.remove(heldKey(id));
-      yield* save({
+      const item: Item = {
         id,
         threadId: thread.id,
         title: thread.title,
@@ -279,7 +439,21 @@ export const make = (deps: Deps) => {
         startedAt: before?.startedAt ?? 0,
         rounds: before?.rounds ?? 0,
         asIs,
-      });
+      };
+
+      yield* kv.remove(heldKey(id));
+      yield* save(item);
+
+      if (byItself(allowed)) return;
+
+      const yes = yield* yesAt(id);
+
+      // The old yes stays the measure while it holds. Else many small steps make a large one.
+      if (yes !== null && (yes.compared?.reason ?? null) === null && !renews) return;
+
+      // Nobody saw the end of work that still goes on: what goes to the merge first counts.
+      if (MergeAllowed.guards.Person(allowed) && thread.state === "Working") yield* dropYes(id);
+      else yield* keepYes(thread.id, change);
     });
 
   /** Put the finished changes of a thread in the queue, when a rule or a grant may allow them. */
@@ -323,6 +497,28 @@ export const make = (deps: Deps) => {
     yield* deps.later(0);
   });
 
+  /** Whether an item is still as it was before a call. */
+  const unchanged = (item: Item) =>
+    Effect.map(
+      itemAt(item.id),
+      (now) =>
+        now !== null &&
+        now.ticket === item.ticket &&
+        now.state === item.state &&
+        JSON.stringify(now.allowed) === JSON.stringify(item.allowed),
+    );
+
+  /** A review found a problem and its agent gets it now: the yes waits for that repair. */
+  const forFinding = (item: Item) =>
+    Effect.gen(function* () {
+      const note = "Its thread fixes what a review found";
+
+      if (item.state !== "waiting" || item.note !== note)
+        yield* save({ ...item, state: "waiting", note, ticket: null });
+
+      return false;
+    });
+
   /** Look at the first change of one repository that can go on. */
   const next = (item: Item, broken: MergeRecord | undefined) =>
     Effect.gen(function* () {
@@ -340,8 +536,6 @@ export const make = (deps: Deps) => {
         return false;
       }
 
-      const approved = MergeAllowed.guards.Approval(item.allowed) ? item.allowed : null;
-
       const rests =
         thread.state === "ReadyForReview" ||
         thread.state === "Idle" ||
@@ -350,14 +544,29 @@ export const make = (deps: Deps) => {
 
       if (!rests) return yield* note("Waits for its thread");
 
-      if (
-        approved !== null &&
-        approved.head !== change.head &&
-        (approved.patch === null || approved.patch !== change.patch)
-      ) {
-        yield* hold(item, change.head, "It changed after you approved it. Look at it again.");
+      if (!byItself(item.allowed)) {
+        const yes = yield* yesAt(item.id);
 
-        return false;
+        // From before Farstep kept what a person said yes to.
+        const isUnknown =
+          yes === null &&
+          MergeAllowed.guards.Approval(item.allowed) &&
+          !covers(item.allowed, change);
+
+        const question = isUnknown
+          ? { reason: "It has new commits." }
+          : yield* newQuestion(thread.id, change);
+
+        // The comparison took a call: a person can have taken it out, or said yes again.
+        if (!(yield* unchanged(item))) return false;
+
+        if (question !== null) {
+          yield* hold(item, change.head, `It changed since your yes: ${question.reason}`);
+
+          return false;
+        }
+
+        if (yes === null) yield* keepYes(thread.id, change);
       }
 
       if (byItself(item.allowed) && !isDone(thread)) {
@@ -371,10 +580,19 @@ export const make = (deps: Deps) => {
 
       const said = yield* deps.reviews(item.threadId, item.repository);
 
-      if (said.running && item.asIs !== true) return yield* note("Waits for its review");
+      if (item.asIs !== true && byItself(item.allowed)) {
+        if (said.running) return yield* note("Waits for its review");
 
-      if (said.problem !== null && item.asIs !== true) {
-        yield* hold(item, change.head, said.problem, { forReview: true });
+        if (said.problem !== null) {
+          yield* hold(item, change.head, said.problem, { forReview: true });
+
+          return false;
+        }
+      } else if (item.asIs !== true && said.finding !== null) {
+        // A person said yes. That does not wait for a review, but what one found still counts.
+        if (said.running) return yield* forFinding(item);
+
+        yield* hold(item, change.head, said.finding, { forReview: true });
 
         return false;
       }
@@ -515,35 +733,30 @@ export const make = (deps: Deps) => {
 
   const repair = (item: Item, head: string, kind: "conflict" | "checks", text: string) =>
     Effect.gen(function* () {
-      const approval = MergeAllowed.guards.Approval(item.allowed);
-
       if (item.rounds >= MAX_FIX_ROUNDS) {
         const reason = `It could not merge after ${MAX_FIX_ROUNDS} repairs. Look at it, then tell your agent what to do.`;
 
-        yield* hold(item, head, reason);
+        yield* hold(item, head, reason, { known: true });
         yield* deps.waitForOwner(item.threadId, reason);
 
         return;
       }
 
-      if (approval)
-        yield* hold(item, head, "It had to be repaired after you approved it. Look at it again.");
-      else
-        yield* save({
-          ...item,
-          state: "fixing",
-          note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
-          ticket: null,
-          rounds: item.rounds + 1,
-          // Nobody saw the repaired change yet: that one has to pass.
-          asIs: false,
-        });
+      yield* save({
+        ...item,
+        state: "fixing",
+        note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
+        ticket: null,
+        rounds: item.rounds + 1,
+        // Nobody saw the repaired change yet: that one has to pass.
+        asIs: false,
+      });
 
       yield* deps.ask(
         item.threadId,
         `merge:${kind}:${item.id}:${item.ticket ?? ""}`,
         text,
-        `${kind === "conflict" ? "The change conflicts with newer work." : "The checks failed on top of newer work."} Your agent fixes it now${approval ? "." : ", and it then goes back in the merge queue."}`,
+        `${kind === "conflict" ? "The change conflicts with newer work." : "The checks failed on top of newer work."} Your agent fixes it now, and it then goes back in the merge queue.`,
       );
     });
 
@@ -659,26 +872,87 @@ export const make = (deps: Deps) => {
 
         if (changes.length === 0) return "That thread has nothing to merge.";
 
-        yield* Effect.forEach(changes, (change) => add(thread, change, allowed), {
-          discard: true,
+        yield* Effect.forEach(
+          changes,
+          (change) => add(thread, change, allowed, { renews: MergeAllowed.guards.Person(allowed) }),
+          { discard: true },
+        );
+        yield* deps.later(0);
+
+        return null;
+      }),
+
+    /**
+     * A person said yes on a card to one commit: put it in the queue. A string is why not, such
+     * as newer work that they did not see.
+     */
+    approve: ({ threadId, repository, head, patch }: MergeAsked) =>
+      Effect.gen(function* () {
+        const thread = yield* deps.thread(threadId);
+        const change = changeOf(thread, repository);
+
+        if (thread === null || change === undefined) return "That thread has nothing to merge.";
+
+        if (!covers({ head, patch }, change)) return "It changed after the card.";
+
+        yield* add(thread, change, MergeAllowed.cases.Approval.make({ head, patch }), {
+          renews: true,
         });
         yield* deps.later(0);
 
         return null;
       }),
 
-    /** A person takes a thread out of the queue: a rule does not put these commits back. */
-    leave: (threadId: ThreadId) =>
+    /** Whether a person's yes put this change in the queue already, as it is now. */
+    allowed: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const item = yield* itemAt(idOf(threadId, repository));
+        const change = changeOf(yield* deps.thread(threadId), repository);
+
+        if (item === null || change === undefined || byItself(item.allowed)) return false;
+
+        // While it merges, newer work of the base moves its commit.
+        return item.state === "merging" || (yield* newQuestion(threadId, change)) === null;
+      }),
+
+    /**
+     * What is substantially different since a person's yes, or null when there was none or it
+     * still holds. Words from before `since` are not about the new work.
+     */
+    changedSince: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const change = changeOf(yield* deps.thread(threadId), repository);
+
+        return change === undefined ? null : yield* newQuestion(threadId, change);
+      }),
+
+    /**
+     * A person takes a thread out of the queue, or their agent does when they ask it to wait. A
+     * rule does not put these commits back. Gives how many changes were in the queue.
+     */
+    leave: (threadId: ThreadId, byAgent = false) =>
       Effect.gen(function* () {
         const thread = yield* deps.thread(threadId);
         const mine = (yield* items).filter((item) => item.threadId === threadId);
 
         for (const item of mine)
-          yield* hold(item, changeOf(thread, item.repository)?.head ?? "", TAKEN_OUT);
+          yield* hold(
+            item,
+            changeOf(thread, item.repository)?.head ?? "",
+            byAgent ? CALLED_OFF : TAKEN_OUT,
+            { known: true },
+          );
+
+        // Also for one that is not in the queue now: the yes was taken back.
+        if (thread !== null)
+          for (const { repository } of deps.changesOf(thread))
+            yield* dropYes(idOf(threadId, repository));
 
         if (mine.some((item) => item.ticket !== null)) yield* deps.look(threadId);
 
         yield* deps.later(0);
+
+        return mine.length;
       }),
 
     /**
@@ -699,15 +973,20 @@ export const make = (deps: Deps) => {
           const { repository, head } = change;
           const kept = yield* kv.get(Held, heldKey(idOf(threadId, repository)));
 
+          const said = yield* deps.reviews(threadId, repository);
+
           const isKnownBad =
             (Option.isSome(kept) && kept.value.head === head && kept.value.refused === true) ||
-            (yield* deps.reviews(threadId, repository)).problem !== null ||
+            (said.problem ?? said.finding) !== null ||
             (yield* deps.checks(threadId, repository, head))?.state === "failure";
 
           // Work that still goes on is not what the person saw.
           const asIs = isKnownBad && thread.state !== "Working";
 
-          yield* add(thread, change, MergeAllowed.cases.Person.make({ by }), asIs);
+          yield* add(thread, change, MergeAllowed.cases.Person.make({ by }), {
+            asIs,
+            renews: true,
+          });
         }
 
         yield* deps.later(0);
@@ -722,7 +1001,18 @@ export const make = (deps: Deps) => {
 
         if (item === null || item.ticket !== ticket) return "It is not in the merge queue now.";
 
-        if (!byItself(item.allowed)) return null;
+        if (!byItself(item.allowed)) {
+          if (item.asIs === true) return null;
+
+          const { finding } = yield* deps.reviews(threadId, repository);
+
+          if (finding === null) return null;
+
+          yield* forFinding(item);
+          yield* deps.later(0);
+
+          return "A review found a problem in it.";
+        }
 
         const rule = mergeRuleOf(yield* rules, repository);
         const given = yield* grant;
@@ -785,6 +1075,7 @@ export const make = (deps: Deps) => {
 
           yield* kv.remove(itemKey(id));
           yield* kv.remove(heldKey(id));
+          yield* dropYes(id);
           yield* deps.later(0);
 
           return;
@@ -814,7 +1105,11 @@ export const make = (deps: Deps) => {
             save({ ...item, state: "waiting", note: "Waits for its place", ticket: null }),
           Busy: () =>
             save({ ...item, state: "waiting", note: "Waits for its thread", ticket: null }),
-          Stopped: () => kv.remove(itemKey(id)),
+          // What a person allowed goes on, unless its thread ended (`next`).
+          Stopped: () =>
+            byItself(item.allowed)
+              ? kv.remove(itemKey(id))
+              : save({ ...item, state: "waiting", note: "Waits for its place", ticket: null }),
           Refused: ({ reason }) => hold(item, head, reason, { refused: true }),
         });
         yield* deps.later(0);
@@ -878,6 +1173,15 @@ export const make = (deps: Deps) => {
               yield* kv.remove(heldKey(idOf(item.threadId, item.repository)));
           }
 
+        for (const [key, yes] of yield* kv.list(Yes, yesKey(`${thread.id}:`))) {
+          const id = key.slice(yesKey("").length);
+          const change = changeOf(thread, id.slice(thread.id.length + 1));
+
+          if (change === undefined) yield* dropYes(id);
+          else if (change.head !== yes.latest)
+            yield* kv.put(Yes, key, { ...yes, latest: change.head, movedAt: deps.now() });
+        }
+
         yield* consider(thread);
 
         if (mine.length > 0 || (yield* items).some((item) => item.threadId === thread.id))
@@ -910,6 +1214,9 @@ export const make = (deps: Deps) => {
         for (const item of yield* held)
           if (item.threadId === threadId)
             yield* kv.remove(heldKey(idOf(item.threadId, item.repository)));
+
+        for (const [key] of yield* kv.list(Yes, yesKey(`${threadId}:`)))
+          yield* dropYes(key.slice(yesKey("").length));
 
         yield* deps.later(0);
       }),

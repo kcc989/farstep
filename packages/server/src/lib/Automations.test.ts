@@ -125,6 +125,12 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
       }),
     later: (job) => Effect.sync(() => void jobs.push(job)),
     arm: (id, schedule) => Effect.sync(() => void armed.set(id, schedule?.cron ?? null)),
+    mcp: {
+      listen: () => Effect.succeed(null),
+      keep: () => Effect.void,
+      problems: Effect.succeed(new Map()),
+      adopt: Effect.succeed([]),
+    },
   });
 
   const add = async (draft: Partial<AutomationDraft>) => {

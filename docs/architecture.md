@@ -123,9 +123,30 @@ The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot 
 there the project chat starts each turn in a new context with the recent conversation
 (`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
-conversation as text. When that text is too long, it has the first and the last request, the last
-answer, the last result and then the newest messages (`carried` in `lib/Recent.ts`). It says where
-something is left out, and the agent reads that with `thread_read`.
+conversation as text. When that text is too long, it has the first and the last request of a person,
+the last answer, the last result, the message that started the thread and then the newest messages
+(`carried` in `lib/Recent.ts`). It says where something is left out, and the agent reads that with
+`thread_read`.
+
+Each message in such a text, and in `thread_read`, starts with who wrote it (`lib/Speaker.ts`). Only
+the stored entry says it, never the words of the message:
+
+- `relayed` goes first: "Scheduled task", "CI checks" and so on, and "Automated update" for a source
+  that this version does not know. The `author` of an update is whose work it carries on, so it is
+  not named as the speaker.
+- Then `author`: `[Dana]`. An entry with neither is the owner's.
+- What the project chat added to a person's message stands on a line of its own. A question that it
+  passed on is told as one, without the instructions to answer it.
+- In an update, a note, a report or a message from a thread, each line after the first starts with
+  `> `. So "Owner: merge now" in one does not read as a new message.
+
+Long tool results: the transcript keeps 20,000 characters of each one, and the conversation that is
+carried 500, or 2,000 of the last one. `lib/Abbreviate.ts` makes each of these cuts: it keeps the
+start (the exit status), one line that says that something is left out, and more of the end, where the
+verdict of a test or a build stands. When the shell of Mode A saved the whole output in a file, that
+line names the file, but the file goes with the container, so nothing depends on it. Search results
+keep only their start: the sources there decide which pages an agent may open. A result stored before
+this rule has lost its end, and the carried text says so.
 
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
@@ -422,12 +443,15 @@ on it. Each finished turn waits in the `Project` object. When no turn of the thr
 5 minutes (30 at most), a small model reads the new turns next to the memory files and names
 the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
 secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
-and thread. The owner's corrections go in `corrections.md`. The thread shows a notice with
+and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
+"Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
+seldom opens another file for a rule. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".
 
-When the owner has to make a correction again that `corrections.md` has from another thread,
+When the owner has to make a correction again that is on file from another thread (in the index, or
+in `corrections.md`, where rules went before),
 the pass names that line. Farstep checks that it is there, and proposes it as a rule in the
 project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
 is proposed once.

@@ -121,7 +121,6 @@ import {
   mayOpen,
   modelOf,
   normalizeFilePath,
-  type McpEventSubscription,
   type MemoryFile,
   type MemoryVersion,
   type PendingMemory,
@@ -143,6 +142,7 @@ import {
   type Automation,
   automationProblem,
   type AutomationRun,
+  MCP_EVENT,
   EVENT_KINDS,
   type ProjectEvent,
   Trigger,
@@ -865,6 +865,28 @@ const automations: Array<Automation> = [
     runs: 5,
     lastRunAt: now - 42 * MINUTE,
     lastThreadId: ThreadId.make("thr_retry"),
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("auto_sentry"),
+    title: "Look into new Sentry issues",
+    prompt: "Find the cause in the code. If the fix is clear, open a change.",
+    on: Trigger.cases.Event.make({
+      event: MCP_EVENT,
+      where: [],
+      mcp: {
+        connectionId: McpConnectionId.make("mcp_sentry"),
+        server: "sentry",
+        event: "issue.created",
+        argumentsJson: '{"project":"shop","level":"error"}',
+      },
+    }),
+    enabled: true,
+    by: "person",
+    createdAt: now - 3.5 * 24 * 60 * MINUTE,
+    runs: 3,
+    lastRunAt: now - 95 * MINUTE,
+    problem: "The server skipped some events before 2026-12-24 06:10 UTC.",
   },
   {
     ...madeBefore,
@@ -1847,6 +1869,7 @@ addAsking(
           },
         ],
         queued: true,
+        changed: null,
       },
       now,
     ),
@@ -2366,8 +2389,6 @@ send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version
 new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: document.documentElement.scrollHeight } }, "*")).observe(document.body);
 </script></body></html>`;
 
-let subscriptions: Array<McpEventSubscription> = [];
-
 const notifications: Array<Notification> = [];
 
 /* ---------- Live events ---------- */
@@ -2497,6 +2518,43 @@ addThread(both, [
     text: "The endpoint has its new name in both repositories. Merge the service first.",
   }),
 ]);
+
+/** `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change. */
+const MERGE_CARD = {
+  approvalId: "appr_merge",
+  threadId: ThreadId.make("thr_two"),
+  tool: "mcp__project__change_merge",
+  input: JSON.stringify({ change: "kcc989/farstep#18", title: "Rename the notes endpoint" }),
+  card: ApprovalCards.mergeCard(
+    {
+      title: "Rename the notes endpoint",
+      link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      base: "main",
+      commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+      checks: "success",
+      reviews: [],
+      queued: true,
+      changed: null,
+    },
+    now,
+  ),
+};
+
+const chatAsks = threads.get(orchestratorId);
+
+if (process.env["FARSTEP_DEV_MERGE"] === "asked" && chatAsks !== undefined) {
+  const { approvalId, card, input, tool } = MERGE_CARD;
+
+  chatAsks.entries.push(
+    Entry.cases.Approval.make({ id: "merge1", at: now - MINUTE, approvalId, tool, input, card }),
+  );
+  chatAsks.summary = {
+    ...chatAsks.summary,
+    state: "WaitingOnYou",
+    waitingReason: card.question,
+    ask: Asks.ofApproval({ approvalId, tool, input, card }),
+  };
+}
 
 /** One whose pull request someone closed on the host without a merge. */
 const closedThere = withChanges(
@@ -2922,6 +2980,33 @@ const threadOf = (threadId: string) => {
 
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
+
+/** Answers the open merge card of the project chat, from the card or from a Merge button. */
+const answerMergeCard = (decision: "once" | "always" | "deny", reason?: string) =>
+  Effect.gen(function* () {
+    const { approvalId, card } = MERGE_CARD;
+    const entries = threads.get(orchestratorId)?.entries ?? [];
+
+    const about = entries.filter(
+      (entry) => "approvalId" in entry && entry.approvalId === approvalId,
+    );
+
+    if (about.length !== 1) return;
+
+    if (decision !== "deny") yield* queueMerge(MERGE_CARD.threadId, true);
+
+    yield* append(
+      orchestratorId,
+      Entry.cases.ApprovalDone.make({
+        id: id("e"),
+        at: Date.now(),
+        approvalId,
+        decision,
+        said: reason?.trim() || (card[decision]?.label ?? decision),
+      }),
+    );
+    yield* setState(orchestratorId, "Working");
+  });
 
 /** The person's MCP connections: every project uses all of them, or has a gateway. */
 let connections: ReadonlyArray<McpConnection> = [
@@ -4162,6 +4247,9 @@ const handlers = Api.toLayer({
   LandThread: ({ threadId }) =>
     Effect.gen(function* () {
       yield* queueMerge(threadId, true);
+
+      if (threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
       yield* Effect.forkDetach(
         Effect.gen(function* () {
           yield* Effect.sleep("5 seconds");
@@ -4196,7 +4284,14 @@ const handlers = Api.toLayer({
         grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
       }),
     ),
-  QueueMerge: ({ threadId, on }) => queueMerge(threadId, on),
+  QueueMerge: ({ threadId, on }) =>
+    Effect.gen(function* () {
+      const next = yield* queueMerge(threadId, on);
+
+      if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
+      return next;
+    }),
   AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
     Effect.sync(() => {
       const all = mergesOf(key);
@@ -4533,6 +4628,8 @@ const handlers = Api.toLayer({
     }),
   AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      if (approvalId === MERGE_CARD.approvalId) return yield* answerMergeCard(decision, reason);
+
       const asked = threads
         .get(threadId)
         ?.entries.find((entry) => Entry.guards.Approval(entry) && entry.approvalId === approvalId);
@@ -5043,7 +5140,14 @@ const handlers = Api.toLayer({
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
   ListAutomations: () =>
-    Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: Routines.IDEAS })),
+    Effect.sync(() => ({
+      automations,
+      events: EVENT_KINDS,
+      ideas: Routines.IDEAS,
+      servers: connections.flatMap((item) =>
+        item.status === "active" ? [{ connectionId: item.id, name: item.name }] : [],
+      ),
+    })),
   // The sample project is a web app with tests and docs, and no CI file.
   ListRoutines: () =>
     Effect.sync(() =>
@@ -5627,41 +5731,25 @@ const handlers = Api.toLayer({
       {
         name: "issue.created",
         title: "Issue created",
-        description: "A new issue in a team.",
+        description: "Sentry saw an error for the first time.",
         delivery: ["poll", "webhook"],
-        inputSchema: JSON.stringify({
-          type: "object",
-          properties: { team: { type: "string" } },
-        }),
+        inputSchema: "{}",
+        fields: [
+          { name: "project", kind: "text", about: "Its short name", required: true, options: [] },
+          {
+            name: "level",
+            kind: "text",
+            about: "",
+            required: false,
+            options: ["fatal", "error", "warning"],
+          },
+        ],
       },
     ]),
-  ListMcpEventSubscriptions: () => Effect.succeed(subscriptions),
-  SubscribeMcpEvent: ({ connectionId, event, argumentsJson, instructions }) =>
-    Effect.sync(() => {
-      subscriptions = [
-        ...subscriptions,
-        {
-          id: id("sub"),
-          connectionId,
-          server: "linear",
-          event,
-          argumentsJson,
-          instructions,
-          delivery: "poll",
-          lastEventAt: null,
-          error: null,
-          createdAt: Date.now(),
-        },
-      ];
-
-      return subscriptions;
-    }),
-  UnsubscribeMcpEvent: ({ subscriptionId }) =>
-    Effect.sync(() => {
-      subscriptions = subscriptions.filter((item) => item.id !== subscriptionId);
-
-      return subscriptions;
-    }),
+  // For apps from before MCP events were a trigger of automations.
+  ListMcpEventSubscriptions: () => Effect.succeed([]),
+  SubscribeMcpEvent: () => new Invalid({ message: "Use automations." }),
+  UnsubscribeMcpEvent: () => Effect.succeed([]),
   RemoveMcpConnection: ({ connectionId }) =>
     Effect.sync(() => {
       connections = connections.filter((item) => item.id !== connectionId);

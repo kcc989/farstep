@@ -30,6 +30,8 @@ const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },
+  // The arguments of a server's event come from the server.
+  "server-event": { scene: "automations", shows: "warning" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
@@ -45,6 +47,17 @@ const FLOWS = {
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   merging: { scene: "general", shows: "Merge finished changes" },
+  // The card and the row are one question: an answer to either is an answer to both.
+  "merge-card": {
+    scene: "home",
+    shows: "Waits for its place",
+    data: { FARSTEP_DEV_MERGE: "asked" },
+  },
+  "merge-row": {
+    scene: "home",
+    shows: "said-appr_merge",
+    data: { FARSTEP_DEV_MERGE: "asked" },
+  },
   "model-menu": { scene: "thread", shows: "Extra high" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },

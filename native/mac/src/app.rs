@@ -37,8 +37,8 @@ use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
-    ListMcpEventSubscriptions, McpConnection, McpEventSubscription, NetworkAccess, ProjectCustomization,
-    SaveEnvironment, SaveEnvironmentPayload, SetupCache, UpdateProject, UpdateProjectPayload,
+    McpConnection, NetworkAccess, ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, SetupCache,
+    UpdateProject, UpdateProjectPayload,
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
@@ -200,7 +200,6 @@ pub struct Data {
     pub environment: Option<Environment>,
     /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
     pub setup_cache: Option<Option<SetupCache>>,
-    pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's automations, on that section of its settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
     /// The ready-made automations that fit the project.
@@ -2062,9 +2061,14 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 crate::principles::ask_files(s);
             }
             Update::Event(event) => {
+                let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
+                let before = state(s).filter(|_| s.read);
                 s.read = true;
                 apply(&mut s.data, *event);
                 crate::review::open_asked(s);
+                if before.is_some() && before != state(s) {
+                    crate::merging::refresh(s);
+                }
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
@@ -2592,13 +2596,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let Route::Plugins(project_id, Part::Connections) = route {
+    if let Route::Plugins(_, Part::Connections) = route {
         data_out.connections = client.call::<ListMcpConnections>(&()).ok();
-        if let Some(project_id) = project_id {
-            data_out.mcp_subscriptions = client
-                .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
-                .unwrap_or_default();
-        }
     }
 
     if let Route::ReviewAgents(project_id) = route {
@@ -3408,11 +3407,21 @@ pub fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDone
     s.approval_error = None;
     let payload =
         AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: reason.map(Some) };
+    let project_id = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        if client().call::<AnswerApproval>(&payload).is_err()
-            && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
+        let client = client();
+        let update = match client.call::<AnswerApproval>(&payload) {
+            Err(_) => Some(Update::ApprovalFailed(payload.approval_id)),
+            // A yes to a merge put the change in the queue.
+            Ok(_) => project_id.and_then(|id| {
+                let now = crate::merging::list(&client, &id)?;
+                Some(Update::Merges(id, crate::merging::News::Listed(now)))
+            }),
+        };
+        if let Some(update) = update
+            && sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
             wake();

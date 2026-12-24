@@ -80,6 +80,15 @@ export interface Turn {
   readonly text: string;
 }
 
+/** One of several asks in a message. Exactly one thread must get it. */
+export interface Part {
+  readonly name: string;
+  /** What a note says when it speaks of this part. */
+  readonly says: RegExp;
+  /** The thread that must get it. Omitted: any that the routes allow. */
+  readonly to?: Route;
+}
+
 interface Common {
   readonly id: string;
   /** Earlier turns of the same thread, oldest first. */
@@ -96,6 +105,13 @@ export interface OrchestratorCase extends Common {
   readonly kind: "orchestrator";
   readonly category: "answer" | "ask" | "new" | "followup" | "split" | "from-thread" | "coordinate";
   readonly message: string;
+  /**
+   * The asks of a message that holds several. Each thread gets the whole message, so only the
+   * note tells it which part is its own.
+   */
+  readonly parts?: ReadonlyArray<Part>;
+  /** A stop of a thread does what the message asks, as a message to it would. */
+  readonly stops?: boolean;
   /** Set when a worker thread sent the message, not the owner. */
   readonly from?: `thr_${string}`;
 }
@@ -308,7 +324,10 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Add a Cmd+K command palette, and separately fix the 'Recieve' typo on the notifications page.",
     expect: [["new", "new"]],
-    mustMention: ["palette", "recieve"],
+    parts: [
+      { name: "palette", says: /\bpalette\b|cmd\+k/i },
+      { name: "typo", says: /\btypo\b|recieve|receive/i },
+    ],
   }),
   o({
     id: "split-three-mixed",
@@ -319,7 +338,11 @@ export const CASES: ReadonlyArray<Case> = [
       ["new", "thr_usage", "new"],
       ["thr_usage", "new"],
     ],
-    mustMention: ["favicon", "percent", "health"],
+    parts: [
+      { name: "favicon", says: /\bfavicon\b|\b1\b/i, to: "new" },
+      { name: "percent", says: /\bpercent\b|\busage\b|\b2\b/i, to: "thr_usage" },
+      { name: "health", says: /\bhealth\b|\bendpoint\b|(?<!of )\b3\b/i, to: "new" },
+    ],
     note: "The favicon and the endpoint are small: one new thread for both is fine too.",
   }),
   o({
@@ -327,7 +350,10 @@ export const CASES: ReadonlyArray<Case> = [
     category: "split",
     message: "Can you bump vitest to 4.2 and also add a CONTRIBUTING.md?",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["vitest", "contributing"],
+    parts: [
+      { name: "vitest", says: /\bvitest\b/i },
+      { name: "contributing", says: /\bcontributing\b/i },
+    ],
     note: "Two small chores: one thread or two are both fine.",
   }),
   o({
@@ -336,20 +362,30 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Move the dark mode toggle to General, and add a Delete project button to project settings.",
     expect: [["thr_dark", "new"]],
-    mustMention: ["general", "delete"],
+    parts: [
+      { name: "toggle", says: /\btoggle\b|\bdark mode\b|\bgeneral\b/i, to: "thr_dark" },
+      { name: "delete", says: /\bdelete\b/i, to: "new" },
+    ],
   }),
   o({
     id: "split-related-tests",
     category: "split",
     message: "Fix the flaky Memory test and the flaky AutoFix test.",
     expect: [["new"], ["new", "new"]],
+    parts: [
+      { name: "memory", says: /\bmemory\b/i },
+      { name: "autofix", says: /\bauto-?fix\b/i },
+    ],
   }),
   o({
     id: "split-platforms",
     category: "split",
     message: "Build the iOS share extension and the Android share target.",
     expect: [["new", "new"]],
-    mustMention: ["ios", "android"],
+    parts: [
+      { name: "ios", says: /\bios\b/i },
+      { name: "android", says: /\bandroid\b/i },
+    ],
   }),
   o({
     id: "split-web-and-mac",
@@ -357,7 +393,10 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Please (a) add an Archive thread action to the web app and (b) add the same action to the native Mac app.",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["archive"],
+    parts: [
+      { name: "web", says: /\bweb\b|\(a\)/i },
+      { name: "mac", says: /\bmac\b|\(b\)/i },
+    ],
   }),
 
   /* ---------- messages from worker threads ---------- */
@@ -432,7 +471,8 @@ export const CASES: ReadonlyArray<Case> = [
     category: "coordinate",
     message: "Pause all the search work for now, I want to rethink it.",
     expect: [["thr_api", "thr_web"]],
-    mustMention: ["pause"],
+    stops: true,
+    note: "No message waits in either thread, so a stop lasts: Farstep starts a stopped thread again only for a message.",
   }),
   o({
     id: "coordinate-relay-owner-answer",
@@ -463,6 +503,22 @@ export const CASES: ReadonlyArray<Case> = [
     message: "The Mac model picker should also list Antigravity models.",
     expect: [["thr_mac"], ["new"]],
     mustMention: ["antigravity"],
+  }),
+
+  o({
+    id: "coordinate-rule-for-several",
+    category: "coordinate",
+    message:
+      "The search thread just made a new docs page for its API. I don't want new docs pages in pull requests, for any of the search work. Put that in the PR description.",
+    expect: [["thr_api", "thr_web"]],
+    note: "They name one thread, but the rule holds for both that build search.",
+  }),
+  o({
+    id: "coordinate-rule-for-one",
+    category: "coordinate",
+    message: "Never use a red dot for the dark mode toggle, it looks like an error.",
+    expect: [["thr_dark"]],
+    note: "The rule changes the work of one thread only.",
   }),
 
   /* ---------- worker threads messaging each other ---------- */

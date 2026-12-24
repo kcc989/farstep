@@ -103,6 +103,7 @@ import {
   automationProblem,
   DEFAULT_MAX_PER_DAY,
   EVENT_KINDS,
+  MCP_EVENT,
   Trigger,
 } from "@farstep/contract/Automation";
 import type { ScheduledTask } from "@farstep/contract/Schedule";
@@ -192,12 +193,14 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
+import * as MergeWords from "./lib/MergeWords.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
+import * as McpEvents from "./lib/McpEvents.ts";
 import * as McpServer from "./lib/McpServer.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
@@ -223,6 +226,7 @@ import {
   STEP_HEADER,
   UpcallBody,
 } from "./lib/Props.ts";
+import type { MergeAsked } from "./lib/MergeQueue.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
@@ -380,8 +384,8 @@ const ERROR_HOOKS = "/hooks/";
 /** The most characters of one error report. */
 const ERROR_LIMIT = 256 * 1024;
 
-/** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
-const MCP_EVENTS = "/mcp/events/";
+/** The size that the MCP Events extension permits for one delivery. */
+const MCP_EVENT_LIMIT = 256 * 1024;
 
 const escapeHtml = (text: string) =>
   text
@@ -452,6 +456,16 @@ const Mailer = Cloudflare.Email.SendEmail(
  */
 const apiOrigin = (headers: Readonly<Record<string, string | undefined>>) =>
   `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
+
+/** A project tells MCP servers its address. A local dev Api has none that they can reach. */
+const notePublicOrigin = <E, R>(
+  project: { readonly noteOrigin: (origin: string) => Effect.Effect<void, E, R> },
+  headers: Readonly<Record<string, string | undefined>>,
+) => {
+  const origin = apiOrigin(headers);
+
+  return /^https:\/\/(?:$|localhost|127\.)/.test(origin) ? Effect.void : project.noteOrigin(origin);
+};
 
 /** Where Linear sends the owner back, and where its webhooks go, from the Api's own origin. */
 const linearUrls = (headers: Readonly<Record<string, string | undefined>>) => {
@@ -537,11 +551,16 @@ const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
         cron: cron.trim().replace(/\s+/g, " "),
         timeZone: timeZone.trim() || "UTC",
       }),
-    Event: ({ event, where }) =>
-      Trigger.cases.Event.make({
+    Event: ({ event, where, mcp }) => {
+      const tidy = {
         event,
         where: where.map((filter) => ({ ...filter, like: filter.like.trim() })),
-      }),
+      };
+
+      return Trigger.cases.Event.make(
+        mcp !== undefined && event === MCP_EVENT ? { ...tidy, mcp } : tidy,
+      );
+    },
   }),
 });
 
@@ -2295,8 +2314,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string, about?: AskCard) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about);
+        const approve = (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merge);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2333,19 +2352,47 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
-          asked: (thread, repository, input) =>
+          changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
 
+              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
+
+              // The owner talks about a change in the project chat, in its thread, or here.
+              const chats = new Map<string, MergeWords.Line["chat"]>([
+                [threadId, "other"],
+                [info.orchestratorId, "project"],
+                [thread.id, "change"],
+              ]);
+
+              const heard = yield* Effect.forEach(
+                chats,
+                ([id, chat]) =>
+                  Effect.map(threads.getByName(id).heardOfMerge(tool, input), (said) =>
+                    said === null ? null : { ...said, chat },
+                  ),
+                { concurrency: "unbounded" },
+              );
+
+              // A message that no agent read yet can say something else.
+              if (heard.includes(null)) return null;
+
               return yield* stub.mergeWords(
-                `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`,
+                tool,
                 input,
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
+                MergeWords.together(
+                  heard.filter((said) => said !== null),
+                  since,
+                ),
               );
             }),
+          stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
+          mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
           mergePull: (slug, number, head) =>
@@ -2429,6 +2476,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
           deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
           automationRuns: (id) => project.automationRuns(id),
+          mcpEvents: (server) => project.mcpEventsOf(server),
           project: Effect.succeed(info),
           environment:
             info.environmentId === null
@@ -2795,7 +2843,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const mcpEventDelivery = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
         const [projectId = "", subscriptionId = ""] = url.pathname
-          .slice(MCP_EVENTS.length)
+          .slice(McpEvents.PATH.length)
           .split("/")
           .map((part) => decodeURIComponent(part));
 
@@ -2803,7 +2851,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (!known || subscriptionId === "") return HttpServerResponse.text("", { status: 410 });
 
+        const tooLarge = HttpServerResponse.text("", { status: 413 });
+
+        if (Number(request.headers["content-length"] ?? 0) > MCP_EVENT_LIMIT) return tooLarge;
+
         const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        if (body.length > MCP_EVENT_LIMIT) return tooLarge;
 
         const answer = yield* projects.getByName(projectId).mcpWebhook(
           subscriptionId,
@@ -5942,11 +5996,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           AnswerApproval: (payload) =>
-            threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) =>
-                stub.answerApproval(payload.approvalId, payload.decision, payload.reason),
-              ),
-            ),
+            Effect.gen(function* () {
+              const { approvalId, decision, reason, threadId } = payload;
+              const { stub, summary } = yield* threadOf(threadId);
+              const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+
+              // The queue takes the change now, so every list shows it. That answers the card too.
+              if (asked !== null)
+                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+
+              // A card about something else, or a change that is not as the card said: the agent
+              // calls its tool again.
+              yield* stub.answerApproval(approvalId, decision, reason);
+            }),
 
           ListMemory: (payload) =>
             memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
@@ -6302,11 +6364,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
               );
             }),
 
-          ListAutomations: (payload) =>
+          ListAutomations: (payload, { headers }) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.automations()),
-              Effect.map((automations) => ({
+              Effect.tap((stub) => notePublicOrigin(stub, headers)),
+              Effect.flatMap((stub) =>
+                Effect.all([stub.automations(), stub.eventServers()], { concurrency: 2 }),
+              ),
+              Effect.map(([automations, servers]) => ({
                 automations,
+                servers,
                 events: EVENT_KINDS,
                 ideas: Routines.IDEAS,
               })),
@@ -6326,9 +6392,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return Routines.offered(files.flatMap(Routines.traitsOf), automations);
             }),
 
-          SaveAutomation: (payload) =>
+          SaveAutomation: (payload, { headers }) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
+
+              yield* notePublicOrigin(stub, headers);
+
               const draft = tidyAutomation(payload.draft);
 
               const { routine } = payload;
@@ -6994,31 +7063,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               });
             }).pipe(asApiError),
 
-          ListMcpEvents: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.mcpEventTypes(payload.connectionId)),
-              Effect.catchTag("McpEventsError", (cause) =>
-                Effect.fail(new Invalid({ message: cause.message })),
-              ),
-            ),
-
-          ListMcpEventSubscriptions: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.mcpSubscriptions())),
-
-          SubscribeMcpEvent: (payload, { headers }) =>
+          ListMcpEvents: (payload, { headers }) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
-              const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+
+              yield* notePublicOrigin(stub, headers);
 
               return yield* stub
-                .mcpSubscribe(
-                  payload.connectionId,
-                  payload.event,
-                  payload.argumentsJson,
-                  payload.instructions,
-                  // A local dev Api has no public URL for webhooks: poll there.
-                  host === "" || host.startsWith("localhost") ? null : `https://${host}`,
-                )
+                .mcpEventTypes(payload.connectionId)
                 .pipe(
                   Effect.catchTag("McpEventsError", (cause) =>
                     Effect.fail(new Invalid({ message: cause.message })),
@@ -7026,10 +7078,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 );
             }),
 
-          UnsubscribeMcpEvent: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.mcpUnsubscribe(payload.subscriptionId)),
-            ),
+          // For apps from before MCP events were automations: those show them on their own page.
+          ListMcpEventSubscriptions: () => Effect.succeed([]),
+          SubscribeMcpEvent: () =>
+            new Invalid({ message: "Update the app, then use the Automations page for this." }),
+          UnsubscribeMcpEvent: () => Effect.succeed([]),
 
           StartMcpSignIn: (payload, { headers }) =>
             Effect.gen(function* () {
@@ -7612,7 +7665,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname.startsWith(ERROR_HOOKS) && request.method === "POST")
         return yield* errorReport(url, request);
 
-      if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
+      if (url.pathname.startsWith(McpEvents.PATH) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);
       }
 

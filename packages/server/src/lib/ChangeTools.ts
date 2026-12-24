@@ -17,6 +17,7 @@ import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
+import type { MergeAsked } from "./MergeQueue.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
 /**
@@ -55,28 +56,51 @@ export interface Deps {
     tool: string,
     input: string,
     about?: AskCard,
+    /** The change that a yes puts in the merge queue. */
+    merge?: MergeAsked,
   ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /**
-   * The words with which the owner asked for this merge in the caller's chat. Null: they did
-   * not, or a change like this needs their yes on a card.
+   * The words with which the owner asked for this merge, in the caller's chat, the project chat
+   * or the change's thread. Null: they did not, or a change like this needs a yes on a card.
    */
   readonly asked: (
     thread: ThreadSummary,
     repository: string,
     input: string,
+    /** Only words after this time count. */
+    since: number,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /**
+   * What is substantially different since the owner's last yes to this merge, and when that work
+   * came. Null: there was no yes, or it still holds.
+   */
+  readonly changedSince: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<
+    { readonly reason: string; readonly since: number } | null,
+    never,
+    RuntimeContext
+  >;
   /** Why the merge rule, or a grant, does not let this change in; null when it does. */
   readonly mergeProblem: (
     threadId: string,
     repository: string,
     hasChecks: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Whether a person's yes put this change in the merge queue already. */
+  readonly mergeAllowed: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Put a thread's change in the merge queue. A string is why not. */
   readonly queueMerge: (
     threadId: string,
     repository: string,
     allowed: MergeAllowed,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take a thread's changes out of the merge queue. Gives how many were in it. */
+  readonly stopMerge: (threadId: string) => Effect.Effect<number, never, RuntimeContext>;
   /** Merge a change that no thread made, at this commit. The owner approved it. */
   readonly mergePull: (
     slug: string,
@@ -193,8 +217,11 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. The owner's own words in this chat ("merge it", "merge it when it passes"), the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there, for exactly the commit that is at its tip now. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which waits for them, brings the change up to date, runs its checks again and then merges it. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card.`,
-    { change },
+    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which brings the change up to date, waits for its checks and then merges it. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
+    {
+      change,
+      stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
+    },
     [],
     false,
   ),
@@ -236,6 +263,7 @@ export const Args = Schema.Struct({
   repository: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   check: Schema.optional(Schema.String),
+  stop: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -555,6 +583,17 @@ const comment = (target: Target, text: string) =>
     return ok(`Commented: ${url}`);
   });
 
+const stopMerge = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const taken = target.thread === undefined ? 0 : yield* deps.stopMerge(target.thread.id);
+
+    return taken === 0
+      ? fail(`${refOf(target)} is not in the merge queue. If it is still open, nothing merges it.`)
+      : ok(`${refOf(target)} is out of the merge queue. It merges only when the owner asks again.`);
+  });
+
+const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);
+
 const merge = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const pull = target.host !== null ? yield* target.host.pull(target.slug, target.number) : null;
@@ -583,6 +622,14 @@ const merge = (deps: Deps, target: Target) =>
     const { thread } = target;
     const repository = target.host === null ? target.change.repository : target.slug;
 
+    // The owner pressed Merge in the app: no second question about it.
+    if (thread !== undefined && (yield* deps.mergeAllowed(thread.id, repository)))
+      return ok(
+        thread.id === deps.caller
+          ? "The owner allowed this merge, and the change is in the merge queue. It merges after this turn: end your turn now, and change nothing more."
+          : `The owner allowed this merge, and the change is in the merge queue. The thread "${thread.title}" shows the result. Do not wait for it.`,
+      );
+
     if (
       thread !== undefined &&
       (yield* deps.mergeProblem(thread.id, repository, ci.state !== "none")) === null
@@ -602,15 +649,20 @@ const merge = (deps: Deps, target: Target) =>
         : fail(`Not merged: ${problem}`);
     }
 
-    // The commit is in what the owner approves: a later push asks again.
+    // The commit is in what the owner approves. Only a substantial change after it asks again.
     const input = JSON.stringify({
       change: refOf(target),
       title: pull?.title ?? thread?.title ?? "",
       commit: ci.sha,
     });
 
-    // Only the queue waits for checks and reviews, so words are enough only for what goes in it.
-    const words = thread === undefined ? null : yield* deps.asked(thread, repository, input);
+    // Only the queue waits for checks, so words are enough only for what goes in it.
+    const changed = thread === undefined ? null : yield* deps.changedSince(thread.id, repository);
+
+    const words =
+      thread === undefined
+        ? null
+        : yield* deps.asked(thread, repository, input, changed?.since ?? 0);
 
     if (words === null) {
       const card = ApprovalCards.mergeCard(
@@ -625,11 +677,19 @@ const merge = (deps: Deps, target: Target) =>
           checks: ci.state,
           reviews,
           queued: thread !== undefined,
+          changed: changed?.reason ?? null,
         },
         Date.now(),
       );
 
-      const verdict = yield* deps.approve(MERGE_TOOL, input, card);
+      const verdict = yield* deps.approve(
+        MERGE_TOOL,
+        input,
+        card,
+        thread === undefined
+          ? undefined
+          : { threadId: thread.id, repository, head: ci.sha, patch: patchOf(target) },
+      );
 
       if (!verdict.ok) return fail(verdict.message);
     }
@@ -640,7 +700,7 @@ const merge = (deps: Deps, target: Target) =>
         repository,
         MergeAllowed.cases.Approval.make({
           head: ci.sha,
-          patch: target.host === null ? (target.change.patch ?? null) : null,
+          patch: patchOf(target),
         }),
       );
 
@@ -651,8 +711,8 @@ const merge = (deps: Deps, target: Target) =>
 
       return ok(
         thread.id === deps.caller
-          ? `${why}. The change merges after this turn, when its checks and reviews pass: end your turn now, and change nothing more.`
-          : `${why}. It is in the merge queue, which waits for its checks and reviews and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
+          ? `${why}. The change merges after this turn, when its checks pass: end your turn now, and change nothing more.`
+          : `${why}. It is in the merge queue, which waits for its checks and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
     }
 
@@ -760,7 +820,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
       case "change_comment":
         return yield* comment(target, args.text ?? "");
       case MERGE_TOOL:
-        return yield* merge(deps, target);
+        return yield* args.stop === true ? stopMerge(deps, target) : merge(deps, target);
       case "ci_status":
         return yield* status(deps, target);
       case "ci_log":

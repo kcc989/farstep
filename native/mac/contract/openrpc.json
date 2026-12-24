@@ -35716,6 +35716,30 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "mcp": {
+                            "type": "object",
+                            "properties": {
+                              "connectionId": {
+                                "type": "string"
+                              },
+                              "server": {
+                                "type": "string"
+                              },
+                              "event": {
+                                "type": "string"
+                              },
+                              "argumentsJson": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connectionId",
+                              "server",
+                              "event",
+                              "argumentsJson"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -35828,6 +35852,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "problem": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -35940,6 +35967,30 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "mcp": {
+                            "type": "object",
+                            "properties": {
+                              "connectionId": {
+                                "type": "string"
+                              },
+                              "server": {
+                                "type": "string"
+                              },
+                              "event": {
+                                "type": "string"
+                              },
+                              "argumentsJson": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connectionId",
+                              "server",
+                              "event",
+                              "argumentsJson"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -35981,6 +36032,25 @@
                   "on",
                   "target",
                   "maxPerDay"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "servers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "connectionId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "name"
                 ],
                 "additionalProperties": false
               }
@@ -36096,6 +36166,30 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "mcp": {
+                            "type": "object",
+                            "properties": {
+                              "connectionId": {
+                                "type": "string"
+                              },
+                              "server": {
+                                "type": "string"
+                              },
+                              "event": {
+                                "type": "string"
+                              },
+                              "argumentsJson": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "connectionId",
+                              "server",
+                              "event",
+                              "argumentsJson"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -36258,6 +36352,30 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "mcp": {
+                        "type": "object",
+                        "properties": {
+                          "connectionId": {
+                            "type": "string"
+                          },
+                          "server": {
+                            "type": "string"
+                          },
+                          "event": {
+                            "type": "string"
+                          },
+                          "argumentsJson": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connectionId",
+                          "server",
+                          "event",
+                          "argumentsJson"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -36388,6 +36506,30 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "mcp": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "event": {
+                          "type": "string"
+                        },
+                        "argumentsJson": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "server",
+                        "event",
+                        "argumentsJson"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -36500,6 +36642,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "problem": {
+              "type": "string"
             }
           },
           "required": [
@@ -36600,6 +36745,30 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "mcp": {
+                        "type": "object",
+                        "properties": {
+                          "connectionId": {
+                            "type": "string"
+                          },
+                          "server": {
+                            "type": "string"
+                          },
+                          "event": {
+                            "type": "string"
+                          },
+                          "argumentsJson": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connectionId",
+                          "server",
+                          "event",
+                          "argumentsJson"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -36758,6 +36927,30 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "mcp": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "event": {
+                          "type": "string"
+                        },
+                        "argumentsJson": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "server",
+                        "event",
+                        "argumentsJson"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -36870,6 +37063,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "problem": {
+              "type": "string"
             }
           },
           "required": [
@@ -37041,6 +37237,30 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "mcp": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "event": {
+                          "type": "string"
+                        },
+                        "argumentsJson": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "server",
+                        "event",
+                        "argumentsJson"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -37153,6 +37373,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "problem": {
+              "type": "string"
             }
           },
           "required": [
@@ -37376,6 +37599,9 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "source": {
+                "type": "string"
               }
             },
             "required": [
@@ -48285,6 +48511,46 @@
               },
               "inputSchema": {
                 "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "number",
+                        "boolean",
+                        "json"
+                      ]
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "kind",
+                    "about",
+                    "required",
+                    "options"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [

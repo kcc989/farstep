@@ -499,7 +499,6 @@ export const toolsFor = (caller: Caller) => {
         Report.TOOL,
         ANSWER_TOOL,
         ...TOOLS,
-        ...GoalTools.WORKER_TOOLS,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
     : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
@@ -969,9 +968,7 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
       const problem = yield* deps.report(given.value);
 
       return problem === null
-        ? ok(
-            "The report is saved, and the owner sees its summary. End your turn with no more text.",
-          )
+        ? ok("The report is saved, and the owner sees it. End your turn with no more text.")
         : fail(problem);
     }
 

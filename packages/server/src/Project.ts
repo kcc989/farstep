@@ -72,7 +72,7 @@ import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
-import type { MergeAllowed, MergeGrant, MergeRule } from "@farstep/contract/Merge";
+import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
@@ -133,7 +133,9 @@ import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
+import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
@@ -148,11 +150,6 @@ import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
-
-/** Runs one MCP event subscription's tick; set once the events host exists. */
-interface EventRunner {
-  run: (subscriptionId: string) => Effect.Effect<void, never, RuntimeContext>;
-}
 
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
 /** A thread that reads the change of another one: what it is told, its model and the commit. */
@@ -202,10 +199,16 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
   readonly criteria?: ReadonlyArray<string> | undefined;
 };
 
+interface MergeNews {
+  stopped: MergeQueue.Deps["stopped"];
+}
+
 /** Runs what an automation or its timer starts; set once the automations exist. */
 interface AutomationRunner {
   tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   fire: (job: Automations.Job) => Effect.Effect<void, never, RuntimeContext>;
+  /** The timer of a subscription to an MCP event. */
+  mcpTick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** When each recent message from one thread was sent. */
@@ -292,6 +295,8 @@ const newId = (prefix: string) =>
 const linearReplyFor = (
   previous: ThreadSummary | null,
   next: ThreadSummary,
+  /** The agent's own answer: the report can still be about the work before a follow-up. */
+  said: string | null,
 ): { readonly type: Linear.ActivityType; readonly body: string } | null => {
   // Only the end of a turn: not a merge, a resolve or a repeat of the same state.
   if (previous !== null && previous.state !== "Working") return null;
@@ -311,7 +316,7 @@ const linearReplyFor = (
 
   return {
     type: report.outcome === "failed" ? "error" : "response",
-    body: [report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
+    body: [said ?? report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
       .filter((part) => part !== "")
       .join("\n\n"),
   };
@@ -395,20 +400,23 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const threads = yield* Thread;
 
     /** Every path that a change touches; null when not all could be read. */
-    const filesOf = (id: ThreadId, repository: string) =>
+    const diffOf = (id: ThreadId, repository: string) =>
       threads
         .getByName(id)
         .diff(repository)
         .pipe(
-          Effect.map(({ diff }) =>
-            diff === null || diff.truncated
-              ? null
-              : diff.files.flatMap((file) =>
-                  file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-                ),
-          ),
+          Effect.map(({ diff }) => (diff === null || diff.truncated ? null : diff.files)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+
+    const filesOf = (id: ThreadId, repository: string) =>
+      Effect.map(
+        diffOf(id, repository),
+        (files) =>
+          files?.flatMap((file) =>
+            file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+          ) ?? null,
+      );
 
     /** The checks of a commit, read by the thread that made it. Null: not now. */
     const checksAt = (id: ThreadId, repository: string, commit: string) =>
@@ -1686,7 +1694,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (sessionId === null) return;
 
-          const reply = linearReplyFor(previous, next);
+          if (linearReplyFor(previous, next, null) === null) return;
+
+          const said = yield* threads
+            .getByName(next.id)
+            .saidLately()
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          const reply = linearReplyFor(previous, next, said);
 
           if (reply === null) return;
 
@@ -1928,6 +1943,11 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      // The news is made after the queue that it reads.
+      const mergeNews: MergeNews = {
+        stopped: () => Effect.void,
+      };
+
       const merges = MergeQueue.make({
         kv,
         now: () => Date.now(),
@@ -1941,6 +1961,26 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
           ),
+        diffOf,
+        saidSince: (id, since) => threads.getByName(id).saidSince(since),
+        substantial: (threadId, compared) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+
+            const run: AutoMode.RunModel<never> = (model, body) =>
+              Effect.tryPromise(() =>
+                // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                binding.run(model as Parameters<typeof binding.run>[0], body, {
+                  gateway: { id },
+                }),
+              );
+
+            const task = (yield* threads.getByName(threadId).firstUserText()) ?? "";
+
+            return yield* MergeSeen.substantial(run, { ...compared, task });
+          }),
+        stopped: (id) => mergeNews.stopped(id),
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
@@ -1973,12 +2013,47 @@ This project is shared, so it has no general memory: use only the project scope,
 
       mergeRunner.run = merges.advance;
 
+      /**
+       * A person said yes to a merge: every chat with an open card about it has its answer.
+       * `asker` is the chat whose card they pressed. With `asSeen` the change may merge
+       * with its problems, so its own thread gets no turn that could add work nobody saw.
+       */
+      const answerCards = (
+        threadId: ThreadId,
+        repository: string | null,
+        { asker, asSeen = false }: { readonly asker?: ThreadId; readonly asSeen?: boolean } = {},
+      ) =>
+        Effect.gen(function* () {
+          const waiting = (yield* summaries)
+            .filter((thread) => thread.state === "WaitingOnYou")
+            .map((thread) => thread.id);
+
+          const chats = new Set([(yield* info).orchestratorId, threadId, ...waiting]);
+
+          if (asker !== undefined) chats.add(asker);
+
+          yield* Effect.forEach(
+            chats,
+            (chat) =>
+              threads
+                .getByName(chat)
+                .mergeAnswered(threadId, repository, !asSeen || chat !== threadId)
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("project: a merge card stays open", cause),
+                  ),
+                ),
+            { concurrency: "unbounded", discard: true },
+          );
+        });
+
       /* ---------- events and automations ---------- */
 
       // The callbacks are made before the automations that they run, so they read them here.
       const automationRunner: AutomationRunner = {
         tick: () => Effect.void,
         fire: () => Effect.void,
+        mcpTick: () => Effect.void,
       };
 
       // The name is from before automations: timers that wait now were set under it.
@@ -1995,6 +2070,37 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* automationRunner.fire(job);
         }),
       );
+
+      const mcpTick = yield* Alchemy.makeCallback(
+        "mcpEvents",
+        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
+          yield* automationRunner.mcpTick(payload.subscriptionId);
+        }),
+      );
+
+      const mcpEvents = McpEvents.make({
+        kv,
+        signed: (id) =>
+          signed(id).pipe(
+            Effect.map(({ server }) => server),
+            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
+          ),
+        allowed: (id) => Effect.map(reachById(id), (found) => found !== null),
+        address: (id) =>
+          Effect.gen(function* () {
+            const origin = Option.getOrNull(yield* kv.get(Schema.String, "public-origin"));
+
+            return origin === null
+              ? null
+              : `${origin}${McpEvents.PATH}${encodeURIComponent((yield* info).id)}/${id}`;
+          }),
+        schedule: (subscriptionId, afterMs) =>
+          mcpTick
+            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
+            .pipe(Effect.orDie),
+        cancel: (subscriptionId) => mcpTick.cancel(subscriptionId).pipe(Effect.orDie),
+        emit: (draft) => emit(draft),
+      });
 
       const automations = Automations.make({
         kv,
@@ -2052,10 +2158,13 @@ This project is shared, so it has no general memory: use only the project scope,
             ? tick.cancel(id)
             : tick.schedule(id, { ...schedule, payload: { taskId: id } })
           ).pipe(Effect.orDie),
+        mcp: mcpEvents,
       });
 
       automationRunner.tick = automations.tick;
       automationRunner.fire = automations.fire;
+      // The list first: it takes over the subscriptions from before automations had them.
+      automationRunner.mcpTick = (id) => Effect.andThen(automations.list, mcpEvents.tick(id));
 
       /** Webhooks of a GitHub repository go to the projects that the first space lists for it. */
       const noteGithub = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) =>
@@ -2205,18 +2314,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
         // Read before this pass writes: a line it adds now was not said before.
         const repeats = exchanges.some((item) => item.person.trim() !== "")
-          ? Learn.repeatsIn(
-              known.find((file) => file.path === Learn.CORRECTIONS)?.content ?? null,
-              found.again,
-              thread.id,
-            )
+          ? Learn.repeatsIn(known, found.again, thread.id)
           : [];
 
         const author = MemoryRepo.threadAuthor(thread.title, thread.id);
         const stamp = Learn.stampOf(Date.now(), thread.id);
         const saved: Array<string> = [];
 
-        for (const change of found.changes) {
+        for (const change of Learn.placed(found.changes, exchanges)) {
           let lessons: ReadonlyArray<string> = [];
 
           const commit = yield* repo.change(
@@ -2439,56 +2544,6 @@ This project is shared, so it has no general memory: use only the project scope,
             .pipe(Effect.orDie);
         }),
       );
-
-      /* MCP events: each event starts work, like an automation. */
-      // The callback is made before the events host that it runs, so it reads it here.
-      const eventRunner: EventRunner = { run: () => Effect.void };
-
-      const eventTick = yield* Alchemy.makeCallback(
-        "mcpEvents",
-        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
-          yield* eventRunner.run(payload.subscriptionId);
-        }),
-      );
-
-      const events = McpEvents.make({
-        kv,
-        signed: (id) =>
-          signed(id).pipe(
-            Effect.map(({ connection, server }) => ({ server, name: connection.name })),
-            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
-          ),
-        schedule: (subscriptionId, afterMs) =>
-          eventTick
-            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
-            .pipe(Effect.ignore),
-        cancel: (subscriptionId) => eventTick.cancel(subscriptionId).pipe(Effect.ignore),
-        deliver: (subscription, title, task) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-            const requestId = `evt:${subscription.id}:${newId("e")}`;
-
-            if (project.kind === "conversation") {
-              yield* threads
-                .getByName(project.orchestratorId)
-                .send(
-                  task,
-                  requestId,
-                  yield* contextFor("orchestrator"),
-                  undefined,
-                  [],
-                  undefined,
-                  "event",
-                );
-
-              return;
-            }
-
-            yield* startWorker(title, task, requestId, "event");
-          }).pipe(Effect.ignore),
-      });
-
-      eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
 
       /** The thread whose agent asks to start one, or why it may not. */
       const starterOf = (from: string) =>
@@ -2835,6 +2890,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       newsRunner.run = news.look;
+      mergeNews.stopped = news.stopped;
 
       /** Whether this thread is the project chat, which plans the goal. */
       const isChat = (threadId: string) =>
@@ -3410,7 +3466,28 @@ This project is shared, so it has no general memory: use only the project scope,
         grantMerges: (grant: MergeGrant | null) => merges.giveGrant(grant),
 
         queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
-          merges.queue(threadId, repository, allowed),
+          Effect.gen(function* () {
+            const problem = yield* merges.queue(threadId, repository, allowed);
+
+            // A rule can still leave the change to the person.
+            if (problem === null && !MergeAllowed.guards.Rule(allowed))
+              yield* answerCards(threadId, repository);
+
+            return problem;
+          }),
+
+        /** A yes on the card of the chat `asker`. A string is why the queue does not take it. */
+        approveMerge: (asked: MergeQueue.MergeAsked, asker: ThreadId) =>
+          Effect.gen(function* () {
+            const problem = yield* merges.approve(asked);
+
+            if (problem === null) yield* answerCards(asked.threadId, asked.repository, { asker });
+
+            return problem;
+          }),
+
+        mergeAllowed: (threadId: ThreadId, repository: string) =>
+          merges.allowed(threadId, repository),
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
@@ -3418,9 +3495,19 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeNeedsCard: (threadId: ThreadId, repository: string) =>
           merges.needsCard(threadId, repository),
 
-        leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
+        mergeChanged: (threadId: ThreadId, repository: string) =>
+          merges.changedSince(threadId, repository),
 
-        pressMerge: (threadId: ThreadId, by: Author | null) => merges.press(threadId, by),
+        leaveQueue: (threadId: ThreadId, byAgent = false) => merges.leave(threadId, byAgent),
+
+        pressMerge: (threadId: ThreadId, by: Author | null) =>
+          Effect.gen(function* () {
+            const problem = yield* merges.press(threadId, by);
+
+            if (problem === null) yield* answerCards(threadId, null, { asSeen: true });
+
+            return problem;
+          }),
 
         mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
           merges.mayMerge(threadId, repository, ticket),
@@ -4050,6 +4137,16 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         automations: () => automations.list,
+
+        /** The connections whose events an automation can wait for. */
+        eventServers: () =>
+          Effect.map(reach, (all) =>
+            all.flatMap(({ connection }) =>
+              connection.status === "active"
+                ? [{ connectionId: connection.id, name: connection.name }]
+                : [],
+            ),
+          ),
 
         /** Create (id null) or change one. A string is why not; null: the id names none. */
         saveAutomation: (id: AutomationId | null, draft: AutomationDraft, routine?: string) =>
@@ -4966,38 +5063,40 @@ This project is shared, so it has no general memory: use only the project scope,
               );
           }),
 
-        mcpEventTypes: (id: McpConnectionId) => events.list(id),
+        mcpEventTypes: (id: McpConnectionId) => mcpEvents.list(id),
 
-        mcpSubscriptions: () => events.subscriptions,
-
-        mcpSubscribe: (
-          id: McpConnectionId,
-          event: string,
-          argumentsJson: string,
-          instructions: string,
-          publicBase: string | null,
-        ) =>
+        /** The same for an agent, which knows the server by its name. A string is why not. */
+        mcpEventsOf: (name: string) =>
           Effect.gen(function* () {
-            const project = yield* info;
+            const found = yield* reachByName(name);
 
-            return yield* events.subscribe(
-              id,
-              event,
-              argumentsJson,
-              instructions,
-              publicBase,
-              project.id,
+            if (found === null) {
+              const names = (yield* reach).map((item) => item.connection.name);
+
+              return `This project uses no server named ${name}. It uses: ${names.join(", ") || "none"}.`;
+            }
+
+            const connectionId = found.connection.id;
+
+            return yield* mcpEvents.list(connectionId).pipe(
+              Effect.map((types) => ({ connectionId, types })),
+              Effect.catchTag("McpEventsError", (cause) => Effect.succeed(cause.message)),
             );
           }),
 
-        mcpUnsubscribe: (subscriptionId: string) => events.unsubscribe(subscriptionId),
+        /** Where servers on the internet reach this deployment, from a request of a person. */
+        noteOrigin: (origin: string) =>
+          Effect.gen(function* () {
+            if (Option.getOrNull(yield* kv.get(Schema.String, "public-origin")) !== origin)
+              yield* kv.put(Schema.String, "public-origin", origin);
+          }),
 
         /** A webhook delivery from an MCP server, already routed by subscription id. */
         mcpWebhook: (
           subscriptionId: string,
           headers: { readonly id: string; readonly timestamp: string; readonly signature: string },
           body: string,
-        ) => events.webhook(subscriptionId, headers, body),
+        ) => Effect.andThen(automations.list, mcpEvents.webhook(subscriptionId, headers, body)),
 
         /** This project's layer: for one kind of thread, or (null) what both kinds share. */
         controls: (kind: ThreadSummary["kind"] | null) =>

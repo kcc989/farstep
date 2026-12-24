@@ -1189,36 +1189,13 @@ export class CompleteMcpArgument extends UiRpc.CommandService<CompleteMcpArgumen
   { group: Api, client: ApiClient, tag: "CompleteMcpArgument" },
 ) {}
 
-export const McpEventsTag = Query.Tag("mcp-events");
-
 export class ListMcpEvents extends UiRpc.QueryService<ListMcpEvents>()("farstep/ListMcpEvents", {
   group: Api,
   client: ApiClient,
   tag: "ListMcpEvents",
-  tags: [McpEventsTag],
+  tags: [],
   staleTime: "5 minutes",
 }) {}
-
-export class ListMcpEventSubscriptions extends UiRpc.QueryService<ListMcpEventSubscriptions>()(
-  "farstep/ListMcpEventSubscriptions",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListMcpEventSubscriptions",
-    tags: [McpEventsTag],
-    staleTime: "30 seconds",
-  },
-) {}
-
-export class SubscribeMcpEvent extends UiRpc.CommandService<SubscribeMcpEvent>()(
-  "farstep/SubscribeMcpEvent",
-  { group: Api, client: ApiClient, tag: "SubscribeMcpEvent", invalidates: () => [McpEventsTag] },
-) {}
-
-export class UnsubscribeMcpEvent extends UiRpc.CommandService<UnsubscribeMcpEvent>()(
-  "farstep/UnsubscribeMcpEvent",
-  { group: Api, client: ApiClient, tag: "UnsubscribeMcpEvent", invalidates: () => [McpEventsTag] },
-) {}
 
 export const ControlsTag = Query.Tag("controls");
 
@@ -1253,7 +1230,13 @@ export class AnswerAutoNotice extends UiRpc.CommandService<AnswerAutoNotice>()(
 
 export class AnswerApproval extends UiRpc.CommandService<AnswerApproval>()(
   "farstep/AnswerApproval",
-  { group: Api, client: ApiClient, tag: "AnswerApproval", invalidates: () => [ThreadsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerApproval",
+    // A yes to a merge puts the change in the queue.
+    invalidates: () => [ThreadsTag, MergesTag],
+  },
 ) {}
 
 /* The GitHub App. */

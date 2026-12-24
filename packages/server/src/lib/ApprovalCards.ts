@@ -473,8 +473,10 @@ export interface Merge {
   readonly commit: string;
   readonly checks: CiState;
   readonly reviews: ReadonlyArray<Review>;
-  /** The merge queue does it, which waits for checks and reviews. */
+  /** The merge queue does it, which waits for checks. */
   readonly queued: boolean;
+  /** What is substantially different since the owner said yes to it before. */
+  readonly changed: string | null;
 }
 
 const CHECKS: Readonly<Record<CiState, AskFact>> = {
@@ -516,8 +518,7 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
   const { base, checks, commit, queued } = merge;
   const reviews = merge.reviews.map((review) => reviewFact(review, commit, now));
 
-  const waits =
-    queued && (checks === "pending" || merge.reviews.some((review) => isRunning(review, now)));
+  const waits = queued && checks === "pending";
 
   // Farstep recommends a merge only when something looked at exactly this commit and found nothing.
   const recommended =
@@ -539,6 +540,7 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     question: `Merge “${short(merge.title)}” into ${base}?`,
     link: merge.link,
     facts: [
+      ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       CHECKS[checks],
       ...(reviews.length === 0 ? [fact(null, "No review ran")] : reviews.slice(0, FACTS_LIMIT)),
     ],

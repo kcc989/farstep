@@ -76,6 +76,7 @@ const project = () => {
     checks: pending,
     reviewing: false,
     queued: false,
+    held: "",
     goal: false,
   };
 
@@ -101,7 +102,8 @@ const project = () => {
     lookedAfter: () => Effect.sync(() => world.goal),
     checks: () => Effect.sync(() => world.checks),
     reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
-    merging: () => Effect.sync(() => ({ queued: world.queued, held: null })),
+    merging: () =>
+      Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
     authorOf: () => Effect.sync(() => undefined),
     wake: (_requestId, text) => Effect.sync(() => void turns.push(text)),
     later: () => Effect.void,
@@ -236,6 +238,20 @@ it("leaves the threads of a goal to the goal, and works on again to the thread",
   expect(turns).toEqual([]);
 });
 
+it("tells of a goal's change that waits for the owner, and not of one that merged", async () => {
+  const { news, turns, world, turn, look } = project();
+
+  world.goal = true;
+  world.checks = { state: "success", text: "" };
+  await turn(finished("thr_a"));
+  await look();
+  expect(turns).toHaveLength(1);
+
+  await run(news.merged(ThreadId.make("thr_a")));
+  await look();
+  expect(turns).toHaveLength(1);
+});
+
 it("stops after many turns with no word from a person", async () => {
   const { turns, turn, look, ended } = project();
 
@@ -261,4 +277,22 @@ it("stops after many turns with no word from a person", async () => {
   await turn(reported("thr_a", "The last answer."));
   await look(10 * MINUTE);
   expect(turns).toHaveLength(ALONE_LIMIT + 1);
+});
+
+it("tells at once why a merge stopped that the owner said yes to", async () => {
+  const { news, turns, world, change, look } = project();
+
+  await change(finished("thr_a"));
+  world.reviewing = true;
+  world.held = "GitHub refused it.";
+  await run(news.stopped(ThreadId.make("thr_a")));
+  await look();
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain("GitHub refused it.");
+
+  // Its agent put it back before the chat heard of it.
+  await run(news.stopped(ThreadId.make("thr_a")));
+  world.queued = true;
+  await look();
+  expect(turns).toHaveLength(1);
 });

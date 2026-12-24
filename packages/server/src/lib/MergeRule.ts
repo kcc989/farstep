@@ -25,15 +25,23 @@ const asks = (reason: string): Verdict => ({ allowed: null, reason });
 export const open = (rule: MergeRule, grant: MergeGrant | null, now: number) =>
   rule.mode === "auto" || grantHolds(grant, now);
 
-/** Why the paths of a change need a person, or null. */
-export const pathProblem = (rule: MergeRule, files: Facts["files"]) => {
+/** The files of a change that always ask. Null: not all of its files are known. */
+export const askingFiles = (rule: MergeRule, files: Facts["files"]) => {
   const patterns = rule.askPaths.filter((path) => path.trim() !== "");
 
-  if (patterns.length === 0) return null;
+  // No pattern would fit all of them.
+  if (patterns.length === 0) return [];
 
-  if (files === null) return "The change is too large to read whole, so its paths are not known.";
+  return files === null ? null : files.filter((file) => fits(patterns, [file]));
+};
 
-  const found = files.find((file) => fits(patterns, [file]));
+/** Why the paths of a change need a person, or null. */
+export const pathProblem = (rule: MergeRule, files: Facts["files"]) => {
+  const asking = askingFiles(rule, files);
+
+  if (asking === null) return "The change is too large to read whole, so its paths are not known.";
+
+  const [found] = asking;
 
   return found === undefined ? null : `It changes ${found}, which always asks.`;
 };

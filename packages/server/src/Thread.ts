@@ -136,6 +136,7 @@ import * as Explain from "./lib/Explain.ts";
 import * as ExplainPage from "./lib/ExplainPage.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
+import * as Goals from "./lib/Goals.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
@@ -167,7 +168,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
-import type { After, Ticket } from "./lib/MergeQueue.ts";
+import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Prompt from "./lib/Prompt.ts";
@@ -505,6 +506,10 @@ export const AUTO_COMPACT_NOTICE =
 /** The project chat reads the project's code: in its own storage, or in a workspace (`codeAt`). */
 const readsCode = (current: Meta) =>
   current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
+/** The chat of a project, which hands work to threads. A chat of its own does the work itself. */
+const isProjectChat = (current: Meta) =>
+  current.summary.kind === "orchestrator" && current.context?.freshTurns === true;
 
 /** How long the first look at a repository may take before the workspace is the better way. */
 const CODE_WAIT = "60 seconds";
@@ -1059,12 +1064,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Looks at the workspace after its idle time; the callback is made further down. */
       const idleArm: IdleArm = { look: () => Effect.void };
 
-      /** The workspace is in use now: its idle time starts again. */
-      const touch = Effect.suspend(() => {
-        usedAt = Date.now();
+      /** The workspace is in use now, and may stop after this time with no use. */
+      const stay = (idleMs: number) =>
+        Effect.suspend(() => {
+          usedAt = Date.now();
 
-        return idleArm.look(Box.IDLE_MS, usedAt);
-      });
+          return idleArm.look(idleMs, usedAt);
+        });
+
+      /** The workspace is in use now: its idle time starts again. */
+      const touch = stay(Box.IDLE_MS);
 
       /** `touch` for input that comes many times a second. */
       const touchOften = Effect.suspend(() => (Date.now() - usedAt < 60_000 ? Effect.void : touch));
@@ -1859,7 +1868,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, disk?.bytes ?? 0),
+            probeSize ??
+              Box.machineFor(
+                current.context?.size ?? DEFAULT_SIZE,
+                disk?.bytes ?? 0,
+                isProjectChat(current),
+              ),
             disk?.id,
           );
 
@@ -2973,7 +2987,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const current = yield* meta;
           const said = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
           const submitted = yield* reportedIn(turn);
-          const answer = said.trim() === "" ? (submitted?.summary ?? "") : said;
+
+          const answer =
+            said.trim() === "" ? (submitted === null ? "" : Report.wordsOf(submitted)) : said;
+
           const extracted = Report.reportOf(submitted, answer);
 
           const { changes, problems } = yield* ship(
@@ -3440,14 +3457,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Stopped turns end here: no report, no push, and the state the owner's action set.
           if (!(yield* stands(turn))) return;
 
-          // The report is often all that the agent had to say: its summary is then the last message.
+          // The report is often all that the agent had to say: its words are then the last message.
           if (current.summary.kind === "worker") {
             const submitted = yield* reportedIn(turn);
             const { seq } = yield* meta;
             const recent = yield* entriesAfter(Math.max(startSeq, seq - LAST_STEPS));
 
             if (submitted !== null && Report.lacksLastWords(recent)) {
-              yield* append(Entry.cases.Assistant.make({ id: "", at: 0, text: submitted.summary }));
+              yield* append(
+                Entry.cases.Assistant.make({ id: "", at: 0, text: Report.wordsOf(submitted) }),
+              );
               said = true;
             }
           }
@@ -3610,7 +3629,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const { busy, saved } = yield* Box.use(box);
 
-          if (busy && Date.now() - since < BUSY_MAX_MS) {
+          // So soon after the turn, the load still counts the reviewer's own tests.
+          const works = busy && current.summary.kind !== "reviewer";
+
+          if (works && Date.now() - since < BUSY_MAX_MS) {
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
@@ -3889,7 +3911,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kickSnap;
 
           // A chat that runs outside the workspace has none to stop.
-          if (yield* box.running.pipe(Effect.orElseSucceed(() => false))) yield* touch;
+          if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
+            yield* current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch;
 
           const input = (yield* McpThread.openInputs(kv))[0];
           const approval = (yield* approvals.open)[0];
@@ -5295,7 +5318,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Queue a message from the owner (or routed by the orchestrator). Idempotent on requestId. */
         /** Queue a turn. `shown` replaces the User entry, as for a message from another thread. */
         send: (
-          text: string,
+          given: string,
           requestId: string,
           context: TurnContext,
           shown: EntryDraft | undefined,
@@ -5310,6 +5333,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (seen === true) return;
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+
+            const plansGoals = context.sections.some((section) => section.key === "goals");
+            const text = plansGoals ? Goals.asRequest(given) : given;
 
             // The owner's own words answer open questions, and let the thread wake itself again.
             if (source === "person") yield* selfWake.ownerWrote;
@@ -5495,11 +5521,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
-        keepReport: (report: Report.Submitted) =>
+        keepReport: (given: Report.Submitted) =>
           Effect.gen(function* () {
-            const { turn } = yield* meta;
+            const { summary, turn } = yield* meta;
 
             if (turn === null) return "No turn runs.";
+
+            const report = Report.complete(given, summary.report);
+
+            if (report === null) return "Give a `reply` or a `summary`.";
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
@@ -6723,19 +6753,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               .slice(-MAX_ATTACHMENTS);
           }),
 
+        /** What the agent said last since the newest message to it, or null. */
+        saidLately: () =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+            const last = Report.lastWordsIn(recent);
+
+            return last === null ? null : Routing.withoutMessageBlocks(last);
+          }),
+
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
-        approveCall: (tool: string, input: string, about?: AskCard) =>
-          approvals.approve(tool, input, true, about),
+        approveCall: (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
+          approvals.approve(tool, input, true, about, merge),
+
+        /** The change that a card asks to merge, or null. */
+        mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
+
+        /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
+        mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
+          approvals.merging(threadId, repository, wake),
 
         /**
-         * The words with which a person asked in this chat for the merge that `input` names, or
-         * null. Their open cards about it are answered then.
+         * What was said here about the merge that `input` names. Null: a person wrote something
+         * that no agent read yet.
          */
-        mergeWords: (tool: string, input: string, thread: string, task: string) =>
+        heardOfMerge: (tool: string, input: string) =>
           Effect.gen(function* () {
             const current = yield* meta;
-
-            if (Approvals.refusal(controlsOf(current), tool) !== null) return null;
 
             // A newer message that the agent has not read can say something else.
             if (current.queue.some((item) => sourceOf(item) === "person")) return null;
@@ -6749,9 +6794,57 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               end = start;
             }
 
+            return MergeWords.heardIn(entries, tool, input);
+          }),
+
+        /** What people wrote to this thread since this time, also what no agent read yet. */
+        saidSince: (since: number) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const waiting = current.queue.flatMap((item) =>
+              item.waiting === true && sourceOf(item) === "person" ? [item.text] : [],
+            );
+
+            const said: Array<string> = [];
+
+            for (let page = 0, end = current.seq; page < READ_PAGES && end > 0; page += 1) {
+              const start = Math.max(0, end - READ_PAGE);
+              const entries = yield* entriesAfter(start, end - start);
+
+              said.unshift(
+                ...entries.flatMap((entry) =>
+                  Entry.guards.User(entry) && entry.at > since && entry.relayed === undefined
+                    ? [entry.text]
+                    : [],
+                ),
+              );
+
+              if ((entries[0]?.at ?? 0) <= since) break;
+
+              end = start;
+            }
+
+            return [...said, ...waiting];
+          }),
+
+        /**
+         * The words with which a person asked for the merge that `input` names, or null. This
+         * chat's open cards about it are answered then.
+         */
+        mergeWords: (
+          tool: string,
+          input: string,
+          thread: string,
+          task: string,
+          lines: ReadonlyArray<MergeWords.Line>,
+        ) =>
+          Effect.gen(function* () {
+            if (Approvals.refusal(controlsOf(yield* meta), tool) !== null) return null;
+
             const words = yield* MergeWords.wordsFor(
               yield* checkModel,
-              MergeWords.linesOf(entries, tool, input),
+              lines,
               { input, thread, task },
               Date.now(),
             );

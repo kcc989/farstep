@@ -1,16 +1,13 @@
 #!/usr/bin/env bun
 /**
- * The eval's tools as an MCP server on stdio, for the "claude" backend. Handoffs are added to
- * the file in ROUTE_EVAL_LOG, one JSON object a line.
+ * The eval's tools as an MCP server on stdio, for the "claude" backend. The eval reads the calls
+ * in what the CLI prints (turn.ts).
  */
-import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type * as Schema from "effect/Schema";
-import { answer, type Caller, type Handoff, isLast, toolsOf } from "./tools.ts";
+import { answer, type Caller, type Handoff, toolsOf } from "./tools.ts";
 
-const log = process.env["ROUTE_EVAL_LOG"] ?? "/dev/null";
 const handoffs: Array<Handoff> = [];
-let ended = false;
 
 const caller: Caller = {
   kind: process.env["ROUTE_EVAL_KIND"] === "worker" ? "worker" : "orchestrator",
@@ -45,15 +42,9 @@ const resultOf = ({ method, params }: Request) => {
     };
 
   if (method === "tools/call") {
-    const args = params?.arguments ?? {};
-    const reply = answer(caller, params?.name ?? "", args, handoffs);
+    const reply = answer(caller, params?.name ?? "", params?.arguments ?? {}, handoffs);
 
-    if (reply.handoff !== null && !ended) {
-      handoffs.push(reply.handoff);
-      appendFileSync(log, `${JSON.stringify(reply.handoff)}\n`);
-    }
-
-    ended ||= isLast(args, reply);
+    if (reply.handoff !== null) handoffs.push(reply.handoff);
 
     return { content: [{ type: "text", text: reply.text }], isError: reply.isError };
   }
