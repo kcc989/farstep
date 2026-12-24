@@ -84,6 +84,25 @@ export const ended = (error: string): Fault => {
   };
 };
 
+/** Stop in a workspace that runs no command any more. */
+export const HUNG: Fault = {
+  title: "The workspace did not answer, so Farstep restarted it",
+  hint: "Files that were not saved or committed since the last turn can be missing.",
+  detail: null,
+  retry: false,
+};
+
+/** The plan is used up. `goesOn`: Farstep runs the turn again when the limit resets. */
+export const limited = (error: string, resetsAt: number | null, goesOn: boolean): Fault => ({
+  title: "The usage limit of the plan is reached",
+  hint: goesOn
+    ? "The agent goes on by itself when the limit resets. To go on sooner, choose another model and try again."
+    : "Try again when the limit resets, or choose another model.",
+  detail: cut(error),
+  retry: true,
+  ...(resetsAt === null ? undefined : { resetsAt }),
+});
+
 /** A turn that ended with no text from the model and no error. */
 export const NO_REPLY: Fault = {
   title: "The model did not reply",

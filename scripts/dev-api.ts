@@ -2469,6 +2469,32 @@ addThread(
   ],
 );
 
+/** One that a used-up plan stopped. It goes on by itself. */
+const usedUp = Fault.limited(
+  "You've hit your session limit · resets 3:45pm",
+  now + 95 * MINUTE,
+  true,
+);
+
+addThread(
+  summary("thr_limit", "Export notes as Markdown", "WaitingOnYou", 3, {
+    waitingReason: Fault.textOf(usedUp),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "l1",
+      at: now - 40 * MINUTE,
+      text: "Add an export of all notes as Markdown files.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "l2",
+      at: now - 12 * MINUTE,
+      text: "The export writes one file for each note. Next I add the button and a test.",
+    }),
+    { ...Fault.notice(usedUp), id: "l3", at: now - 3 * MINUTE },
+  ],
+);
+
 /* Two more projects with something for the inbox. */
 addThread(
   summary("thr_sync", "Sync notes between two laptops", "WaitingOnYou", 14, {

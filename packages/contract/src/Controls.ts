@@ -35,6 +35,8 @@ export const COMMON_EFFORTS: ReadonlyArray<Effort> = ["low", "medium", "high"];
 export const Controls = Schema.Struct({
   effort: Schema.optionalKey(Effort),
   webSearch: Schema.optionalKey(Schema.Boolean),
+  /** Go on by itself when the usage limit that stopped the agent resets. */
+  goOn: Schema.optionalKey(Schema.Boolean),
   /** All skills on or off. */
   skills: Schema.optionalKey(Schema.Boolean),
   /** One skill on or off, by name. */
@@ -64,6 +66,7 @@ export interface EffectiveControls {
   /** Null: the default, which is medium, or the vendor's own in its CLI. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
+  readonly goOn: boolean;
   readonly skills: boolean;
   readonly skill: Readonly<Record<string, boolean>>;
   readonly servers: Readonly<Record<string, boolean>>;
@@ -114,6 +117,7 @@ export type BuiltinTool = keyof typeof TOOL_KEYS;
 export const DEFAULT_CONTROLS: EffectiveControls = {
   effort: null,
   webSearch: true,
+  goOn: true,
   skills: true,
   skill: {},
   servers: {},
@@ -140,6 +144,7 @@ export const resolveControls = (
         : {
             effort: layer.effort ?? acc.effort,
             webSearch: layer.webSearch ?? acc.webSearch,
+            goOn: layer.goOn ?? acc.goOn,
             skills: layer.skills ?? acc.skills,
             skill: { ...acc.skill, ...layer.skill },
             servers: { ...acc.servers, ...layer.servers },
@@ -174,6 +179,7 @@ const patchValue = <V>(base: V | undefined, change: V | null | undefined) => {
 export const patchControls = (layer: Controls, patch: ControlsPatch): Controls => {
   const effort = patchValue(layer.effort, patch.effort);
   const webSearch = patchValue(layer.webSearch, patch.webSearch);
+  const goOn = patchValue(layer.goOn, patch.goOn);
   const skills = patchValue(layer.skills, patch.skills);
   const skill = patchRecord(layer.skill, patch.skill);
   const servers = patchRecord(layer.servers, patch.servers);
@@ -184,6 +190,8 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
   if (effort !== undefined) out.effort = effort;
 
   if (webSearch !== undefined) out.webSearch = webSearch;
+
+  if (goOn !== undefined) out.goOn = goOn;
 
   if (skills !== undefined) out.skills = skills;
 
@@ -200,6 +208,7 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
 export const ControlsPatch = Schema.Struct({
   effort: Schema.optionalKey(Schema.NullOr(Effort)),
   webSearch: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  goOn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   skills: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   skill: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
   servers: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),

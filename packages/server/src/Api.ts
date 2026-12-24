@@ -5503,6 +5503,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
               Effect.catchTags({
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
+                CommandTimeout: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
             ),

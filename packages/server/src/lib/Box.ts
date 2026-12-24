@@ -1,8 +1,10 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { DEFAULT_SIZE, type WorkspaceSize } from "@farstep/contract/Environment";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -284,9 +286,21 @@ export const snapshot = (box: ContainerClient, name: string) =>
 
 const decoder = new TextDecoder();
 
+/**
+ * How long a command of Farstep's own may take. A workspace that hangs answers nothing and gives
+ * no error, so without a limit the thread would wait for ever. A longer step says so itself.
+ */
+export const RUN_LIMIT = Duration.minutes(10);
+
+/** A command got no answer in its time. The command is killed; what it started may go on. */
+export class CommandTimeout extends Schema.TaggedError<CommandTimeout>()("CommandTimeout", {
+  message: Schema.String,
+}) {}
+
 /** Run a command to completion and collect its output. */
 export interface RunOptions {
   readonly stdin?: string;
+  readonly limit?: Duration.Duration;
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -310,11 +324,33 @@ export const run = (box: ContainerClient, cmd: ReadonlyArray<string>, options: R
       stdout: decoder.decode(out.stdout),
       stderr: decoder.decode(out.stderr),
     };
-  }).pipe(Effect.scoped);
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: options.limit ?? RUN_LIMIT,
+      orElse: () =>
+        Effect.fail(
+          new CommandTimeout({
+            message: `no answer after ${Duration.format(options.limit ?? RUN_LIMIT)}`,
+          }),
+        ),
+    }),
+  );
 
 /** Run a shell script with `sh -lc`. */
-export const sh = (box: ContainerClient, script: string, env?: Readonly<Record<string, string>>) =>
-  run(box, ["sh", "-lc", script], env === undefined ? {} : { env });
+export const sh = (
+  box: ContainerClient,
+  script: string,
+  env: Readonly<Record<string, string>> = {},
+  limit: Duration.Duration = RUN_LIMIT,
+) => run(box, ["sh", "-lc", script], { env, limit });
+
+/** Whether the workspace still runs commands. */
+export const answers = (box: ContainerClient) =>
+  run(box, ["true"], { limit: Duration.seconds(15) }).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
 
 /** Single-quote a value for `sh`. */
 export const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;

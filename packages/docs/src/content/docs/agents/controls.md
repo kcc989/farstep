@@ -35,6 +35,12 @@ An agent's tools for these actions ask you each time:
 - **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
 
+## After a usage limit
+
+When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, choose another model and press **Try again**.
+
+Turn off **Go on after a usage limit** if you want to start the work again yourself. You can set it for all chats, for a project or for one chat.
+
 ## Farstep's own tools
 
 Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and automations, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.

@@ -136,7 +136,7 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { MergeWhenReady } from "./Merging.ts";
+import { clockOf, MergeWhenReady } from "./Merging.ts";
 import { needYou, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -1094,7 +1094,13 @@ const faultCard = (h: H, fault: Fault, times: number, again: boolean) =>
         .class("fault-body")
         .children(
           h.div.class("fault-title").children(fault.title, times > 1 ? repeated(h, times) : null),
-          h.div.class("fault-hint").children(fault.hint),
+          h.div
+            .class("fault-hint")
+            .children(
+              fault.resetsAt === undefined
+                ? fault.hint
+                : `It resets at ${clockOf(fault.resetsAt, Date.now())}. ${fault.hint}`,
+            ),
           fault.detail === null
             ? null
             : h.details
