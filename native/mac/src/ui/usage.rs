@@ -1,9 +1,9 @@
-//! Usage (`Usage.ts`): how much is left on each plan, then tokens and cost
+//! Settings > Usage (`Usage.ts`): how much is left on each plan, then tokens and cost
 //! over the last `USAGE_DAYS` days by day, project and model.
 
 use rune::{El, col, el, row};
 
-use super::parts::{label, page_head, quiet_button, settings_scroll};
+use super::parts::{label, quiet_button, window_head, window_page};
 use crate::app::{State, refresh_plan_usage};
 use crate::generated::contract::{PlanUsage, Provider, UsageRow};
 use crate::generated::tokens::{self, Palette};
@@ -336,7 +336,8 @@ pub fn view(s: &State, p: &Palette) -> El {
     let sub = format!(
         "How much is left on each plan, then tokens and cost over the last {USAGE_DAYS} days. For a subscription the cost is what the same calls would cost on the API."
     );
-    let mut children = vec![page_head(p, "Usage", &sub, None), plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
+    let mut children =
+        vec![window_head(p, "Usage", &sub, None), plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
     if s.data.usage.is_none() {
         let text = if s.data.loaded { "Usage could not be read." } else { "Loading" };
         children.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
@@ -353,5 +354,5 @@ pub fn view(s: &State, p: &Palette) -> El {
         children.push(table(p, "By project", &totals_by(rows, |item| item.project_id.clone()), name_of));
         children.push(table(p, "By model", &totals_by(rows, |item| item.model.clone()), str::to_owned));
     }
-    settings_scroll("usage-page", children)
+    window_page(children)
 }

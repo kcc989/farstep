@@ -45,6 +45,7 @@ mod repos;
 mod review;
 mod reviews;
 mod share;
+mod shortcuts;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
@@ -178,7 +179,6 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at),
-        Route::Usage => usage::view(s, p),
         Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
         // These stand over the page (`window.rs`).
         Route::General
@@ -186,7 +186,9 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Memory
         | Route::Models
         | Route::Tools
+        | Route::Shortcuts
         | Route::Account
+        | Route::Usage
         | Route::Team
         | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
