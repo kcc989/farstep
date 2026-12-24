@@ -257,6 +257,15 @@ describe("a merge that the person allowed", () => {
     expect(chat.turns).toHaveLength(1);
   });
 
+  it("tells the agent when the yes holds for the whole goal", async () => {
+    const chat = setup({});
+
+    await ask(chat, "acme/app");
+    await run(chat.approvals.merging(change, "acme/app", true, true));
+
+    expect(chat.turns[0]).toContain("the other merges of this goal");
+  });
+
   it("closes the card with no turn when the thread merges already", async () => {
     const chat = setup({});
 

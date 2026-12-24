@@ -2397,6 +2397,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
           mergePull: (slug, number, head) =>
@@ -6011,10 +6012,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
               const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+              const forGoal = decision === "always" ? { by: (yield* teamAuthor) ?? null } : null;
 
               // The queue takes the change now, so every list shows it. That answers the card too.
               if (asked !== null)
-                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+                yield* (yield* projectOf(summary.projectId)).approveMerge(
+                  asked,
+                  summary.id,
+                  forGoal,
+                );
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
