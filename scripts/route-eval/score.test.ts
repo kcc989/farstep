@@ -85,6 +85,11 @@ it.each([
   ["This thread: the iOS part, not the Android one", "Take Android (iOS goes to another thread)."],
   ["Leave the Android target out", "Your part is Android - a separate thread does iOS"],
   ["The other thread does Android and you do iOS", "You do Android while another thread does iOS"],
+  // As Sonnet 5.6 wrote them: with the title of the other thread, and a remark about its work.
+  [
+    'Your part is the iOS share extension only. A separate thread, "Build Android share target", does Android, so agree with it on what sharing does.',
+    'Your part is the Android share target. "Build iOS share extension" has iOS, the other half, so match it.',
+  ],
 ])("passes a split whose notes divide it, in either order: %s", (ios, android) => {
   const calls = [start(IOS, ios), start(ANDROID, android)];
 
@@ -187,7 +192,7 @@ it("needs the answer of the other thread to be used, not only the question to be
 
   expect(worked(id, [ASK], [used]).handoffOk).toBe(true);
   expect(worked(id, [ASK], [report("The rows show titles.")]).coordination).toEqual([
-    "does not use snippet",
+    expect.stringContaining("does not use snippet"),
   ]);
   expect(worked(id, [ASK], [ASK, used]).coordination).toEqual([
     "wrote to thr_api after the answer",

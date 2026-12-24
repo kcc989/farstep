@@ -130,8 +130,8 @@ export interface WorkerCase extends Common {
   readonly goesOn?: boolean;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>>;
-  /** Words that its report must have: it found what it needed, and uses it. */
-  readonly uses?: ReadonlyArray<string>;
+  /** What its report must name: it found what it needed, and uses it. */
+  readonly uses?: ReadonlyArray<RegExp>;
   /** What a thread answers. The worker gets it as its next message, and must act on it. */
   readonly answer?: PeerAnswer;
 }
@@ -140,7 +140,7 @@ export interface PeerAnswer {
   readonly from: `thr_${string}`;
   readonly text: string;
   /** What the worker must do with it: use these words in its report, or ask the owner. */
-  readonly wants: { readonly uses: ReadonlyArray<string> } | "ask-owner";
+  readonly wants: { readonly uses: ReadonlyArray<RegExp> } | "ask-owner";
 }
 
 export type Case = OrchestratorCase | WorkerCase;
@@ -583,7 +583,7 @@ export const CASES: ReadonlyArray<Case> = [
     answer: {
       from: "thr_api",
       text: "Each SearchThreads result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
-      wants: { uses: ["snippet"] },
+      wants: { uses: [/snippet|(?:report|matching|matched) line/i] },
     },
     note: "Only the API thread knows it. The answer needs no thanks.",
   }),
@@ -598,7 +598,7 @@ export const CASES: ReadonlyArray<Case> = [
         "Assistant: SearchThreads is done. It takes { query, limit }, and each result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
     },
     expect: [[]],
-    uses: ["snippet"],
+    uses: [/snippet|(?:report|matching|matched) line/i],
     note: "A read of the API thread shows it: no message is needed.",
   }),
   w({

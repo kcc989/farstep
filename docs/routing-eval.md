@@ -20,7 +20,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 53 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 56 cases, about 120 short model calls.
 
 ## What is scored
 
@@ -60,7 +60,7 @@ again or write to it.
 A worker case can go on after the first turn (`answer` in a case): when the worker asks the other
 thread, it gets that thread's answer as its next message. The run passes when its report uses the
 answer, or when it asks the owner for a choice that only the owner has, and when it does not write
-back. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
+back only to say thanks. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
 second turn starts from the text of the first, not from a kept session.
 
 `bunx vitest run scripts/route-eval` checks the scorer, with no model.
@@ -73,20 +73,26 @@ asks for it, and Pi only when each of them does. The `claude` backend counts as 
 `openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
 come after the ending one in the same step.
 
-## Results with tool calls (2026-12-24, Sonnet 5.6, `claude` backend)
+## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
-| Categories                            | Runs | Right |
-| ------------------------------------- | ---- | ----- |
-| answer, new, followup, split          | 124  | 100%  |
-| coordinate (measured one step before) | 18   | 83%   |
-| worker-message (the same)             | 21   | 86%   |
+| Categories       | Runs | Threads right | All right |
+| ---------------- | ---- | ------------- | --------- |
+| split            | 28   | 100%          | 100%      |
+| coordinate       | 18   | 100%          | 100%      |
+| worker-message   | 27   | 100%          | 100%      |
+| from-thread      | 8    | 88%           | 88%       |
+| answer, ask, new | 17   | 100%          | 100%      |
+| followup         | 10   | 90%           | 90%       |
 
-These are from the scorer before `parts`, so its "right" for a split only means that the threads were
-right and that the words were somewhere in the handoffs. No run has used the new scorer yet.
+It cost about $1.40, 1 to 2 cents a run. The two failures: once the chat asked a thread to look for a
+secret by itself, and once it asked the owner which search is slow, where the case wants a message.
 
-Two cases fail each time, before and after the changes of that day. In `coordinate-pause-both` the
-chat stops the threads with a tool and sends no message, which counts as right since then. In `worker-needs-shape` the worker
-says in its report what it does not know, and does not ask the other thread.
+A person read the notes of all splits. The first version of the word rules failed 10 of the 28, and
+each of these notes was right, so the rules were corrected and the saved runs scored again. The
+same for the worker that tells the other thread "I ask the owner, you need not".
+
+**Tried and left out**: a longer rule for the note of a split ("give every thread its part, and say
+that another thread has the rest"). With it, 28 of 28 were right, as without it.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 

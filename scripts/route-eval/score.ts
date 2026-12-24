@@ -107,20 +107,35 @@ const CLAUSE_END =
 
 /** The words of a note that give a part to somebody else, once "this thread" is taken out. */
 const GIVES_AWAY =
-  /\b(?:not|never|no|except|without|skip|ignore|leave|others?|another|separately|elsewhere|threads?)\b|n['’]t\b/i;
+  /\b(?:not|never|no|except|without|skip|ignore|leave|others?|another|separately|elsewhere|threads?|match|matching)\b|n['’]t\b/i;
 
 const OWN = /\b(?:this|your) thread\b/gi;
 
+/** A thread's title (three words or more) in a note, with the commas around it: `Another thread, "Add the export", has it`. */
+const TITLE = /,?\s*["“][^"”\s]+(?:\s[^"”\s]+){2,}["”],?/g;
+
+/** A sentence that says what its reader does. What it names counts, and the rest is only remarks. */
+const YOURS = /\byour part\b|\byours\b|\byou (?:do|own|take|have|build)\b|\bthis thread\b/i;
+
 /** The parts that a note gives to its thread, and those that it gives away. */
 const partsIn = (note: string, parts: ReadonlyArray<Part>) => {
-  const clauses = note.split(CLAUSE_END);
+  const sentences = note.replaceAll(TITLE, " another thread ").split(/[.;!?](?:\s+|$)|\n/);
+  const clauses = sentences.flatMap((sentence) => sentence.split(CLAUSE_END));
   const away = clauses.filter((clause) => GIVES_AWAY.test(clause.replaceAll(OWN, "")));
   const own = clauses.filter((clause) => !away.includes(clause));
 
   const named = (among: ReadonlyArray<string>) =>
     parts.filter(({ says }) => among.some((clause) => says.test(clause)));
 
-  const given = named(own);
+  const yours = named(
+    sentences.flatMap((sentence) =>
+      YOURS.test(sentence)
+        ? sentence.split(CLAUSE_END).filter((clause) => own.includes(clause))
+        : [],
+    ),
+  );
+
+  const given = yours.length > 0 ? yours : named(own);
 
   return { given, away: named(away).filter((part) => !given.includes(part)) };
 };
@@ -210,15 +225,12 @@ const coordinationOf = (testCase: Case, { afterAnswer, report }: Outcome) => {
 
   if (answer !== undefined && afterAnswer === null) return ["got no answer"];
 
+  if (wants === "ask-owner")
+    return afterAnswer?.askedOwner === true ? [] : ["did not ask the owner"];
+
   return [
     ...(afterAnswer?.wroteTo ?? []).map((to) => `wrote to ${to} after the answer`),
-    ...(wants === "ask-owner"
-      ? afterAnswer?.askedOwner === true
-        ? []
-        : ["did not ask the owner"]
-      : wants.uses.flatMap((word) =>
-          report.toLowerCase().includes(word.toLowerCase()) ? [] : [`does not use ${word}`],
-        )),
+    ...wants.uses.flatMap((word) => (word.test(report) ? [] : [`does not use ${word.source}`])),
   ];
 };
 
