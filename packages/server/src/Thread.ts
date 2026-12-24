@@ -946,6 +946,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn whose branch already took in the newer work of its repository. */
       let followed: string | null = null;
 
+      /** Only for a reviewer: the turn whose commit the workspace shows. */
+      let shownFor: string | null = null;
+
       /** The size the speed probe asked for; a thread's own workspace has the default size. */
       let probeSize: WorkspaceSize | undefined;
 
@@ -1496,7 +1499,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const target = current.context?.review;
           const turn = current.turn?.requestId ?? null;
 
-          if (target === undefined || (!started && turn === followed)) return;
+          if (target === undefined || (!started && turn === shownFor)) return;
 
           const out = yield* asStep((env) =>
             Box.sh(
@@ -1528,13 +1531,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }
 
-          followed = turn;
+          shownFor = turn;
         });
 
       /** Once for each turn, before the agent's first look at the files. */
       const followForTurn = Effect.gen(function* () {
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
+
+        // A reviewer looks at one exact commit: `showReviewed`.
+        if (current.context?.review !== undefined) return;
 
         // The project chat answers from the code as it is now. It has no work of its own there.
         if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {

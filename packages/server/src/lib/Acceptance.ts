@@ -365,6 +365,7 @@ Start it:
 - The code is in the checkout, at the exact commit. Install what it needs and start the software from there. When an earlier round left a server running, stop it and build again: old code proves nothing.
 - ${dir}/verify.md, when it exists, holds how the people of this project run and check it. Follow it. After that come your own notes from earlier checks, when the request has them, then the README and the scripts. When a way to start it does not work, look for the one that does.
 - The project may also deploy each change. Call preview_read once the checkout runs: when it gives an address, that is the same commit as a real deployment, with test keys. Use it for what the checkout cannot do, such as a scenario that needs a key or a service, and say in the notes that you used it. After you tried it, read app_errors: a page can look right while the server fails.
+- When you will need the browser, start it before all else with \`(browser help > /tmp/browser.txt 2>&1 &)\`: its first use installs it, which takes a minute or more. Do the rest of the start meanwhile, and call \`browser\` again only when that file lists the commands.
 - Do not change the code, its tests or its settings to make something run. Your own scripts and data go in /tmp.
 
 Play it:
