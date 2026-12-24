@@ -1,6 +1,14 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { TestConfig, expiryOf, isPartOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
+import {
+  TestConfig,
+  expiryOf,
+  isPartOf,
+  isTestApi,
+  isTestStage,
+  newStage,
+  stagesIn,
+} from "./test-stage.ts";
 
 const NOW = Date.UTC(2026, 11, 23, 15);
 
@@ -45,6 +53,24 @@ describe("isPartOf", () => {
       for (const other of ["test-hub0y-f5d1", "test-hub0u-007f", "prod"])
         expect(isPartOf("farstep", "test-hub0u-007e", named(id, other))).toBe(false);
     }
+  });
+});
+
+const at = (name: string) => `https://${name}.example.workers.dev`;
+
+describe("isTestApi", () => {
+  it("is true only for the server of a test deployment", () => {
+    expect(isTestApi(at(named("api", "test-hub0u-007e")))).toBe(true);
+
+    for (const url of [
+      at(named("api", "prod")),
+      at("farstep-test-api-prod-ovlv7cd72trv4tcr"),
+      at(named("web", "test-hub0u-007e")),
+      `https://farstep.dev/?${at(named("api", "test-hub0u-007e"))}`,
+      "http://localhost:8787",
+      "",
+    ])
+      expect(isTestApi(url)).toBe(false);
   });
 });
 

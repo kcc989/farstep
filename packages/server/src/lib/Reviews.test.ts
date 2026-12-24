@@ -67,6 +67,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const waits: Array<string> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
+  const erased: Array<string> = [];
+  let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
 
   const kv: Deps["kv"] = {
@@ -90,13 +92,18 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
-    send: (_id, _agent, _target, text) => Effect.sync(() => void sent.push(text)),
+    send: (_id, _agent, _target, text) =>
+      Effect.suspend(() => {
+        sent.push(text);
+
+        return sending;
+      }),
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     taskOf: () => Effect.succeed("Import notes from CSV."),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
-    erase: () => Effect.void,
+    erase: (id) => Effect.sync(() => void erased.push(id)),
     later: () => Effect.void,
   });
 
@@ -150,8 +157,37 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     thread = { ...thread, state };
   };
 
-  return { reviews, stored, push, answer, list, sent, asked, waits, touch, be };
+  const whileSending = (effect: typeof sending) => {
+    sending = effect;
+  };
+
+  return {
+    reviews,
+    stored,
+    push,
+    answer,
+    list,
+    sent,
+    asked,
+    waits,
+    touch,
+    be,
+    erased,
+    whileSending,
+  };
 };
+
+it("ends a reviewer whose thread is deleted while it starts", async () => {
+  const flow = await project();
+
+  flow.whileSending(
+    flow.reviews.drop(author).pipe(Effect.andThen(Effect.sync(() => void flow.erased.splice(0)))),
+  );
+  await flow.push("a".repeat(40), "p1");
+
+  expect(flow.erased).toEqual(["thr_reviewer1"]);
+  expect(await flow.list()).toEqual([]);
+});
 
 it("sends high findings back and closes them when the fix holds", async () => {
   const flow = await project();

@@ -6791,7 +6791,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
 
-          DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
+          DeleteCredential: (payload) =>
+            Effect.gen(function* () {
+              const owned = yield* owner().credentialIds();
+
+              yield* owner().removeCredential(payload.credentialId);
+
+              if (owned.includes(payload.credentialId))
+                yield* credentials.getByName(payload.credentialId).stop();
+            }),
 
           ListEnvironments: () =>
             Effect.gen(function* () {
