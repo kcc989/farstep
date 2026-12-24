@@ -6410,7 +6410,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             // that a newer CLI refuses shows here, not first in a person's chat.
             const agyTry = yield* Box.sh(
               box,
-              "cd /workspace/scratch && export AGY_CLI_DISABLE_AUTO_UPDATE=true; timeout 20 agy -p hi --output-format stream-json --model gemini-3-pro --dangerously-skip-permissions --conversation none </dev/null 2>&1 | head -c 400; echo; echo ---; timeout 20 agy --help </dev/null 2>&1 | head -c 5000",
+              'nproc; free -m | sed -n 2p; df -m / | tail -1\none() { node -e \'const c=require("crypto");const b=Buffer.alloc(1048576);for(let i=0;i<500;i++)c.createHash("sha256").update(b).digest()\'; }\nfour() { one & one & one & one & wait; }\nt() { s=$(date +%s%3N); "$1"; echo "$1 $(( $(date +%s%3N) - s ))"; }\nt one; t four; t one; t four',
             ).pipe(
               Effect.map((out) => out.stdout),
               Effect.catch(() => Effect.succeed("")),
