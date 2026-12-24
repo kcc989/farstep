@@ -58,7 +58,6 @@ const Check = Schema.Struct({
     "scenarios",
     "search",
     "fix",
-    "trial",
   ]),
   /** What the check gets as its argument, such as the tasks of `work`. */
   only: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
