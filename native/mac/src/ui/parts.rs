@@ -400,17 +400,26 @@ pub fn list_box(p: &Palette, rows: impl IntoIterator<Item = El>) -> El {
     elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group).child(inner)
 }
 
+/// A press on a file of a message opens it over the app.
+fn opens(view: El, item: &Attachment) -> El {
+    let file = item.clone();
+    view.key(item.path.clone())
+        .help(format!("Open {}", item.name))
+        .on_press(move |s: &mut State| crate::preview::open(s, file.clone(), None))
+}
+
 /// A person's message: its attachments, then the grey bubble (`.msg-user-body`).
 pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment]) -> El {
     // A row child keeps its full width unless it has `shrink`, and then runs past its box.
     let mut body = col().shrink().max_w(560.0).items_end().gap(6.0);
     if !attachments.is_empty() {
         body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
-            if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
-                thumb(p, s.thumbs.get(&item.path), 120.0).key(item.path.clone())
+            let view = if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
+                thumb(p, s.thumbs.get(&item.path), 120.0)
             } else {
-                file_chip(p, &item.name, item.size.0).key(item.path.clone())
-            }
+                file_chip(p, &item.name, item.size.0)
+            };
+            opens(view, item)
         })));
     }
     if !text.is_empty() {
@@ -426,14 +435,10 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
 }
 
 /// The files an agent shows (`share_files`): pictures whole and large enough to read, other files
-/// as chips. A press saves a copy.
+/// as chips.
 pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Option<El> {
     const WIDE: f32 = 560.0;
     const TALL: f32 = 240.0;
-    let save = |item: &Attachment| {
-        let path = item.path.clone();
-        move |s: &mut State, tx: &mut Tx| crate::context::save_copy(s, tx, path.clone())
-    };
     let shown = attachments.iter().map(|item| {
         let view = if !files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
             file_chip(p, &item.name, item.size.0)
@@ -453,7 +458,7 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
                 _ => thumb(p, None, 120.0),
             }
         };
-        view.key(item.path.clone()).on_press(save(item))
+        opens(view, item)
     });
     (!attachments.is_empty()).then(|| col().w_full().mt(10.0).gap(6.0).items_start().children(shown))
 }
@@ -490,10 +495,15 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
 pub fn staged_files(s: &State, p: &Palette) -> El {
     row().w_full().wrap().gap(6.0).children(s.staged.iter().map(|file| {
         let item = if file.is_image() {
-            thumb(p, s.thumbs.get(&format!("staged:{}", file.id)), 56.0)
+            thumb(p, s.thumbs.get(&crate::preview::staged_key(file)), 56.0)
         } else {
             file_chip(p, &file.name, file.size as f64)
         };
+        let opened = file.clone();
+        let item = item
+            .key(format!("open-{}", file.id))
+            .help(format!("Open {}", file.name))
+            .on_press(move |s: &mut State| crate::preview::open_staged(s, &opened));
         let id = file.id.clone();
         let remove = el()
             .size(20.0, 20.0)

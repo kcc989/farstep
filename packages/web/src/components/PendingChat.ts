@@ -28,7 +28,7 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
       h.div
         .class("msg-user-body")
         .children(
-          stagedFiles(h, pending.files),
+          stagedFiles(h, "", pending.files),
           pending.text.trim() === "" ? null : h.div.class("bubble").children(pending.text),
         ),
     );

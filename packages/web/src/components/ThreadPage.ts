@@ -95,13 +95,14 @@ import {
 } from "../client/Attachments.ts";
 import { ForgetMessages } from "../client/Transcripts.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
+import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
-import { messageAttachments, stagedFiles } from "./Attachments.ts";
+import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
   chatTitle,
@@ -244,6 +245,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** Files are dragged somewhere over the window, or no more. */
+  DraggedFiles: { here: Schema.Boolean },
   ClickedStop: {},
   ClickedCompact: {},
   /** A button of the project, over the message box. */
@@ -3321,7 +3324,12 @@ const joinDrafts = (back: string, draft: string) =>
   draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
 
 /** Messages the agent has not taken yet, after the last block of the transcript. */
-const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>, me: string | null) =>
+const waitingMessages = (
+  h: H,
+  projectId: string,
+  waiting: ReadonlyArray<WaitingMessage>,
+  me: string | null,
+) =>
   waiting.map((message) => {
     const act = (text: string, onClick: Msg) =>
       h.button.class("waiting-action").attr("type", "button").on("click", onClick).children(text);
@@ -3334,7 +3342,7 @@ const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>, me: strin
           .class("msg-user-body")
           .children(
             authorLine(h, message.author, me),
-            stagedFiles(h, stagedAgain(message.attachments)),
+            stagedFiles(h, projectId, stagedAgain(message.attachments)),
             message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
           ),
         h.div
@@ -3693,8 +3701,10 @@ export const ThreadPageNoDeps = Html.component({
     notice: Schema.NullOr(Schema.String),
     /** Files added to the composer, sent with the next message. */
     files: Schema.Array(StagedFile),
-    /** A file drag is over the composer. */
+    /** A file drag is over the chat. */
     dragging: Schema.Boolean,
+    /** Files are dragged somewhere over the window. */
+    filesNear: Schema.Boolean,
     /** The open sign-in sheet's attempt number, or null when closed. */
     signIn: Schema.NullOr(Schema.Number),
     /** The open side panel; null when the person closed it with its tab. */
@@ -3839,6 +3849,7 @@ export const ThreadPageNoDeps = Html.component({
     notice: null,
     files: [],
     dragging: false,
+    filesNear: false,
     signIn: null,
     railTab: "threads" as const,
     threadQuery: "",
@@ -4182,6 +4193,7 @@ export const ThreadPageNoDeps = Html.component({
         UnstageFile.make({ file }).pipe(Command.asNoop),
       ),
     DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+    DraggedFiles: ($, { here }) => $.evolve({ filesNear: here }),
     PickedStarter: ($, { text }) =>
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
@@ -4579,6 +4591,14 @@ export const ThreadPageNoDeps = Html.component({
 
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
+        // A file dropped anywhere on the chat goes to its message box, which says so (`dropHint`).
+        const main = h.div
+          .class("thread-main")
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
+          .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
+          .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }));
+
         return h.section
           .class(
             "thread",
@@ -4625,7 +4645,7 @@ export const ThreadPageNoDeps = Html.component({
                 model.review && "thread-body-review",
               )
               .children(
-                h.div.class("thread-main").children(
+                main.children(
                   h.div.class("thread-scroll").children(
                     h.div
                       .class("transcript", orchestrator && "transcript-chat")
@@ -4691,7 +4711,12 @@ export const ThreadPageNoDeps = Html.component({
                         summary?.state === "Working"
                           ? activityLine(h, activityOf(value), turnStart(value.entries))
                           : null,
-                        ...waitingMessages(h, summary?.waiting ?? [], me?.id ?? null),
+                        ...waitingMessages(
+                          h,
+                          h.props.projectId,
+                          summary?.waiting ?? [],
+                          me?.id ?? null,
+                        ),
                         summary === null || orchestrator || conversation
                           ? null
                           : changeCards(
@@ -4778,11 +4803,12 @@ export const ThreadPageNoDeps = Html.component({
                             )
                         : null,
                       h.div
-                        .class("composer", model.dragging && "composer-over")
-                        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                        .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
-                        .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
-                        .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
+                        .class("composer")
+                        .onMount(
+                          FilesNear().pipe(
+                            Mount.map((here) => ThreadPageMessage.DraggedFiles({ here })),
+                          ),
+                        )
                         .children(
                           model.prompt === null ? null : promptForm(h, model.prompt),
                           rows.length === 0
@@ -4790,7 +4816,7 @@ export const ThreadPageNoDeps = Html.component({
                             : slashMenu(h, rows, active, (item) =>
                                 ThreadPageMessage.PickedSlash({ item }),
                               ),
-                          stagedFiles(h, model.files, (file) =>
+                          stagedFiles(h, h.props.projectId, model.files, (file) =>
                             ThreadPageMessage.RemovedFile({ file }),
                           ),
                           h.div.class("composer-row").children(
@@ -4916,6 +4942,7 @@ export const ThreadPageNoDeps = Html.component({
                                   .disabled(empty)
                                   .children(icon(h, "arrowUp", 16, 2.4)),
                           ),
+                          dropHint(h, model),
                         ),
                       h.div.class("composer-foot").children(
                         model.notice === null

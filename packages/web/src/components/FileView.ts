@@ -5,49 +5,64 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html, HtmlMount, Markdown, MarkdownParser } from "effect/ui/html";
-import { readFile } from "../client/Files.ts";
+import { readAttachment } from "../client/Attachments.ts";
 import { WriteTextFile } from "../client/Rpc.ts";
 import { codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
 
-/** One project file, read in the Context panel: Markdown, text or an image. Text can be edited. */
+/**
+ * One file: Markdown, text, an image, or a link to a PDF. The Context panel shows project files, whose text
+ * can be edited; a chat shows the files of its messages, which stay as they were sent.
+ */
 
 /** Larger text is downloaded, not shown. */
 const TEXT_LIMIT = 1_000_000;
 
 const IMAGE_LIMIT = 30_000_000;
 
-type Kind = "markdown" | "text" | "image" | "none";
+const Shown = Schema.Literals(["markdown", "text", "image", "pdf"]);
+
+type Kind = typeof Shown.Type | "none";
 
 const kindOf = (file: ProjectFile): Kind => {
   if (file.contentType.startsWith("image/")) return file.size > IMAGE_LIMIT ? "none" : "image";
+
+  if (file.contentType === "application/pdf") return file.size > IMAGE_LIMIT ? "none" : "pdf";
 
   if (!isTextFile(file.path, file.contentType) || file.size > TEXT_LIMIT) return "none";
 
   return /\.(md|markdown)$/i.test(file.path) ? "markdown" : "text";
 };
 
-/** A file's text, or an object URL for an image. `updatedAt` makes a changed file load again. */
+/**
+ * A file's text, or an object URL for an image or a PDF. `updatedAt` makes a changed file load
+ * again.
+ */
 class FileContent extends Query.Service<FileContent>()("farstep/FileContent", {
   args: {
     projectId: ProjectId,
     path: Schema.String,
     updatedAt: Schema.Number,
-    image: Schema.Boolean,
+    kind: Shown,
   },
   success: Schema.String,
   error: Schema.String,
   staleTime: "1 hour",
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ projectId, path, image }) =>
-      readFile(projectId, path).pipe(
+    Effect.succeed(({ projectId, path, kind }) =>
+      readAttachment(projectId, path).pipe(
         Effect.flatMap((blob) =>
-          image
-            ? Effect.sync(() => URL.createObjectURL(blob))
-            : Effect.tryPromise(() => blob.text()),
+          kind === "text" || kind === "markdown"
+            ? Effect.tryPromise(() => blob.text())
+            : Effect.sync(() =>
+                URL.createObjectURL(
+                  // The tab of a PDF has this page's origin: nothing else may load in it.
+                  kind === "pdf" ? new Blob([blob], { type: "application/pdf" }) : blob,
+                ),
+              ),
         ),
         Effect.mapError(() => "not loaded"),
       ),
@@ -68,7 +83,8 @@ const content = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     file: ProjectFile,
-    kind: Schema.Literals(["markdown", "text", "image"]),
+    kind: Shown,
+    editable: Schema.Boolean,
   }),
   model: Schema.Struct({ draft: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: Message,
@@ -79,7 +95,7 @@ const content = Html.component({
         projectId: ProjectId.make(props.projectId),
         path: props.file.path,
         updatedAt: props.file.updatedAt,
-        image: props.kind === "image",
+        kind: props.kind,
       }),
     },
   },
@@ -145,6 +161,15 @@ const content = Html.component({
         if (h.props.kind === "image")
           return h.img.class("file-image").attr("src", value).attr("alt", h.props.file.path);
 
+        // The page may frame only the server (`lockFrames`), so a PDF gets a tab of its own.
+        if (h.props.kind === "pdf")
+          return h.a
+            .class("button button-primary")
+            .attr("href", value)
+            .attr("target", "_blank")
+            .attr("rel", "noopener")
+            .children("Open in a new tab");
+
         const body =
           value.trim() === ""
             ? h.p.class("ctx-empty").children("This file is empty.")
@@ -160,11 +185,13 @@ const content = Html.component({
                   );
 
         return h.div.class("file-body").children(
-          h.button
-            .class("button button-quiet file-edit-button")
-            .attr("type", "button")
-            .on("click", Message.ClickedEdit({ text: value }))
-            .children("Edit"),
+          h.props.editable
+            ? h.button
+                .class("button button-quiet file-edit-button")
+                .attr("type", "button")
+                .on("click", Message.ClickedEdit({ text: value }))
+                .children("Edit")
+            : null,
           body,
         );
       },
@@ -196,7 +223,7 @@ const ThumbImage = Html.component({
         projectId: ProjectId.make(props.projectId),
         path: props.path,
         updatedAt: props.updatedAt,
-        image: true,
+        kind: Shown.literals[2],
       }),
     },
   },
@@ -237,12 +264,22 @@ export const FileThumb = Html.component({
 
 const FileText = content.pipe(Component.provide([FileContent.layer, WriteTextFile.layer]));
 
-export const fileView = <M>(h: Html.H<M>, projectId: string, file: ProjectFile) => {
-  const kind = kindOf(file);
+export const fileView = <M>(
+  h: Html.H<M>,
+  projectId: string,
+  file: ProjectFile,
+  editable = true,
+) => {
+  const found = kindOf(file);
+  const kind = found === "pdf" && editable ? "none" : found;
 
   return kind === "none"
     ? h.p
         .class("ctx-empty")
-        .children("This file has no preview here. Download it to open it. Agents can still use it.")
-    : FileText(h, { key: `file-${file.path}`, props: { projectId, file, kind } });
+        .children(
+          editable
+            ? "This file has no preview here. Download it to open it. Agents can still use it."
+            : "This type of file has no preview here.",
+        )
+    : FileText(h, { key: `file-${file.path}`, props: { projectId, file, kind, editable } });
 };

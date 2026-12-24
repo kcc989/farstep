@@ -600,7 +600,7 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
             save_row(p, "ctx-draft", now.busy.is_some(), |s| s.context.draft = None, context::save_draft),
         ];
     }
-    let kind = context::kind_of(file);
+    let kind = context::kind_of(&file.path, &file.content_type, file.size.0);
     let text = now.text.as_ref().filter(|(path, ..)| *path == file.path).map(|(.., text)| text);
     let about =
         format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago_text(file.updated_at.0, s.now));
