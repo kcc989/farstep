@@ -265,9 +265,10 @@ const SCENES: &[Scene] = &[
         let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
         s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
     }),
-    // The sidebar while a new build is ready.
+    // The sidebar and General while a new build of the app is ready.
     ("update", |s| {
-        open(s, Route::Project("proj_farstep".into()));
+        version::show_now(&app::client());
+        open(s, Route::General);
         update::pretend(s);
     }),
     // The sidebar and General while the deployment can be updated.
@@ -367,7 +368,7 @@ fn main() -> std::process::ExitCode {
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
         beside::go(s, Route::General);
-        update::check_now(s);
+        version::look(s);
     }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);

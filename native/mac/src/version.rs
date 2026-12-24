@@ -171,7 +171,12 @@ pub fn cancel(s: &mut State) {
     press(s, "Farstep did not answer. Try again.", |client| client.call::<CancelUpdate>(&EmptyPayload {}));
 }
 
+/// Looks for a newer version of both. Only an admin can ask the deployment.
 pub fn look(s: &mut State) {
+    crate::update::check_now(s);
+    if s.data.me.as_ref().is_none_or(|me| me.role != Role::Admin) {
+        return;
+    }
     press(s, "Could not look. Try again.", |client| read(client, true));
 }
 

@@ -67,6 +67,12 @@ const { quote } = ShellText;
 
 const CHAT_TURN = "/opt/farstep/bin/chat-turn";
 
+/**
+ * The scripts in the container name a turn's files after its id. The id of one of Farstep's own
+ * messages can hold a repository (`review:…:acme/app:1`), and a file name can hold no slash.
+ */
+const turnIdOf = (input: Pick<TurnInput, "requestId">) => input.requestId.replaceAll("/", "%2F");
+
 const EXIT_MARK = '\n{"type":"farstep_exit"';
 
 /** The exit code that `read-turn` gives a turn whose log did not change for 30 minutes. */
@@ -706,7 +712,7 @@ const cliAdapter =
         const launch = (input: TurnInput) =>
           Effect.gen(function* () {
             answered = undefined;
-            turnId = input.requestId;
+            turnId = turnIdOf(input);
             // The report is this turn's last text, never an earlier turn's.
             lastText = "";
 
@@ -973,16 +979,16 @@ const cliAdapter =
               const restarted = yield* host.ensureContainer;
 
               answered = undefined;
-              turnId = input.requestId;
+              turnId = turnIdOf(input);
 
               // The turn ran in this container (live or finished): re-attach to its log.
-              if (!restarted && (yield* hasLog(input.requestId))) return;
+              if (!restarted && (yield* hasLog(turnId))) return;
 
               // No line of this turn was read: the CLI may never have started, so it gets the
               // message itself. Else the container died mid-turn: resume the CLI session by ID.
-              const began = (yield* host.offset(input.requestId)) > 1;
+              const began = (yield* host.offset(turnId)) > 1;
 
-              yield* host.saveOffset(input.requestId, 1);
+              yield* host.saveOffset(turnId, 1);
               yield* launch(began ? { ...input, text: textAfterRestart(input, sessionId) } : input);
             }),
           stream,

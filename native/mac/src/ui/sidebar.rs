@@ -242,17 +242,19 @@ fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
-/// `UpdateLine` in `DeploymentUpdate.ts`: the deployment can be updated, or it and this app do
-/// not fit. The words that go with it are in General.
+/// `UpdateLine` in `DeploymentUpdate.ts`: the one line for an update of the deployment, of this
+/// app, or of both. General says which, and has the button.
 fn version_row(app: &State, p: &Palette) -> Option<El> {
     let known = crate::version::here();
     let run = known.update.as_ref().and_then(|update| update.run.as_ref()).map(|run| run.state);
+    let ready = crate::update::ready(app).is_some();
     let text = match run {
         Some(UpdateState::Approve) => "Approve the update",
         Some(UpdateState::Working) => "Updating Farstep",
         Some(UpdateState::Failed) => "The update did not finish",
-        _ if known.older == Some(Older::App) && crate::update::ready(app).is_none() => "This app is older",
-        _ if known.update.as_ref().is_some_and(|update| !update.changes.is_empty()) => "Update Farstep",
+        _ if crate::update::away(app) && ready => "Install Farstep",
+        _ if ready || known.update.as_ref().is_some_and(|update| !update.changes.is_empty()) => "Update Farstep",
+        _ if known.older == Some(Older::App) => "This app is older",
         _ if known.older == Some(Older::Deployment) => "The deployment is older",
         _ => return None,
     };
@@ -261,7 +263,6 @@ fn version_row(app: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.
-/// While a newer build is ready, Update stands beside them (Mac only, builds from CI).
 fn account(app: &State, s: &State, p: &Palette) -> El {
     let name = s.data.person.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Owner");
     let first: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
@@ -275,23 +276,6 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
     } else {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
     };
-    let update = crate::update::ready(app).map(|build| {
-        let (text, help) = if crate::update::away(app) {
-            ("Install", format!("Put build {build} in Applications, so that Farstep can update"))
-        } else {
-            ("Update", format!("Restart to update to build {build}"))
-        };
-        row()
-            .h(28.0)
-            .px(12.0)
-            .center()
-            .radius(tokens::RADIUS_PILL)
-            .fill(p.ink.c())
-            .child(label(text, sans(tokens::TYPE_META, 16.0, 500.0), p.on_ink.c()))
-            .help(help)
-            .key("update")
-            .on_press(crate::update::restart_now)
-    });
     // Which deployment this is, when there are more.
     let here = (app.deployments.len() > 1).then(crate::config::here);
     let place = here.as_ref().map(crate::config::Deployment::label);
@@ -311,5 +295,5 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         ))
         .child(mark)
         .on_press(|s: &mut State| s.layer = Some(Layer::User { leaving: None }));
-    row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
+    row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu)
 }
