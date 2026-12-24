@@ -192,6 +192,8 @@ interface NewsRunner {
 /** Takes the next steps of the project's goal; set once the goals exist. */
 interface GoalRunner {
   run: Effect.Effect<void, never, RuntimeContext>;
+  /** What a person allowed for the merges of the active goal that this thread works for. */
+  grant: MergeQueue.Deps["goalGrant"];
 }
 
 /** What makes an issue: people give a title and a description, the planner of a goal the rest. */
@@ -1971,6 +1973,9 @@ This project is shared, so it has no general memory: use only the project scope,
         found: () => Effect.void,
       };
 
+      // The queue is made before the goals that it asks, so it reads them here.
+      const goalRunner: GoalRunner = { run: Effect.void, grant: () => Effect.succeed(null) };
+
       const merges = MergeQueue.make({
         kv,
         now: () => Date.now(),
@@ -1980,6 +1985,7 @@ This project is shared, so it has no general memory: use only the project scope,
         changesOf: MergeQueue.openChanges,
         filesOf,
         reviews: reviews.standing,
+        goalGrant: (id) => goalRunner.grant(id),
         start: (id, ticket) =>
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
@@ -2044,7 +2050,15 @@ This project is shared, so it has no general memory: use only the project scope,
       const answerCards = (
         threadId: ThreadId,
         repository: string | null,
-        { asker, asSeen = false }: { readonly asker?: ThreadId; readonly asSeen?: boolean } = {},
+        {
+          asker,
+          asSeen = false,
+          forGoal = false,
+        }: {
+          readonly asker?: ThreadId;
+          readonly asSeen?: boolean;
+          readonly forGoal?: boolean;
+        } = {},
       ) =>
         Effect.gen(function* () {
           const waiting = (yield* summaries)
@@ -2060,7 +2074,12 @@ This project is shared, so it has no general memory: use only the project scope,
             (chat) =>
               threads
                 .getByName(chat)
-                .mergeAnswered(threadId, repository, !asSeen || chat !== threadId)
+                .mergeAnswered(
+                  threadId,
+                  repository,
+                  !asSeen || chat !== threadId,
+                  forGoal && chat === asker,
+                )
                 .pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("project: a merge card stays open", cause),
@@ -2788,8 +2807,6 @@ This project is shared, so it has no general memory: use only the project scope,
       /* ---------- goals ---------- */
 
       // The callback is made before the goals that it runs, so it reads them here.
-      const goalRunner: GoalRunner = { run: Effect.void };
-
       const goalTick = yield* Alchemy.makeCallback(
         "goal",
         Effect.fn(function* () {
@@ -2866,6 +2883,7 @@ This project is shared, so it has no general memory: use only the project scope,
               at: Date.now(),
             });
           }),
+        mergesChanged: merges.goalChanged,
         stopThread: (id) => threads.getByName(id).stop(null).pipe(Effect.asVoid),
         reviewedBy: (reviewer) => reviews.reviewed(reviewer),
         later: (name, afterMs) =>
@@ -2876,6 +2894,9 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       goalRunner.run = goals.advance;
+
+      goalRunner.grant = (id) =>
+        Effect.map(goals.mergesOf(id), (given) => (given === "ask" ? null : given));
 
       /* ---------- news of the threads, for the project chat ---------- */
 
@@ -3521,12 +3542,25 @@ This project is shared, so it has no general memory: use only the project scope,
             return problem;
           }),
 
-        /** A yes on the card of the chat `asker`. A string is why the queue does not take it. */
-        approveMerge: (asked: MergeQueue.MergeAsked, asker: ThreadId) =>
+        /**
+         * A yes on the card of the chat `asker`. With `forGoal` it holds for the other changes
+         * of the goal too. A string is why the queue does not take it.
+         */
+        approveMerge: (
+          asked: MergeQueue.MergeAsked,
+          asker: ThreadId,
+          forGoal: { readonly by: Author | null } | null = null,
+        ) =>
           Effect.gen(function* () {
+            if (forGoal !== null) yield* goals.allowMerges(asked.threadId, forGoal.by);
+
             const problem = yield* merges.approve(asked);
 
-            if (problem === null) yield* answerCards(asked.threadId, asked.repository, { asker });
+            if (problem === null)
+              yield* answerCards(asked.threadId, asked.repository, {
+                asker,
+                forGoal: forGoal !== null,
+              });
 
             return problem;
           }),
@@ -3536,6 +3570,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
+
+        goalAsks: (threadId: ThreadId) =>
+          Effect.map(goals.mergesOf(threadId), (given) => given === "ask"),
 
         mergeNeedsCard: (threadId: ThreadId, repository: string) =>
           merges.needsCard(threadId, repository),

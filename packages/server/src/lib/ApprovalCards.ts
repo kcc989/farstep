@@ -352,6 +352,8 @@ export interface Merge {
   readonly queued: boolean;
   /** What is substantially different since the owner said yes to it before. */
   readonly changed: string | null;
+  /** It is a step of a goal that asks before each merge: the person can allow all of them. */
+  readonly forGoal: boolean;
 }
 
 const CHECKS: Readonly<Record<CiState, AskFact>> = {
@@ -424,7 +426,12 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     code: null,
     covered: true,
     once: recommended ? { ...once, recommended } : once,
-    always: null,
+    always: merge.forGoal
+      ? choice(
+          "Merge it, and don't ask again for this goal",
+          "Other changes of the goal merge when their checks and reviews pass. Files that always ask still ask. You can end this on the goal's card.",
+        )
+      : null,
     deny: choice("Don't merge it", "The change stays open."),
   };
 };

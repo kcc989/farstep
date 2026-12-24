@@ -218,6 +218,9 @@ const buttons = (h: H, goal: Goal, stopping: boolean) => {
     ? button(h, "Stop for good", act("stop"), "plain")
     : button(h, "Stop", Message.AskedStop(), "quiet");
 
+  const asksAgain =
+    goal.merges === true ? button(h, "Ask before merges", act("ask"), "quiet") : null;
+
   switch (goal.state) {
     case "proposed":
       return [
@@ -229,6 +232,7 @@ const buttons = (h: H, goal: Goal, stopping: boolean) => {
       return [
         button(h, "Pause", act("pause"), "plain"),
         button(h, "Edit", Message.ClickedEdit(), "quiet"),
+        asksAgain,
         stop,
       ];
     case "paused":
@@ -238,6 +242,7 @@ const buttons = (h: H, goal: Goal, stopping: boolean) => {
           : button(h, "Resume", act("resume"), "primary"),
         atLimit(goal) ? null : button(h, "Edit", Message.ClickedEdit(), "plain"),
         button(h, "Mark as met", act("finish"), "quiet"),
+        asksAgain,
         stop,
       ];
     case "done":
@@ -254,6 +259,10 @@ const usage = (goal: Goal) => {
     : `${money(goal.spentUsd)} of ${money(limits.costUsd)} · ${duration(goal.workedMs)} of ${hours(limits.hours)} · up to ${threads(limits.threads)} at once`;
 };
 
+/** What a person allowed on the card of one of its merges. */
+const MERGES =
+  "Finished changes of this goal merge without asking you while it is active. Files that always ask still ask.";
+
 const details = (h: H, projectId: string, goal: Goal, stopping: boolean, notice: string | null) =>
   h.div
     .class("goal-body")
@@ -267,6 +276,9 @@ const details = (h: H, projectId: string, goal: Goal, stopping: boolean, notice:
         ? null
         : h.ul.class("goal-list").children(goal.work.map((item) => workRow(h, projectId, item))),
       h.p.class("goal-usage").children(usage(goal)),
+      goal.merges === true && (goal.state === "active" || goal.state === "paused")
+        ? h.p.class("goal-usage").children(MERGES)
+        : null,
       notice === null ? null : h.p.class("save-notice").children(notice),
       h.div.class("button-row").children(buttons(h, goal, stopping)),
     );

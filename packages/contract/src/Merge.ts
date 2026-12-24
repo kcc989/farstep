@@ -113,7 +113,12 @@ export const MergeAllowed = Schema.TaggedUnion({
   /** An agent asked, and a person said yes to exactly this content. */
   Approval: { head: Schema.String, patch: Schema.NullOr(Schema.String) },
   Rule: {},
-  Grant: { by: Schema.NullOr(Author), until: Schema.Number },
+  /** `goal`: not until a time, but while the goal of the change is active. */
+  Grant: {
+    by: Schema.NullOr(Author),
+    until: Schema.Number,
+    goal: Schema.optionalKey(Schema.Boolean),
+  },
 });
 
 export type MergeAllowed = typeof MergeAllowed.Type;
@@ -124,8 +129,12 @@ export const allowedLabel = (allowed: MergeAllowed) =>
     Person: ({ by }) => (by === null ? "Merged by hand" : `Merged by ${by.name}`),
     Approval: () => "Approved in the chat",
     Rule: () => "Allowed by the merge rule",
-    Grant: ({ by }) =>
-      by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`,
+    Grant: ({ by, goal }) => {
+      if (goal === true)
+        return by === null ? "Allowed for its goal" : `Allowed for its goal by ${by.name}`;
+
+      return by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`;
+    },
   });
 
 export const QueuedMerge = Schema.Struct({
