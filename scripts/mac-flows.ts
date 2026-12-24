@@ -57,6 +57,9 @@ const FLOWS = {
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
   "model-menu": { scene: "thread", shows: "Extra high" },
+  // The chat is there with its message while the server still makes it.
+  "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
+  "new-chat-answer": { scene: "home", shows: "Write the story" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },

@@ -3939,6 +3939,9 @@ const queueMerge = (threadId: ThreadId, on: boolean) =>
     });
   });
 
+/** `FARSTEP_DEV_SLOW_NEW`: how many milliseconds a new project or chat takes. */
+const SLOW_NEW_PROJECT = Number(process.env["FARSTEP_DEV_SLOW_NEW"] ?? 0);
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -3993,7 +3996,7 @@ const handlers = Api.toLayer({
       );
 
       return project;
-    }),
+    }).pipe(Effect.delay(SLOW_NEW_PROJECT)),
   GetProject: ({ projectId: key }, { headers }) =>
     Effect.flatMap(projectOf(key), (project) =>
       seenBy(project, callerId(headers)) ? Effect.succeed(project) : missing("project", key),
