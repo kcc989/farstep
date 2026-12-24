@@ -36,15 +36,25 @@ const List = Schema.fromJsonString(
   }),
 );
 
-const Created = Schema.fromJsonString(Schema.Struct({ subject: Schema.String }));
+export const Created = Schema.fromJsonString(Schema.Struct({ subject: Schema.String }));
 
-const Updated = Schema.fromJsonString(
+export const Updated = Schema.fromJsonString(
   Schema.Struct({
     taskId: Schema.String,
     status: Schema.optional(Schema.String),
     subject: Schema.optional(Schema.String),
   }),
 );
+
+/** The whole list, from a call that writes all of it. Null: the call does not say. */
+export const listIn = (input: string) =>
+  Option.map(Schema.decodeUnknownOption(List)(input), (list) =>
+    [...(list.todos ?? []), ...(list.plan ?? [])].flatMap((item) => {
+      const title = item.content ?? item.step ?? item.activeForm;
+
+      return title === undefined ? [] : [{ title: cut(title), status: item.status }];
+    }),
+  ).pipe(Option.getOrNull);
 
 const cut = (title: string) => title.slice(0, TITLE_LIMIT);
 
