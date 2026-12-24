@@ -1470,6 +1470,32 @@ button.side-row {
   font-size: var(--text-prose);
 }
 
+/* The task of a reviewer, from Farstep. */
+.block-brief {
+  align-items: stretch;
+}
+
+.brief-title {
+  color: var(--ink);
+  font-size: var(--text-prose);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.brief-parts {
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+  gap: 18px;
+}
+
+.brief-heading {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: var(--text-prose);
+  font-weight: 600;
+}
+
 /* ---------- Composer ---------- */
 
 .composer-dock {

@@ -17,7 +17,7 @@ import {
   RunNotes,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import { ThreadSummary } from "@farstep/contract/Thread";
+import { type Attachment, MAX_ATTACHMENTS, ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -60,6 +60,12 @@ export interface Deps {
   readonly waitForOwner: (
     thread: ThreadId,
     reason: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Show the result in the reviewer's own thread. */
+  readonly tell: (
+    reviewer: ThreadId,
+    text: string,
+    shots: ReadonlyArray<Attachment>,
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** What the owner first asked of a thread. */
   readonly taskOf: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -754,7 +760,22 @@ export const make = (deps: Deps) => {
         if (problem !== null) return problem;
 
         // A review that failed first (a sign-in, for example) runs again when its turn does.
-        yield* save({ ...ReviewAgents.submit(stored, result), state: "running" });
+        const next = ReviewAgents.submit(stored, result);
+
+        yield* save({ ...next, state: "running" });
+        yield* (
+          deps
+            .tell(
+              stored.reviewerId,
+              ReviewAgents.resultText(stored, next),
+              // The change's card has all of them.
+              (result.proof === undefined ? [] : (next.proof ?? []))
+                .flatMap((item) => item.shots)
+                .slice(0, MAX_ATTACHMENTS),
+            )
+            // The result is saved: a chat that does not show it is no reason to refuse it.
+            .pipe(Effect.catchCause((cause) => Effect.logWarning("review not shown", cause)))
+        );
 
         if (result.proof !== undefined) yield* learn(stored.repository, result);
 

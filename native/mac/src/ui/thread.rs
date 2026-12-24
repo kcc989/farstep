@@ -39,7 +39,8 @@ use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
-    User(&'a str, &'a [Attachment], Option<&'a Forwarded>),
+    /// The last one: Farstep wrote it, and not a person.
+    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, bool),
     Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
@@ -117,9 +118,10 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
                 blocks.extend(ask::said(entry).map(|(of, text)| (id, Block::Said(of, text))))
             }
-            Entry::User { text, attachments, forwarded, .. } => {
-                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref())))
-            }
+            Entry::User { text, attachments, forwarded, relayed, .. } => blocks.push((
+                id,
+                Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref(), relayed.is_some()),
+            )),
             Entry::Assistant { text, attachments, .. } => {
                 blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
             }
@@ -583,7 +585,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            Block::User(text, attachments, forwarded) => {
+            // A person can ask a reviewer something too: that is a message like any other.
+            Block::User(text, _, _, true)
+                if s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Reviewer) =>
+            {
+                brief_card(s, p, id, text)
+            }
+            Block::User(text, attachments, forwarded, _) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                     None => {
@@ -850,6 +858,46 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
     s.edit_keeps_files = false;
     tx.focus(s.at("turn-edit"), false);
     s.editing.is_some()
+}
+
+/// `briefCard`: the task that Farstep gives a reviewer, one line that opens to the whole text.
+fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
+    let brief = crate::reviews::brief_of(text);
+    let key = format!("brief-{id}");
+    let open = s.step_open(&key);
+    let toggle = (!brief.parts.is_empty()).then(|| {
+        row()
+            .min_h(28.0)
+            .gap(6.0)
+            .items_center()
+            .child(label("Show the full task", sans(14.0, 21.0, 400.0), p.ink3.c()))
+            .child(steps::chevron(p, open))
+            .key(key.clone())
+            .on_press(steps::toggle(key))
+    });
+    let parts = brief.parts.iter().filter(|_| open).map(|part| {
+        let heading = part.heading.map(|heading| {
+            el().pb(6.0).child(label(heading, sans(tokens::TYPE_PROSE, 24.025, 600.0), p.ink.c()).wrap())
+        });
+        col().w_full().pt(12.0).children(heading).child(message_prose(s, &part.text, p))
+    });
+    col()
+        .w_full()
+        .py(14.0)
+        .px(18.0)
+        .gap(6.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(label("Task from Farstep", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .child(
+            label(brief.title, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c())
+                .wrap_anywhere()
+                .w_full()
+                .selectable(true),
+        )
+        .children(toggle)
+        .children(parts)
 }
 
 /// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.

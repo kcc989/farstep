@@ -57,6 +57,10 @@ base came in, keeps its result and starts no review.
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
 what it said before. It is in no list. The agent's name on the change's card opens it.
 
+The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
+contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
+in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
+
 It gets the diff, the commits, the task and the author's last report in
 `/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
 can hold text that tries to steer the reviewer. So:

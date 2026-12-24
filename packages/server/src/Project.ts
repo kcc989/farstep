@@ -1881,6 +1881,15 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        tell: (reviewer, text, shots) =>
+          threads.getByName(reviewer).note(
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text,
+              attachments: [...shots],
+            }),
+          ),
         taskOf: (id) => threads.getByName(id).firstUserText(),
         filesOf,
         finished: (review) =>

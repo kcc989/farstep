@@ -65,6 +65,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const sent: Array<string> = [];
   const asked: Array<string> = [];
   const waits: Array<string> = [];
+  const told: Array<string> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   const erased: Array<string> = [];
@@ -100,6 +101,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
       }),
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
+    tell: (_id, text) => Effect.sync(() => void told.push(text)),
     taskOf: () => Effect.succeed("Import notes from CSV."),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
@@ -170,6 +172,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     sent,
     asked,
     waits,
+    told,
     touch,
     be,
     erased,
@@ -199,6 +202,9 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.answer({ summary: "One fault.", findings: [HIGH] });
   expect(flow.asked).toHaveLength(1);
   expect(flow.asked[0]).toContain("src/import.ts line 3");
+  expect(flow.told).toEqual([
+    "### 1 open finding\n\nOne fault.\n\n- **High: Loses the last row**\n\n  `src/import.ts:3`\n\n  A file with no newline at its end loses a row.",
+  ]);
   expect(mergeProblem(await flow.list())).toContain("Loses the last row");
 
   await flow.push("b".repeat(40), "p2");
@@ -217,6 +223,8 @@ it("sends high findings back and closes them when the fix holds", async () => {
     closed: [{ id: "f1", status: "fixed", reason: "The row stays." }],
   });
   expect(await flow.list()).toMatchObject([{ state: "done", findings: [{ status: "fixed" }] }]);
+  // The result that was refused is not shown.
+  expect(flow.told.slice(1)).toEqual(["### Passed\n\nFixed.\n\n- Fixed: Loses the last row"]);
   expect(mergeProblem(await flow.list())).toBeNull();
 
   // A new commit with the same change (newer work of the base) keeps the result.
@@ -337,6 +345,8 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
     findings: [],
     proof: [played({ result: "failed", notes: "The last row is missing." })],
   });
+  expect(flow.told[0]).toContain("### 1 of 1 failed");
+  expect(flow.told[0]).toContain("\n\n  The last row is missing.");
   expect(await state(a)).toBe("failed");
   expect(flow.asked[0]).toContain("The last row is missing.");
   expect(mergeProblem(await flow.list())).toContain("Import a file");
