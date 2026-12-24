@@ -1,46 +1,26 @@
+import {
+  discoverOAuthServerInfo,
+  parseWwwAuthenticate,
+  registerClient,
+  selectResource,
+  startAuthorization,
+} from "@earendil-works/pi-mcp/oauth";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
-import * as Base64Url from "effect/encoding/Base64Url";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
- * OAuth for remote MCP servers, as the MCP authorization spec defines it:
- * protected resource metadata, authorization server metadata, client metadata
- * documents, dynamic client registration, PKCE and refresh. It also covers the
- * client credentials extension (an app that signs in as itself). Only the Project DO calls this, so one
- * component holds and refreshes each connection's tokens.
+ * OAuth for remote MCP servers, as the MCP authorization spec defines it.
+ * `@earendil-works/pi-mcp` finds the server's provider, registers with it and begins the
+ * sign-in. This file chooses the client and asks for tokens: in the form that the stored
+ * sign-ins have, and also for the client credentials extension (an app that signs in as
+ * itself), which pi-mcp does not know. Only the person's Owner DO calls this, so one component holds
+ * and refreshes each connection's tokens.
  */
 
 export class McpAuthError extends Schema.TaggedError<McpAuthError>()("McpAuthError", {
   message: Schema.String,
 }) {}
-
-const ResourceMetadata = Schema.Struct({
-  resource: Schema.optional(Schema.String),
-  authorization_servers: Schema.optional(Schema.Array(Schema.String)),
-  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
-});
-
-const ServerMetadata = Schema.Struct({
-  issuer: Schema.String,
-  authorization_endpoint: Schema.optional(Schema.String),
-  token_endpoint: Schema.String,
-  registration_endpoint: Schema.optional(Schema.String),
-  scopes_supported: Schema.optional(Schema.Array(Schema.String)),
-  code_challenge_methods_supported: Schema.optional(Schema.Array(Schema.String)),
-  token_endpoint_auth_methods_supported: Schema.optional(Schema.Array(Schema.String)),
-  client_id_metadata_document_supported: Schema.optional(Schema.Boolean),
-  authorization_response_iss_parameter_supported: Schema.optional(Schema.Boolean),
-});
-
-type ServerMetadata = typeof ServerMetadata.Type;
-
-const Registration = Schema.Struct({
-  client_id: Schema.String,
-  client_secret: Schema.optional(Schema.String),
-  token_endpoint_auth_method: Schema.optional(Schema.String),
-});
 
 const TokenResponse = Schema.Struct({
   access_token: Schema.String,
@@ -112,67 +92,21 @@ const json = <S extends Schema.Codec<unknown, unknown>>(schema: S, response: Res
     Effect.mapError(() => fail(`unexpected answer from ${new URL(response.url).host}`)),
   );
 
-/** GET the first URL that answers 200 with a body that fits the schema and passes `valid`. */
-const firstOf = <S extends Schema.Codec<unknown, unknown>>(
-  schema: S,
-  urls: ReadonlyArray<string>,
-  valid: (value: S["Type"]) => boolean = () => true,
-) =>
-  Effect.gen(function* () {
-    for (const url of urls) {
-      const response = yield* request(url, { headers: { accept: "application/json" } }).pipe(
-        Effect.option,
-      );
-
-      if (Option.isNone(response) || !response.value.ok) continue;
-
-      const value = yield* json(schema, response.value).pipe(Effect.option);
-
-      if (Option.isSome(value) && valid(value.value)) return Option.some<S["Type"]>(value.value);
-    }
-
-    return Option.none<S["Type"]>();
+/** A step of pi-mcp, with its failure in words for the person. */
+const step = <A>(run: () => A | Promise<A>) =>
+  Effect.tryPromise({
+    try: async () => run(),
+    catch: (cause) => fail((cause instanceof Error ? cause.message : String(cause)).slice(0, 300)),
   });
 
-/** Well-known URLs for a path-scoped issuer or resource, path first. */
-const wellKnown = (base: string, suffix: string) => {
-  const url = new URL(base);
-  const path = url.pathname.replace(/\/$/, "");
-  const urls = [`${url.origin}/.well-known/${suffix}${path}`];
-
-  if (path !== "") urls.push(`${url.origin}/.well-known/${suffix}`);
-
-  return urls;
-};
-
-/** One parameter of a WWW-Authenticate header, quoted or not. */
-const challengeParam = (header: string | null, name: string) => {
-  const match = new RegExp(`(?:^|[\\s,])${name}=(?:"([^"]*)"|([^\\s,"]+))`, "i").exec(header ?? "");
-
-  return match?.[1] ?? match?.[2] ?? null;
-};
-
-const scopesIn = (text: string | null) => (text ?? "").split(/\s+/).filter((scope) => scope !== "");
+const scopesIn = (text: string | undefined) =>
+  (text ?? "").split(/\s+/).filter((scope) => scope !== "");
 
 /** The scopes that a 403 says are missing, or null when it is about something else. */
-export const missingScopes = (challenge: string | null) =>
-  challengeParam(challenge, "error") === "insufficient_scope"
-    ? scopesIn(challengeParam(challenge, "scope"))
-    : null;
+export const missingScopes = (challenge: string | null) => {
+  const { error, scope } = parseWwwAuthenticate(challenge);
 
-/** Equal but for a slash at the end, which providers often write in one place only. */
-const sameIssuer = (left: string, right: string) =>
-  left.replace(/\/$/, "") === right.replace(/\/$/, "");
-
-/** Whether metadata for `described` may stand for the server at `url`: same origin, path above it. */
-const covers = (described: string, url: string) => {
-  if (!URL.canParse(described)) return false;
-
-  const left = new URL(described);
-  const right = new URL(url);
-  const path = left.pathname.replace(/\/$/, "");
-
-  return left.origin === right.origin && `${right.pathname}/`.startsWith(`${path}/`);
+  return error === "insufficient_scope" ? scopesIn(scope) : null;
 };
 
 /**
@@ -209,60 +143,39 @@ export const probe = (url: string, token: string | null) =>
     return { status: response.status, challenge: response.headers.get("www-authenticate") };
   });
 
-const randomToken = (bytes: number) =>
-  Base64Url.encode(crypto.getRandomValues(new Uint8Array(bytes)));
-
-const challengeOf = (verifier: string) =>
-  Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).pipe(
-    Effect.map((digest) => Base64Url.encode(new Uint8Array(digest))),
-  );
-
 /** The server's provider: its metadata, the resource to name in requests, and the scopes to ask for. */
-const discover = (resource: string) =>
+const discover = (target: string) =>
   Effect.gen(function* () {
-    const first = yield* probe(resource, null);
-    const hinted = challengeParam(first.challenge, "resource_metadata");
+    const { resourceMetadataUrl, scope } = parseWwwAuthenticate(
+      (yield* probe(target, null)).challenge,
+    );
 
-    const metadata = Option.getOrNull(
-      yield* firstOf(
-        ResourceMetadata,
-        [...(hinted === null ? [] : [hinted]), ...wellKnown(resource, "oauth-protected-resource")],
-        // A document about another server must not choose where the owner signs in.
-        (value) => value.resource === undefined || covers(value.resource, resource),
+    const found = yield* step(() =>
+      discoverOAuthServerInfo(
+        target,
+        resourceMetadataUrl === undefined ? {} : { resourceMetadataUrl },
       ),
     );
 
-    // Servers from before protected resource metadata act as their own authorization server.
-    const issuer = metadata?.authorization_servers?.[0] ?? new URL(resource).origin;
+    // A document about another server must not choose where the owner signs in.
+    const resource = yield* step(() => selectResource(target, found.resourceMetadata));
+    const server = found.authorizationServerMetadata;
 
-    const server = yield* firstOf(
-      ServerMetadata,
-      [
-        ...wellKnown(issuer, "oauth-authorization-server"),
-        ...wellKnown(issuer, "openid-configuration"),
-        // OpenID providers with a path put it before the well-known part.
-        ...(new URL(issuer).pathname === "/"
-          ? []
-          : [`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`]),
-      ],
-      (value) => sameIssuer(value.issuer, issuer),
-    ).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(fail(`${new URL(issuer).host} has no valid OAuth metadata`)),
-          onSome: Effect.succeed,
-        }),
-      ),
-    );
+    if (server === undefined)
+      return yield* fail(
+        `${new URL(found.authorizationServerUrl).host} has no valid OAuth metadata`,
+      );
 
-    const challenged = scopesIn(challengeParam(first.challenge, "scope"));
+    const challenged = scopesIn(scope);
 
     return {
       server,
-      resource: metadata?.resource ?? resource,
-      scopes: challenged.length > 0 ? challenged : (metadata?.scopes_supported ?? []),
+      resource: resource ?? target,
+      scopes: challenged.length > 0 ? challenged : (found.resourceMetadata?.scopes_supported ?? []),
     };
   });
+
+type ServerMetadata = Effect.Success<ReturnType<typeof discover>>["server"];
 
 /** Whether to send a secret in the header: only when the provider does not take it in the body. */
 const wantsBasic = (server: ServerMetadata) =>
@@ -285,30 +198,19 @@ const ownFor = (own: OwnClient, server: ServerMetadata) =>
       });
 
 /** Register with a provider that has no client metadata documents. */
-const register = (endpoint: string, redirectUri: string) =>
-  request(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({
-      client_name: "Farstep",
-      redirect_uris: [redirectUri],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      token_endpoint_auth_method: "none",
-      application_type: isLocal(redirectUri) ? "native" : "web",
+const register = (server: ServerMetadata, redirectUri: string) =>
+  step(() =>
+    registerClient(server.issuer, {
+      metadata: server,
+      clientMetadata: {
+        client_name: "Farstep",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
     }),
-  }).pipe(
-    Effect.flatMap((response) =>
-      response.ok
-        ? json(Registration, response)
-        : Effect.promise(() => response.text().catch(() => "")).pipe(
-            Effect.flatMap((text) =>
-              Effect.fail(
-                fail(`client registration failed (${response.status}): ${text.slice(0, 200)}`),
-              ),
-            ),
-          ),
-    ),
+  ).pipe(
     Effect.map((registered) => ({
       id: registered.client_id,
       secret: registered.client_secret ?? null,
@@ -352,9 +254,6 @@ export const begin = (target: string, options: BeginOptions) =>
     const found = yield* discover(target);
     const { server } = found;
 
-    if (server.authorization_endpoint === undefined)
-      return yield* fail(`${new URL(server.issuer).host} has no sign-in page`);
-
     // Without PKCE, a stolen code is enough to take the account.
     if (!(server.code_challenge_methods_supported ?? []).includes("S256"))
       return yield* fail(
@@ -367,7 +266,7 @@ export const begin = (target: string, options: BeginOptions) =>
         : server.client_id_metadata_document_supported === true && !isLocal(options.documentUrl)
           ? { id: options.documentUrl, secret: null, basic: false }
           : server.registration_endpoint !== undefined
-            ? yield* register(server.registration_endpoint, redirectUri)
+            ? yield* register(server, redirectUri)
             : yield* fail(
                 `${new URL(server.issuer).host} does not let new clients register. Create an OAuth app there with the redirect address ${redirectUri}, then add the connection again with its client ID.`,
               );
@@ -378,18 +277,16 @@ export const begin = (target: string, options: BeginOptions) =>
     if (scopes.length > 0 && server.scopes_supported?.includes("offline_access"))
       scopes.push(...(scopes.includes("offline_access") ? [] : ["offline_access"]));
 
-    const verifier = randomToken(48);
-    const url = new URL(server.authorization_endpoint);
-
-    url.searchParams.set("response_type", "code");
-    url.searchParams.set("client_id", chosen.id);
-    url.searchParams.set("redirect_uri", redirectUri);
-    url.searchParams.set("code_challenge", yield* challengeOf(verifier));
-    url.searchParams.set("code_challenge_method", "S256");
-    url.searchParams.set("state", state);
-    url.searchParams.set("resource", found.resource);
-
-    if (scopes.length > 0) url.searchParams.set("scope", scopes.join(" "));
+    const { authorizationUrl, codeVerifier } = yield* step(() =>
+      startAuthorization(server.issuer, {
+        metadata: server,
+        clientInformation: { client_id: chosen.id },
+        redirectUrl: redirectUri,
+        state,
+        scope: scopes.join(" "),
+        resource: found.resource,
+      }),
+    );
 
     const client: OAuthClient = {
       tokenEndpoint: server.token_endpoint,
@@ -402,9 +299,9 @@ export const begin = (target: string, options: BeginOptions) =>
     };
 
     return {
-      url: url.toString(),
+      url: authorizationUrl.toString(),
       client,
-      verifier,
+      verifier: codeVerifier,
       issRequired: server.authorization_response_iss_parameter_supported === true,
     };
   });

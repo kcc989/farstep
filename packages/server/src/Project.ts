@@ -702,7 +702,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           return {
             connection: found.connection,
-            server: yield* McpConnections.serverWith(target.url, target.token),
+            server: McpConnections.serverWith(target.url, target.token),
           };
         });
 

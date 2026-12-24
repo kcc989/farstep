@@ -1,11 +1,11 @@
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vitest";
+import type * as Mcp from "./Mcp.ts";
 import * as McpBridge from "./McpBridge.ts";
 import * as McpThread from "./McpThread.ts";
 
@@ -33,6 +33,7 @@ const refusal = (id: Rpc["id"], message: string) =>
 
 const tools = [
   { name: "greet", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+  { name: "part", inputSchema: { type: "object" } },
 ];
 
 const digest = async (text: string) => {
@@ -59,7 +60,11 @@ const makeServer = () => {
         {
           jsonrpc: "2.0",
           id: rpc.id,
-          result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } },
+          result: {
+            protocolVersion: "2025-06-18",
+            capabilities: { tools: {} },
+            serverInfo: { name: "old", version: "1" },
+          },
         },
         { headers: { "mcp-session-id": session } },
       );
@@ -88,7 +93,9 @@ const makeServer = () => {
         const send = (message: Schema.JsonObject) =>
           controller.enqueue(new TextEncoder().encode(event(message)));
 
-        replies.set("ask-1", (result) => {
+        const asked = `ask-${rpc.id}`;
+
+        replies.set(asked, (result) => {
           const text = `Hello ${JSON.stringify(result?.["content"])}`;
 
           send({
@@ -101,7 +108,7 @@ const makeServer = () => {
 
         send({
           jsonrpc: "2.0",
-          id: "ask-1",
+          id: asked,
           method: "elicitation/create",
           params: { message: "Your name?", requestedSchema: { type: "object", properties: {} } },
         });
@@ -181,19 +188,12 @@ const setup = () => {
   const forms: Array<typeof Entry.cases.McpInput.Type> = [];
   const turns: Array<string> = [];
 
-  const client = HttpClient.make((request, url) =>
+  const fetch: Mcp.GatewayFetcher["fetch"] = (request) =>
     Effect.promise(async () => {
-      const body = Predicate.isTagged(request.body, "Uint8Array")
-        ? new Uint8Array(request.body.body)
-        : null;
+      const web = await Effect.runPromise(HttpClientRequest.toWeb(request));
 
-      const response = await server.fetch(
-        new Request(url, { method: request.method, headers: request.headers, body }),
-      );
-
-      return HttpClientResponse.fromWeb(request, response);
-    }),
-  );
+      return HttpClientResponse.fromWeb(request, await server.fetch(web));
+    });
 
   const kv: Parameters<typeof McpThread.make>[0]["kv"] = {
     get: (schema, key) =>
@@ -231,7 +231,7 @@ const setup = () => {
   const makeThread = () =>
     McpThread.make<never>({
       kv,
-      fetcher: Effect.succeed({ fetch: (request) => client.execute(request) }),
+      fetcher: Effect.succeed({ fetch }),
       allowed: (name) => Effect.succeed(name === "narrow" ? ["other"] : null),
       append: (entry) =>
         Effect.sync(() => {
@@ -315,7 +315,18 @@ describe("an older server", () => {
     await run(thread.listTools("old"));
     server.sessions.clear();
 
-    expect(await run(thread.listTools("old"))).toHaveLength(1);
+    expect(await run(thread.listTools("old"))).toHaveLength(tools.length);
+  });
+
+  it("asks for each of two open calls by its own name", async () => {
+    const { forms, makeThread } = setup();
+    const thread = makeThread();
+    const greet = await toolOf(thread, "old", "greet");
+    const part = await toolOf(thread, "old", "part");
+
+    await Promise.all([greet, part].map((tool) => run(thread.call("old", tool, {}))));
+
+    expect(forms.map((form) => form.tool).toSorted()).toEqual(["greet", "part"]);
   });
 
   it("tells the agent when a restart cut off an open call", async () => {
@@ -379,7 +390,7 @@ describe("the bridge for CLI agents", () => {
     ).toMatchObject({ result: { protocolVersion: "2025-11-25" } });
     expect(await ask({ method: "notifications/initialized" })).toBeNull();
     expect(await ask({ id: 2, method: "tools/list" })).toMatchObject({
-      result: { tools: [{ name: "greet" }, { name: "load_skill" }] },
+      result: { tools: [{ name: "greet" }, { name: "part" }, { name: "load_skill" }] },
     });
     expect(
       await ask({ id: 3, method: "tools/call", params: { name: "greet", arguments: {} } }),
