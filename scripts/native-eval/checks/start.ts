@@ -6,10 +6,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { DEFAULT_CONTROLS } from "@farstep/contract/Controls";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Sink from "effect/Sink";
 import type { CliHost } from "../../../packages/server/src/adapter/Cli.ts";
 
 const dir = process.argv[2] ?? "";
@@ -40,6 +42,38 @@ const { AccessGrant } = (await import(
   join(dir, "packages/server/src/lib/Secrets.ts")
 )) as typeof import("../../../packages/server/src/lib/Secrets.ts");
 
+// SAFETY: as above.
+const Box = (await import(
+  join(dir, "packages/server/src/lib/Box.ts")
+)) as typeof import("../../../packages/server/src/lib/Box.ts");
+
+const exec = (cmd: ReadonlyArray<string>, options?: Cloudflare.ContainerExecOptions) =>
+  Effect.sync(() => {
+    const input: Array<Uint8Array> = [];
+
+    return {
+      stdin: Sink.forEach((chunk: Uint8Array) => Effect.sync(() => input.push(chunk))),
+      output: () =>
+        Effect.sync(() => {
+          const [file = "sh", ...args] = cmd;
+
+          const run = spawnSync(file, args, {
+            env: { ...process.env, ...options?.env },
+            input: Buffer.concat(input),
+          });
+
+          return {
+            exitCode: run.status ?? 126,
+            stdout: run.stdout ?? new Uint8Array(),
+            stderr: run.error === undefined ? run.stderr : Buffer.from(String(run.error)),
+          };
+        }),
+    };
+  });
+
+// SAFETY: `Box.sh` uses only `exec` of the container.
+const box = { exec } as never;
+
 mkdirSync("/tmp/fake-cli", { recursive: true });
 
 writeFileSync("/tmp/fake-cli/claude", FAKE);
@@ -69,18 +103,12 @@ const start = async (length: number, letter: string, kind: "worker" | "orchestra
   const host: CliHost = {
     grant: Effect.succeed(AccessGrant.cases.ClaudeToken.make({ token: "t" })),
     ensureContainer: Effect.succeed(false),
-    sh: (script: string, env?: Readonly<Record<string, string>>) =>
-      Effect.sync(() => {
-        const run = spawnSync("sh", ["-c", `export PATH=/tmp/fake-cli:$PATH; ${script}`], {
-          env: { ...process.env, ...env },
-          encoding: "utf8",
-        });
-
-        return {
-          exitCode: run.status ?? 126,
-          output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error ?? ""}`,
-        };
-      }),
+    // As `shIn` in Thread.ts, through the project's own `Box.sh`: a fix can be there too.
+    sh: (script, env) =>
+      Box.sh(box, `export PATH="/tmp/fake-cli:${process.env["PATH"]}"; ${script}`, env).pipe(
+        Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
+        Effect.orDie,
+      ),
     offset: () => Effect.succeed(1),
     saveOffset: () => Effect.void,
     costSeen: Effect.succeed(undefined),

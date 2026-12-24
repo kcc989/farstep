@@ -1,7 +1,7 @@
 /**
  * Farstep against native Claude Code on the same tasks, model and machine (docs/native-eval.md).
  *
- *   bun scripts/native-eval/all.ts --out /tmp/eval --main <tree before the fixes> --repeat 3 --limit 30
+ *   bun scripts/native-eval/all.ts --out /var/tmp/eval --main <tree before the fixes> --repeat 3 --limit 30
  *
  * Needs root on Linux, for a mount namespace and a control group for each run.
  */
@@ -13,7 +13,7 @@ import { BASE, type Task, TASKS } from "./tasks.ts";
 
 const { values } = parseArgs({
   options: {
-    out: { type: "string", default: "/tmp/native-eval" },
+    out: { type: "string", default: "/var/tmp/native-eval" },
     main: { type: "string", default: "" },
     repeat: { type: "string", default: "3" },
     limit: { type: "string", default: "0" },
@@ -23,11 +23,16 @@ const { values } = parseArgs({
   },
 });
 
+for (const path of [values.out, values.main])
+  if (path.startsWith("/tmp/")) throw new Error(`${path}: each run has its own /tmp, so not there`);
+
 const ROOT = join(import.meta.dirname, "../..");
 
 /** From native to Farstep as it is used, so that each step names what it adds. */
 const SIDES = [
   { name: "native", kind: "native", tree: ROOT, small: false },
+  // The same on the default workspace: what the machine alone costs.
+  { name: "box", kind: "native", tree: ROOT, small: true },
   // Farstep's prompt, tools and turn scripts. The owner writes to the thread.
   { name: "thread", kind: "worker", tree: values.main, small: false },
   // Also the project chat between the owner and the thread, and the default workspace.
@@ -46,13 +51,24 @@ echo 50000 > /sys/fs/cgroup/cpu/$RUN/cpu.cfs_quota_us
 echo 4G > /sys/fs/cgroup/memory/$RUN/memory.limit_in_bytes
 export EVAL_BOX=$RUN`;
 
-/** Its own /workspace, /opt/farstep, /var/farstep and home, on the disk of the results. */
-const ALONE = `for d in /workspace /opt/farstep /var/farstep /root/eval-home; do
+/** A new network has its loopback off. */
+const LOOPBACK = `python3 -c 'import fcntl, socket, struct
+fcntl.ioctl(socket.socket(), 0x8914, struct.pack("16sH14x", b"lo", 1))'`;
+
+/** Its own /workspace, /opt/farstep, /var/farstep, home and /tmp, on the disk of the results. */
+const ALONE = `for d in /workspace /opt/farstep /var/farstep /root/eval-home /tmp; do
   mkdir -p "$d" "$OUT/box$d"; mount --bind "$OUT/box$d" "$d"
 done`;
 
+const DATE = "2026-12-01T12:00:00Z";
+
 const sh = (cwd: string, command: string) =>
-  execFileSync("sh", ["-ec", command], { cwd, stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync("sh", ["-ec", command], {
+    cwd,
+    // One date, so that all copies of the start commit are the same commit.
+    env: { ...process.env, GIT_AUTHOR_DATE: DATE, GIT_COMMITTER_DATE: DATE },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
 
 /** The code of a task, at its start. Before the mounts: a link cannot go from one to another. */
 const prepare = (task: Task, workspace: string) => {
@@ -76,9 +92,11 @@ const prepare = (task: Task, workspace: string) => {
 
 mkdirSync(values.out, { recursive: true });
 
+const SOCKET = join(values.out, "meter.sock");
+
 const meter = spawn(
   "bun",
-  [join(import.meta.dirname, "meter.ts"), join(values.out, "usage.jsonl"), values.limit],
+  [join(import.meta.dirname, "meter.ts"), join(values.out, "usage.jsonl"), values.limit, SOCKET],
   {
     stdio: "inherit",
   },
@@ -100,15 +118,26 @@ const one = ({ side, task, run }: (typeof jobs)[number]) =>
 
     prepare(task, join(out, "box/workspace"));
 
+    // Each thread starts from a copy of this one.
+    if (side.kind === "flow") {
+      prepare(task, join(out, "copy"));
+      sh(out, "mv copy/* start && rmdir copy");
+    }
+
     const child = spawn(
       "unshare",
       [
-        "-m",
+        // Its own mounts, processes and ports, so that no run meets the test server of another.
+        "-mnpf",
+        "--mount-proc",
         "sh",
         "-ec",
-        `${ALONE}\n${side.small ? SMALL : ""}\nexec timeout 2400 bun ${join(import.meta.dirname, "run.ts")} ${side.kind} ${task.id} ${out} ${side.tree} > ${out}/log.txt 2>&1`,
+        `${ALONE}\n${LOOPBACK}\n${side.small ? SMALL : ""}\nexec timeout 2400 bun ${join(import.meta.dirname, "run.ts")} ${side.kind} ${task.id} ${out} ${side.tree} > ${out}/log.txt 2>&1`,
       ],
-      { env: { ...process.env, RUN: run, OUT: out }, stdio: "inherit" },
+      {
+        env: { ...process.env, RUN: run, OUT: out, EVAL_METER: SOCKET, EVAL_ALONE: "1" },
+        stdio: "inherit",
+      },
     );
 
     child.on("exit", (code) => {

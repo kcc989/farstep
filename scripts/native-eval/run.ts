@@ -8,7 +8,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { openFarstep } from "./stand-ins.ts";
+import { enter, openFarstep } from "./stand-ins.ts";
 import { TASKS } from "./tasks.ts";
 
 const [side = "", id = "", out = "", tree = ""] = process.argv.slice(2);
@@ -27,30 +27,57 @@ const sh = (command: string) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+// The run has its own network, with nothing but this way to the meter.
+const socket = process.env["EVAL_METER"] ?? "";
+
+const meter = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 255,
+  fetch: async (request) => {
+    const url = new URL(request.url);
+
+    return fetch(`http://meter${url.pathname}${url.search}`, {
+      unix: socket,
+      method: request.method,
+      headers: request.headers,
+      body: request.method === "POST" ? await request.text() : null,
+    });
+  },
+});
+
 const env = {
   PATH: process.env["PATH"] ?? "",
   HOME: "/root/eval-home",
   LANG: "C.UTF-8",
   IS_SANDBOX: "1",
-  ANTHROPIC_BASE_URL: `http://127.0.0.1:${process.env["EVAL_PORT"] ?? 8940}/r/${run}`,
+  ANTHROPIC_BASE_URL: `http://127.0.0.1:${meter.port}/r/${run}`,
   ANTHROPIC_API_KEY: "x",
   NO_PROXY: "127.0.0.1,localhost",
   // Off by default for an address that is not Anthropic's; on for a person who signs in.
   ENABLE_TOOL_SEARCH: "true",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   DISABLE_AUTOUPDATER: "1",
+  // Farstep installs a browser on first use; here it is there already.
+  FARSTEP_CHROME: process.env["EVAL_CHROME"] ?? "/opt/pw-browsers/chromium",
 };
 
 /** The end of each `claude -p` line stream: its text, and its tool calls. */
 export interface Answer {
   readonly text: string;
   readonly tools: ReadonlyArray<string>;
+  /** When it is not the time that passed: threads that Farstep runs at the same time. */
+  readonly seconds?: number;
 }
 
 const native = () => {
   const child = spawn(
-    "claude",
+    "sh",
     [
+      "-c",
+      `${enter}exec "$@"`,
+      "sh",
+      "claude",
       "-p",
       "--input-format",
       "stream-json",
@@ -110,6 +137,9 @@ const native = () => {
     end: async () => void child.kill("SIGKILL"),
   };
 };
+
+// Farstep gives a workspace the owner's name for commits, and a person's computer has one.
+writeFileSync(`${env.HOME}/.gitconfig`, "[user]\n\tname = Sam\n\temail = sam@example.com\n");
 
 const agent =
   side === "native"

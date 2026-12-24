@@ -7,14 +7,15 @@ names the cause.
 | Side     | What it adds                                                                 |
 | -------- | ---------------------------------------------------------------------------- |
 | `native` | Nothing: `claude -p` in the repository.                                      |
+| `box`    | Native on the default workspace: 1/2 vCPU, 4 GB.                             |
 | `thread` | Farstep's prompt, tools and turn scripts, from the tree of `--main`.         |
 | `today`  | Also the project chat between the owner and the thread, and 1/2 vCPU, 4 GB.  |
 | `fixed`  | The project chat and thread of this checkout, with the machine's full speed. |
 
 ```sh
-git worktree add /tmp/before 47ad5fa   # and its packages: bun install
+git worktree add /var/tmp/before 47ad5fa   # and its packages: bun install
 EVAL_UPSTREAM=https://openrouter.ai/api/v1 EVAL_KEY=… EVAL_MODEL=anthropic/claude-sonnet-5.6 \
-  bun scripts/native-eval/all.ts --out /tmp/eval --main /tmp/before --repeat 1 --limit 20
+  bun scripts/native-eval/all.ts --out /var/tmp/eval --main /var/tmp/before --repeat 1 --limit 20
 ```
 
 - Without `EVAL_UPSTREAM` a stand-in answers, which tries the test at no cost.
@@ -22,6 +23,9 @@ EVAL_UPSTREAM=https://openrouter.ai/api/v1 EVAL_KEY=… EVAL_MODEL=anthropic/cla
   that moment still end, so the total can be a little higher.
 - Each run has its answers, change and checks in `<out>/<side>-<task>-<number>`. A run that has a
   `result.json` is not done again.
+- Each thread has its own copy of the code. Its changes are merged at the end, before the checks.
+- Threads that Farstep runs at the same time run one after the other here, so the time of a message
+  is the project chat's time plus the longest thread's.
 - It needs Linux, root, and `claude` of the version in `packages/server/workspace/Dockerfile`.
 
 The checks are hidden from the agent (`tasks.ts`, `checks/`): tests for code, and facts to find in

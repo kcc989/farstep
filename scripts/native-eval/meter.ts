@@ -1,7 +1,7 @@
 /**
  * Stands between Claude Code and the model: counts what each run uses and stops all of them at the
- * limit. `bun scripts/native-eval/meter.ts <log.jsonl> <limit in USD>`; a run's address is
- * `http://127.0.0.1:8940/r/<run>`.
+ * limit. `bun scripts/native-eval/meter.ts <log.jsonl> <limit in USD> <socket>`. A run
+ * reaches it through its own port (`run.ts`), as `/r/<run>/v1/messages`.
  *
  * EVAL_UPSTREAM is an Anthropic-style address up to `/v1`, EVAL_KEY its key, and EVAL_MODEL the
  * model's name there. With EVAL_UPSTREAM=fake it answers by itself, to try the test at no cost.
@@ -9,7 +9,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import type * as Schema from "effect/Schema";
 
-const [log = "", limit = "0"] = process.argv.slice(2);
+const [log = "", limit = "0", socket = ""] = process.argv.slice(2);
 const upstream = process.env["EVAL_UPSTREAM"] ?? "fake";
 
 /** USD for a million tokens of Claude Sonnet 5.6 (openrouter.ai, 2026-12-23). */
@@ -85,9 +85,7 @@ const fakeAnswer = (model: string) =>
   ].join("");
 
 Bun.serve({
-  hostname: "127.0.0.1",
-  port: Number(process.env["EVAL_PORT"] ?? 8940),
-  idleTimeout: 255,
+  unix: socket,
   fetch: async (request) => {
     const url = new URL(request.url);
 

@@ -4,7 +4,7 @@
  * answer as for a new project. What the `Thread` and `Project` objects do between turns is written
  * here again in a few lines, because those objects need Cloudflare: see `promptOf`, `turn` and `ask`.
  */
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -47,6 +47,36 @@ interface Chat {
   asked: string;
 }
 
+const box = process.env["EVAL_BOX"];
+
+/** Puts a shell and what it starts in the small workspace of the run, when it has one. */
+export const enter =
+  box === undefined
+    ? ""
+    : `for c in cpu memory; do echo $$ > /sys/fs/cgroup/$c/${box}/cgroup.procs; done; `;
+
+const sh = (command: string) =>
+  execFileSync("sh", ["-ec", command], { encoding: "utf8", maxBuffer: 1e8 });
+
+/**
+ * Ends what the agent left open, such as a test server: another container would not see it. The
+ * run has its own process namespace, where 1 is its `timeout`.
+ */
+const endOthers = () => {
+  if (process.env["EVAL_ALONE"] !== "1") return;
+
+  for (const name of readdirSync("/proc")) {
+    const pid = Number(name);
+
+    if (Number.isInteger(pid) && pid !== 1 && pid !== process.pid)
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // It ended by itself.
+      }
+  }
+};
+
 const OldArtifacts = Schema.Struct({
   ARTIFACT_GUIDE: Schema.String,
   ARTIFACT_TAB_GUIDE: Schema.String,
@@ -58,6 +88,8 @@ const Args = Schema.Struct({
   task: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
+  body: Schema.optional(Schema.String),
+  change: Schema.optional(Schema.Number),
   to: Schema.optional(Schema.String),
   threadId: Schema.optional(Schema.String),
   input: Schema.optional(Schema.Json),
@@ -174,6 +206,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
   mkdirSync("/opt/farstep/bin", { recursive: true });
   cpSync(join(tree, "packages/server/workspace/bin"), "/opt/farstep/bin", { recursive: true });
   execFileSync("sh", ["-c", "chmod +x /opt/farstep/bin/*"]);
+  cpSync(join(tree, "packages/server/workspace/browser"), "/opt/farstep/browser", {
+    recursive: true,
+  });
   mkdirSync("/var/farstep", { recursive: true });
   writeFileSync("/var/farstep/cwd", dir);
 
@@ -184,6 +219,8 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
   const chats = new Map<string, Chat>();
   const waiting: Array<{ readonly to: string; readonly text: string }> = [];
+  const changes = new Map<string, { readonly title: string; readonly body: string }>();
+  const seconds = new Map<string, number>();
   const counts = { permits: 0 };
   let entryId = 0;
 
@@ -223,6 +260,60 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           : [],
       )
       .join("\n");
+
+  /* ---------- The workspace of each thread ---------- */
+
+  const boxOf = (chat: Chat) => `${out}/threads/${chat.id}`;
+  let inside = "";
+
+  /**
+   * Puts the code and /tmp of one chat at their fixed paths. In Farstep each thread has its own
+   * container; here they take turns in one mount namespace.
+   */
+  const enterBox = (chat: Chat) => {
+    if (inside === chat.id) return;
+
+    // The open process of the other chat works in the folders that go away.
+    if (inside !== "") {
+      spawnSync("/opt/farstep/bin/chat-turn", ["--end"], { cwd: "/" });
+      endOthers();
+    }
+
+    if (chats.get(inside)?.kind === "worker" && side === "flow")
+      sh(`umount -l "${dir}"; umount -l /tmp`);
+
+    if (chat.kind === "worker" && side === "flow") {
+      const folder = boxOf(chat);
+
+      if (!existsSync(folder))
+        sh(
+          `mkdir -p "${folder}/tmp" "${folder}/code"; cd "${out}/start"
+          tar cf - --exclude=node_modules . | tar xf - -C "${folder}/code"
+          find . -name node_modules -prune | while read -r d; do cp -al "$d" "${folder}/code/$d"; done`,
+        );
+
+      sh(`mount --bind "${folder}/code" "${dir}"; mount --bind "${folder}/tmp" /tmp`);
+    }
+
+    inside = chat.id;
+  };
+
+  const numberOf = (chat: Chat) => [...changes.keys()].indexOf(chat.id) + 1;
+
+  /** The chat whose change has this number, or the one that asks. */
+  const changed = (chat: Chat, number: number | undefined) =>
+    [...chats.values()].find((one) => number !== undefined && numberOf(one) === number) ?? chat;
+
+  const diffOf = (chat: Chat) =>
+    sh(`git -C "${boxOf(chat)}/code" diff start HEAD`).slice(0, 60_000) || "No changes.";
+
+  const changeText = (chat: Chat) => {
+    const change = changes.get(chat.id);
+
+    return change === undefined
+      ? "No change is open."
+      : `#${numberOf(chat)} ${change.title} (open, thread ${chat.id})\n\n${change.body}`;
+  };
 
   /** As `Project.contextFor` and `Thread.promptNow` put it together, for a project with no extras. */
   const promptOf = (chat: Chat) => {
@@ -361,9 +452,25 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
         chats.get(args.threadId === "project" ? "chat" : (args.threadId ?? "")) ?? chat,
       );
 
-    if (name === "change_open") return "Opened change #1 for review.";
+    if (name === "change_open") {
+      changes.set(chat.id, { title: args.title ?? chat.title, body: args.body ?? "" });
 
-    if (name === "ci_wait") return "No checks run on this change.";
+      return `Opened change #${numberOf(chat)} for review.`;
+    }
+
+    if (name === "change_list")
+      return [...changes.keys()]
+        .flatMap((id) => chats.get(id) ?? [])
+        .map((one) => changeText(one).split("\n")[0])
+        .join("\n");
+
+    if (name === "change_read") return changeText(changed(chat, args.change));
+
+    if (name === "change_diff") return diffOf(changed(chat, args.change));
+
+    if (name === "share_files") return "Shared.";
+
+    if (name === "ci_wait" || name === "ci_status") return "No checks run on this change.";
 
     return "Nothing here yet.";
   };
@@ -422,13 +529,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
   /* ---------- One turn ---------- */
 
-  const box = process.env["EVAL_BOX"];
-
-  const enter =
-    box === undefined
-      ? ""
-      : `for c in cpu memory; do echo $$ > /sys/fs/cgroup/$c/${box}/cgroup.procs; done; `;
-
   const offsets = new Map<string, number>();
   let costSeen: CostSeen | undefined;
 
@@ -472,6 +572,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
   /** One message to one chat, to the end of its turn: the last text that it wrote. */
   const turn = async (chat: Chat, text: string) => {
+    enterBox(chat);
+
+    const from = Date.now();
     const now = promptOf(chat);
     const fresh = !fixed && chat.kind === "orchestrator";
 
@@ -496,7 +599,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
     chat.session = session;
 
-    // Each chat has its workspace; here they share one, so the open process of another one ends.
     writeFileSync(
       "/var/farstep/mcp.json",
       JSON.stringify({
@@ -557,6 +659,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
     await run(session.stream.pipe(Stream.runForEach((event) => Effect.sync(() => record(event)))));
 
+    seconds.set(chat.id, (seconds.get(chat.id) ?? 0) + (Date.now() - from) / 1000);
     chat.told = { ...chat.told, now };
     writeFileSync(`${out}/${chat.id}.json`, JSON.stringify(chat.entries, null, 1));
 
@@ -569,6 +672,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     ask: async (message: string) => {
       const before = [...chats.values()].reduce((sum, one) => sum + one.tools.length, 0);
 
+      seconds.clear();
       main.asked = message;
 
       const texts = [await turn(main, message)];
@@ -595,11 +699,36 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
       const tools = [...chats.values()].flatMap((one) => one.tools).slice(before);
 
-      return { text: texts.join("\n\n---\n\n"), tools };
+      // Threads work at the same time in Farstep, so the longest one counts.
+      const { [main.id]: own = 0, ...others } = Object.fromEntries(seconds);
+      const waited = own + Math.max(0, ...Object.values(others));
+
+      return {
+        text: texts.join("\n\n---\n\n"),
+        tools,
+        seconds: Math.round(waited * 10) / 10,
+      };
     },
     end: async () => {
       writeFileSync(`${out}/counts.json`, JSON.stringify(counts));
+      enterBox(main);
       spawnSync("/opt/farstep/bin/chat-turn", ["--end"]);
+
+      // What the owner has after merging each thread's change. Two changes that touch the same
+      // lines are kept apart in `conflicts.txt`, and the later one wins.
+      for (const chat of [...chats.values()].filter((one) => one !== main)) {
+        const code = `${boxOf(chat)}/code`;
+
+        if (existsSync(code))
+          sh(
+            `export HOME="${env["HOME"]}"; cd "${code}"; git add -A; git diff --cached --quiet || git commit -qm "Not committed by the thread"
+            cd "${dir}"; git fetch -q "${code}" HEAD
+            git merge -q --no-edit FETCH_HEAD || {
+              echo "${chat.id}" >> "${out}/conflicts.txt"; git merge --abort
+              git merge -q --no-edit -X theirs FETCH_HEAD; }`,
+          );
+      }
+
       await server.stop(true);
     },
   };
