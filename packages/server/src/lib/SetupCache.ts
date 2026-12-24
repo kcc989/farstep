@@ -118,11 +118,11 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
   return [
     write,
     `SNAP=${quote(base)}`,
-    // The image part: the OS, Node, the vendor CLIs and Farstep's own tools.
+    // The image part: the OS, Node and the vendor CLIs.
     "KEY=$( { printf %s " +
       quote(options.inputs) +
       "; cat /var/farstep/setup.sh /etc/debian_version; node --version; " +
-      "ls -l --time-style=+%s /usr/local/lib/node_modules /root/.local/bin /opt/farstep/bin; " +
+      "ls -l --time-style=+%s /usr/local/lib/node_modules /root/.local/bin; " +
       `for d in /workspace/*/; do (cd "$d" && cat ${LOCKFILES} 2>/dev/null) || true; done; } | sha256sum | cut -c1-32)`,
     'restore() { n=$(curl -fsS "$SNAP/$KEY/manifest") || return 1; ' +
       'i=0; while [ "$i" -lt "$n" ]; do curl -fsS "$SNAP/$KEY/$i" || return 1; i=$((i+1)); done; }',

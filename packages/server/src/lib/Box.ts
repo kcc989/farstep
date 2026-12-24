@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
+import { writeTools } from "./Tools.ts";
 
 type ContainerClient = Cloudflare.ContainerClient;
 
@@ -128,13 +129,18 @@ const TRUST = [
     `cp ${EGRESS_CA} ${TRUSTED_COPY} && ( update-ca-certificates >/dev/null 2>&1 & ) >/dev/null 2>&1; exit 0`,
 ];
 
+/** The workspace did not take Farstep's own scripts, for example because its disk is full. */
+export class ToolsMissing extends Schema.TaggedError<ToolsMissing>()("ToolsMissing", {
+  message: Schema.String,
+}) {}
+
 /** How long each part of a start took, for the speed probe. */
 export interface StartTimes {
   /** Registering the outbound intercepts. */
   readonly armMs: number;
   /** The platform's part: from the start call to a running container. Zero when it ran already. */
   readonly bootMs: number;
-  /** Until the first command ran and the egress CA is trusted. */
+  /** Until the first command ran, the egress CA is trusted and Farstep's scripts are there. */
   readonly trustMs: number;
 }
 
@@ -215,6 +221,12 @@ export const startTimed = (
       ),
       Effect.catch((error) => Effect.logWarning("trusting the egress CA failed", error)),
     );
+
+    // On every call too: a container that kept running gets the scripts of a newer server.
+    const tools = yield* run(box, writeTools());
+
+    // No turn can run without them.
+    if (tools.exitCode !== 0) return yield* new ToolsMissing({ message: tools.stderr.trim() });
 
     const times: StartTimes = {
       armMs: t1 - t0,

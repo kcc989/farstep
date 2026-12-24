@@ -103,7 +103,7 @@ and gives it the token of `prod`.
 What differs in a run through the guard:
 
 - It uses the workspace image that is in the account, and cannot make one. To test a change of
-  `packages/server/workspace`, start the run from a machine with a token.
+  `packages/server/workspace/image`, start the run from a machine with a token.
 - The check `preview` does not run, because it makes a Cloudflare token.
 - `FARSTEP_EMAIL_FROM` is refused, and so is a new type of resource or binding. Add it to
   `scripts/test-guard/rules.ts`, which is a change that a person must read.

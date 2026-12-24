@@ -95,8 +95,7 @@ the summary to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
 can have `last: true`: it ends the turn when the agent told the owner in the same step what it
 does, or when the call passes a question on. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
-the hook `workspace/bin/end-turn` does it, and an older image without that file only takes one more
-model call. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
+the hook `workspace/bin/end-turn` does it. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
