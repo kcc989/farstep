@@ -98,15 +98,30 @@ export interface Deps {
     thread: ThreadId,
     repository: string,
   ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
-  /** What the review agents say: still at work, a reason not to merge, and if it is proved. */
+  /**
+   * What the review agents say: still at work, a reason not to merge, and if it is proved.
+   * `finding` is a serious problem that one of them saw in this commit, also while others work.
+   */
   readonly reviews: (
     thread: ThreadId,
     repository: string,
   ) => Effect.Effect<
-    { readonly running: boolean; readonly problem: string | null; readonly proved: boolean },
+    {
+      readonly running: boolean;
+      readonly problem: string | null;
+      readonly finding: string | null;
+      readonly proved: boolean;
+    },
     never,
     RuntimeContext
   >;
+  /** Whether anybody gave the thread other work since this time. */
+  readonly otherWork: (
+    thread: ThreadId,
+    since: number,
+  ) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** A merge that a person said yes to stopped, and only a person or a new yes moves it. */
+  readonly stopped: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Give a thread the ticket. False: a turn runs in it. */
   readonly start: (
     thread: ThreadId,
@@ -143,6 +158,15 @@ export interface Deps {
   readonly later: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
 }
 
+/** The thread repairs a change that a person approved: their yes goes on to the repaired commit. */
+const Repair = Schema.Struct({
+  /** The commit that they approved. */
+  head: Schema.String,
+  since: Schema.Number,
+  /** The files that always ask, as they saw them. Null: not known. */
+  asking: Schema.NullOr(Schema.Array(Schema.String)),
+});
+
 const Item = Schema.Struct({
   ...QueuedMerge.fields,
   /** The ticket its thread holds while it merges. */
@@ -151,6 +175,7 @@ const Item = Schema.Struct({
   /** Times the thread was asked to repair it. */
   rounds: Schema.Number,
   asIs: Schema.optionalKey(Schema.Boolean),
+  repair: Schema.optionalKey(Repair),
 });
 
 type Item = typeof Item.Type;
@@ -192,6 +217,8 @@ const RECORDS_KEPT = 30;
 
 const TAKEN_OUT = "You took it out of the merge queue.";
 
+const CALLED_OFF = "Your agent took it out of the merge queue, because you asked to wait.";
+
 const LOOK_MS = 60_000;
 
 /** The thread itself gives up after two hours: a ticket this old was lost. */
@@ -218,6 +245,7 @@ const publicOf = ({
   startedAt: _startedAt,
   rounds: _rounds,
   asIs: _asIs,
+  repair: _repair,
   ...item
 }: Item): QueuedMerge => item;
 
@@ -255,12 +283,12 @@ export const make = (deps: Deps) => {
       ? undefined
       : deps.changesOf(thread).find((change) => change.repository === repository);
 
-  /** Leave a change to a person, and say why. */
+  /** Leave a change to a person, and say why. `known`: they hear of it in another way. */
   const hold = (
-    item: Pick<Item, "id" | "threadId" | "repository">,
+    item: Pick<Item, "id" | "threadId" | "repository" | "allowed">,
     head: string,
     reason: string,
-    { forReview = false, refused = false } = {},
+    { forReview = false, refused = false, known = false } = {},
   ) =>
     Effect.gen(function* () {
       yield* kv.remove(itemKey(item.id));
@@ -272,6 +300,47 @@ export const make = (deps: Deps) => {
         forReview,
         refused,
       });
+
+      if (!byItself(item.allowed) && !known) yield* deps.stopped(item.threadId);
+    });
+
+  /**
+   * The agent repairs this change, and an approval lasts through that. Gives what the approval
+   * was for, so that `newQuestion` can see if the result is more than the repair.
+   */
+  const repairing = (item: Item, head: string, since: number) =>
+    Effect.gen(function* () {
+      const files = yield* deps.filesOf(item.threadId, item.repository);
+      const rule = mergeRuleOf(yield* rules, item.repository);
+
+      return { head, since, asking: Rule.askingFiles(rule, files) };
+    });
+
+  /** Why a person must look at the repaired commit again; null when their yes goes on to it. */
+  const newQuestion = (item: Item) =>
+    Effect.gen(function* () {
+      const { repair: before } = item;
+
+      if (before === undefined) return "It changed after you approved it. Look at it again.";
+
+      if (yield* deps.otherWork(item.threadId, before.since))
+        return "Its thread got other work after you approved it. Look at it again.";
+
+      const rule = mergeRuleOf(yield* rules, item.repository);
+
+      const asking = Rule.askingFiles(rule, yield* deps.filesOf(item.threadId, item.repository));
+
+      const seen = before.asking;
+
+      if (seen !== null) {
+        if (asking === null) return "Its repair is too large to read whole. Look at it again.";
+
+        const added = asking.find((file) => !seen.includes(file));
+
+        if (added !== undefined) return `Its repair changes ${added}, which always asks.`;
+      }
+
+      return null;
     });
 
   const add = (thread: ThreadSummary, change: OpenChange, allowed: MergeAllowed, asIs = false) =>
@@ -279,8 +348,13 @@ export const make = (deps: Deps) => {
       const id = idOf(thread.id, change.repository);
       const before = yield* itemAt(id);
 
-      yield* kv.remove(heldKey(id));
-      yield* save({
+      // A new yes to the same commit does not end the repair, and covers the work given before it.
+      const kept =
+        MergeAllowed.guards.Approval(allowed) && allowed.head === before?.repair?.head
+          ? { ...before.repair, since: deps.now() }
+          : undefined;
+
+      const item: Item = {
         id,
         threadId: thread.id,
         title: thread.title,
@@ -293,7 +367,10 @@ export const make = (deps: Deps) => {
         startedAt: before?.startedAt ?? 0,
         rounds: before?.rounds ?? 0,
         asIs,
-      });
+      };
+
+      yield* kv.remove(heldKey(id));
+      yield* save(kept === undefined ? item : { ...item, repair: kept });
     });
 
   /** Put the finished changes of a thread in the queue, when a rule or a grant may allow them. */
@@ -337,6 +414,36 @@ export const make = (deps: Deps) => {
     yield* deps.later(0);
   });
 
+  /** Whether an item is still as it was before a call. */
+  const unchanged = (item: Item) =>
+    Effect.map(
+      itemAt(item.id),
+      (now) =>
+        now !== null &&
+        now.ticket === item.ticket &&
+        now.state === item.state &&
+        JSON.stringify(now.allowed) === JSON.stringify(item.allowed),
+    );
+
+  /** A review found a problem and its agent gets it now: the yes waits for that repair. */
+  const forFinding = (item: Item, head: string) =>
+    Effect.gen(function* () {
+      if (item.state === "waiting" && item.repair?.head === head) return false;
+
+      const task = yield* repairing(item, head, deps.now());
+
+      if (yield* unchanged(item))
+        yield* save({
+          ...item,
+          state: "waiting",
+          note: "Its thread fixes what a review found",
+          ticket: null,
+          repair: task,
+        });
+
+      return false;
+    });
+
   /** Look at the first change of one repository that can go on. */
   const next = (item: Item, broken: MergeRecord | undefined) =>
     Effect.gen(function* () {
@@ -365,7 +472,25 @@ export const make = (deps: Deps) => {
       if (!rests) return yield* note("Waits for its thread");
 
       if (approved !== null && !covers(approved, change)) {
-        yield* hold(item, change.head, "It changed after you approved it. Look at it again.");
+        const question = yield* newQuestion(item);
+
+        // The questions took a call: a person can have taken it out, or said yes again.
+        if (!(yield* unchanged(item))) return false;
+
+        if (question !== null) {
+          yield* hold(item, change.head, question);
+
+          return false;
+        }
+
+        const { repair: _done, ...rest } = item;
+
+        yield* save({
+          ...rest,
+          allowed: MergeAllowed.cases.Approval.make({ head: change.head, patch: change.patch }),
+        });
+        // The next look goes on with it.
+        yield* deps.later(0);
 
         return false;
       }
@@ -381,10 +506,19 @@ export const make = (deps: Deps) => {
 
       const said = yield* deps.reviews(item.threadId, item.repository);
 
-      if (said.running && item.asIs !== true) return yield* note("Waits for its review");
+      if (item.asIs !== true && byItself(item.allowed)) {
+        if (said.running) return yield* note("Waits for its review");
 
-      if (said.problem !== null && item.asIs !== true) {
-        yield* hold(item, change.head, said.problem, { forReview: true });
+        if (said.problem !== null) {
+          yield* hold(item, change.head, said.problem, { forReview: true });
+
+          return false;
+        }
+      } else if (item.asIs !== true && said.finding !== null) {
+        // A person said yes. That does not wait for a review, but what one found still counts.
+        if (said.running) return yield* forFinding(item, change.head);
+
+        yield* hold(item, change.head, said.finding, { forReview: true });
 
         return false;
       }
@@ -525,35 +659,36 @@ export const make = (deps: Deps) => {
 
   const repair = (item: Item, head: string, kind: "conflict" | "checks", text: string) =>
     Effect.gen(function* () {
-      const approval = MergeAllowed.guards.Approval(item.allowed);
-
       if (item.rounds >= MAX_FIX_ROUNDS) {
         const reason = `It could not merge after ${MAX_FIX_ROUNDS} repairs. Look at it, then tell your agent what to do.`;
 
-        yield* hold(item, head, reason);
+        yield* hold(item, head, reason, { known: true });
         yield* deps.waitForOwner(item.threadId, reason);
 
         return;
       }
 
-      if (approval)
-        yield* hold(item, head, "It had to be repaired after you approved it. Look at it again.");
-      else
-        yield* save({
-          ...item,
-          state: "fixing",
-          note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
-          ticket: null,
-          rounds: item.rounds + 1,
-          // Nobody saw the repaired change yet: that one has to pass.
-          asIs: false,
-        });
+      const task = yield* repairing(item, head, deps.now());
+
+      // The files took a call: a person can have taken it out.
+      if (!(yield* unchanged(item))) return;
+
+      yield* save({
+        ...item,
+        state: "fixing",
+        note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
+        ticket: null,
+        rounds: item.rounds + 1,
+        // Nobody saw the repaired change yet: that one has to pass.
+        asIs: false,
+        repair: task,
+      });
 
       yield* deps.ask(
         item.threadId,
         `merge:${kind}:${item.id}:${item.ticket ?? ""}`,
         text,
-        `${kind === "conflict" ? "The change conflicts with newer work." : "The checks failed on top of newer work."} Your agent fixes it now${approval ? "." : ", and it then goes back in the merge queue."}`,
+        `${kind === "conflict" ? "The change conflicts with newer work." : "The checks failed on top of newer work."} Your agent fixes it now, and it then goes back in the merge queue.`,
       );
     });
 
@@ -705,25 +840,36 @@ export const make = (deps: Deps) => {
         if (item === null || change === undefined || byItself(item.allowed)) return false;
 
         // While it merges, newer work of the base moves its commit.
-        return (
-          item.state === "merging" ||
-          !MergeAllowed.guards.Approval(item.allowed) ||
-          covers(item.allowed, change)
-        );
+        if (item.state === "merging" || !MergeAllowed.guards.Approval(item.allowed)) return true;
+
+        // The yes lasts through a repair. After other work, the newest words decide.
+        return item.repair === undefined
+          ? covers(item.allowed, change)
+          : (yield* newQuestion(item)) === null;
       }),
 
-    /** A person takes a thread out of the queue: a rule does not put these commits back. */
-    leave: (threadId: ThreadId) =>
+    /**
+     * A person takes a thread out of the queue, or their agent does when they ask it to wait. A
+     * rule does not put these commits back. Gives how many changes were in the queue.
+     */
+    leave: (threadId: ThreadId, byAgent = false) =>
       Effect.gen(function* () {
         const thread = yield* deps.thread(threadId);
         const mine = (yield* items).filter((item) => item.threadId === threadId);
 
         for (const item of mine)
-          yield* hold(item, changeOf(thread, item.repository)?.head ?? "", TAKEN_OUT);
+          yield* hold(
+            item,
+            changeOf(thread, item.repository)?.head ?? "",
+            byAgent ? CALLED_OFF : TAKEN_OUT,
+            { known: true },
+          );
 
         if (mine.some((item) => item.ticket !== null)) yield* deps.look(threadId);
 
         yield* deps.later(0);
+
+        return mine.length;
       }),
 
     /**
@@ -744,9 +890,11 @@ export const make = (deps: Deps) => {
           const { repository, head } = change;
           const kept = yield* kv.get(Held, heldKey(idOf(threadId, repository)));
 
+          const said = yield* deps.reviews(threadId, repository);
+
           const isKnownBad =
             (Option.isSome(kept) && kept.value.head === head && kept.value.refused === true) ||
-            (yield* deps.reviews(threadId, repository)).problem !== null ||
+            (said.problem ?? said.finding) !== null ||
             (yield* deps.checks(threadId, repository, head))?.state === "failure";
 
           // Work that still goes on is not what the person saw.
@@ -767,7 +915,20 @@ export const make = (deps: Deps) => {
 
         if (item === null || item.ticket !== ticket) return "It is not in the merge queue now.";
 
-        if (!byItself(item.allowed)) return null;
+        if (!byItself(item.allowed)) {
+          if (item.asIs === true) return null;
+
+          const { finding } = yield* deps.reviews(threadId, repository);
+
+          if (finding === null) return null;
+
+          const head = changeOf(yield* deps.thread(threadId), repository)?.head ?? "";
+
+          yield* forFinding(item, head);
+          yield* deps.later(0);
+
+          return "A review found a problem in it.";
+        }
 
         const rule = mergeRuleOf(yield* rules, repository);
         const given = yield* grant;
@@ -858,8 +1019,24 @@ export const make = (deps: Deps) => {
           Moved: () =>
             save({ ...item, state: "waiting", note: "Waits for its place", ticket: null }),
           Busy: () =>
-            save({ ...item, state: "waiting", note: "Waits for its thread", ticket: null }),
-          Stopped: () => kv.remove(itemKey(id)),
+            Effect.gen(function* () {
+              // The merge brought in the newest base, which is a new commit but no new work.
+              const task = yield* repairing(item, head, item.startedAt);
+
+              if (yield* unchanged(item))
+                yield* save({
+                  ...item,
+                  state: "waiting",
+                  note: "Waits for its thread",
+                  ticket: null,
+                  repair: task,
+                });
+            }),
+          // What a person allowed goes on, unless its thread ended (`next`).
+          Stopped: () =>
+            byItself(item.allowed)
+              ? kv.remove(itemKey(id))
+              : save({ ...item, state: "waiting", note: "Waits for its place", ticket: null }),
           Refused: ({ reason }) => hold(item, head, reason, { refused: true }),
         });
         yield* deps.later(0);

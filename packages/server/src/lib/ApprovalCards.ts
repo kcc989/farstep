@@ -346,7 +346,7 @@ export interface Merge {
   readonly commit: string;
   readonly checks: CiState;
   readonly reviews: ReadonlyArray<Review>;
-  /** The merge queue does it, which waits for checks and reviews. */
+  /** The merge queue does it, which waits for checks. */
   readonly queued: boolean;
 }
 
@@ -389,8 +389,7 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
   const { base, checks, commit, queued } = merge;
   const reviews = merge.reviews.map((review) => reviewFact(review, commit, now));
 
-  const waits =
-    queued && (checks === "pending" || merge.reviews.some((review) => isRunning(review, now)));
+  const waits = queued && checks === "pending";
 
   // Farstep recommends a merge only when something looked at exactly this commit and found nothing.
   const recommended =

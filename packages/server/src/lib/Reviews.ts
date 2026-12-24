@@ -559,7 +559,7 @@ export const make = (deps: Deps) => {
             : ReviewAgents.changesToReview(author).find((item) => item.repository === repository);
 
         if (author === null || change === undefined)
-          return { running: false, problem: null, proved: false };
+          return { running: false, problem: null, finding: null, proved: false };
 
         const now = Date.now();
 
@@ -577,27 +577,34 @@ export const make = (deps: Deps) => {
           ),
         );
 
-        if (steps.some((step) => step !== "wait") || all.some((stored) => isRunning(stored, now)))
-          return { running: true, problem: null, proved: false };
+        const running =
+          steps.some((step) => step !== "wait") || all.some((stored) => isRunning(stored, now));
 
-        const wrong = all.find((stored) => openProblems(stored) > 0);
+        // While others work, only what was found in exactly this commit is known to be open.
+        const wrong = all.find(
+          (stored) =>
+            openProblems(stored) > 0 &&
+            (!running || (stored.head === change.head && !isRunning(stored, now))),
+        );
 
-        if (wrong !== undefined)
-          return {
-            running: false,
-            problem:
-              failedProof(wrong).length > 0
-                ? `The verifier saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
-                : `A review found a problem of high severity: ${openHigh(wrong)[0]?.title ?? ""}`,
-            proved: false,
-          };
+        const finding =
+          wrong === undefined
+            ? null
+            : failedProof(wrong).length > 0
+              ? `The verifier saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
+              : `A review found a problem of high severity: ${openHigh(wrong)[0]?.title ?? ""}`;
+
+        if (running) return { running, problem: null, finding, proved: false };
+
+        if (finding !== null) return { running, problem: finding, finding, proved: false };
 
         const failed = all.find(
           (stored) => stored.state === "failed" || stored.state === "running",
         );
 
         return {
-          running: false,
+          running,
+          finding,
           problem: failed === undefined ? null : `The review "${failed.agentName}" did not finish.`,
           proved: proofState(all, change, now) === "passed",
         };
