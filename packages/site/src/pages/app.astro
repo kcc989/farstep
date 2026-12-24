@@ -1400,10 +1400,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         });
       };
 
+      const viewOf = (id: string) => views.find((item) => item.dataset["view"] === id);
+
       const show = () => {
         const name = location.hash.slice(1);
-        const find = (id: string) => views.find((item) => item.dataset["view"] === id);
-        const view = find(name) ?? find("overview");
+        const view = viewOf(name) ?? viewOf("overview");
 
         if (view === undefined) return;
 
