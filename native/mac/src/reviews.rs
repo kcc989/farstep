@@ -9,7 +9,7 @@ use crate::generated::contract::{
     ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
     ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
     SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
-    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload,
+    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -85,6 +85,12 @@ pub fn open_findings(review: &Review) -> Vec<&Finding> {
     open
 }
 
+/// What the author has to solve before the change is good (`openProblems`).
+pub fn open_problems(review: &Review) -> usize {
+    let high = open_findings(review).into_iter().filter(|finding| finding.severity == Severity::High).count();
+    high + proof_of(review).iter().filter(|item| item.result == ProofResult::Failed).count()
+}
+
 /// The scenarios that the verifier played; empty for an agent that reads.
 pub fn proof_of(review: &Review) -> &[Proof] {
     review.proof.as_deref().unwrap_or_default()
@@ -121,6 +127,17 @@ pub fn state_text(review: &Review, now: f64) -> String {
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()
+}
+
+/// The reviews of all changes of a project, when the Threads panel could call one of them ready.
+pub fn of_project(client: &Client, project_id: &str, threads: &[ThreadSummary]) -> Vec<Review> {
+    let is_ready =
+        |thread: &ThreadSummary| thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
+    if !threads.iter().any(is_ready) {
+        return Vec::new();
+    }
+    let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: None };
+    client.call::<ListReviews>(&payload).unwrap_or_default()
 }
 
 pub fn agents(client: &Client, project_id: &str) -> Vec<ReviewAgent> {

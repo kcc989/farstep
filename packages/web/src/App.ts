@@ -1,6 +1,7 @@
-import { NoteTimeZone } from "./client/Rpc.ts";
+import { ListProjects, NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
@@ -152,6 +153,11 @@ export const App = Html.component({
     // Read for what it does: each event becomes a system notification.
     notifications: {
       query: NotificationFeed,
+      args: ({ model }) => (model.session === "ready" ? {} : undefined),
+    },
+    // On a phone the sidebar is closed, so its button says that something waits.
+    projects: {
+      query: ListProjects,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
     },
   },
@@ -624,6 +630,10 @@ export const App = Html.component({
             ),
       });
 
+      const waits = AsyncResult.getOrElse(h.queries.projects, () => []).some(
+        (project) => project.state === "WaitingOnYou",
+      );
+
       return h.div
         .class(
           "shell",
@@ -636,10 +646,10 @@ export const App = Html.component({
           h.header.class("topbar").children(
             h.button
               .class("icon-button")
-              .attr("aria-label", "Open menu")
+              .attr("aria-label", waits ? "Open menu. Something needs you" : "Open menu")
               .attr("aria-expanded", model.drawer ? "true" : "false")
               .on("click", AppMessage.ToggledDrawer())
-              .children(icon(h, "menu", 18)),
+              .children(icon(h, "menu", 18), waits ? h.span.class("dot-signal") : null),
             h.a.class("topbar-brand").attr("href", AppRoute.Home.href()).children("Farstep"),
             h.a
               .class("icon-button topbar-new")
@@ -745,5 +755,6 @@ export const App = Html.component({
       UseToken.layer,
       NotificationFeed.layer,
       NoteTimeZone.layer,
+      ListProjects.layer,
     ]),
   );

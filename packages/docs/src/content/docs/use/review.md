@@ -15,6 +15,8 @@ Choose **Last turn** to see only what changed since your last message. It also s
 
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
+With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
+
 ## Review agents
 
 A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.

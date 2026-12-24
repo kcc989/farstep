@@ -11,7 +11,12 @@ import {
   ReviewComment,
   rowsOf,
 } from "@farstep/contract/Review";
-import { type Finding, openFindings, type Review } from "@farstep/contract/ReviewAgent";
+import {
+  type Finding,
+  openFindings,
+  openProblems,
+  type Review,
+} from "@farstep/contract/ReviewAgent";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -43,13 +48,14 @@ const Message = UiSchema.TaggedEnum({
   PickedScope: { scope: DiffScope },
   ClickedRefresh: {},
   ClickedSend: {},
+  ClickedMerge: {},
   Sent: {},
   Failed: { reason: Schema.String },
   Noop: {},
   ClickedClose: {},
 });
 
-const Events = UiSchema.TaggedEnum({ Closed: {}, Sent: {} });
+const Events = UiSchema.TaggedEnum({ Closed: {}, Sent: {}, Merged: {} });
 
 type Msg = typeof Message.Type;
 
@@ -125,6 +131,12 @@ const pendingHint = (pending: number) => {
 
   return pending === 1 ? "1 comment waits to be sent." : `${pending} comments wait to be sent.`;
 };
+
+/** Beside the merge button: the agents still hold something against this change. */
+const problemsHint = (problems: number) =>
+  problems === 1
+    ? "1 serious problem is open. You can still merge."
+    : `${problems} serious problems are open. You can still merge.`;
 
 const counts = (h: H, additions: number, deletions: number) =>
   h.span
@@ -358,6 +370,8 @@ export const ReviewPanel = Html.component({
     /** The change is open, with its newest commit when that is known. */
     open: Schema.Boolean,
     head: Schema.NullOr(Schema.String),
+    /** The words of the merge button, and what it does; null: the change cannot merge now. */
+    merge: Schema.NullOr(Schema.Struct({ label: Schema.String, title: Schema.String })),
   }),
   model: Schema.Struct({
     scope: DiffScope,
@@ -481,16 +495,16 @@ export const ReviewPanel = Html.component({
           .emit(Events.Sent()),
       Failed: ($, { reason }) => $.evolve({ notice: reason }),
       Noop: ($) => $.model,
+      ClickedMerge: ($) => $.emit(Events.Merged()),
       ClickedClose: ($) => $.emit(Events.Closed()),
     },
     view: (h, model) => {
       const result = AsyncResult.getOrElse(h.queries.diff, () => null);
       const diff = result?.diff ?? null;
 
-      const found = AsyncResult.getOrElse(
-        h.queries.reviews,
-        (): ReadonlyArray<Review> => [],
-      ).flatMap((review) =>
+      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
+
+      const found = reviews.flatMap((review) =>
         h.props.repository !== null && review.repository !== h.props.repository
           ? []
           : openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
@@ -499,6 +513,10 @@ export const ReviewPanel = Html.component({
       const drafts = { comments: model.comments, editing: model.editing, found };
       const pending = model.comments.length;
       const sending = h.isRunning(SendReview);
+      const written = pending > 0 || model.note.trim() !== "" || model.editing !== null;
+      // Words that are not sent go first: a merge would leave them behind.
+      const merge = diff === null || written || sending ? null : h.props.merge;
+      const problems = reviews.reduce((total, review) => total + openProblems(review), 0);
       const total = diff === null ? null : summaryLine(diff);
 
       // Comments on lines the newest diff no longer has are still sent; say so.
@@ -667,15 +685,28 @@ export const ReviewPanel = Html.component({
             .on("input", ({ value }) => Message.ChangedNote({ text: value })),
           h.div.class("review-foot-row").children(
             model.notice === null
-              ? h.span.class("review-hint").children(pendingHint(pending))
+              ? h.span
+                  .class("review-hint")
+                  .children(
+                    merge !== null && problems > 0 ? problemsHint(problems) : pendingHint(pending),
+                  )
               : h.span.class("review-hint danger").attr("role", "alert").children(model.notice),
             h.span.class("spacer"),
             h.button
-              .class("button button-primary")
+              .class("button", merge === null && "button-primary")
               .attr("type", "button")
               .disabled(sending || (pending === 0 && model.note.trim() === ""))
               .on("click", Message.ClickedSend())
               .children(sending ? "Sending" : "Send review"),
+            merge === null
+              ? null
+              : h.button
+                  .key("merge")
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .attr("title", merge.title)
+                  .on("click", Message.ClickedMerge())
+                  .children(merge.label),
           ),
         ),
       );

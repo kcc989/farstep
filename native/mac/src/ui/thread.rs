@@ -893,6 +893,19 @@ fn choice(p: &Palette, text: &str, number: &str, primary: bool) -> El {
     button(p, text, primary, 36.0).gap(8.0).child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), ink).opacity(0.7))
 }
 
+/// An answer with no border, for one that should not stand out.
+fn quiet_choice(p: &Palette, text: &str, number: &str) -> El {
+    row()
+        .h(36.0)
+        .px(14.0)
+        .gap(8.0)
+        .center()
+        .radius(tokens::RADIUS_BUTTON)
+        .hover_fill(p.sunken.c())
+        .child(label(text, sans(13.0, 16.0, 500.0), p.ink2.c()))
+        .child(label(number, sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()).opacity(0.7))
+}
+
 /// `ApprovalCard`: allow a tool call once, for the chat, or deny it and say what to do instead.
 /// A plan shows as text, and its answers start the work or ask for changes.
 fn approval_card(
@@ -992,24 +1005,21 @@ fn approval_card(
                 move |s: &mut State| answer_approval(s, &id, decision)
             };
             let id = approval_id.to_owned();
-            let quiet = row()
-                .h(36.0)
-                .px(14.0)
-                .gap(8.0)
-                .center()
-                .radius(tokens::RADIUS_BUTTON)
-                .hover_fill(p.sunken.c())
-                .child(label(deny, sans(13.0, 16.0, 500.0), p.ink2.c()))
-                .child(label("3", sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()).opacity(0.7))
+            // Auto mode warns about this call: no button may push the person to a yes.
+            let flagged = reason.is_some() && !plan;
+            let deny_look = if flagged { choice(p, deny, "3", false) } else { quiet_choice(p, deny, "3") };
+            let deny = deny_look
                 .key(format!("deny-{approval_id}"))
                 .on_press(move |s: &mut State, tx: &mut Tx| start_deny(s, tx, &id));
-            let for_chat = has_always(tool)
-                .then(|| choice(p, always, "2", false).key(format!("always-{approval_id}")).on_press(answer(Always)));
+            let for_chat = has_always(tool).then(|| {
+                let look = if flagged { quiet_choice(p, always, "2") } else { choice(p, always, "2", false) };
+                look.key(format!("always-{approval_id}")).on_press(answer(Always))
+            });
             buttons
                 .child(el().grow(1.0))
-                .child(quiet)
+                .child(deny)
                 .children(for_chat)
-                .child(choice(p, once, "1", true).key(format!("once-{approval_id}")).on_press(answer(Once)))
+                .child(choice(p, once, "1", !flagged).key(format!("once-{approval_id}")).on_press(answer(Once)))
         }
     };
     let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));

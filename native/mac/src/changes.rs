@@ -3,7 +3,9 @@
 
 use std::borrow::Cow;
 
-use crate::generated::contract::{ChangeRequestState, Num, ThreadChange, ThreadState, ThreadSummary};
+use crate::generated::contract::{
+    ChangeRequestState, CheckSummary, CheckSummaryState, Num, Review, ThreadChange, ThreadState, ThreadSummary,
+};
 
 /// The thread's changes, also of a thread from before it could have several.
 pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
@@ -82,6 +84,52 @@ pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
     }
 }
 
+/// How a status reads: something is wrong, it is the person's turn, or neither.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tone {
+    Danger,
+    Signal,
+    Quiet,
+}
+
+/// What the Threads panel says after a thread's open change (`changeStatus`). "Ready to merge" is
+/// a promise: it needs checks that passed. The checks of a pull request are on its Git host, and
+/// the panel does not ask for them.
+pub fn status(thread: &ThreadSummary, checks: &[CheckSummary], reviews: &[Review], now: f64) -> Option<(String, Tone)> {
+    let changes = of(thread);
+    let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
+    let state_of = |change: &&ThreadChange| {
+        let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
+        checks.iter().find(of).map(|item| item.state)
+    };
+    let states: Vec<_> = open.iter().map(state_of).collect();
+    if states.contains(&Some(CheckSummaryState::Failure)) {
+        return Some(("Checks failed".into(), Tone::Danger));
+    }
+    if states.contains(&Some(CheckSummaryState::Pending)) {
+        return Some(("Checks running".into(), Tone::Quiet));
+    }
+    match thread.state {
+        ThreadState::Landing => return Some(("Merging".into(), Tone::Quiet)),
+        ThreadState::ReadyForReview => {}
+        _ => return None,
+    }
+    let is_own = |review: &&Review| {
+        review.thread_id == thread.id && open.iter().any(|change| change.repository == review.repository)
+    };
+    let own: Vec<_> = reviews.iter().filter(is_own).collect();
+    match own.iter().map(|review| crate::reviews::open_problems(review)).sum::<usize>() {
+        0 => {}
+        1 => return Some(("1 open problem".into(), Tone::Danger)),
+        count => return Some((format!("{count} open problems"), Tone::Danger)),
+    }
+    if own.iter().any(|review| crate::reviews::is_running(review, now)) {
+        return Some(("In review".into(), Tone::Quiet));
+    }
+    let passed = states.iter().all(|state| *state == Some(CheckSummaryState::Success));
+    Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Tone::Signal))
+}
+
 /// The number at the end of a pull request's address.
 pub fn number(url: &str) -> &str {
     url.rsplit('/').next().unwrap_or_default()
@@ -138,5 +186,40 @@ mod tests {
 
         let both = thread(serde_json::json!({ "changes": [closed, change("notes", serde_json::json!({}))] }));
         assert_eq!(main_of(&both).unwrap().repository, "notes");
+    }
+
+    #[test]
+    fn says_ready_to_merge_only_when_the_checks_passed_and_no_serious_problem_is_open() {
+        let says = |url: Option<&str>, state: Option<&str>, severity: &str| {
+            let ready = serde_json::json!({
+                "state": "ReadyForReview", "changes": [change("notes", serde_json::json!({ "url": url }))],
+            });
+            let checks: Vec<CheckSummary> = state
+                .map(|state| {
+                    serde_json::from_value(serde_json::json!({
+                        "repository": "notes", "sha": "abc", "state": state, "checks": [], "pipelineId": null,
+                        "updatedAt": 1,
+                    }))
+                    .unwrap()
+                })
+                .into_iter()
+                .collect();
+            let review: Review = serde_json::from_value(serde_json::json!({
+                "id": "r", "agentId": "code", "agentName": "Code review", "threadId": "t", "reviewerId": "v",
+                "repository": "notes", "head": "abc", "state": "done", "summary": "", "problem": null,
+                "findings": [{
+                    "id": "f", "severity": severity, "title": "", "explanation": "", "path": "a.ts", "side": "new",
+                    "line": 1, "code": "", "status": "open", "note": null,
+                }],
+                "rounds": 1, "startedAt": 1, "endedAt": 2,
+            }))
+            .unwrap();
+            status(&thread(ready), &checks, &[review], 2.0).unwrap().0
+        };
+        assert_eq!(says(None, Some("success"), "medium"), "Ready to merge");
+        assert_eq!(says(None, Some("success"), "high"), "1 open problem");
+        assert_eq!(says(None, Some("failure"), "medium"), "Checks failed");
+        // The panel does not know the checks of a pull request.
+        assert_eq!(says(Some("https://github.com/acme/notes/pull/3"), None, "medium"), "Ready for review");
     }
 }

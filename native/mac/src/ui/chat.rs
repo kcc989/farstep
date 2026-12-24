@@ -16,10 +16,10 @@ use super::tasks::over_composer;
 use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
-use crate::changes;
+use crate::changes::{self, Tone};
 use crate::generated::contract::{
-    AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Fault,
-    ProjectButton, Reaction, ThreadChange, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+    AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction,
+    ThreadChange, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -633,25 +633,19 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
 }
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).
-/// Checks that failed or still run say more than the thread's own state.
 fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let changes = changes::of(thread);
     let open: Vec<_> = changes.iter().filter(|change| changes::is_open(change)).collect();
-    let state_of = |change: &&ThreadChange| {
-        let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
-        s.data.change_checks.iter().find(of).map(|item| item.state)
-    };
-    let states: Vec<_> = open.iter().filter_map(state_of).collect();
-    let checks =
-        [CheckSummaryState::Failure, CheckSummaryState::Pending].into_iter().find(|state| states.contains(state));
-    let status = match (checks, thread.state) {
-        (Some(CheckSummaryState::Failure), _) => Some(("Checks failed", p.danger.c())),
-        (Some(CheckSummaryState::Pending), _) => Some(("Checks running", p.ink3.c())),
-        (_, ThreadState::ReadyForReview) => Some(("Ready to merge", p.signal.c())),
-        (_, ThreadState::Landing) => Some(("Merging", p.ink3.c())),
-        _ => None,
-    };
+    let status = changes::status(thread, &s.data.change_checks, &s.data.change_reviews, s.now);
+    let status = status.map(|(word, tone)| {
+        let color = match tone {
+            Tone::Danger => p.danger.c(),
+            Tone::Signal => p.signal.c(),
+            Tone::Quiet => p.ink3.c(),
+        };
+        (word, color)
+    });
     let sum = |of: fn(&ThreadChange) -> f64| open.iter().map(|change| of(change)).sum::<f64>();
     let what = match open.as_slice() {
         [ThreadChange { url: Some(url), .. }] => {
@@ -696,15 +690,15 @@ fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(el().w(15.0).center().child(state_glyph(thread.state, sign_in, p, p.ink2.c())))
-        .child(
-            col()
-                .grow(1.0)
-                .flex_basis(0.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .child(title.truncate())
-                .children(changes::has_open(thread).then(|| change_line(s, p, thread))),
-        )
+        .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(1.0).child(title.truncate()).children(
+            match &thread.waiting_reason {
+                // What the thread wants from the person says more than its change.
+                Some(reason) if thread.state == ThreadState::WaitingOnYou => {
+                    Some(label(reason, small, p.ink3.c()).truncate())
+                }
+                _ => changes::has_open(thread).then(|| change_line(s, p, thread)),
+            },
+        ))
         .children((thread.starred == Some(true)).then(|| icon(&icons::STAR, 13.0, p.ink3.c())))
         .child(meta)
         .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))

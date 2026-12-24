@@ -61,6 +61,15 @@ export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/List
   refetchInterval: "4 seconds",
 }) {}
 
+/** For search: read when it opens, and not kept or asked again. */
+export class ListAllThreads extends UiRpc.QueryService<ListAllThreads>()("farstep/ListAllThreads", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListAllThreads",
+  tags: [ThreadsTag],
+  staleTime: "10 seconds",
+}) {}
+
 export class WatchThread extends UiRpc.StreamService<WatchThread>()("farstep/WatchThread", {
   group: Api,
   client: ApiClient,

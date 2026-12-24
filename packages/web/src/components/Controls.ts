@@ -850,6 +850,9 @@ export const ApprovalCard = Html.component({
       const plan = props.tool === PLAN_KEY;
       const words = plan ? PLAN_WORDS : CALL_WORDS;
 
+      // Auto mode warns about this call: no button may push the person to a yes.
+      const flagged = props.reason !== null && !plan;
+
       const always = ALWAYS_ASKED.includes(props.tool)
         ? null
         : props.reason === null || plan
@@ -908,21 +911,27 @@ export const ApprovalCard = Html.component({
                 : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
               ...(model.reason === null
                 ? [
-                    choice(h, words.deny, 3, "button-quiet", ApprovalMessage.ClickedDeny()),
+                    choice(
+                      h,
+                      words.deny,
+                      3,
+                      flagged ? null : "button-quiet",
+                      ApprovalMessage.ClickedDeny(),
+                    ),
                     always === null
                       ? null
                       : choice(
                           h,
                           always,
                           2,
-                          null,
+                          flagged ? "button-quiet" : null,
                           ApprovalMessage.Answered({ decision: "always" }),
                         ),
                     choice(
                       h,
                       words.once,
                       1,
-                      "button-primary",
+                      flagged ? null : "button-primary",
                       ApprovalMessage.Answered({ decision: "once" }),
                     ),
                   ]

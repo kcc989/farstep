@@ -365,6 +365,14 @@ fn head(s: &State, p: &Palette, pane: &Pane) -> El {
         )
 }
 
+/// Beside the merge button: the agents still hold something against this change (`problemsHint`).
+fn problems_hint(problems: usize) -> String {
+    match problems {
+        1 => "1 serious problem is open. You can still merge.".into(),
+        count => format!("{count} serious problems are open. You can still merge."),
+    }
+}
+
 /// `.review-foot`: comments that lost their line, the note, and Send review.
 fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
     let right = s.right;
@@ -415,13 +423,21 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
             let s = s.side(right);
             s.review.as_mut().map_or(&mut s.unused_edit, |pane| &mut pane.note)
         });
+    // Words that are not sent go first: a merge would leave them behind.
+    let is_written = pane.sending || pane.is_ready() || pane.editing.is_some();
+    let thread = s.data.thread.as_ref().filter(|thread| thread.id == pane.thread_id);
+    let mergeable = thread.filter(|_| !is_written && matches!(pane.shown, Shown::Diff(..)));
+    let merge = mergeable.and_then(|thread| super::merging::queue_button(s, p, thread));
+    let problems: usize = s.data.reviews.iter().map(crate::reviews::open_problems).sum();
     let waits = match (&pane.notice, pane.comments.len()) {
         (Some(notice), _) => label(notice, META, p.danger.c()),
+        (None, _) if merge.is_some() && problems > 0 => hint(&problems_hint(problems), p),
         (None, 0) => hint("Click a line to comment on it.", p),
         (None, 1) => hint("1 comment waits to be sent.", p),
         (None, count) => hint(&format!("{count} comments wait to be sent."), p),
     };
-    let send = button(p, if pane.sending { "Sending" } else { "Send review" }, true, 36.0).key(s.at("review-send"));
+    let send =
+        button(p, if pane.sending { "Sending" } else { "Send review" }, merge.is_none(), 36.0).key(s.at("review-send"));
     let send = if pane.is_ready() { send.on_press(review::send) } else { send.opacity(0.45) };
     col()
         .w_full()
@@ -435,7 +451,13 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
         .children(lost)
         .child(note)
         .child(
-            row().w_full().gap(8.0).items_center().child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0)).child(send),
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+                .child(send)
+                .children(merge),
         )
 }
 

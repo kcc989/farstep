@@ -46,6 +46,8 @@ const FLOWS = {
   "review-agents": { scene: "review-agents", shows: "Review agents" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
+  // From Home, with no project open.
+  search: { scene: "home", shows: "Farstep · Waiting on you" },
   settings: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;
 
