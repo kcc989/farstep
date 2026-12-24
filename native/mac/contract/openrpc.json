@@ -36712,6 +36712,61 @@
       }
     },
     {
+      "name": "GetPrinciplesFiles",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "present": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "PRODUCT.md",
+                      "DESIGN.md",
+                      "SECURITY.md"
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "present"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "AnswerPrinciples",
       "paramStructure": "by-name",
       "params": [

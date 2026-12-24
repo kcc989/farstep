@@ -1,10 +1,14 @@
-import { PrinciplesAnswer } from "@farstep/contract/Principles";
+import {
+  PRINCIPLES_FILES,
+  PrinciplesAnswer,
+  type PrinciplesFile,
+} from "@farstep/contract/Principles";
 import { ProjectId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { AnswerPrinciples, GetPrinciples } from "../client/Rpc.ts";
+import { AnswerPrinciples, GetPrinciples, GetPrinciplesFiles } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 
 /**
@@ -98,8 +102,37 @@ export const PrinciplesOffer = Html.component({ name: "PrinciplesOffer", ...part
   })
   .pipe(Component.provide([GetPrinciples.layer, AnswerPrinciples.layer]));
 
-/** In the project's settings: start the draft, or open the thread that made it. */
-export const PrinciplesSetting = Html.component({ name: "PrinciplesSetting", ...parts })
+const listed = (files: ReadonlyArray<string>) =>
+  files.length < 2 ? files.join("") : `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`;
+
+/** What the setting says, and the text of its button: null when there is nothing to draft. */
+const settingOf = (present: ReadonlyArray<PrinciplesFile> | null) => {
+  if (present === null || present.length === 0)
+    return {
+      sub: "Agents and reviewers follow PRODUCT.md, DESIGN.md and SECURITY.md when the repository has them. An agent can draft them from your code.",
+      draft: "Draft them",
+    };
+
+  const missing = PRINCIPLES_FILES.filter((file) => !present.includes(file));
+  const has = `The repository has ${listed(present)}. Agents and reviewers follow ${present.length === 1 ? "it" : "them"}.`;
+
+  return missing.length === 0
+    ? { sub: has, draft: null }
+    : {
+        sub: `${has} An agent can draft ${listed(missing)} from your code.`,
+        draft: missing.length === 1 ? `Draft ${missing[0]}` : "Draft them",
+      };
+};
+
+/** In the project's settings: draft the missing files, or open the thread that made them. */
+export const PrinciplesSetting = Html.component({
+  name: "PrinciplesSetting",
+  ...parts,
+  queries: {
+    ...parts.queries,
+    files: { ...parts.queries.principles, query: GetPrinciplesFiles },
+  },
+})
   .make({
     init: () => ({ failed: false }),
     update: {
@@ -112,31 +145,31 @@ export const PrinciplesSetting = Html.component({ name: "PrinciplesSetting", ...
     view: (h, model) => {
       const threadId = AsyncResult.getOrElse(h.queries.principles, () => null)?.threadId ?? null;
       const { projectId } = h.props;
+      const files = AsyncResult.getOrElse(h.queries.files, () => null);
+      const { sub, draft } = settingOf(files?.present ?? null);
 
       return h.div.class("setting").children(
         h.div.class("setting-head").children(
           h.div.children(
             h.h2.class("setting-title").children("Principles"),
-            h.p
-              .class("setting-sub")
-              .children(
-                "Agents and reviewers follow PRODUCT.md, DESIGN.md and SECURITY.md when the repository has them. An agent can draft them from your code.",
-              ),
+            h.p.class("setting-sub").children(sub),
             model.failed ? h.p.class("setting-sub bad").children(FAILED) : null,
           ),
-          threadId === null
-            ? h.button
-                .class("button")
-                .attr("type", "button")
-                .disabled(h.isRunning(AnswerPrinciples))
-                .on("click", Message.Answered({ answer: "draft" }))
-                .children("Draft them")
-            : h.a
+          threadId !== null
+            ? h.a
                 .class("button")
                 .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
-                .children("Open the thread"),
+                .children("Open the thread")
+            : draft === null
+              ? null
+              : h.button
+                  .class("button")
+                  .attr("type", "button")
+                  .disabled(h.isRunning(AnswerPrinciples))
+                  .on("click", Message.Answered({ answer: "draft" }))
+                  .children(draft),
         ),
       );
     },
   })
-  .pipe(Component.provide([GetPrinciples.layer, AnswerPrinciples.layer]));
+  .pipe(Component.provide([GetPrinciples.layer, GetPrinciplesFiles.layer, AnswerPrinciples.layer]));

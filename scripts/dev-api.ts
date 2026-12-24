@@ -4865,6 +4865,7 @@ const handlers = Api.toLayer({
     }),
   // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
   GetPrinciples: () => Effect.sync(() => principles),
+  GetPrinciplesFiles: () => Effect.succeed({ present: ["PRODUCT.md", "DESIGN.md"] as const }),
   AnswerPrinciples: ({ answer }) =>
     Effect.sync(() => {
       principles = {

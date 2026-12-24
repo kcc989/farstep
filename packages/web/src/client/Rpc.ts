@@ -874,6 +874,17 @@ export class GetPrinciples extends UiRpc.QueryService<GetPrinciples>()("farstep/
   staleTime: "5 minutes",
 }) {}
 
+export class GetPrinciplesFiles extends UiRpc.QueryService<GetPrinciplesFiles>()(
+  "farstep/GetPrinciplesFiles",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetPrinciplesFiles",
+    tags: [PrinciplesTag],
+    staleTime: "5 minutes",
+  },
+) {}
+
 export class AnswerPrinciples extends UiRpc.CommandService<AnswerPrinciples>()(
   "farstep/AnswerPrinciples",
   {

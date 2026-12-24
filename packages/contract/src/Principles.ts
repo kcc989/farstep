@@ -8,6 +8,10 @@ import { ThreadId } from "./Ids.ts";
  */
 export const PRINCIPLES_FILES = ["PRODUCT.md", "DESIGN.md", "SECURITY.md"] as const;
 
+export const PrinciplesFile = Schema.Literals(PRINCIPLES_FILES);
+
+export type PrinciplesFile = typeof PrinciplesFile.Type;
+
 export const Principles = Schema.Struct({
   /** Farstep should offer the draft now. Never again once a person answered. */
   offer: Schema.Boolean,
@@ -16,6 +20,13 @@ export const Principles = Schema.Struct({
 });
 
 export type Principles = typeof Principles.Type;
+
+/** The files that the project's first repository has. Null: Farstep could not read it. */
+export const PrinciplesFiles = Schema.Struct({
+  present: Schema.NullOr(Schema.Array(PrinciplesFile)),
+});
+
+export type PrinciplesFiles = typeof PrinciplesFiles.Type;
 
 export const PrinciplesAnswer = Schema.Literals(["draft", "no"]);
 

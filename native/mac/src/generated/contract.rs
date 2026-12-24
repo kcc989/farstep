@@ -3573,6 +3573,22 @@ pub struct Principles {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrinciplesFile {
+    #[serde(rename = "PRODUCT.md")]
+    PRODUCTMd,
+    #[serde(rename = "DESIGN.md")]
+    DESIGNMd,
+    #[serde(rename = "SECURITY.md")]
+    SECURITYMd,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrinciplesFiles {
+    #[serde(default)]
+    pub present: Option<Vec<PrinciplesFile>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PrinciplesAnswer {
     #[serde(rename = "draft")]
     Draft,
@@ -5964,6 +5980,17 @@ impl Rpc for GetPrinciples {
     const TAG: &'static str = "GetPrinciples";
     type Payload = GetPrinciplesPayload;
     type Success = Principles;
+}
+
+pub type GetPrinciplesFilesPayload = GetProjectPayload;
+
+/// The `GetPrinciplesFiles` RPC.
+pub struct GetPrinciplesFiles;
+
+impl Rpc for GetPrinciplesFiles {
+    const TAG: &'static str = "GetPrinciplesFiles";
+    type Payload = GetPrinciplesFilesPayload;
+    type Success = PrinciplesFiles;
 }
 
 /// The `AnswerPrinciples` RPC.

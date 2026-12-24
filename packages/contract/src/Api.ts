@@ -98,7 +98,7 @@ import {
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
-import { Principles, PrinciplesAnswer } from "./Principles.ts";
+import { Principles, PrinciplesAnswer, PrinciplesFiles } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -1374,7 +1374,14 @@ const GetPrinciples = Rpc.make("GetPrinciples", {
   error: ApiError,
 });
 
-/** "draft": a thread writes them and opens a change. "no": Farstep does not offer it again. */
+/** Apart from `GetPrinciples`, which each project chat reads: this one reads the repository. */
+const GetPrinciplesFiles = Rpc.make("GetPrinciplesFiles", {
+  payload: { projectId: ProjectId },
+  success: PrinciplesFiles,
+  error: ApiError,
+});
+
+/** "draft": a thread writes the missing ones and opens a change. "no": Farstep does not offer it again. */
 const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
   payload: { projectId: ProjectId, answer: PrinciplesAnswer },
   success: Principles,
@@ -2219,6 +2226,7 @@ export class Api extends RpcGroup.make(
   SaveGoal,
   ActOnGoal,
   GetPrinciples,
+  GetPrinciplesFiles,
   AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,

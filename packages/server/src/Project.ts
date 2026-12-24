@@ -120,6 +120,7 @@ import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
+import type { PrinciplesFile } from "@farstep/contract/Principles";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -3834,7 +3835,7 @@ This project is shared, so it has no general memory: use only the project scope,
           kv.put(Principles.Answered, "principles", { answer, threadId: null }),
 
         /** Start the thread that drafts them, or give the one that does. Null: no repository. */
-        draftPrinciples: (author?: Author) =>
+        draftPrinciples: (present: ReadonlyArray<PrinciplesFile>, author?: Author) =>
           Effect.gen(function* () {
             const [repo] = (yield* info).repositories;
 
@@ -3850,7 +3851,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const { id } = yield* startWorker(
               Principles.DRAFT_TITLE,
-              Principles.draftTask(repo.slug),
+              Principles.draftTask(repo.slug, present),
               `principles:${answered?.threadId ?? "first"}`,
               "person",
               [],
