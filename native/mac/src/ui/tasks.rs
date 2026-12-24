@@ -31,7 +31,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
     let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let head = row()
         .w_full()
-        .h(38.0)
+        .h(36.0)
         .px(14.0)
         .gap(9.0)
         .items_center()
@@ -75,7 +75,7 @@ fn jump(s: &State, p: &Palette) -> El {
     let fresh = s.data.entries.len() > s.seen;
     let button = if fresh {
         row()
-            .h(34.0)
+            .h(36.0)
             .pl(11.0)
             .pr(14.0)
             .gap(7.0)
@@ -84,7 +84,7 @@ fn jump(s: &State, p: &Palette) -> El {
             .child(icon(&icons::ARROW_DOWN, 17.0, p.on_notice.c()))
             .child(label("New messages", sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.on_notice.c()))
     } else {
-        el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN, 17.0, p.ink2.c()))
+        el().size(36.0, 36.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN, 17.0, p.ink2.c()))
     };
     elevate(button.radius(tokens::RADIUS_PILL), p.lift)
         .key("jump-latest")
@@ -103,16 +103,16 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
     let chip = row()
-        .h(38.0)
+        .h(36.0)
         .px(14.0)
         .gap(7.0)
         .items_center()
-        .radius(tokens::RADIUS_CARD)
+        .radius(tokens::RADIUS_PILL)
         .fill(p.raised.c())
         .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
         .child(label(name, style, p.ink.c()))
         .children((status != "Open").then(|| label(status, style, p.ink3.c())));
-    let chip = elevate(chip, p.control).key(s.at("pr-chip"));
+    let chip = elevate(chip, p.lift).key(s.at("pr-chip"));
     Some(match change.url {
         Some(url) => {
             chip.hover_fill(p.sunken.c()).help("View on GitHub").on_press(move |_: &mut State, tx: &mut Tx| {
@@ -146,7 +146,7 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
-    let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(12.0).child(jump(s, p)));
+    let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
         jump,
         super::goals::card(s, p, room),

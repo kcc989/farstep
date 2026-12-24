@@ -4480,6 +4480,9 @@ export const ThreadPageNoDeps = Html.component({
 
         const tasks = tasksOf(value.entries);
 
+        // A message such as `!ls`: a command for the workspace.
+        const inShell = summary?.kind === "worker" && /^\s*!(?!\[)/.test(model.draft);
+
         const suggestion =
           summary?.state === "Idle" && model.draft === ""
             ? AsyncResult.getOrElse(h.queries.suggestion, () => null)
@@ -4704,18 +4707,6 @@ export const ThreadPageNoDeps = Html.component({
                             )
                         : null,
                       h.div.class("composer-floor").children(
-                        isAlmostFull(summary?.context)
-                          ? h.div
-                              .class("composer-almost-full")
-                              .children(
-                                "Context is almost full. ",
-                                h.button
-                                  .class("link-button")
-                                  .attr("type", "button")
-                                  .on("click", ThreadPageMessage.ClickedCompact())
-                                  .children("Compact now"),
-                              )
-                          : null,
                         h.div
                           .class("composer")
                           .onMount(
@@ -4863,15 +4854,25 @@ export const ThreadPageNoDeps = Html.component({
                             dropHint(h, model),
                           ),
                         h.div.class("composer-foot").children(
+                          model.notice === null && !inShell && isAlmostFull(summary?.context)
+                            ? h.div
+                                .class("composer-almost-full")
+                                .children(
+                                  h.span.children("Context is almost full."),
+                                  h.button
+                                    .class("link-button")
+                                    .attr("type", "button")
+                                    .on("click", ThreadPageMessage.ClickedCompact())
+                                    .children("Compact now"),
+                                )
+                            : null,
                           model.notice === null
                             ? null
                             : h.span
                                 .class("composer-notice")
                                 .attr("role", "alert")
                                 .children(model.notice),
-                          model.notice === null &&
-                            summary?.kind === "worker" &&
-                            /^\s*!(?!\[)/.test(model.draft)
+                          model.notice === null && inShell
                             ? h.span
                                 .class("composer-hint")
                                 .children("Runs in the workspace. The agent sees the output.")

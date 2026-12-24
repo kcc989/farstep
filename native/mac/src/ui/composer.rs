@@ -217,15 +217,21 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
-pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
+fn almost_full(s: &State, p: &Palette) -> Option<El> {
     context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
-    let style = sans(13.0, 19.5, 400.0);
+    let style = sans(tokens::TYPE_META, 18.75, 400.0);
     Some(
-        row().w_full().mb(8.0).px(18.0).gap(4.0).child(label("Context is almost full.", style, p.ink3.c())).child(
-            super::parts::underlined("Compact now", style, p.signal.c())
-                .key("compact-now")
-                .on_press(|s: &mut State| send_text(s, "/compact".into(), Vec::new())),
-        ),
+        row()
+            .pl(8.0)
+            .gap(4.0)
+            .shrink()
+            .min_w(0.0)
+            .child(label("Context is almost full.", style, p.ink3.c()).shrink().truncate())
+            .child(
+                super::parts::underlined("Compact now", style, p.signal.c())
+                    .key("compact-now")
+                    .on_press(|s: &mut State| send_text(s, "/compact".into(), Vec::new())),
+            ),
     )
 }
 
@@ -238,7 +244,11 @@ fn foot(s: &State, p: &Palette) -> El {
         );
     }
     let typed = s.draft.text.trim_start();
-    if s.send_error.is_none() && has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![") {
+    let in_shell = has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![");
+    if s.send_error.is_none() && !in_shell {
+        foot = foot.children(almost_full(s, p));
+    }
+    if s.send_error.is_none() && in_shell {
         let hint = "Runs in the workspace. The agent sees the output.";
         foot = foot.child(label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
     }
@@ -423,5 +433,5 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         p.composer,
     )
     .key(s.at("composer-box"));
-    col().w_full().children(almost_full(s, p)).child(card).child(foot(s, p))
+    col().w_full().child(card).child(foot(s, p))
 }
