@@ -816,7 +816,10 @@ const ProbeWork = Rpc.make("ProbeWork", {
   error: ApiError,
 });
 
-/** Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in). */
+/**
+ * Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in), or
+ * the turn that ended with an error (a Notice's `fault.retry`).
+ */
 const ResumeThread = Rpc.make("ResumeThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,

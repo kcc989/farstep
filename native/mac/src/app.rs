@@ -18,7 +18,9 @@ use crate::beside::on_side;
 use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
-use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
+use crate::generated::contract::{
+    Attachment, ResolveThread, ResolveThreadPayload, ResumeThread, ResumeThreadPayload, ThreadState,
+};
 use crate::generated::contract::{
     CheckSummary, CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload,
     ListCredentials, ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
@@ -3032,6 +3034,14 @@ pub fn retry(s: &mut State) {
     if let Some((id, text)) = last {
         send_instead(s, &id, text, false);
     }
+}
+
+/// Gives the agent the turn that ended with an error again.
+pub fn try_again(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not try again. Check the connection.", move |client| {
+        client.call::<ResumeThread>(&ResumeThreadPayload { thread_id }).map_err(|_| ()).map(|()| None)
+    });
 }
 
 /// Resolves the thread on show, or opens it again.

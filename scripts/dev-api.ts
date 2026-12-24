@@ -99,6 +99,7 @@ import {
 } from "@farstep/contract/Explain";
 import type { PageContent } from "../packages/server/src/lib/Explain.ts";
 import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
+import * as Fault from "../packages/server/src/lib/Fault.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
@@ -146,6 +147,7 @@ import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
   type Attachment,
   Entry,
+  RESUMED_NOTICE,
   type Notification,
   sharedEntriesOf,
   shellCommand,
@@ -2305,6 +2307,41 @@ addThread(closedThere, [
   }),
 ]);
 
+/** One whose turn failed after the workspace restarted, with the technical text to open. */
+const failedStart = Fault.gaveUp(
+  "exec: ContainerError: Command `sh` could not be started because its arguments or environment variables are too large (E2BIG). Linux limits each argument and each environment variable (NAME=value) to 128 KiB, and also limits their total size.",
+);
+
+addThread(
+  summary("thr_fault", "Add document artifacts", "WaitingOnYou", 5, {
+    waitingReason: Fault.textOf(failedStart),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "f1",
+      at: now - 30 * MINUTE,
+      text: "Write the documents page and show me a picture of it.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "f2",
+      at: now - 28 * MINUTE,
+      text: "The page is ready. I will open it in the browser for a picture.",
+    }),
+    ...["f3", "f4"].map((entryId) =>
+      Entry.cases.Notice.make({ id: entryId, at: now - 20 * MINUTE, text: "Stopped." }),
+    ),
+    Entry.cases.User.make({
+      id: "f5",
+      at: now - 6 * MINUTE,
+      text: "That command ran for 24 hours. What happened?",
+    }),
+    ...["f6", "f7", "f8", "f9"].map((entryId) =>
+      Entry.cases.Notice.make({ id: entryId, at: now - 6 * MINUTE, text: RESUMED_NOTICE }),
+    ),
+    { ...Fault.notice(failedStart), id: "f10", at: now - 5 * MINUTE },
+  ],
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -3849,7 +3886,8 @@ const handlers = Api.toLayer({
         body: JSON.stringify({ kind: _tag, ...fields }),
       }).catch(() => null);
     }),
-  ResumeThread: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
+  ResumeThread: ({ threadId }) =>
+    threadOf(threadId).pipe(Effect.andThen(setState(threadId, "Working")), Effect.asVoid),
   ProbeContainer: () =>
     Effect.succeed({
       threadId: ThreadId.make("thr_probe"),

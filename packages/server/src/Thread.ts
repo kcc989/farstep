@@ -42,6 +42,7 @@ import {
   MAX_ATTACHMENTS,
   Author,
   Entry,
+  type Fault as FaultShown,
   NO_SPEND,
   RESUMED_NOTICE,
   ThreadEvent,
@@ -124,6 +125,7 @@ import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as Explain from "./lib/Explain.ts";
 import * as ExplainPage from "./lib/ExplainPage.ts";
+import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -321,6 +323,8 @@ const Queued = Schema.Struct({
   forwarded: Schema.optionalKey(Forwarded),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
+  /** Sent again after its turn failed: what went ahead of it, and whether the agent had begun. */
+  again: Schema.optionalKey(Schema.Struct({ prefix: Schema.String, began: Schema.Boolean })),
 });
 
 type Queued = typeof Queued.Type;
@@ -336,6 +340,8 @@ const Turn = Schema.Struct({
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
   failures: Schema.Number,
+  /** The agent got this turn in a workspace that ran, and no notice said yet that it stopped. */
+  running: Schema.optionalKey(Schema.Boolean),
   /** The earlier conversation, sent ahead of `text` on the first turn after a rewind or fork. */
   prefix: Schema.optionalKey(Schema.String),
   /** What changed in the system prompt since the model last heard it, sent ahead of all else. */
@@ -367,6 +373,8 @@ const Meta = Schema.Struct({
   sessionId: Schema.NullOr(Schema.String),
   sessionKey: Schema.NullOr(Schema.String),
   turn: Schema.NullOr(Turn),
+  /** The last turn, when it ended with an error: the owner can run it again. */
+  failedTurn: Schema.optionalKey(Turn),
   queue: Schema.Array(Queued),
   seq: Schema.Number,
   /** Rises on each rewind or fork: the next turn opens a new provider session. */
@@ -480,10 +488,6 @@ const UPCALL_TRIES = 3;
 /** What the owner reads when the agent compacted its context by itself. */
 export const AUTO_COMPACT_NOTICE =
   "Context compacted: the agent now works from a summary of the earlier turns. This chat still shows all of them.";
-
-/** What the chat shows when a turn ends with no text from the model and no error. */
-export const NO_REPLY_NOTICE =
-  "The model ended the turn without a reply. Send the message again, or choose another model.";
 
 /** The project chat reads the project's code: in its own storage, or in a workspace (`codeAt`). */
 const readsCode = (current: Meta) =>
@@ -954,6 +958,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** Counts the times this thread left its workspace for good: an older save is not kept. */
       let boxAge = 0;
+
+      /** The turn that ended with an error, by its request. */
+      let faulted: string | null = null;
 
       /** The provider summarized the conversation in this turn: later prompt updates may be gone. */
       let compacted = false;
@@ -1668,11 +1675,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (synced.exitCode !== 0) {
               yield* append(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: `Could not load the project's skills and plugins:\n${synced.stderr.slice(-2000)}`,
-                }),
+                Fault.notice(
+                  Fault.missing(
+                    "The project's skills and plugins did not load",
+                    "The agent works without them.",
+                    synced.stderr,
+                  ),
+                ),
               );
             }
           });
@@ -1758,20 +1767,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (missing.length > 0)
               yield* append(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: `Not in the workspace, because the checkout failed: ${missing.join(", ")}.\n${made.stderr.slice(-2000)}`,
-                }),
+                Fault.notice(
+                  Fault.missing(
+                    "Some code is not in the workspace",
+                    `The checkout failed for ${missing.join(", ")}.`,
+                    made.stderr,
+                  ),
+                ),
               );
 
             if (made.exitCode !== 0) {
               yield* append(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: `Workspace setup failed:\n${made.stderr.slice(-4000)}`,
-                }),
+                Fault.notice(
+                  Fault.missing(
+                    "The workspace setup failed",
+                    "The agent works without what the setup did not finish.",
+                    made.stderr,
+                  ),
+                ),
               );
             }
           }
@@ -2280,12 +2293,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               : Effect.void;
           },
           TurnEnded: (value) =>
-            value.error === null
-              ? Effect.void
-              : append(
-                  Entry.cases.Notice.make({ id: "", at: 0, text: `Turn ended: ${value.error}` }),
-                ),
+            value.error === null ? Effect.void : showFault(Fault.ended(value.error)),
         }).pipe(Effect.asVoid);
+
+      /** Say that the turn ended with an error. The turn is kept, to run again. */
+      const showFault = (fault: FaultShown) =>
+        Effect.gen(function* () {
+          faulted = (yield* meta).turn?.requestId ?? null;
+          yield* append(Fault.notice(fault));
+        });
 
       /** Show partial text to the watchers. Nothing is stored. */
       const recordDelta = (text: string, inTool?: string | null) =>
@@ -2617,7 +2633,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Take the turn away, and leave `queue`. The turn code sees it at its next `stands`. */
       const dropTurn = (queueOf: (current: Meta) => ReadonlyArray<Queued>) =>
         Effect.gen(function* () {
-          const current = yield* meta;
+          const { failedTurn: _failed, ...current } = yield* meta;
 
           if (current.turn !== null) dropped = current.turn.requestId;
 
@@ -3025,6 +3041,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (shell !== null) return yield* runShell(turn, shell);
 
+          // Read before the session, which starts the workspace again. A turn also comes again
+          // after an error or a deploy, with the workspace still up.
+          const boxStopped =
+            turn.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
+
           const { session, provider, promptKey } = yield* sessionFor(current);
 
           active = session;
@@ -3073,13 +3094,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
           });
 
+          // A chat that runs in this object alone has no workspace that can stop under it.
+          const inBox = !inThread(provider) || current.summary.kind !== "orchestrator";
+
+          const setRunning = (running: boolean) =>
+            Effect.gen(function* () {
+              const saved = yield* meta;
+
+              if (inBox && saved.turn?.requestId === turn.requestId)
+                yield* saveMeta({ ...saved, turn: { ...saved.turn, running } });
+            });
+
           if (turn.attempt === 0) {
             yield* markFiles(current, startSeq);
             yield* session.send(input);
+            yield* setRunning(true);
           } else {
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
+            if (boxStopped) {
+              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
+              yield* setRunning(false);
+            }
+
             yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
+            yield* setRunning(true);
 
             for (const item of turn.joined ?? [])
               yield* (
@@ -3176,8 +3214,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted)
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: NO_REPLY_NOTICE }));
+          if (silent && !reacted) yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
@@ -3391,7 +3428,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       inThread((yield* infoOf(was.split("|")[0] ?? ""))?.provider)))
                 );
 
-              if (startsFresh(current, now?.provider, next.text)) {
+              if (next.again !== undefined && !lost) turn = { ...turn, prefix: next.again.prefix };
+              else if (startsFresh(current, now?.provider, next.text)) {
                 // The recent conversation before this message comes with it.
                 const said = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
 
@@ -3417,6 +3455,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 };
               }
             }
+
+            if (next.again?.began === true)
+              turn = { ...turn, prefix: `${turn.prefix ?? ""}${Fault.AGAIN}` };
 
             const now = yield* meta;
 
@@ -3545,9 +3586,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return yield* Effect.die(error);
               }
 
-              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: error.message }));
+              const fault = Fault.gaveUp(error.message);
+
+              yield* showFault(fault);
               yield* changeRun((draft) => ({ ...draft, stop: "error", error: error.message }));
-              yield* setState("WaitingOnYou", error.message);
+              yield* setState("WaitingOnYou", Fault.textOf(fault));
 
               return true;
             }),
@@ -3555,9 +3598,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
 
         if (ended) {
-          const after = yield* meta;
+          const { failedTurn: _before, ...after } = yield* meta;
+          const over: Meta = { ...after, turn: null };
 
-          yield* saveMeta({ ...after, turn: null });
+          yield* saveMeta(
+            faulted === turn.requestId && after.turn !== null
+              ? { ...over, failedTurn: after.turn }
+              : over,
+          );
           yield* state.storage
             .delete([`off:${turn.requestId}`, `pi:cur:${turn.requestId}`])
             .pipe(Effect.ignore);
@@ -5295,7 +5343,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          */
         joinTeam: (context: TurnContext) =>
           Effect.gen(function* () {
-            const current = yield* meta;
+            const { failedTurn: _failed, ...current } = yield* meta;
 
             live = null;
             boxAge++;
@@ -6881,10 +6929,44 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               : yield* storedDiffOf(change.repository);
           }),
 
-        /** A paused turn (or queued work) waiting on the owner runs again. */
+        /** A paused turn (or queued work) waiting on the owner runs again, or one that failed. */
         resume: () =>
           Effect.gen(function* () {
             const current = yield* meta;
+            const { failedTurn: failed, ...rest } = current;
+
+            if (
+              failed !== undefined &&
+              current.turn === null &&
+              current.queue.length === 0 &&
+              current.summary.state !== "Resolved"
+            ) {
+              const began = (yield* entriesAfter(failed.startSeq ?? current.seq)).some(
+                (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
+              );
+
+              const again: Queued = {
+                requestId: crypto.randomUUID(),
+                source: sourceOf(failed),
+                text: failed.text,
+                attachments: failed.attachments ?? [],
+                ...Runs.authored(failed.author),
+                ...passedOn(failed.forwarded),
+                again: { prefix: failed.prefix ?? "", began },
+              };
+
+              // Its messages are in the transcript already, so only the agent gets them again.
+              yield* saveMeta({
+                ...rest,
+                queue: [
+                  again,
+                  ...(failed.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
+                ],
+              });
+              yield* setState("Working");
+
+              return yield* kick;
+            }
 
             if (current.summary.state !== "WaitingOnYou") return;
 

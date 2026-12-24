@@ -5,6 +5,7 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
 use super::look::{glyph, project_icon};
+use super::notice::Notice;
 use super::parts::{
     activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, state_glyph, tool_button,
     underlined, user_message, waiting_messages, working_dots,
@@ -16,7 +17,7 @@ use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection,
+    AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Fault,
     ProjectButton, Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
@@ -49,7 +50,8 @@ enum Item {
         attachments: Vec<Attachment>,
     },
     Threads(Vec<Link>),
-    Notice(String, Option<AgentEditRef>),
+    /// The entry it starts at, its text, what else it has, and how many times in a row it came.
+    Notice(String, String, Option<AgentEditRef>, Option<Fault>, usize),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
     Tab(String, String, ArtifactTabChange),
 }
@@ -110,7 +112,16 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }
             },
-            Entry::Notice { text, edit, .. } => items.push(Item::Notice(text.clone(), edit.clone())),
+            Entry::Notice { text, edit, fault, .. } => {
+                if let Some(Item::Notice(_, said, was, wrong, times)) = items.last_mut() {
+                    let mut last = Notice { text: said, edit: was.as_ref(), fault: wrong.as_ref(), times: *times };
+                    if last.repeats(text, edit.as_ref(), fault.as_ref()) {
+                        *times = last.times;
+                        continue;
+                    }
+                }
+                items.push(Item::Notice(at.id, text.clone(), edit.clone(), fault.clone(), 1));
+            }
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
                 items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
             }
@@ -309,6 +320,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()));
     let empty = entries.is_empty() && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let count = items.len();
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
         Item::User(at, text, attachments) => {
             message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))
@@ -344,8 +356,10 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
-        Item::Notice(text, Some(at)) => super::edits::card(s, p, &at, &text),
-        Item::Notice(text, None) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
+        Item::Notice(id, text, edit, fault, times) => {
+            let notice = Notice { text: &text, edit: edit.as_ref(), fault: fault.as_ref(), times };
+            super::notice::view(s, p, &id, notice, index + 1 == count && !working)
+        }
     });
 
     let project = s.data.project.as_ref().filter(|_| empty && !working);

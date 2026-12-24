@@ -28,6 +28,7 @@ import {
   type Attachment,
   type ArtifactTabChange,
   Entry,
+  type Fault,
   type ThreadShare,
   type ChangeRequest,
   type ThreadChange,
@@ -179,7 +180,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
-import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
+import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
 import {
   PromptArgument,
   promptCommand,
@@ -328,6 +329,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** Put an earlier message in the composer again, as a new message. */
   ClickedReuse: { text: Schema.String },
   ClickedRetry: {},
+  /** Give the agent the turn that ended with an error again. */
+  ClickedTryAgain: {},
   /** The thread is back before the message: send this in its place. */
   Rewound: { text: Schema.String, files: Schema.Array(StagedFile) },
   Failed: { reason: Schema.String },
@@ -383,7 +386,12 @@ type Block =
   | { readonly kind: "started"; readonly id: string; readonly routes: ReadonlyArray<Routed> }
   | { readonly kind: "followed"; readonly entry: Routed }
   | { readonly kind: "report"; readonly entry: Extract<Entry, { _tag: "Report" }> }
-  | { readonly kind: "notice"; readonly entry: Extract<Entry, { _tag: "Notice" }> }
+  | {
+      readonly kind: "notice";
+      readonly entry: Extract<Entry, { _tag: "Notice" }>;
+      /** How many times in a row Farstep said it. */
+      readonly times: number;
+    }
   | { readonly kind: "artifact"; readonly entry: Extract<Entry, { _tag: "Artifact" }> }
   | {
       readonly kind: "card";
@@ -489,7 +497,13 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
       Report: (item) => blocks.push({ kind: "report", entry: item }),
       StateChanged: () => undefined,
       Artifact: (item) => blocks.push({ kind: "artifact", entry: item }),
-      Notice: (item) => blocks.push({ kind: "notice", entry: item }),
+      Notice: (item) => {
+        const last = blocks.at(-1);
+
+        if (last?.kind === "notice" && saysAgain(last.entry, item))
+          blocks[blocks.length - 1] = { ...last, times: last.times + 1 };
+        else blocks.push({ kind: "notice", entry: item, times: 1 });
+      },
       Message: (item) => blocks.push({ kind: "message", entry: item }),
       McpInput: (item) =>
         blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
@@ -1057,17 +1071,72 @@ const workerCard = (
         .children(thread === undefined ? "" : stateLabel[thread.state]),
     );
 
-/** A line from Farstep, or the change to how agents work that it tells of. */
+/** What failed and what to do. The error as the machine said it opens on demand. */
+const faultCard = (h: H, fault: Fault, times: number, again: boolean) =>
+  h.div
+    .class("fault")
+    .attr("role", again ? "alert" : undefined)
+    .children(
+      icon(h, "info", 16, 2),
+      h.div
+        .class("fault-body")
+        .children(
+          h.div.class("fault-title").children(fault.title, times > 1 ? repeated(h, times) : null),
+          h.div.class("fault-hint").children(fault.hint),
+          fault.detail === null
+            ? null
+            : h.details
+                .class("fault-detail")
+                .children(
+                  h.summary.children("Details", icon(h, "chevronRight", 12, 2.4)),
+                  h.pre.class("code").children(fault.detail),
+                ),
+        ),
+      again
+        ? h.button
+            .class("button button-small")
+            .attr("type", "button")
+            .on("click", ThreadPageMessage.ClickedTryAgain())
+            .children("Try again")
+        : null,
+    );
+
+const repeated = (h: H, times: number) =>
+  h.span.class("notice-times").children(` · ${times} times`);
+
+/** A line from Farstep, an error, or the change to how agents work that it tells of. */
 const noticeLine = (
   h: H,
-  entry: { readonly text: string; readonly edit?: AgentEditRef | undefined },
-) =>
-  entry.edit === undefined
-    ? h.div.class("notice").children(entry.text)
-    : AgentEditCard(h, {
-        key: `edit-${entry.edit.editId}`,
-        props: { ...entry.edit, text: entry.text },
-      });
+  entry: {
+    readonly text: string;
+    readonly edit?: AgentEditRef | undefined;
+    readonly fault?: Fault | undefined;
+  },
+  times: number,
+  /** Nothing came after it and the thread does not work: a failed turn can run again. */
+  last: boolean,
+) => {
+  if (entry.edit !== undefined)
+    return AgentEditCard(h, {
+      key: `edit-${entry.edit.editId}`,
+      props: { ...entry.edit, text: entry.text },
+    });
+
+  return entry.fault === undefined
+    ? h.div
+        .class("notice")
+        .children(
+          ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
+        )
+    : faultCard(h, entry.fault, times, last && entry.fault.retry);
+};
+
+/** Whether the chat ends with an error that it can try again. */
+const endsWithFault = (entries: ReadonlyArray<Entry>) => {
+  const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
+
+  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+};
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
 
@@ -3148,7 +3217,12 @@ const transcript = (
             now,
           );
         case "notice":
-          return noticeLine(h, block.entry);
+          return noticeLine(
+            h,
+            block.entry,
+            block.times,
+            block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
+          );
         case "approval":
           return approvalCard(h, currentThreadId, block.entry, block.done);
         case "input":
@@ -3316,6 +3390,15 @@ const warmWorkspace = (threadId: ThreadId) =>
     }),
   );
 
+/** Run the turn again that waits for a sign-in, or that ended with an error. */
+const resumeThread = (threadId: ThreadId, reason: string) =>
+  ResumeThread.make({ threadId }).pipe(
+    Command.match({
+      onSuccess: () => ThreadPageMessage.FinishedAction(),
+      onFailure: () => ThreadPageMessage.FailedSend({ reason }),
+    }),
+  );
+
 /** Text that comes back to the composer goes before what was typed meanwhile. */
 const joinDrafts = (back: string, draft: string) =>
   draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
@@ -3372,6 +3455,7 @@ type ChatUi = {
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly working: boolean;
 };
 
 /** Time, react, reply, copy and more: shown over a message on hover or focus. */
@@ -3576,9 +3660,10 @@ const chatTranscript = (
             }),
           );
       case "notice":
-        return item.edit === undefined
-          ? h.div.key(item.id).class("notice").children(item.text)
-          : h.div.key(item.id).class("msg").children(noticeLine(h, item));
+        return h.div
+          .key(item.id)
+          .class(item.edit === undefined ? "msg-notice" : "msg")
+          .children(noticeLine(h, item, item.times, index === items.length - 1 && !ui.working));
       case "approval":
         return h.div
           .key(item.id)
@@ -4422,6 +4507,8 @@ export const ThreadPageNoDeps = Html.component({
             sendInstead($.props.threadId, last.id, last.text, last.attachments, false),
           );
     },
+    ClickedTryAgain: ($) =>
+      $.evolve({ notice: null }).run(resumeThread($.props.threadId, "Could not try again")),
     Rewound: ($, { text, files }) => $.run(sendMessage($.props, text, files)),
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
@@ -4435,15 +4522,7 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
-      $.evolve({ signIn: null }).run(
-        ResumeThread.make({ threadId: $.props.threadId }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () =>
-              ThreadPageMessage.FailedSend({ reason: "Could not resume the thread" }),
-          }),
-        ),
-      ),
+      $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
     if (props.beside === true) return [];
@@ -4634,7 +4713,8 @@ export const ThreadPageNoDeps = Html.component({
                         waiting
                           ? h.div.class("banner banner-quiet").children("Reconnecting")
                           : null,
-                        summary === null
+                        // The error at the end of the chat says it already.
+                        summary === null || endsWithFault(value.entries)
                           ? null
                           : waitingBanner(
                               h,
@@ -4670,7 +4750,12 @@ export const ThreadPageNoDeps = Html.component({
                               value.entries,
                               value.live?.entryId ?? null,
                               threads,
-                              { ...model, me: me?.id ?? null, project },
+                              {
+                                ...model,
+                                me: me?.id ?? null,
+                                project,
+                                working: summary?.state === "Working",
+                              },
                               model.artifact,
                             )
                           : transcript(
