@@ -97,6 +97,9 @@ export const choiceRows = <M>(
       ),
   );
 
+/** A longer name, such as an address, stands above its value: beside it the value gets no room. */
+const NAME_BESIDE = 24;
+
 const TONE_ICON = { good: "check", bad: "failed", plain: "info" } as const;
 
 export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
@@ -106,7 +109,11 @@ export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
         ...facts.map((fact, index) =>
           h.li
             .key(String(index))
-            .class("ask-fact", `ask-${fact.tone}`)
+            .class(
+              "ask-fact",
+              `ask-${fact.tone}`,
+              fact.label !== null && fact.label.length > NAME_BESIDE && "ask-above",
+            )
             .children(
               fact.label === null
                 ? icon(h, TONE_ICON[fact.tone], 15, 2)

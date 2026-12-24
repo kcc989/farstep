@@ -89,6 +89,49 @@ it("has a finished change until the person puts it in the merge queue", () => {
   expect(items([{ ...project, merges: { ...EMPTY_MERGES, queue: [queued] } }])).toEqual([]);
 });
 
+it("says what the person decides about a finished change", () => {
+  const checked = (state: "failure" | "success") =>
+    thread("1", "ReadyForReview", {
+      changes: [{ ...change, checks: { sha: "abc", state, at: 1 } }],
+    });
+
+  expect(items([source("a", [checked("success")])])[0]).toMatchObject({
+    asks: "Merge this change into main? The checks passed.",
+    opens: "See the changes",
+    merges: "Merge into main",
+  });
+
+  expect(items([source("a", [checked("failure")])])[0]?.asks).toContain("The checks failed.");
+
+  const several = thread("1", "ReadyForReview", {
+    changes: [change, { ...change, repository: "site" }],
+  });
+
+  expect(items([source("a", [several])])[0]).toMatchObject({
+    opens: "Open the thread",
+    merges: "Merge 2 changes",
+  });
+});
+
+it("says that a blocked agent waits for an answer, but not when something else stopped it", () => {
+  const report = {
+    outcome: "blocked" as const,
+    summary: "Which plan do you have?",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  const found = (waitingReason: string) =>
+    items([source("a", [thread("1", "WaitingOnYou", { report, waitingReason })])])[0];
+
+  expect(found(report.summary)?.opens).toBe("Reply in the thread");
+  expect(found("The usage limit is reached.")).toMatchObject({ opens: "Open the thread" });
+  expect(found("The usage limit is reached.")?.asks).toBeUndefined();
+});
+
 it("does not count what is put away, until it changes or the day is over", () => {
   const waits = (reason: string) =>
     items(

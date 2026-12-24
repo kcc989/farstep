@@ -118,6 +118,11 @@ it does all by name. It fails
 when something is left. It takes only names that `up` and `run` make, so it cannot remove
 production.
 
+Cloudflare does not stop a running container when its Worker and its application are deleted. So a
+run first deletes the projects and the accounts of its deployment (`acceptance.ts clear`), which
+stops their containers. A sweep, a `down` by hand and a killed run have no owner token: there the
+containers run on until their idle time is over, about 20 minutes.
+
 The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
 run on `main` first removes the ones whose time is over, and so does a schedule every six hours.
 

@@ -2,12 +2,13 @@ import type { AgentEdit } from "@farstep/contract/AgentEdit";
 import { openChangeOf } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
-import type { InboxItem } from "@farstep/contract/Inbox";
+import type { InboxChange, InboxItem } from "@farstep/contract/Inbox";
 import { isForReview, LATER_MS } from "@farstep/contract/Inbox";
 import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, isAside, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
+import { waitingReasonOf } from "./Report.ts";
 
 /** What needs the person: one list from all the places where something can wait for them. */
 
@@ -55,6 +56,59 @@ const NOTHING = {
 export const reviewed = (threads: ReadonlyArray<ThreadSummary>, merges: Source["merges"]) =>
   threads.filter((thread) => isForReview(thread, merges.queue));
 
+const OPEN_THREAD = "Open the thread";
+
+/** What a stopped thread needs, when its own report is why it stopped. */
+const stoppedAsks = ({ report, waitingReason }: ThreadSummary) => {
+  if (report === null || waitingReason === null || report.missing === true) return null;
+
+  if (waitingReasonOf(report) !== waitingReason) return null;
+
+  return report.outcome === "blocked"
+    ? "The agent needs something from you before it can go on."
+    : "The agent could not finish this. Tell it what to do next.";
+};
+
+/** What the person decides about a finished change: `held` is why the merge rule left it to them. */
+const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: string | null) => {
+  const them = count === 1 ? "this change" : `these ${count} changes`;
+  const because = held === null ? "" : ` ${held}`;
+
+  if (ready)
+    return `Merge ${them} into ${base}? ${
+      status === "Ready to merge"
+        ? "The checks passed."
+        : "No checks confirm that it works, so look first."
+    }${because}`;
+
+  switch (status) {
+    case "Checks failed":
+      return `The checks failed. Tell the agent to correct ${them}, or what to do instead.`;
+    case "Checks running":
+      return `The checks still run. You can merge ${them} when they pass.`;
+    case "In review":
+      return `A review still runs. You can merge ${them} when it finds nothing.`;
+    default:
+      return `A review found ${status.replace("open ", "")}. Tell the agent to correct ${count === 1 ? "it" : "them"}, or what to do instead.`;
+  }
+};
+
+const changeWords = (thread: ThreadSummary, change: InboxChange, held: string | null) => {
+  const bases = new Set(
+    changesOf(thread).flatMap(({ base, state }) => (state === "open" ? [base] : [])),
+  );
+
+  const [only = "main"] = bases;
+  const base = bases.size > 1 ? "their branches" : only;
+
+  return {
+    asks: changeAsks(change, base, held),
+    // The diff of one change opens at once. Of several, the thread shows which there are.
+    opens: change.count === 1 ? "See the changes" : OPEN_THREAD,
+    merges: change.count === 1 ? `Merge into ${base}` : `Merge ${change.count} changes`,
+  };
+};
+
 const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
   const base = {
     ...NOTHING,
@@ -66,23 +120,26 @@ const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
     at: thread.updatedAt,
   };
 
-  if (thread.ask !== undefined)
-    return {
-      ...base,
-      version: thread.ask.id,
-      kind: "ask",
-      text: thread.ask.text,
-      ask: thread.ask,
-    };
+  const { ask } = thread;
 
+  if (ask !== undefined) {
+    const item: InboxItem = { ...base, version: ask.id, kind: "ask", text: ask.text, ask };
+
+    return ask.opens === undefined ? item : { ...item, opens: ask.opens };
+  }
+
+  const asks = stoppedAsks(thread);
   const text = thread.waitingReason ?? thread.report?.summary ?? null;
 
-  return {
+  const item: InboxItem = {
     ...base,
     version: text ?? "",
     kind: "stopped",
     text: text === null ? null : text.slice(0, TEXT_LIMIT),
+    opens: OPEN_THREAD,
   };
+
+  return asks === null ? item : { ...item, asks, opens: "Reply in the thread" };
 };
 
 const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
@@ -108,7 +165,9 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       projectId: source.projectId,
       threadId: thread.id,
       title: thread.title,
-      text: "You asked to be reminded.",
+      asks: "You asked for a reminder of this thread.",
+      text: thread.report?.summary.slice(0, TEXT_LIMIT) ?? null,
+      opens: OPEN_THREAD,
       at: thread.reminder?.at ?? thread.updatedAt,
     })),
   ...source.merges.records
@@ -122,21 +181,22 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       projectId: source.projectId,
       threadId: record.threadId,
       title: record.title,
-      text: `${record.repository} failed after this merged. The queue waits.`,
+      asks: "Revert this merge? Until you answer, other changes wait.",
+      text: `The checks or the deploy of ${record.repository} failed after it.`,
       ref: record.id,
       at: record.at,
     })),
   ...reviewed(source.threads, source.merges).map((thread): InboxItem => {
     const change = openChangeOf(thread, source.checks, source.reviews, now);
     const held = source.merges.held.find((item) => item.threadId === thread.id);
-    const text = held?.reason ?? thread.report?.summary ?? null;
+    const text = thread.report?.summary ?? null;
 
-    return {
+    const item: InboxItem = {
       ...NOTHING,
       id: `thread:${thread.id}`,
       version: [
         change?.status ?? "",
-        ...changesOf(thread).map((item) => item.head ?? item.branch),
+        ...changesOf(thread).map((part) => part.head ?? part.branch),
       ].join(" "),
       group: "review",
       kind: "change",
@@ -148,6 +208,10 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       url: change?.url ?? null,
       at: thread.updatedAt,
     };
+
+    return change === null
+      ? item
+      : { ...item, ...changeWords(thread, change, held?.reason ?? null) };
   }),
   ...source.edits
     .filter((edit) => edit.state === "proposed")

@@ -5524,6 +5524,9 @@
                   "whole": {
                     "type": "boolean"
                   },
+                  "opens": {
+                    "type": "string"
+                  },
                   "card": {
                     "type": "object",
                     "properties": {
@@ -6539,6 +6542,9 @@
                   "whole": {
                     "type": "boolean"
                   },
+                  "opens": {
+                    "type": "string"
+                  },
                   "card": {
                     "type": "object",
                     "properties": {
@@ -6816,6 +6822,15 @@
                       }
                     ]
                   },
+                  "asks": {
+                    "type": "string"
+                  },
+                  "opens": {
+                    "type": "string"
+                  },
+                  "merges": {
+                    "type": "string"
+                  },
                   "note": {
                     "anyOf": [
                       {
@@ -6873,6 +6888,9 @@
                           },
                           "whole": {
                             "type": "boolean"
+                          },
+                          "opens": {
+                            "type": "string"
                           },
                           "card": {
                             "type": "object",
@@ -9730,6 +9748,9 @@
                         "whole": {
                           "type": "boolean"
                         },
+                        "opens": {
+                          "type": "string"
+                        },
                         "card": {
                           "type": "object",
                           "properties": {
@@ -12321,6 +12342,9 @@
                             "whole": {
                               "type": "boolean"
                             },
+                            "opens": {
+                              "type": "string"
+                            },
                             "card": {
                               "type": "object",
                               "properties": {
@@ -14908,6 +14932,9 @@
                           },
                           "whole": {
                             "type": "boolean"
+                          },
+                          "opens": {
+                            "type": "string"
                           },
                           "card": {
                             "type": "object",
@@ -27497,6 +27524,9 @@
                 "whole": {
                   "type": "boolean"
                 },
+                "opens": {
+                  "type": "string"
+                },
                 "card": {
                   "type": "object",
                   "properties": {
@@ -32049,6 +32079,9 @@
                   },
                   "whole": {
                     "type": "boolean"
+                  },
+                  "opens": {
+                    "type": "string"
                   },
                   "card": {
                     "type": "object",

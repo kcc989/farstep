@@ -644,6 +644,8 @@ pub struct ThreadAsk {
     pub reason: Option<String>,
     pub whole: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<AskCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<AskChoice>>,
@@ -761,6 +763,12 @@ pub struct InboxItem {
     pub title: String,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merges: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]

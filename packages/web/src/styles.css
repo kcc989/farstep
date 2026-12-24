@@ -10594,6 +10594,15 @@ a.game:hover .game-logo-image img {
   line-height: 1.5;
 }
 
+.ask-above {
+  flex-direction: column;
+  gap: 0;
+}
+
+.ask-above .ask-name {
+  overflow-wrap: anywhere;
+}
+
 .ask-fact > svg {
   flex: none;
   margin-top: 3px;
@@ -11707,6 +11716,14 @@ button.ask-choice:hover {
   color: var(--ink-3);
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
+}
+
+.inbox-asks {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .inbox-reason {

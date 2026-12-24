@@ -272,6 +272,17 @@ pub fn toggle(s: &mut State) {
     }
 }
 
+/// Opens the pane that the person asked for with the thread, once the thread is here.
+pub fn open_asked(s: &mut State) {
+    if s.data.thread.is_none() {
+        return;
+    }
+    let asked = s.changes_of.take();
+    if s.review.is_none() && asked.as_deref() == s.data.thread.as_ref().map(|thread| thread.id.as_str()) {
+        toggle(s);
+    }
+}
+
 pub fn close(s: &mut State) {
     if let Some(pane) = s.review.take() {
         pane.save();

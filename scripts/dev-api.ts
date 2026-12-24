@@ -1928,6 +1928,38 @@ addAsking("thr_network", "Import the old invoices", "Import last year's invoices
   ),
 });
 
+const SETUP = {
+  setupScript:
+    '#!/bin/bash\n# Tools that this repository needs and the workspace image does not have.\ncd "$(git rev-parse --show-toplevel)" || exit 1\n\njs() {\n  npm i -g --no-audit --no-fund bun &&\n    bun install --frozen-lockfile\n}\n\nsound() {\n  apt-get update &&\n    apt-get install -y libasound2-dev pkg-config\n}\n\njs &\nsound &\nwait\n',
+};
+
+addAsking("thr_setup", "Make workspaces start faster", "Find out why threads start slowly.", {
+  tool: "mcp__project__settings_update",
+  input: JSON.stringify({ environment: "Default", ...SETUP }),
+  card: ApprovalCards.settingsCard(
+    { name: "Default", setupScript: "" },
+    SETUP,
+    "New threads start work about 3 minutes sooner, because the tools that this project needs are installed before the agent starts.",
+  ),
+});
+
+const COMMENT_INPUT = JSON.stringify({
+  issue: "WEB-214",
+  body: `The export now works for large tables.\n\n${"It reads the rows in parts, so the memory stays small. ".repeat(7)}`,
+  notify: { team: "Web", people: ["sam"] },
+});
+
+addAsking("thr_comment", "Answer the export issue", "Tell the Web team that the export works.", {
+  tool: "mcp__linear__create_comment",
+  input: COMMENT_INPUT,
+  card: ApprovalCards.cardOf({
+    tool: "mcp__linear__create_comment",
+    input: COMMENT_INPUT,
+    stopped: false,
+    page: false,
+  }),
+});
+
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
   ["general", { webSearch: true }],
