@@ -276,8 +276,8 @@ What still differs:
   Models and keeps the last pick in config.json (`newChatModel`).
 - Settings > Models is one ordered list of models (`models.rs`), as on the web, but it is
   sorted with buttons only, not by dragging. Every model picker offers that list.
-- Threads: approval cards (Allow once, Allow in this chat, Deny) and the waiting banner,
-  with Sign in again opening the browser, work as on the web.
+- Chats: the card for an approval or a question (`src/ui/ask.rs`, `--scene approval`, `question`,
+  `merge-ask`, `tool-ask`; flow `ask`) and the waiting banner, with Sign in again opening the browser, work as on the web.
 - Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the
   same sheet as the web (create, copy, update and turn off the link; export Markdown,
   Markdown with tools or JSON through the save dialog). The Api does not know the web app's

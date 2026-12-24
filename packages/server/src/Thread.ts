@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   Controls,
   type ControlsPatch,
@@ -2800,7 +2801,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
                     Notice: (value) => `notice: ${value.text}`,
                     McpInput: (value) => `${value.server} asked the owner for input`,
-                    McpInputDone: (value) => `owner input: ${value.action}`,
+                    McpInputDone: (value) => `owner input: ${value.said ?? value.action}`,
                     Approval: (value) => `asked the owner to approve ${value.tool}`,
                     ApprovalDone: (value) => `owner approval: ${value.decision}`,
                     McpApp: (value) => `${value.server} app shown for ${value.tool}`,
@@ -3742,7 +3743,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (approval !== undefined && idle) {
             yield* setState(
               "WaitingOnYou",
-              "A tool call is waiting for your approval.",
+              (approval.card?.question ?? "A tool call is waiting for your approval.").slice(
+                0,
+                300,
+              ),
               null,
               Asks.ofApproval(approval),
             );
@@ -6653,7 +6657,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
-        approveCall: (tool: string, input: string) => approvals.approve(tool, input),
+        approveCall: (tool: string, input: string, about?: AskCard) =>
+          approvals.approve(tool, input, true, about),
 
         /**
          * The words with which a person asked in this chat for the merge that `input` names, or
@@ -6698,7 +6703,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         watchCi: (change: string) => selfWake.watch(change),
 
-        askOwner: (question: string, options: ReadonlyArray<string>) =>
+        askOwner: (question: string, options: ReadonlyArray<AskChoice>) =>
           selfWake.ask(question, options),
 
         /** Turn auto-fix on or off for the thread's pull request. */

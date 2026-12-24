@@ -1,3 +1,4 @@
+import { AskCard, type AskChoice, type AskFact } from "@farstep/contract/Ask";
 import {
   ALWAYS_ASKED,
   ALWAYS_ASKED_LABELS,
@@ -21,11 +22,10 @@ import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
 import { McpConnection } from "@farstep/contract/Project";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
+import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   AnswerApproval,
@@ -34,9 +34,9 @@ import {
   ListCustomizations,
   SetControls,
 } from "../client/Rpc.ts";
+import { choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
-import { FocusField } from "./Focus.ts";
 import { clockOf } from "./Merging.ts";
 import { Dropdown } from "./Dropdown.ts";
 
@@ -674,12 +674,15 @@ export const ProjectControlsPage = Html.component({
 
 /* ---------- Approval card ---------- */
 
+const Decision = Schema.Literals(["once", "always", "deny"]);
+
+type Decision = typeof Decision.Type;
+
 const ApprovalMessage = UiSchema.TaggedEnum({
-  Answered: { decision: Schema.Literals(["once", "always", "deny"]) },
-  /** Deny asks for a reason first; an empty one is fine. */
-  ClickedDeny: {},
-  ChangedReason: { text: Schema.String },
-  CancelledDeny: {},
+  Picked: { index: Schema.Number },
+  /** A no, with what the agent should do in place of the call. */
+  SentOwn: {},
+  ChangedOwn: { text: Schema.String },
   Sent: { ok: Schema.Boolean },
 });
 
@@ -692,104 +695,96 @@ const planOf = (input: string) =>
     onSome: ({ plan }) => plan,
   });
 
-const planText = {
-  once: "Plan approved",
-  always: "Plan approved, edits accepted",
-  deny: "Plan: changes asked",
-};
-
 const decisionText = { once: "Allowed once", always: "Allowed in this chat", deny: "Denied" };
-
-/** Show a tool call's input as the owner reads it: a command, or a short JSON. */
-const CommandInput = Schema.fromJsonString(Schema.Struct({ command: Schema.String }));
 
 const JsonInput = Schema.fromJsonString(Schema.Json);
 
-const inputPreview = (input: string) =>
-  Option.match(Schema.decodeUnknownOption(CommandInput)(input), {
-    onSome: (value) => value.command,
-    onNone: () =>
-      Option.match(Schema.decodeUnknownOption(JsonInput)(input), {
-        onSome: (value) => JSON.stringify(value, null, 2).slice(0, 600),
-        onNone: () => input.slice(0, 600),
-      }),
+/** The exact input, all of it. */
+const inputText = (input: string) =>
+  Option.match(Schema.decodeUnknownOption(JsonInput)(input), {
+    onSome: (value) => JSON.stringify(value, null, 2),
+    onNone: () => input,
   });
 
 const GrantInput = Schema.fromJsonString(GrantRequest);
 
 /** What a yes to a time-limited grant means, with the end in the reader's own time. */
-const grantAsked = (tool: string, input: string) =>
+const grantFacts = (tool: string, input: string): ReadonlyArray<AskFact> =>
   tool === `mcp__project__${GRANT_TOOL}`
     ? Option.match(Schema.decodeUnknownOption(GrantInput)(input), {
-        onNone: () => null,
+        onNone: () => [],
         onSome: ({ until, allPaths }) =>
-          `Until ${clockOf(Date.parse(until), Date.now())}, finished changes in this project merge without a question to you when their checks pass.${allPaths ? " This includes the files that always ask, such as migrations and sign-in code." : " Files that always ask, such as migrations and sign-in code, still ask."} You can end it at any time.`,
+          [
+            `Until ${clockOf(Date.parse(until), Date.now())}, finished changes in this project merge without a question to you when their checks pass.`,
+            allPaths
+              ? "This includes the files that always ask, such as migrations and sign-in code."
+              : "Files that always ask, such as migrations and sign-in code, still ask.",
+          ].map((text) => ({ label: null, text, tone: "plain" as const })),
       })
-    : null;
+    : [];
 
-const CALL_WORDS = {
-  once: "Allow once",
-  always: "Allow in this chat",
-  deny: "Deny",
-  reason: "What to do instead (optional)",
+const says = (label: string): AskChoice => ({ label, says: "" });
+
+/** The words for a question from a server that did not write them. */
+const plainCard = (tool: string, stopped: boolean): AskCard => {
+  const label =
+    ALWAYS_ASKED_LABELS.get(tool) ??
+    Object.entries(TOOL_KEYS).find(([key]) => key === tool)?.[1] ??
+    tool;
+
+  const plan = tool === PLAN_KEY;
+
+  return {
+    question: plan ? "Start this plan?" : `Allow: ${label}?`,
+    link: null,
+    facts: [],
+    code: null,
+    covered: plan,
+    once: says(plan ? "Start it" : "Allow once"),
+    always:
+      plan || ALWAYS_ASKED.includes(tool)
+        ? null
+        : says(stopped ? "Allow calls like this" : "Allow in this chat"),
+    deny: says(plan ? "Change the plan" : "Deny"),
+  };
 };
 
-const PLAN_WORDS = {
-  once: "Approve",
-  always: null,
-  deny: "Change the plan",
-  reason: "What to change",
+const answersOf = (card: AskCard) => {
+  const { always, deny, once } = card;
+
+  const all: ReadonlyArray<readonly [Decision, AskChoice | null]> = [
+    ["once", once],
+    ["always", always],
+    ["deny", deny],
+  ];
+
+  return all.flatMap(([decision, choice]) => (choice === null ? [] : [{ decision, choice }]));
 };
 
-const headOf = (plan: boolean, label: string, done: "once" | "always" | "deny" | null) => {
-  if (plan) return done === null ? "The plan" : planText[done];
+const cardFor = (props: {
+  readonly card: AskCard | null;
+  readonly reason: string | null;
+  readonly tool: string;
+}) => props.card ?? plainCard(props.tool, props.reason !== null);
 
-  return done === null ? `Allow: ${label}?` : `${label}: ${decisionText[done].toLowerCase()}`;
-};
-
-const answerOf = (key: string) => {
-  switch (key) {
-    case "1":
-      return ApprovalMessage.Answered({ decision: "once" });
-    case "2":
-      return ApprovalMessage.Answered({ decision: "always" });
-    case "3":
-      return ApprovalMessage.ClickedDeny();
-    default:
-      return undefined;
-  }
-};
-
-/** One answer, with the number key that picks it. */
-const choice = (
-  h: Html.H<typeof ApprovalMessage.Type>,
-  label: string,
-  number: number,
-  look: string | null,
-  answer: typeof ApprovalMessage.Type,
+const send = (
+  props: { readonly threadId: string; readonly approvalId: string },
+  decision: Decision,
+  reason?: string,
 ) =>
-  h.button
-    .key(label)
-    .class("button", look)
-    .attr("type", "button")
-    .on("click", answer)
-    .children(label, h.kbd.class("button-key").children(String(number)));
+  AnswerApproval.make({
+    threadId: ThreadId.make(props.threadId),
+    approvalId: props.approvalId,
+    decision,
+    reason,
+  }).pipe(
+    Command.match({
+      onSuccess: () => ApprovalMessage.Sent({ ok: true }),
+      onFailure: () => ApprovalMessage.Sent({ ok: false }),
+    }),
+  );
 
-/** A question that comes in takes the focus, so 1, 2 and 3 answer it. Not from half a message. */
-const FocusQuestion = Mount.make("FocusQuestion", {}, (card: HTMLDivElement) =>
-  // On a chat that opens, the message box takes the focus first.
-  Effect.map(Effect.sleep(50), () => {
-    const at = globalThis.document.activeElement;
-    const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement;
-
-    if (!typing || (at.matches(".composer-input") && at.value.trim() === ""))
-      card.focus({ preventScroll: true });
-
-    return Component.noop;
-  }),
-);
-
-/** An agent asked to run a tool: allow it once, for the chat, or deny it. */
+/** An agent asked to run a tool: the person picks an answer, or writes what to do instead. */
 export const ApprovalCard = Html.component({
   name: "ApprovalCard",
   props: Schema.Struct({
@@ -799,161 +794,119 @@ export const ApprovalCard = Html.component({
     input: Schema.String,
     /** Why auto mode stopped the call; null when a rule asks. */
     reason: Schema.NullOr(Schema.String),
-    done: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
+    card: Schema.NullOr(AskCard),
+    done: Schema.NullOr(Decision),
   }),
   model: Schema.Struct({
-    sent: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
-    error: Schema.NullOr(Schema.String),
-    /** What to tell the agent, while the owner denies the call. */
-    reason: Schema.NullOr(Schema.String),
+    sent: Schema.NullOr(Decision),
+    failed: Schema.Boolean,
+    own: Schema.String,
   }),
   message: ApprovalMessage,
 })
   .make({
-    init: () => ({ sent: null, error: null, reason: null }),
+    init: () => ({ sent: null, failed: false, own: "" }),
     update: {
-      ClickedDeny: ($) => $.evolve({ reason: "" }),
-      ChangedReason: ($, { text }) => $.evolve({ reason: text }),
-      CancelledDeny: ($) => $.evolve({ reason: null }),
-      Answered: ($, { decision }) =>
-        $.evolve({ sent: decision, error: null }).run(
-          AnswerApproval.make({
-            threadId: ThreadId.make($.props.threadId),
-            approvalId: $.props.approvalId,
-            decision,
-            reason: $.model.reason ?? undefined,
-          }).pipe(
-            Command.match({
-              onSuccess: () => ApprovalMessage.Sent({ ok: true }),
-              onFailure: () => ApprovalMessage.Sent({ ok: false }),
-            }),
-          ),
-        ),
-      Sent: ($, { ok }) =>
-        ok ? $.model : $.evolve({ sent: null, error: "Could not send the answer." }),
+      ChangedOwn: ($, { text }) => $.evolve({ own: text }),
+      SentOwn: ($) =>
+        $.evolve({ sent: "deny", failed: false }).run(send($.props, "deny", $.model.own)),
+      Picked: ($, { index }) => {
+        const answer = answersOf(cardFor($.props))[index];
+
+        return answer === undefined
+          ? $.model
+          : $.evolve({ sent: answer.decision, failed: false }).run(send($.props, answer.decision));
+      },
+      Sent: ($, { ok }) => (ok ? $.model : $.evolve({ sent: null, failed: true })),
     },
     view: (h, model) => {
       const props = h.props;
       const done = props.done ?? model.sent;
       const plan = props.tool === PLAN_KEY;
-      const words = plan ? PLAN_WORDS : CALL_WORDS;
+      const card = cardFor(props);
+      const answers = answersOf(card);
+      const head = h.p.class("ask-question").children(card.question);
 
-      // Auto mode warns about this call: no button may push the person to a yes.
-      const flagged = props.reason !== null && !plan;
+      if (done !== null)
+        return h.div.class("ask closed").children(
+          head,
+          card.code === null ? null : h.code.class("ask-ran").children(card.code),
+          // The answer of a card with words of its own is the message under it.
+          props.card === null ? h.p.class("ask-ended").children(decisionText[done]) : null,
+        );
 
-      const always = ALWAYS_ASKED.includes(props.tool)
-        ? null
-        : props.reason === null || plan
-          ? words.always
-          : "Allow calls like this";
+      return h.div
+        .class("ask")
+        .attr("role", "group")
+        .attr("aria-label", card.question)
+        .attr("tabindex", "-1")
+        .onMount(FocusQuestion())
+        .on(
+          "keydown",
+          ({ key }) => {
+            const index = pickedBy(key, answers.length);
 
-      const label =
-        ALWAYS_ASKED_LABELS.get(props.tool) ??
-        Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ??
-        props.tool;
-
-      const card = h.div.class("mcp-input approval", done !== null && "closed");
-
-      const asking =
-        done !== null
-          ? card
-          : card
-              .attr("tabindex", "-1")
-              .onMount(FocusQuestion())
-              .on(
-                "keydown",
-                ({ key }) => {
-                  // Without an "allow in this chat", 2 has nothing to press.
-                  if (model.reason !== null || (key === "2" && always === null)) return undefined;
-
-                  return answerOf(key);
-                },
-                { preventDefault: true },
-              );
-
-      return asking.children(
-        h.div
-          .class("mcp-input-head")
-          .children(
-            icon(h, plan ? "report" : "lock", 15),
-            h.span.children(headOf(plan, label, done)),
-          ),
-        props.reason === null || done !== null
-          ? null
-          : h.p.class("approval-text").children(props.reason),
-        plan
-          ? Markdown.view(
-              h,
-              MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
-            ).class("prose approval-plan")
-          : done !== null
+            return index === null ? undefined : ApprovalMessage.Picked({ index });
+          },
+          { preventDefault: true },
+        )
+        .children(
+          head,
+          props.reason === null
             ? null
-            : grantAsked(props.tool, props.input) !== null
-              ? h.p.class("approval-text").children(grantAsked(props.tool, props.input))
-              : h.pre.class("approval-input").children(inputPreview(props.input)),
-        done !== null
-          ? null
-          : h.div.class("button-row end").children(
-              model.error === null
-                ? null
-                : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
-              ...(model.reason === null
-                ? [
-                    choice(
-                      h,
-                      words.deny,
-                      3,
-                      flagged ? null : "button-quiet",
-                      ApprovalMessage.ClickedDeny(),
-                    ),
-                    always === null
-                      ? null
-                      : choice(
-                          h,
-                          always,
-                          2,
-                          flagged ? "button-quiet" : null,
-                          ApprovalMessage.Answered({ decision: "always" }),
-                        ),
-                    choice(
-                      h,
-                      words.once,
-                      1,
-                      flagged ? null : "button-primary",
-                      ApprovalMessage.Answered({ decision: "once" }),
-                    ),
-                  ]
-                : [
-                    h.input
-                      .key("reason")
-                      .class("input approval-reason")
-                      .onMount(FocusField())
-                      .attr("placeholder", words.reason)
-                      .attr("aria-label", words.reason)
-                      .value(model.reason)
-                      .on("input", ({ value }) => ApprovalMessage.ChangedReason({ text: value }))
-                      .on(
-                        "keydown",
-                        ({ key, composing }) => {
-                          if (composing) return undefined;
-
-                          if (key === "Escape") return ApprovalMessage.CancelledDeny();
-
-                          return key === "Enter"
-                            ? ApprovalMessage.Answered({ decision: "deny" })
-                            : undefined;
-                        },
-                        { preventDefault: true },
-                      ),
-                    h.button
-                      .key("deny")
-                      .class("button button-primary")
-                      .attr("type", "button")
-                      .on("click", ApprovalMessage.Answered({ decision: "deny" }))
-                      .children(plan ? "Send" : "Deny"),
-                  ]),
-            ),
-      );
+            : h.p
+                .class("ask-stopped")
+                .children(
+                  icon(h, "failed", 15, 2),
+                  h.span.children(
+                    h.span.class("ask-stopped-by").children("Auto mode stopped this. "),
+                    props.reason,
+                  ),
+                ),
+          plan
+            ? Markdown.view(
+                h,
+                MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
+              ).class("prose approval-plan")
+            : null,
+          card.code === null ? null : h.pre.class("approval-input").children(card.code),
+          factRows(h, [...card.facts, ...grantFacts(props.tool, props.input)]),
+          card.link === null
+            ? null
+            : h.a
+                .class("ask-link")
+                .attr("href", card.link.url)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .children(card.link.label, icon(h, "external", 13)),
+          // A command shows already, with all that the call sets.
+          plan || (card.code !== null && card.covered)
+            ? null
+            : h.details
+                .class("ask-input")
+                .attr("open", card.covered ? undefined : "")
+                .children(
+                  h.summary.children("Exact input"),
+                  h.pre.class("approval-input").children(inputText(props.input)),
+                ),
+          choiceRows(
+            h,
+            answers.map(({ choice }) => choice),
+            (index) => ApprovalMessage.Picked({ index }),
+            {
+              hint: plan ? "Say what to change" : "No, do this instead",
+              text: model.own,
+              changed: (text) => ApprovalMessage.ChangedOwn({ text }),
+              send: ApprovalMessage.SentOwn(),
+            },
+          ),
+          model.failed
+            ? h.p
+                .class("ask-error bad")
+                .attr("role", "alert")
+                .children("Could not send the answer. Try again.")
+            : null,
+        );
     },
   })
   .pipe(Component.provide([AnswerApproval.layer]));

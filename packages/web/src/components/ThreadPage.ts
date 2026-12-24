@@ -412,6 +412,8 @@ type Block =
       readonly done: string | null;
     }
   | { readonly kind: "app"; readonly entry: Extract<Entry, { _tag: "McpApp" }> }
+  /** What a person answered on a card. */
+  | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
@@ -446,6 +448,10 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   };
 
   const answered = new Map<string, string>();
+
+  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
+    if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
+  };
 
   const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
 
@@ -513,7 +519,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
       Message: (item) => blocks.push({ kind: "message", entry: item }),
       McpInput: (item) =>
         blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
-      McpInputDone: () => undefined,
+      McpInputDone: pushSaid,
       McpApp: (item) => blocks.push({ kind: "app", entry: item }),
       Approval: (item) =>
         blocks.push({
@@ -521,7 +527,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
           entry: item,
           done: decided.get(item.approvalId) ?? null,
         }),
-      ApprovalDone: () => undefined,
+      ApprovalDone: pushSaid,
     });
   }
 
@@ -529,7 +535,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 };
 
 const blockKey = (block: Block) => {
-  if (block.kind === "steps" || block.kind === "started") return block.id;
+  if (block.kind === "steps" || block.kind === "started" || block.kind === "said") return block.id;
 
   return block.entry.id;
 };
@@ -2010,7 +2016,10 @@ const waitingBanner = (
   /** In a shared project the keys are the organization's: only an admin can renew one. */
   team: { readonly admin: boolean } | null,
 ) =>
-  summary.state !== "WaitingOnYou" || summary.waitingReason === null
+  // The card in the chat asks already: a second copy over it says nothing new.
+  summary.state !== "WaitingOnYou" ||
+  summary.waitingReason === null ||
+  (summary.ask ?? null) !== null
     ? null
     : h.div
         .class("banner")
@@ -2782,6 +2791,7 @@ const approvalCard = (
       tool: entry.tool,
       input: entry.input,
       reason: entry.reason ?? null,
+      card: entry.card ?? null,
       done,
     },
   });
@@ -2975,7 +2985,7 @@ const transcript = (
     const middle =
       block.kind === "agent" &&
       block !== lastReply &&
-      (next === undefined ? working : next.kind !== "user");
+      (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
 
     const body: TranscriptContent = (() => {
       switch (block.kind) {
@@ -3055,6 +3065,8 @@ const transcript = (
             block.times,
             block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
           );
+        case "said":
+          return h.div.class("bubble").children(block.text);
         case "approval":
           return approvalCard(h, currentThreadId, block.entry, block.done);
         case "input":
@@ -3116,6 +3128,7 @@ const transcript = (
       .class(
         "block",
         `block-${block.kind}`,
+        block.kind === "said" && "block-user",
         middle && "block-middle",
         ui.menu === `react:${blockKey(block)}` && "block-menu-open",
       )
@@ -3509,6 +3522,11 @@ const chatTranscript = (
           .key(item.id)
           .class(item.edit === undefined ? "msg-notice" : "msg")
           .children(noticeLine(h, item, item.times, index === items.length - 1 && !ui.working));
+      case "said":
+        return h.div
+          .key(item.id)
+          .class("msg msg-user")
+          .children(h.div.class("bubble").children(item.text));
       case "approval":
         return h.div
           .key(item.id)

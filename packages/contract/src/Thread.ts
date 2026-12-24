@@ -1,4 +1,5 @@
 import { AgentEditRef } from "./AgentEdit.ts";
+import { AskCard, AskChoice } from "./Ask.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
@@ -238,6 +239,10 @@ export const ThreadAsk = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   /** All that the person must read is here. False: they answer in the thread. */
   whole: Schema.Boolean,
+  /** An approval in plain words. Its `code` is cut like `detail`. */
+  card: Schema.optionalKey(AskCard),
+  /** `options` with what each one leads to. */
+  choices: Schema.optionalKey(Schema.Array(AskChoice)),
 });
 
 export type ThreadAsk = typeof ThreadAsk.Type;
@@ -390,6 +395,8 @@ export const McpInputRequest = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   /** The form's requestedSchema as JSON, for mode "form". */
   schema: Schema.NullOr(Schema.String),
+  /** The answers of `ask_owner`, with what each one leads to. The schema has their labels too. */
+  choices: Schema.optionalKey(Schema.Array(AskChoice)),
 });
 
 export type McpInputRequest = typeof McpInputRequest.Type;
@@ -629,6 +636,8 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     inputId: Schema.String,
     action: Schema.Literals(["accept", "decline", "cancel"]),
+    /** The answer in the person's words, which the chat shows as their message. */
+    said: Schema.optionalKey(Schema.String),
   },
   /** A tool call waits for the owner: an "ask" rule, a tool that always asks, or auto mode. */
   Approval: {
@@ -640,6 +649,8 @@ export const Entry = Schema.TaggedUnion({
     input: Schema.String,
     /** Why auto mode stopped the call. Missing when a rule asks. */
     reason: Schema.optionalKey(Schema.String),
+    /** The question in plain words. Missing in questions from before this field. */
+    card: Schema.optionalKey(AskCard),
   },
   /** The owner answered an Approval (or it was dropped). */
   ApprovalDone: {
@@ -647,6 +658,8 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     approvalId: Schema.String,
     decision: Schema.Literals(["once", "always", "deny"]),
+    /** The answer in the person's words, which the chat shows as their message. */
+    said: Schema.optionalKey(Schema.String),
   },
   /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
   McpApp: {

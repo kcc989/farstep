@@ -82,11 +82,15 @@ fn entry_markdown(entry: &Entry, detail: Detail) -> Option<String> {
             if *direction == EntryMessageDirection::In { "Message from" } else { "Message to" },
             stamp(at.0)
         )),
-        Entry::StateChanged { .. } | Entry::McpInputDone { .. } | Entry::McpApp { .. } => None,
+        Entry::StateChanged { .. } | Entry::McpApp { .. } => None,
         Entry::Artifact { title, version, .. } => Some(format!("_Artifact: {title} (version {})_", version.0)),
         Entry::Notice { text, .. } => Some(quoted(text)),
         Entry::McpInput { server, tool, .. } => full.then(|| format!("_{server} asked for input for {tool}_")),
         Entry::Approval { tool, .. } => full.then(|| format!("_Approval asked for {tool}_")),
+        Entry::ApprovalDone { at, said: Some(said), .. } | Entry::McpInputDone { at, said: Some(said), .. } => {
+            Some(format!("## You · {}\n\n{said}", stamp(at.0)))
+        }
+        Entry::McpInputDone { .. } => None,
         Entry::ApprovalDone { decision, .. } => full.then(|| format!("_Approval: {}_", wire(decision))),
     }
 }

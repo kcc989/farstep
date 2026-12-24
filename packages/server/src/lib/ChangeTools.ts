@@ -1,3 +1,4 @@
+import type { AskCard } from "@farstep/contract/Ask";
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import {
   changesOf,
@@ -11,6 +12,7 @@ import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
@@ -49,7 +51,11 @@ export interface Deps {
     repository: string,
   ) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
-  readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  readonly approve: (
+    tool: string,
+    input: string,
+    about?: AskCard,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /**
    * The words with which the owner asked for this merge in the caller's chat. Null: they did
    * not, or a change like this needs their yes on a card.
@@ -117,7 +123,11 @@ export interface Properties {
     readonly type: string;
     readonly description?: string;
     readonly enum?: ReadonlyArray<string>;
-    readonly items?: { readonly type: string };
+    readonly items?: {
+      readonly type: string;
+      readonly properties?: Properties;
+      readonly required?: ReadonlyArray<string>;
+    };
     readonly additionalProperties?: { readonly type: string };
   };
 }
@@ -562,7 +572,8 @@ const merge = (deps: Deps, target: Target) =>
 
     if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
 
-    const findings = mergeProblem(yield* reviewsOf(deps, target));
+    const reviews = yield* reviewsOf(deps, target);
+    const findings = mergeProblem(reviews);
 
     if (findings !== null) return fail(findings);
 
@@ -602,7 +613,23 @@ const merge = (deps: Deps, target: Target) =>
     const words = thread === undefined ? null : yield* deps.asked(thread, repository, input);
 
     if (words === null) {
-      const verdict = yield* deps.approve(MERGE_TOOL, input);
+      const card = ApprovalCards.mergeCard(
+        {
+          title: pull?.title ?? thread?.title ?? refOf(target),
+          link:
+            target.host === null || pull === null
+              ? null
+              : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
+          base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
+          commit: ci.sha,
+          checks: ci.state,
+          reviews,
+          queued: thread !== undefined,
+        },
+        Date.now(),
+      );
+
+      const verdict = yield* deps.approve(MERGE_TOOL, input, card);
 
       if (!verdict.ok) return fail(verdict.message);
     }

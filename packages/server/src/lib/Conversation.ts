@@ -24,6 +24,8 @@ const files = (list: ReadonlyArray<{ readonly path: string }> | undefined) =>
 const cut = (text: string) =>
   text.length <= MESSAGE_LIMIT ? text : `${text.slice(0, MESSAGE_LIMIT)} [cut]`;
 
+const answered = (text: string | undefined) => (text === undefined ? "" : `Owner: ${cut(text)}`);
+
 /** The entry as one message. Empty for a step, which only its own thread needs. */
 const said = (entry: Entry) =>
   Entry.match(entry, {
@@ -44,11 +46,14 @@ const said = (entry: Entry) =>
     ToolCall: () => "",
     ToolResult: () => "",
     StateChanged: () => "",
-    McpInput: () => "",
-    McpInputDone: () => "",
+    McpInput: (value) =>
+      value.tool === "ask_owner"
+        ? `Agent asked: ${cut(value.requests.map((request) => request.message).join("\n"))}`
+        : "",
+    McpInputDone: (value) => answered(value.said),
     McpApp: () => "",
-    Approval: () => "",
-    ApprovalDone: () => "",
+    Approval: (value) => (value.card === undefined ? "" : `Agent asked: ${value.card.question}`),
+    ApprovalDone: (value) => answered(value.said),
   });
 
 export const linesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Line> =>

@@ -328,6 +328,8 @@ A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono
 
 Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
 
+A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question, and the answer stands under it as the person's message.
+
 ### Fields
 
 Sunken, 9px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.

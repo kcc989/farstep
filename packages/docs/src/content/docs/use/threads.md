@@ -48,8 +48,8 @@ Tell the chat when you want less news, such as "only write when something needs 
 
 Write to a thread at any time. You do not need to stop it first: the agent reads your message after its current step and goes on with it. When a thread shows **Needs you**, it has one of these:
 
-- **A question.** Answer it in the thread.
-- **A tool to approve.** Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it and say what to do instead. See [Agent controls](/agents/controls/).
+- **A question.** Pick an answer, write your own, or skip it.
+- **A tool to approve.** Pick an answer or press its number. You can also write what to do instead. See [Agent controls](/agents/controls/).
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
