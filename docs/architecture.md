@@ -455,6 +455,8 @@ read better as a picture. An artifact is for all other things to look at.
   `scores`, `map`. Every thread has the server, in every run mode, and its
   tools are never asked about. The rule for when to call one is `CARD_GUIDE`,
   one section of the system prompt for chats and project chats.
+- **Standings.** The server also has `standings`, a league's table as text from
+  the same source as the scores. It has no card: the agent writes the table.
 - **Facts.** The tool reads a public source that needs no key (Open-Meteo,
   ESPN's scoreboard, OpenStreetMap search), so a card never shows numbers a
   model wrote. When the source fails or finds nothing, the tool says so and the
