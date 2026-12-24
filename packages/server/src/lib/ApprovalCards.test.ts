@@ -2,7 +2,7 @@ import type { Review } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import type * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { cardOf, hostsCard, type Merge, mergeCard } from "./ApprovalCards.ts";
+import { cardOf, hostsCard, type Merge, mergeCard, settingsCard } from "./ApprovalCards.ts";
 
 const card = (tool: string, input: Schema.Json, stopped = false) =>
   cardOf({ tool, input: JSON.stringify(input), stopped, page: false });
@@ -66,6 +66,35 @@ it("says whose an address is, and warns when anyone can have one like it", () =>
     "Belongs to GitHub.",
     expect.stringContaining("Anyone can get such an address"),
     "Farstep does not know who this belongs to.",
+  ]);
+});
+
+it("asks about what a change of the environment does, and why", () => {
+  const environment = { name: "Main", setupScript: "" };
+  const script = "#!/bin/bash\n".repeat(60);
+  const asked = settingsCard(environment, { setupScript: script }, "New threads start sooner.");
+
+  expect(asked).toMatchObject({
+    question: "Run a setup script when a workspace starts?",
+    code: script,
+    covered: true,
+  });
+  expect(asked.facts[0]?.text).toBe("New threads start sooner.");
+  expect(text(asked.facts)).not.toContain("/bin/bash");
+
+  const several = settingsCard(
+    { ...environment, setupScript: "ls" },
+    { setupScript: "", network: "full", addHosts: ["a.dev"], setVariables: { MODE: "fast" } },
+    "Why",
+  );
+
+  expect(several.question).toBe("Change how the workspaces of agents are set up?");
+  expect(several.facts.map(({ label }) => label)).toEqual([
+    "The agent says",
+    "Setup script",
+    "Network access",
+    "Allow a.dev",
+    "MODE",
   ]);
 });
 

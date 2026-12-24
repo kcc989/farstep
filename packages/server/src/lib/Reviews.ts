@@ -286,6 +286,9 @@ export const make = (deps: Deps) => {
           text,
           `review:${stored.id}:${stored.starts}`,
         );
+
+        // Deleted while the message was on its way: it can have started the reviewer again.
+        if (yield* gone) yield* deps.erase(reviewerId);
       });
 
       yield* begin.pipe(

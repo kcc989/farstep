@@ -87,6 +87,13 @@ const ResultLine = Schema.fromJsonString(
     result: Schema.optional(Schema.String),
     is_error: Schema.optional(Schema.Boolean),
     total_cost_usd: Schema.optional(Schema.Number),
+    usage: Schema.optional(
+      Schema.Struct({
+        input_tokens: Schema.Number,
+        cache_creation_input_tokens: Schema.optional(Schema.Number),
+        cache_read_input_tokens: Schema.optional(Schema.Number),
+      }),
+    ),
   }),
 );
 

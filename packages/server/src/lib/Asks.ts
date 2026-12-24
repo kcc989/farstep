@@ -9,6 +9,7 @@ import { GRANT_TOOL } from "@farstep/contract/Merge";
 import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { AGENT_SAYS } from "./ApprovalCards.ts";
 
 /**
  * The question that a thread waits with, short enough for its summary. The inbox answers it there
@@ -56,6 +57,38 @@ const Command = Schema.fromJsonString(Schema.Struct({ command: Schema.String }))
 /** Questions whose card says more than the input does. */
 const IN_THREAD: ReadonlyArray<string> = [PLAN_KEY, `mcp__project__${GRANT_TOOL}`];
 
+/** What the thread has that is not here. */
+const OPENS = new Map<string, string>([
+  ["bash", "Read the command"],
+  ["code_mode", "Read the program"],
+  [PLAN_KEY, "Read the plan"],
+  [`mcp__project__${GRANT_TOOL}`, "See what it allows"],
+]);
+
+const opensOf = (tool: string, card: AskCard | undefined) =>
+  OPENS.get(tool) ??
+  (card !== undefined && card.code !== null ? "Read the script" : "See all of it");
+
+/**
+ * A card, short enough for a list. The start of a long script tells nobody what it does, so it
+ * stays out when the agent says that in words. Never the raw input: the thread has it.
+ */
+const listed = (card: AskCard): AskCard => {
+  const { code, facts } = card;
+  const long = code !== null && code.length > DETAIL_LIMIT;
+  const said = facts.some(({ label }) => label === AGENT_SAYS);
+
+  return {
+    ...card,
+    code: long ? (said ? null : code.slice(0, DETAIL_LIMIT)) : code,
+    facts: facts.map((fact) =>
+      fact.text.length > DETAIL_LIMIT
+        ? { ...fact, text: `${fact.text.slice(0, DETAIL_LIMIT)}…` }
+        : fact,
+    ),
+  };
+};
+
 export const ofApproval = (pending: {
   readonly approvalId: string;
   readonly tool: string;
@@ -72,20 +105,25 @@ export const ofApproval = (pending: {
   });
 
   const elsewhere = IN_THREAD.includes(tool);
+  const shown = card === undefined ? undefined : listed(card);
+  const start = shown === undefined ? detail.slice(0, DETAIL_LIMIT) : shown.code;
 
   const ask: ThreadAsk = {
     kind: "approval",
     id: approvalId,
     text: card?.question ?? callText(tool),
     options: [],
-    detail: elsewhere ? null : detail.slice(0, DETAIL_LIMIT),
+    detail: elsewhere ? null : start,
     reason: reason === null ? null : reason.slice(0, TEXT_LIMIT),
-    whole: !elsewhere && detail.length <= DETAIL_LIMIT && (reason ?? "").length <= TEXT_LIMIT,
+    whole:
+      !elsewhere &&
+      card?.covered !== false &&
+      detail.length <= DETAIL_LIMIT &&
+      (reason ?? "").length <= TEXT_LIMIT,
+    opens: opensOf(tool, card),
   };
 
-  return card === undefined
-    ? ask
-    : { ...ask, card: { ...card, code: card.code?.slice(0, DETAIL_LIMIT) ?? null } };
+  return shown === undefined ? ask : { ...ask, card: shown };
 };
 
 export const ofQuestion = (question: {
@@ -109,6 +147,7 @@ export const ofQuestion = (question: {
     detail: null,
     reason: null,
     whole: fits && question.question.length <= TEXT_LIMIT,
+    opens: options.length > 0 && !fits ? "See the answers" : "Write an answer",
   };
 
   return fits && choices !== undefined ? { ...ask, choices } : ask;
@@ -118,9 +157,10 @@ export const ofQuestion = (question: {
 export const ofInput = (input: { readonly id: string; readonly server: string }): ThreadAsk => ({
   kind: "input",
   id: input.id,
-  text: `${input.server} needs your input to finish a tool call.`,
+  text: `${input.server} needs some details from you before the agent can go on.`,
   options: [],
   detail: null,
   reason: null,
   whole: false,
+  opens: "Give the details",
 });

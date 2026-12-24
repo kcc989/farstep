@@ -193,6 +193,10 @@ reopen each other.
 
 ## Reading other threads
 
+The prompt lists the open threads and the 10 newest resolved ones (`threadList` in `lib/Routing.ts`).
+`thread_list` finds the others: `query` takes words of the title, report, branch or pull request, and
+gives the threads that have the most of them, 20 a page. Without a query it lists all threads.
+
 `thread_read` gives a thread's state, its last report and its newest messages: what people and
 the agent wrote, with the paths of files, without tool calls (`lib/Conversation.ts`). One read is
 about 14,000 characters; `before` reads on. "project" is the project chat.

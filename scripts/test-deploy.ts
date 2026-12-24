@@ -285,11 +285,30 @@ const emptyBuckets = async (stage: string) => {
   }
 };
 
+/** The environment of the deployment that this process made, once it has its owner. */
+let owned: Record<string, string | undefined> | undefined;
+
+/**
+ * Cloudflare does not stop a container when its Worker and its application are deleted: it ran on
+ * for about 20 minutes, and cost money. So the deployment stops its own while it still can. With
+ * no owner token (a sweep, a killed run) they end by their idle time.
+ */
+const stopContainers = async () => {
+  if (owned === undefined) return;
+
+  const stopped = await bun(["scripts/acceptance.ts", "clear"], owned);
+
+  owned = undefined;
+
+  if (!stopped) say("Some containers may run on until their idle time is over.");
+};
+
 const down = async (stage: string) => {
   // The one guard between this command and production: only names that `newStage` makes.
   if (!isTestStage(stage)) throw new Error(`"${stage}" is not a test deployment.`);
 
   say(`Removing ${stage}`);
+  await stopContainers();
 
   const destroy = async () => {
     await emptyBuckets(stage);
@@ -449,6 +468,7 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   }
 
   await claim(api, owner, code);
+  owned = env;
   await settle(`${api}/health`);
 
   for (const [provider, name] of Object.entries(config.keys))

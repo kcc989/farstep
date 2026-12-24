@@ -17,7 +17,7 @@ import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
-import { threadLine } from "./Routing.ts";
+import { threadPage } from "./Routing.ts";
 import type { Wanted } from "./ThreadSetup.ts";
 
 /**
@@ -301,8 +301,19 @@ const WORK_TOOLS = [
   {
     name: "thread_list",
     description:
-      "List the threads of this project: id, title, state, pull request and the start of the last report.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "Find threads of this project, also the old resolved ones that your thread list leaves out. Gives id, title, state, pull request and the start of the last report, in pages. Search before you say that a thread does not exist, or start work that an old thread may have done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Words to find in the title, report, branch or pull request. Omit it to list all threads, the open ones first.",
+        },
+        page: { type: "number", description: "The page to read. The first is 1." },
+      },
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -518,6 +529,8 @@ const Args = Schema.Struct({
   note: Schema.optional(Schema.String),
   question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
+  query: Schema.optional(Schema.String),
+  page: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
   model: Schema.optional(Schema.String),
   effort: Schema.optional(Effort),
@@ -1005,12 +1018,18 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
     const args = decoded.value;
 
     if (call.name === "thread_list") {
-      const lines = (yield* deps.threads).map(
-        (thread) =>
-          `${threadLine(thread)}${thread.id === caller.threadId ? " (this thread)" : thread.kind === "orchestrator" ? ' (the project chat, also "project")' : ""}`,
-      );
+      const threads = yield* deps.threads;
+      const chat = threads.find(({ kind }) => kind === "orchestrator")?.id;
 
-      return ok(lines.join("\n"));
+      return ok(
+        threadPage(threads, args.query ?? "", args.page ?? 1, (id) =>
+          id === caller.threadId
+            ? " (this thread)"
+            : id === chat
+              ? ' (the project chat, also "project")'
+              : "",
+        ),
+      );
     }
 
     if (call.name === "thread_read")

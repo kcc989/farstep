@@ -10565,6 +10565,15 @@ a.game:hover .game-logo-image img {
   line-height: 1.5;
 }
 
+.ask-above {
+  flex-direction: column;
+  gap: 0;
+}
+
+.ask-above .ask-name {
+  overflow-wrap: anywhere;
+}
+
 .ask-fact > svg {
   flex: none;
   margin-top: 3px;
@@ -11674,6 +11683,14 @@ button.ask-choice:hover {
   color: var(--ink-3);
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
+}
+
+.inbox-asks {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .inbox-reason {
@@ -13355,6 +13372,41 @@ button.ask-choice:hover {
 
 .st-note.bad {
   color: var(--danger);
+}
+
+/* ---------- A case of a trial that the person judges ---------- */
+
+.trial-case {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  border-radius: var(--radius-button);
+  margin-bottom: 12px;
+  background: var(--sunken);
+  gap: 10px;
+}
+
+.trial-text {
+  overflow: auto;
+  max-height: 180px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trial-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trial-answers .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+  text-align: left;
+  white-space: normal;
 }
 
 /* ---------- An update of the deployment ---------- */

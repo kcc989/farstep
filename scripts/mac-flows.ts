@@ -41,6 +41,8 @@ const FLOWS = {
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
+  // The button of a finished change opens its diff.
+  "inbox-changes": { scene: "home", shows: "Review changes" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
@@ -77,6 +79,7 @@ const FLOWS = {
   // Picks an effort at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
+  trials: { scene: "models", shows: "When the last message is not clear" },
   settings: { scene: "chat", shows: "half a thought" },
   shortcuts: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;

@@ -1208,6 +1208,23 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
             }),
           ),
 
+        /** The credential is deleted: end its sign-ins and stop their container. */
+        stop: () =>
+          Effect.gen(function* () {
+            const ready = yield* Ref.getAndSet(prestarted, Option.none());
+
+            // In place of the sign-in on screen, so that its end starts no other one ahead.
+            const shown = yield* Ref.getAndSet(active, {
+              inputs: yield* Queue.unbounded<string>(),
+              ended: idle,
+            });
+
+            if (Option.isSome(ready)) yield* Deferred.succeed(ready.value.ended, undefined);
+
+            yield* Deferred.succeed(shown.ended, undefined);
+            yield* startLock.withPermits(1)(box.destroy()).pipe(Effect.ignore);
+          }),
+
         /** A pasted code, token or key goes only to the current sign-in. */
         input: (text: string) =>
           Ref.get(active).pipe(

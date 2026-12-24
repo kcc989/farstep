@@ -25,7 +25,7 @@ Press a thread to open it beside the chat. In a narrow window it opens as a page
 
 Right-click a thread in the list for its menu. You can open it in a new window, share it, hide its attachments, rename it, pin it to the top, resolve it or delete it. The letter beside a row picks it while the menu is open.
 
-**Add a reminder** sets a thread aside for some hours or days. It moves to **Reminder set** and is out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Done** or write to it. A thread that needs an answer before that comes back early.
+**Add a reminder** sets a thread aside for some hours or days. It moves to **Reminder set** and is out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Clear the reminder** or write to it. A thread that needs an answer before that comes back early.
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
@@ -41,7 +41,7 @@ Tell the chat when you want less news, such as "only write when something needs 
 
 ## See what needs you in all projects
 
-**Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to review. An item goes away by itself when it is done.
+**Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to merge. An item goes away by itself when it is done.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
 - Press an item to open its thread beside the list.

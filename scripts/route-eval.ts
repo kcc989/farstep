@@ -17,17 +17,24 @@
  * short calls per repeat.
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
-import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
+import {
+  ORCHESTRATOR_ROLE,
+  RESOLVED_LISTED,
+  threadList,
+  WORKER_ROLE,
+} from "../packages/server/src/lib/Routing.ts";
 import { revisionOf, suiteOf } from "./offline-eval/revision.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Verdict, whyFailed } from "./route-eval/score.ts";
-import { type Caller, toolsOf } from "./route-eval/tools.ts";
+import { type Caller, summariesOf, toolsOf } from "./route-eval/tools.ts";
 import { type Reply, resultOf, stepsOf, turnOf } from "./route-eval/turn.ts";
 
 const args = process.argv.slice(2);
@@ -48,9 +55,11 @@ const only = flag("only", "")
   .filter((part) => part !== "");
 
 const out = flag("out", "");
+const resolvedListed = Number(flag("resolved-listed", String(RESOLVED_LISTED)));
 
-const line = (summary: ThreadFixture) =>
-  `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report ?? "no report yet"}`;
+/** The list that the server puts in the prompt, over the threads of the eval. */
+const listOf = (threads: ReadonlyArray<ThreadFixture>) =>
+  threadList(summariesOf(threads), resolvedListed);
 
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
@@ -66,7 +75,7 @@ const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<Thread
       { key: "project", text: PROJECT },
       {
         key: "threads",
-        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${threads.map(line).join("\n")}`,
+        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
         list: true,
       },
     ]),
@@ -218,7 +227,10 @@ const toolArgs = (caller: Caller) => [
       project: {
         command: "bun",
         args: [join(import.meta.dirname, "route-eval/mcp.ts")],
-        env: { ROUTE_EVAL_CALLER: JSON.stringify(caller) },
+        env: {
+          ROUTE_EVAL_CALLER: JSON.stringify(caller),
+          ROUTE_EVAL_THREADS: process.env["ROUTE_EVAL_THREADS"] ?? "0",
+        },
       },
     },
   }),
@@ -228,6 +240,18 @@ const toolArgs = (caller: Caller) => [
 
 /** What the CLI says that its runs cost, at the prices of the API. */
 let spent = 0;
+
+/** All that the model read in these runs, also from the cache. */
+let tokensRead = 0;
+
+/** The prompt of a large project is too long for an argument: Linux takes 128 KiB. */
+const systemFile = (system: string) => {
+  const path = join(tmpdir(), `route-eval-${createHash("sha256").update(system).digest("hex")}.md`);
+
+  writeFileSync(path, system);
+
+  return path;
+};
 
 /** `claude -p` takes one prompt: earlier turns go in front, like a carried conversation. */
 const claudeOutput = ({ system, turns, caller }: Prompt) =>
@@ -247,8 +271,8 @@ const claudeOutput = ({ system, turns, caller }: Prompt) =>
         prompt,
         "--model",
         model,
-        "--system-prompt",
-        system,
+        "--system-prompt-file",
+        systemFile(system),
         "--tools",
         "",
         "--output-format",
@@ -271,6 +295,10 @@ const claudeOutput = ({ system, turns, caller }: Prompt) =>
       const result = resultOf(stdout);
 
       spent += result?.total_cost_usd ?? 0;
+      tokensRead +=
+        (result?.usage?.input_tokens ?? 0) +
+        (result?.usage?.cache_creation_input_tokens ?? 0) +
+        (result?.usage?.cache_read_input_tokens ?? 0);
 
       if (result === null) reject(new Error(stdout.slice(0, 400) || "claude gave no output"));
       else if (result.is_error === true) reject(new Error(result.result ?? "claude failed"));
@@ -429,6 +457,7 @@ const titleIssues = runs.flatMap((run) => run.verdict?.titleProblems ?? []);
 const titles = runs.reduce((sum, run) => sum + (run.outcome?.titles.length ?? 0), 0);
 const badForm = runs.filter((run) => run.outcome?.badForm === true).length;
 const errors = runs.filter((run) => run.error !== null);
+const medianMs = runs.map(({ ms }) => ms).toSorted((a, b) => a - b)[runs.length >> 1] ?? 0;
 
 const count = (test: (verdict: Verdict) => boolean) =>
   runs.filter((run) => run.verdict !== null && test(run.verdict)).length;
@@ -439,7 +468,11 @@ report.push(
   `The same part for several threads: ${count(({ assignment }) => (assignment?.shared.length ?? 0) > 0)} runs. Several messages to one thread: ${count(({ repeated }) => repeated.length > 0)} runs.`,
   `Threads stopped or resolved unasked: ${count(({ ended }) => ended.length > 0)} runs.`,
   `Errors: ${errors.length}.`,
-  ...(backend === "claude" ? [`Cost: $${spent.toFixed(2)}, as the CLI counts it.`] : []),
+  ...(backend === "claude"
+    ? [
+        `Cost: $${spent.toFixed(2)}, as the CLI counts it. Read: ${Math.round(tokensRead / runs.length / 1000)}K tokens a run. Median time of a run: ${(medianMs / 1000).toFixed(1)} s.`,
+      ]
+    : []),
 );
 
 const failures = runs
@@ -467,5 +500,12 @@ if (out !== "") {
   // Names what was tested, for a comparison of saved results (docs/offline-eval.md).
   const tested = { revision: revisionOf(join(import.meta.dirname, "..")), suite: suiteOf("route") };
 
-  writeFileSync(out, JSON.stringify({ backend, model, repeat, ...tested, runs }, null, 2));
+  writeFileSync(
+    out,
+    JSON.stringify(
+      { backend, model, repeat, ...tested, threads: THREADS.length, resolvedListed, runs },
+      null,
+      2,
+    ),
+  );
 }

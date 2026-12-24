@@ -1,5 +1,6 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
 import { ALWAYS_ASKED_LABELS, WORKFLOW_PUSH } from "@farstep/contract/Controls";
+import type { Environment } from "@farstep/contract/Environment";
 import { GRANT_TOOL } from "@farstep/contract/Merge";
 import {
   failedProof,
@@ -23,6 +24,12 @@ const FACT_LIMIT = 300;
 
 const FACTS_LIMIT = 8;
 
+/** How much of a longer value its fact shows. The exact input has all of it. */
+const START_LIMIT = 120;
+
+/** The name of the agent's own words about a call. */
+export const AGENT_SAYS = "The agent says";
+
 const TITLE_LIMIT = 200;
 
 const fact = (label: string | null, text: string, tone: AskFact["tone"] = "plain"): AskFact => ({
@@ -45,6 +52,10 @@ const titled = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(
 
 const short = (text: string) =>
   text.length <= TITLE_LIMIT ? text : `${text.slice(0, TITLE_LIMIT)}…`;
+
+/** The first line of a long value: more of it is not easier to understand. */
+const startOf = (text: string) =>
+  `${(text.trim().split("\n", 1)[0] ?? "").slice(0, START_LIMIT).trimEnd()} …`;
 
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 
@@ -79,7 +90,7 @@ const factsOf = (fields: Fields) => {
     return [
       fact(
         titled(wordsOf(key)),
-        text === "" ? "(empty)" : text.length > FACT_LIMIT ? `${text.slice(0, FACT_LIMIT)}…` : text,
+        text === "" ? "(empty)" : text.length > FACT_LIMIT ? startOf(text) : text,
       ),
     ];
   });
@@ -187,10 +198,7 @@ const codeCard = ({ input, stopped, tool }: Asked): AskCard | null => {
   return {
     question: `Run this ${kind.what}?`,
     link: null,
-    facts: [
-      ...said.map((text) => fact("The agent says", text.slice(0, FACT_LIMIT))),
-      ...rest.facts,
-    ],
+    facts: [...said.map((text) => fact(AGENT_SAYS, text.slice(0, FACT_LIMIT))), ...rest.facts],
     code,
     covered: rest.covered && !cut,
     once: choice("Run it", `Only this ${kind.what}, once.`),
@@ -251,18 +259,139 @@ const toolCard = ({ input, page, stopped, tool }: Asked): AskCard => {
   };
 };
 
-const settingsCard = (fields: Fields): AskCard => ({
-  question: `Change the environment “${short(String(fields["environment"] ?? ""))}”?`,
-  link: null,
-  ...factsOf(without(fields, "environment")),
-  code: null,
-  once: choice(
-    "Save the change",
-    "New workspaces of each project with this environment get it. One that runs keeps its setup.",
-  ),
-  always: null,
-  deny: choice("Leave it as it is"),
+const Variables = Schema.Record(Schema.String, Schema.String);
+
+/** What an agent wants to change in an environment. */
+export interface SettingsChange {
+  readonly setupScript?: string | undefined;
+  readonly network?: Environment["network"] | undefined;
+  readonly packageManagers?: boolean | undefined;
+  readonly addHosts?: ReadonlyArray<string> | undefined;
+  readonly removeHosts?: ReadonlyArray<string> | undefined;
+  readonly setVariables?: typeof Variables.Type | undefined;
+}
+
+const NETWORK = {
+  none: { question: "Block all network access for agents?", says: "Agents reach no address" },
+  limited: {
+    question: "Limit agents to the allowed addresses?",
+    says: "Agents reach only the allowed addresses",
+  },
+  full: {
+    question: "Let agents reach the whole internet?",
+    says: "Agents can read from any address and send data to it",
+  },
+} as const satisfies Record<Environment["network"], { question: string; says: string }>;
+
+interface Part {
+  /** The question when nothing else changes. */
+  readonly question: string;
+  readonly facts: ReadonlyArray<AskFact>;
+}
+
+const scriptPart = (before: string, after: string): Part => {
+  const had = before.trim() !== "";
+
+  if (after.trim() === "")
+    return {
+      question: "Remove the setup script of new workspaces?",
+      facts: [fact("Setup script", "New workspaces start without it.")],
+    };
+
+  return {
+    question: had
+      ? "Change what runs when a workspace starts?"
+      : "Run a setup script when a workspace starts?",
+    facts: [
+      fact(
+        "Setup script",
+        `Runs in each new workspace, before the agent works.${had ? " Replaces the script that is there now." : ""}`,
+      ),
+    ],
+  };
+};
+
+const hostsPart = (added: ReadonlyArray<string>, removed: ReadonlyArray<string>): Part => {
+  const [first = ""] = [...added, ...removed];
+  const one = added.length + removed.length === 1;
+
+  return {
+    question: !one
+      ? "Change which addresses agents can reach?"
+      : added.length === 1
+        ? `Let agents reach ${first}?`
+        : `Take ${first} off the allowed addresses?`,
+    facts: [
+      ...added.map((host) => fact(`Allow ${host}`, ownerOf(host))),
+      ...removed.map((host) => fact("No longer allow", host)),
+    ],
+  };
+};
+
+const variablesPart = (variables: ReadonlyArray<readonly [string, string]>): Part => ({
+  question:
+    variables.length === 1
+      ? `Set the variable ${variables[0]?.[0] ?? ""} for agents?`
+      : `Set ${variables.length} variables for agents?`,
+  facts: variables.map(([name, value]) => fact(name, value === "" ? "(empty)" : value)),
 });
+
+/**
+ * The card for a change of the environment: what gets different, and why. The script shows word for
+ * word, and each other value is a fact, so the card says all that the input holds.
+ */
+export const settingsCard = (
+  environment: Pick<Environment, "name" | "setupScript">,
+  change: SettingsChange,
+  reason: string,
+): AskCard => {
+  const { addHosts = [], network, packageManagers, removeHosts = [], setupScript } = change;
+  const variables = Object.entries(change.setVariables ?? {});
+
+  const parts: ReadonlyArray<Part> = [
+    ...(setupScript === undefined ? [] : [scriptPart(environment.setupScript, setupScript)]),
+    ...(network === undefined
+      ? []
+      : [
+          {
+            question: NETWORK[network].question,
+            facts: [fact("Network access", `${NETWORK[network].says}.`)],
+          },
+        ]),
+    ...(packageManagers === undefined
+      ? []
+      : [
+          {
+            question: packageManagers
+              ? "Let agents download from the package registries?"
+              : "Stop downloads from the package registries?",
+            facts: [fact("Package registries", packageManagers ? "Allowed" : "Not allowed")],
+          },
+        ]),
+    ...(addHosts.length + removeHosts.length === 0 ? [] : [hostsPart(addHosts, removeHosts)]),
+    ...(variables.length === 0 ? [] : [variablesPart(variables)]),
+  ];
+
+  const [only] = parts;
+  const kept = setupScript !== undefined || variables.length > 0;
+
+  return {
+    question:
+      parts.length === 1 && only !== undefined
+        ? only.question
+        : "Change how the workspaces of agents are set up?",
+    link: null,
+    facts: [fact(AGENT_SAYS, reason), ...parts.flatMap(({ facts }) => facts)],
+    code: setupScript === undefined || setupScript.trim() === "" ? null : setupScript,
+    covered: true,
+    once: choice(
+      "Save the change",
+      `Each project with the environment “${short(environment.name)}” gets it.${kept ? " A workspace that runs keeps its script and variables." : ""}`,
+    ),
+    always: null,
+    deny: choice("Leave it as it is", "The agent goes on without this change."),
+  };
+};
 
 const workflowCard = (fields: Fields): AskCard => ({
   question: "Push changed GitHub workflow files?",
@@ -294,7 +423,7 @@ export const hostsCard = ({ environment, hosts }: HostsRequest, reason: string):
         ? `Let agents reach ${first}?`
         : `Let agents reach ${hosts.length} addresses?`,
     link: null,
-    facts: [fact("The agent says", reason), ...hosts.map((host) => fact(host, ownerOf(host)))],
+    facts: [fact(AGENT_SAYS, reason), ...hosts.map((host) => fact(host, ownerOf(host)))],
     code: null,
     covered: true,
     once: choice(
@@ -326,8 +455,6 @@ export const cardOf = (asked: Asked): AskCard => {
   const fields = objectOf(input);
 
   if (tool === `mcp__project__${GRANT_TOOL}`) return grantCard;
-
-  if (tool === "mcp__project__settings_update" && fields !== null) return settingsCard(fields);
 
   if (tool === WORKFLOW_PUSH && fields !== null) return workflowCard(fields);
 

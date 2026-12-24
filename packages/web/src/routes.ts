@@ -85,6 +85,9 @@ export const AppRoute = Route.union({
 
 export type AppRoute = typeof AppRoute.Type;
 
+/** After the address of a thread: its changes are open beside the chat. */
+export const CHANGES_HASH = "#changes";
+
 /**
  * The parts of a project's settings, in the order the window lists them. The window has an
  * address for each one, and stands over the page it was opened on.

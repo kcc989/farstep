@@ -222,6 +222,8 @@ pub struct Data {
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     /// Whether the memory on show learns from threads (`None`: not known).
     pub memory_learning: Option<bool>,
+    /// What small models decide for this person, and the trials.
+    pub trials: Vec<crate::generated::contract::Trial>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -432,6 +434,7 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
+    pub trials_failed: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
@@ -512,6 +515,8 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
+    /// The thread whose diff opens as soon as the thread is here.
+    pub changes_of: Option<String>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
     /// The buttons that ask for a page that explains a change.
@@ -744,6 +749,7 @@ impl Default for State {
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
+            changes_of: None,
             review_agents: crate::reviews::Agents::default(),
             explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
@@ -754,6 +760,7 @@ impl Default for State {
             project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
+            trials_failed: false,
             usage_open: false,
             model_menu: None,
             select: None,
@@ -910,6 +917,7 @@ pub enum Update {
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
     /// A memory save ended: the files and commits as they are now, or it failed.
+    Trials(Option<Vec<crate::generated::contract::Trial>>),
     Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
     /// One memory file's commits, for its history.
     MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
@@ -2049,6 +2057,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
+                crate::review::open_asked(s);
                 if s.form_save == FormSave::Reading {
                     s.form_save = FormSave::Saved;
                 }
@@ -2059,6 +2068,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 let before = state(s).filter(|_| s.read);
                 s.read = true;
                 apply(&mut s.data, *event);
+                crate::review::open_asked(s);
                 if before.is_some() && before != state(s) {
                     crate::merging::refresh(s);
                 }
@@ -2117,6 +2127,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
+            Update::Trials(trials) => crate::trials::saved(s, trials),
             Update::Memory(result) => crate::memory::saved(s, result),
             Update::MemoryVersions(path, versions) => {
                 if s.memory.selected.as_deref() == Some(path.as_str()) {
@@ -2636,6 +2647,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         Route::Account => crate::account::load(client, &mut data_out),
         Route::Team => crate::account::load_team(client, &mut data_out),
         _ => {}
+    }
+    if *route == Route::Models {
+        // An older deployment does not know the question.
+        data_out.trials = client.call::<crate::generated::contract::ListTrials>(&()).unwrap_or_default();
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();

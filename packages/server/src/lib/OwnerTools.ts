@@ -24,7 +24,7 @@ import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { type HostsRequest, hostsCard } from "./ApprovalCards.ts";
+import { type HostsRequest, hostsCard, settingsCard } from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
 
@@ -308,7 +308,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's environment. The owner is always asked first, on a card with your reason. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -316,8 +316,12 @@ export const PROJECT_TOOLS = [
       addHosts: { type: "array", items: text, description: "Hosts to allow." },
       removeHosts: { type: "array", items: text },
       setVariables: { type: "object", additionalProperties: text },
+      reason: {
+        type: "string",
+        description: `For the owner, who has not seen your work and may not write code: what gets better for them, and what the change does. One or two plain sentences of at most ${REASON_LIMIT} characters, with no names of tools, packages or files. Such as "New threads start work about 3 minutes sooner, because the tools that this project needs are installed first."`,
+      },
     },
-    [],
+    ["reason"],
     false,
   ),
   tool(
@@ -639,6 +643,15 @@ export const changed = (environment: Environment, args: Args): Environment | str
   };
 };
 
+/** Why the agent asks, on one line; null when it says nothing or too much for a card. */
+const reasonOf = (args: Args) => {
+  const reason = (args.reason ?? "").replace(/\s+/g, " ").trim();
+
+  return reason === "" || reason.length > REASON_LIMIT ? null : reason;
+};
+
+const REASON_WANTED = `Give a reason of at most ${REASON_LIMIT} characters.`;
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -653,6 +666,10 @@ const updateSettings = (deps: Deps, args: Args) =>
     if (Object.values(change).every((value) => value === undefined))
       return fail("Give at least one change.");
 
+    const reason = reasonOf(args);
+
+    if (reason === null) return fail(REASON_WANTED);
+
     const environment = yield* deps.environment;
 
     if (environment === null)
@@ -664,10 +681,12 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (Schema.is(Schema.String)(next)) return fail(next);
 
-    // An environment can serve several projects: the owner sees which one changes.
+    // An environment can serve several projects: the owner sees which one changes. The reason is
+    // not a part of what the yes is for: agents word it anew when they call again.
     const verdict = yield* deps.approve(
       SETTINGS_TOOL,
       JSON.stringify({ environment: environment.name, ...change }),
+      settingsCard(environment, change, reason),
     );
 
     if (!verdict.ok) return fail(verdict.message);
@@ -681,15 +700,14 @@ const requestHosts = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const wanted = [...new Set((args.hosts ?? []).map((host) => host.trim().toLowerCase()))];
     const wrong = wanted.find((host) => !HOST.test(host) || host.startsWith("*"));
-    const reason = (args.reason ?? "").replace(/\s+/g, " ").trim();
+    const reason = reasonOf(args);
 
     if (wrong !== undefined) return fail(`${wrong} is not the full name of one host.`);
 
     if (wanted.length === 0 || wanted.length > HOSTS_LIMIT)
       return fail(`Give 1 to ${HOSTS_LIMIT} hosts.`);
 
-    if (reason === "" || reason.length > REASON_LIMIT)
-      return fail(`Give a reason of at most ${REASON_LIMIT} characters.`);
+    if (reason === null) return fail(REASON_WANTED);
 
     const environment = yield* deps.environment;
     const policy = environment ?? DEFAULT_POLICY;

@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | System One models (Decide, Extract) and gateway logging for API-key model calls.                                                                                                                                                           |
+| Workers AI + AI Gateway | Binding                            | System One models and gateway logging for API-key model calls.                                                                                                                                                                             |
 
 ## Thread model
 
@@ -67,6 +67,8 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 - An approval or a question has its buttons in the inbox only when all of it can be read there
   (`ask.whole`). Else the item opens the thread.
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
+- The server says what each item is about (`asks`) and names its buttons by what they open or do
+  (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
 - **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
   each person.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
@@ -361,7 +363,12 @@ happens after it. The last row takes the person's own words.
 - The server writes the card of a call from its input (`lib/ApprovalCards.ts`). The card is only
   words. The yes is for the exact tool and input, which the approval also holds.
 - A card never hides what runs. A command shows word for word. `covered` is false when the input
-  has something that the card does not say, and then the exact input is open on the card.
+  has something that the card does not say, and then the exact input is open on the card, as names
+  and values.
+- A change of the environment and a request for an address need a reason from the agent, in words for
+  a person who has not seen the work. The card asks about what the change does (`settingsCard`).
+- The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
+  all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.
   "Recommended" is there only when the checks and all reviews of that commit passed.
 - The agent is told that the person sees the card, so its text does not say the same again.
@@ -457,11 +464,10 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 ## System One
 
-Two Effect services with swappable backends: `Decide` (Clef 2 on Workers AI by default,
-Jev optional) and `Extract` (Clairic on Workers AI). Every call site has an LLM fallback on
-the thread's own credential. A call site moves to System One only after it beats the LLM
-baseline on 200+ labeled real examples, on accuracy and latency. See
-`docs/system-one.md` for the numbers.
+Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
+of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
+decides. Each person turns a part on in Settings after a trial of 200 real examples. See
+`docs/system-one.md`.
 
 ## Memory
 

@@ -66,4 +66,15 @@ In a project's chat you can also name the model for a new thread, such as "start
 
 **Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
 
+## Let a small model take clear decisions
+
+**Settings > Models > Fast decisions** has two parts. Both are off until you turn them on.
+
+- **Send clear messages straight to their thread**: in a project chat, a small model decides in less than a second where a clear message goes. The project chat still answers all that is not clear.
+- **Read the result when an agent gives no report**: the thread does not stop to ask you if the agent's last message is clear.
+
+Start with **Trial**. Farstep then compares the small model with your agent on 200 real examples and changes nothing. Where the two answers differ, you choose which was right. If the small model was right at least as often as your agent, **On** appears. For messages it must also be faster.
+
+Only you can see the examples. **Off** deletes them. Shared projects do not take part.
+
 To see what is left on each plan, open [Usage](/deploy/usage/).

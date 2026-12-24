@@ -180,7 +180,7 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
@@ -3566,6 +3566,8 @@ export const ThreadPageNoDeps = Html.component({
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
     /** Shown beside another thread: the page's title and keys stay with that one. */
     beside: Schema.optional(Schema.Boolean),
+    /** Its changes are open from the start. */
+    changes: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     draft: Schema.String,
@@ -3722,7 +3724,7 @@ export const ThreadPageNoDeps = Html.component({
     menu: null,
     copied: null,
     artifact: null,
-    review: false,
+    review: props.changes ?? (props.beside !== true && globalThis.location.hash === CHANGES_HASH),
     reviewOf: null,
     browser: false,
     share: false,

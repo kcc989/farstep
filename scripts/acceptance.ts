@@ -13,6 +13,7 @@
  *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
+ *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
@@ -43,7 +44,7 @@ import {
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
-import { SeedProject } from "./test-stage.ts";
+import { isTestApi, SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
@@ -1309,11 +1310,12 @@ const program = Effect.gen(function* () {
     }
 
     case "signin": {
-      // Four sign-ins on one credential, as a person retrying would do them:
+      // Sign-ins on one credential, as a person retrying would do them:
       // A (browser) is left waiting for its code; B pastes a token and must be stored, not
-      // taken by A; A must end as replaced; C (browser) gets a code that cannot be valid
-      // and must come back with Anthropic's rejection, not wait forever. C leaves the next
-      // sign-in started ahead, so D (browser, after a pause) must get its page at once.
+      // taken by A; A must end as replaced. A new browser sign-in is closed at its page; C
+      // (browser) must go on with it. C gets a code that cannot be valid and must come back
+      // with Anthropic's rejection, not wait forever. C leaves the next sign-in started ahead,
+      // so D (browser, after a pause) must get its page at once.
       const started = Date.now();
       /** Milliseconds from a sign-in's start to its page, and from its answer to its result. */
       const timing = new Map<string, { begin: number; link: number; sent: number; end: number }>();
@@ -1403,6 +1405,16 @@ const program = Effect.gen(function* () {
       );
 
       const replaced = yield* Fiber.join(first);
+      const paged = yield* Deferred.make<AuthSessionId>();
+
+      const closed = yield* Effect.forkChild(
+        signIn("closed", { provider, label: "probe", credentialId }, null, paged),
+      );
+
+      yield* Deferred.await(paged).pipe(Effect.timeout(4 * MINUTE));
+      yield* Effect.sleep(500);
+      yield* Fiber.interrupt(closed);
+      yield* Effect.sleep(1000);
 
       const code = yield* signIn(
         "C",
@@ -1435,9 +1447,10 @@ const program = Effect.gen(function* () {
         codeRejected: code.startsWith("failed") && /OAuth|code/i.test(code),
         retryRejected: again.startsWith("failed") && /OAuth|code/i.test(again),
         retryPageAtOnce: (ms("D")?.toPage ?? 99_999) < 1500,
-        // A was cut off with no code sent: C must go on with A's CLI run, as after a deploy.
+        // It was cut off with no code sent: C must go on with its CLI run, as after a deploy.
         // C's run took a code, so D must get a new one.
-        joinedRunLeftOpen: pages.get("A") !== undefined && pages.get("A") === pages.get("C"),
+        joinedRunLeftOpen:
+          pages.get("closed") !== undefined && pages.get("closed") === pages.get("C"),
         newRunAfterAnswer: pages.get("D") !== undefined && pages.get("D") !== pages.get("C"),
       };
 
@@ -2672,9 +2685,32 @@ process.exit(1);
       return;
     }
 
+    case "clear": {
+      // Cloudflare lets a container run on after its Worker and its application are deleted.
+      // Only the object that started it can stop it, and deleting its project or account does.
+      if (!isTestApi(apiUrl)) throw new Error(`clear: ${apiUrl} is not a test deployment.`);
+
+      const removals = [
+        ...(yield* client.ListProjects()).map(({ id }) => client.DeleteProject({ projectId: id })),
+        ...(yield* client.ListCredentials()).map(({ id }) =>
+          client.DeleteCredential({ credentialId: id }),
+        ),
+      ];
+
+      const [, failed] = yield* Effect.partition(removals, (removal) => removal, {
+        concurrency: 4,
+      }).pipe(Effect.timeout(2 * MINUTE));
+
+      console.log(`clear: ${removals.length - failed.length} of ${removals.length} deleted`);
+
+      if (failed.length > 0) throw new Error(`clear: ${String(failed[0])}`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
