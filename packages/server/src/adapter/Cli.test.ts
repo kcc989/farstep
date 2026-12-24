@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,11 +10,9 @@ import {
   exitMessage,
   findTalk,
   isAuthError,
-  packTalk,
   parseTurnRead,
   textAfterRestart,
   turnCost,
-  unpackTalk,
 } from "./Cli.ts";
 
 describe("turn log reads", () => {
@@ -200,13 +198,12 @@ const sh = (script: string, input = "") => {
   return { ok: status === 0, out: stdout.trim() };
 };
 
-describe("the files of a conversation of Claude Code", () => {
+describe("the file of a conversation of Claude Code", () => {
   const dir = mkdtempSync(join(tmpdir(), "farstep-talk-"));
   const [here, there] = [join(dir, "here"), join(dir, "there")];
 
   // Claude Code names the folder after the directory, so it starts with "-".
-  mkdirSync(join(here, "-workspace-app/s1/tool-results"), { recursive: true });
-  writeFileSync(join(here, "-workspace-app/s1/tool-results/a.txt"), "long");
+  mkdirSync(join(here, "-workspace-app"), { recursive: true });
   writeFileSync(
     join(here, "-workspace-app/s1.jsonl"),
     [
@@ -217,20 +214,11 @@ describe("the files of a conversation of Claude Code", () => {
     ].join("\n"),
   );
 
-  it("are found only with the message, and say what it cost", () => {
+  it("is found only with the message, and says what it cost", () => {
     expect(sh(findTalk("s1", "u1", here))).toEqual({ ok: true, out: "1.25" });
     expect(sh(findTalk("s1", null, here)).ok).toBe(true);
     expect(sh(findTalk("s1", "u2", here)).ok).toBe(false);
     expect(sh(findTalk("s2", null, here)).ok).toBe(false);
     expect(sh(findTalk("s1", null, there)).ok).toBe(false);
-  });
-
-  it("go to another workspace with the long tool results", () => {
-    const packed = sh(packTalk("s1", here));
-
-    expect(sh(unpackTalk(there), packed.out).ok).toBe(true);
-    expect(sh(findTalk("s1", "u1", there)).ok).toBe(true);
-    expect(existsSync(join(there, "-workspace-app/s1/tool-results/a.txt"))).toBe(true);
-    expect(sh(packTalk("s2", here))).toEqual({ ok: true, out: "" });
   });
 });

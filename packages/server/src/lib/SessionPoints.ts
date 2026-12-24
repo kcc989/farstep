@@ -1,20 +1,14 @@
-import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
 
 /**
- * Where the agent's own conversation stood at the start of each turn. A rewind and a fork go on in a
+ * Where the agent's own conversation stood at the start of each turn. A rewind goes on in a
  * copy of that conversation which ends there, so the agent keeps what it read and thought. When a
- * point is not known, or its conversation is gone, they start a new one with the text of the thread
+ * point is not known, or its conversation is gone, it starts a new one with the text of the thread
  * (`Thread.carryOf`).
  */
-
-/** The thread that has the conversation, when it is another one. */
-export const Holder = Schema.Struct({ projectId: ProjectId, threadId: ThreadId });
-
-export type Holder = typeof Holder.Type;
 
 export const Point = Schema.Struct({
   /** The credential, the model and the generation of the conversation (`Thread.sessionKeyOf`). */
@@ -23,7 +17,6 @@ export const Point = Schema.Struct({
   sessionId: Schema.String,
   /** Its last message: the uuid in Claude Code, or the number of the entry in Pi. */
   at: Schema.String,
-  holder: Schema.NullOr(Holder),
 });
 
 export type Point = typeof Point.Type;

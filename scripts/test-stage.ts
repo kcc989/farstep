@@ -53,7 +53,7 @@ const Check = Schema.Struct({
     "vault",
     "preview",
     "copies",
-    "fork",
+    "rewind",
     "ready",
     "flow",
     "speed",
@@ -72,7 +72,7 @@ const Check = Schema.Struct({
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
-/** Those that run when none is named. `artifacts` and `fork` are not here: they need a model. */
+/** Those that run when none is named. `artifacts` and `rewind` are not here: they need a model. */
 const CHECKS: ReadonlyArray<typeof Check.Encoded> = [
   { name: "smoke" },
   { name: "probe", optional: true },

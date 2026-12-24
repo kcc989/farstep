@@ -16,7 +16,7 @@ import {
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { obj } from "@earendil-works/pi-schema";
 import { expect, it } from "vitest";
-import { exportAt, forkAt, importInto } from "./PiFork.ts";
+import { copyAt } from "./PiCopy.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -48,15 +48,7 @@ const open = async () => {
     extensions: [files],
   };
 
-  const storage = new MemoryStorage();
-  const harness = await Harness.open(storage, { models, registry }, ctx);
-
-  // As `Pi.lend` opens it, beside the one of the running thread.
-  const reader = await Harness.open(
-    storage,
-    { models: createModels(), registry: createRegistry(), readOnly: true },
-    ctx,
-  );
+  const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
 
   const ask = async (
     talk: Conversation,
@@ -80,7 +72,7 @@ const open = async () => {
     return { sessionId: String(talk.id), at: String(newest?.id) };
   };
 
-  return { harness, reader, agent, ask, last: () => seen.at(-1) ?? "" };
+  return { harness, agent, ask, last: () => seen.at(-1) ?? "" };
 };
 
 const talked = async () => {
@@ -101,7 +93,7 @@ const talked = async () => {
 
 it("goes on after a rewind with what a tool gave, and without the messages taken back", async () => {
   const { harness, agent, ask, last, point } = await talked();
-  const talk = await forkAt(harness, point, agent, ctx);
+  const talk = await copyAt(harness, point, agent, ctx);
 
   if (talk === undefined) throw new Error("no conversation");
 
@@ -113,27 +105,9 @@ it("goes on after a rewind with what a tool gave, and without the messages taken
   expect(last()).not.toContain("Wrong way.");
 });
 
-it("takes the same messages to the storage of another thread", async () => {
-  const from = await talked();
-  const json = await exportAt(from.reader, from.point, ctx);
-  const to = await open();
-
-  if (json === null) throw new Error("no messages");
-
-  const talk = await importInto(to.harness, json, to.agent, ctx);
-
-  await to.ask(talk, "Other way.", fauxAssistantMessage("Yes."));
-
-  expect(to.last()).toContain("what the file says");
-  expect(to.last()).toContain("I read it.");
-  expect(to.last()).toContain("Other way.");
-  expect(to.last()).not.toContain("Taken back.");
-});
-
 it("says that a conversation is gone", async () => {
-  const { harness, reader, agent } = await open();
+  const { harness, agent } = await open();
   const gone = { sessionId: "999", at: "1" };
 
-  expect(await forkAt(harness, gone, agent, ctx)).toBeUndefined();
-  expect(await exportAt(reader, gone, ctx)).toBeNull();
+  expect(await copyAt(harness, gone, agent, ctx)).toBeUndefined();
 });

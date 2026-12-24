@@ -57,7 +57,6 @@ const makeHost = () => {
     saveOffset: (id, line) => Effect.sync(() => void offsets.set(id, line)),
     costSeen: Effect.succeed(undefined),
     saveCostSeen: () => Effect.void,
-    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 

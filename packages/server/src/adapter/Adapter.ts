@@ -113,10 +113,10 @@ export interface SessionContext {
   /** Rises on each rewind or fork; a new generation has a provider session of its own. */
   readonly generation: number;
   /**
-   * After a rewind or a fork: go on in a copy of `sessionId` that ends at the message `at`.
-   * `elsewhere` says that another thread has it. Null once the copy is there.
+   * After a rewind: go on in a copy of `sessionId` that ends at this message. Null once the copy
+   * is there.
    */
-  readonly from: { readonly at: string; readonly elsewhere: boolean } | null;
+  readonly from: string | null;
   /** What this chat may use (Settings, project and chat layers added up). */
   readonly controls: EffectiveControls;
   /** The MCP servers this chat may use, after the controls. */

@@ -9,7 +9,6 @@ const point = (at: string): SessionPoints.Point => ({
   key: "cred|model",
   sessionId: "s",
   at,
-  holder: null,
 });
 
 const user = Entry.cases.User.make({ id: "", at: 0, text: "Do it." });
@@ -81,9 +80,6 @@ it("knows where the session stood before each message, and after the last one", 
   // The first message: nothing was said before it.
   expect(before(1)).toBeNull();
   expect(before(4)).toBe("first");
-  // A fork after the first answer, and one of the whole thread.
-  expect(before(3)).toBe("first");
-  expect(before(6)).toBe("now");
 });
 
 it("knows no point in the middle of a turn", () => {

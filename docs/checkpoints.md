@@ -1,8 +1,8 @@
 # Checkpoints
 
-A worker's thread gets a new provider session after a change to another kind of account or a restart
-from a clean disk, and after a rewind or a fork that cannot go on in a copy of the session
-([below](#a-rewind-and-a-fork)). The conversation goes with it as text (`lib/Recent.ts`). The
+A worker's thread gets a new provider session after a change to another kind of account, a fork, or a
+restart from a clean disk, and after a rewind that cannot go on in a copy of the session
+([below](#a-rewind)). The conversation goes with it as text (`lib/Recent.ts`). The
 checkpoint goes ahead of that text and says what the words do not: which checks ran and whether they
 still count, what the workspace is now, what is left on the task list, which files the agent edited,
 and what people answered on question and approval cards. When the conversation is too long and is cut,
@@ -61,26 +61,26 @@ checkpoint does not start it: its checks are then `unknown`.
 It never holds a turn. The files get 15 seconds and all of it 30. When the files do not come, the checks are
 `unknown`. When anything else fails or is slow, the session gets the conversation alone, as before.
 
-## A rewind and a fork
+## A rewind
 
-A rewind and a fork go on in a copy of the agent's own session, up to the message that the person
-picked. The agent keeps what it read, what its tools gave and what it thought, and it does not see what
-was taken back. A short note says what happened to the files. No text and no checkpoint is needed then.
+A rewind goes on in a copy of the agent's own session, up to the message that the person picked. The
+agent keeps what it read, what its tools gave and what it thought, and it does not see what was taken
+back. A short note says what happened to the files. No text and no checkpoint is needed then.
 
 - **Where it can go on.** At the start of each turn, `lib/SessionPoints.ts` keeps the place where the
   session stands: the uuid of the last message in Claude Code, or the entry in Pi. A message that
   joined a turn has no place of its own, and neither has a turn from before this record.
 - **Claude Code** makes the copy itself: `--resume <id> --fork-session --resume-session-at <uuid>`. The
   first file stays as it is, so a second rewind can go further back.
-- **Pi** makes it with `Conversation.fork` (`adapter/PiFork.ts`).
-- **In another thread**, the fork asks for the session at its first turn (`Thread.lendSession`). For
-  Claude Code that is the packed file, so the first thread can have to start its saved workspace. For Pi
-  it is the list of messages that the model saw. Nothing is asked if the fork never runs.
+- **Pi** makes it with `Conversation.fork` (`adapter/PiCopy.ts`).
 - **The prompt.** The copy keeps the prompt of its first message, so the provider's cache still counts.
   If the prompt changed since, the copy hears all of it again.
 - **The cost.** Claude Code gives a copy the running total of the first session. `Cli.ts` starts to count
   from there.
 
 The text with its checkpoint takes the place of the copy when the place is not known, the session is gone
-(no saved workspace, or one from another image), it is larger than 15 MB packed, the thread runs on
-another kind of account now, or the agent is Antigravity.
+(no saved workspace, or one from another image), the thread runs on another kind of account now, or the
+agent is Antigravity.
+
+A fork always gets the text. Its session is in the workspace or the storage of the first thread, and to
+bring it over takes more code of our own than it is worth.

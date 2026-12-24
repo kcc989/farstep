@@ -587,7 +587,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       Effect.sync(() => {
         costSeen = seen;
       }),
-    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 

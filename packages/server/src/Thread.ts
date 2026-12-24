@@ -92,14 +92,11 @@ import {
   AGY_MCP_FILE,
   antigravityAdapter,
   claudeAdapter,
-  packTalk,
   turnLines,
-  unpackTalk,
   type CliHost,
   type CostSeen,
 } from "./adapter/Cli.ts";
 import {
-  lend,
   piAdapter,
   type PiConversationId,
   type PiEntryId,
@@ -414,11 +411,11 @@ const Meta = Schema.Struct({
   /** The last message of the session, when it is known (`SessionPoints`). */
   sessionAt: Schema.optional(Schema.String),
   /**
-   * After a rewind or a fork: the next turn goes on in a copy of the session, up to `sessionAt`.
-   * The session belongs to this thread (null) or to another one. Gone once the copy is there.
+   * After a rewind: the next turn goes on in a copy of the session, up to `sessionAt`. Gone once
+   * the copy is there.
    */
-  copyFrom: Schema.optionalKey(Schema.NullOr(SessionPoints.Holder)),
-  /** What the agent must know of that rewind or fork, taken by the next turn. */
+  copies: Schema.optionalKey(Schema.Literal(true)),
+  /** What the agent must know of that rewind, taken by the next turn. */
   note: Schema.optionalKey(Schema.String),
   /** A fork's branch starts from this branch (the source thread's) when it is new. */
   baseBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -581,12 +578,10 @@ const COPY_NOTES = {
     "The owner rewound this thread to this point and took back what came after it. Files and branches were not changed, so they can have work that you do not remember: look before you rely on them.",
   rewoundFiles:
     "The owner rewound this thread to this point and took back what came after it. The files are back as they were at this point too, in a new commit on your branch.",
-  forked:
-    "The owner forked this thread from another one, and you go on in the new thread. It has a workspace and a branch of its own, which starts from what the other thread pushed. Files that were not pushed, and processes that ran there, are not here.",
 };
 
 const noteOf = (why: keyof typeof COPY_NOTES) =>
-  `<thread-copied>\n${COPY_NOTES[why]}\n</thread-copied>\n\n`;
+  `<thread-rewound>\n${COPY_NOTES[why]}\n</thread-rewound>\n\n`;
 
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
 
@@ -649,9 +644,6 @@ const PREPARE_LIMIT = Duration.minutes(SetupCache.SETUP_MINUTES + 15);
 const AGENT_LIMIT = Duration.seconds(WorkspaceTools.COMMAND_SECONDS.most + 60);
 const SHELL_LIMIT = Duration.seconds(ShellCommand.LIMIT_SECONDS + 60);
 
-/** How long a fork waits for the session of the other thread, whose workspace can have to start. */
-const BORROW_LIMIT = Duration.seconds(90);
-
 /** How long Stop waits for the agent to end before Farstep looks at the workspace. */
 const STOP_LIMIT = Duration.seconds(15);
 
@@ -686,11 +678,10 @@ const pointOf = (current: Meta): SessionPoints.Point | null =>
         key: current.sessionKey,
         sessionId: current.sessionId,
         at: current.sessionAt,
-        holder: current.copyFrom ?? null,
       };
 
 /** The meta of a thread that starts a new session. What waits for its next turn stays. */
-const withoutSession = ({ copyFrom: _from, sessionAt: _at, ...current }: Meta) => ({
+const withoutSession = ({ copies: _copies, sessionAt: _at, ...current }: Meta) => ({
   ...current,
   sessionId: null,
 });
@@ -705,23 +696,13 @@ const inSession = (current: Meta, sessionId: string, at: string | undefined): Me
     : { ...withoutSession(current), sessionId, sessionAt: at };
 
 /** The part of a thread's meta that makes its next turn go on in a copy of a session. */
-const copyOf = (
-  { at, holder, key, sessionId }: SessionPoints.Point,
-  generation: number,
-  why: keyof typeof COPY_NOTES,
-) => ({
+const copyOf = ({ at, key, sessionId }: SessionPoints.Point, generation: number) => ({
   sessionKey: `${key.replace(/\|g\d+$/, "")}|g${generation}`,
   sessionId,
   sessionAt: at,
-  copyFrom: holder,
-  note: noteOf(why),
+  copies: true as const,
+  note: noteOf("rewound"),
 });
-
-/** What a fork takes from its thread besides the entries: its session, and the prompt it knows. */
-interface ForkedSession {
-  readonly point: SessionPoints.Point;
-  readonly prompt: { readonly inThread: boolean; readonly told: Prompt.Told } | null;
-}
 
 /**
  * Whether the prompt of a session is kept by its provider from the first message on. The
@@ -1476,28 +1457,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /**
-       * What a session was told of the prompt, for a copy of it. An update can have come after the
-       * point of the copy, so after any update the copy hears all of the prompt again.
+       * Give a copy of a session what that session was told of the prompt. An update can have come
+       * after the point of the copy, so after any update the copy hears all of the prompt again.
        */
-      const promptOf = (key: string) =>
+      const copyPrompt = (from: string, to: string) =>
         Effect.gen(function* () {
-          const own = yield* toldAt(`prompt:${key}`);
-          const told = own ?? (yield* toldAt(`prompt:${inThreadKey(key)}`));
+          const own = yield* toldAt(`prompt:${from}`);
+          const told = own ?? (yield* toldAt(`prompt:${inThreadKey(from)}`));
 
-          if (told === null) return null;
+          if (told === null) return;
 
           const same = JSON.stringify(told.first) === JSON.stringify(told.now);
 
-          return {
-            inThread: own === null,
-            told: { first: told.first, now: same ? told.first : [] },
-          };
+          yield* kv.put(Prompt.Told, `prompt:${own === null ? inThreadKey(to) : to}`, {
+            first: told.first,
+            now: same ? told.first : [],
+          });
         });
-
-      const putPrompt = (key: string, prompt: ForkedSession["prompt"]) =>
-        prompt === null
-          ? Effect.void
-          : kv.put(Prompt.Told, `prompt:${prompt.inThread ? inThreadKey(key) : key}`, prompt.told);
 
       const checkpoints = Checkpoints.make({
         kv,
@@ -2149,7 +2125,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             put: (generation, id) =>
               state.storage.put(`pi:conv:${generation}`, id).pipe(Effect.orDie),
           },
-          borrow: borrowed(current),
           earlier: (text) => saidBefore(text, "restarted").pipe(Effect.orDie),
           cursor: {
             get: (turnId) =>
@@ -2223,14 +2198,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.orDie,
             ),
           saveOffset: (turnId, line) => state.storage.put(`off:${turnId}`, line).pipe(Effect.orDie),
-          borrow: borrowed(current).pipe(
-            Effect.flatMap((packed) =>
-              packed === null
-                ? Effect.void
-                : Box.run(box, ["sh", "-c", unpackTalk()], { stdin: packed }),
-            ),
-            Effect.ignore,
-          ),
           earlier: (text) => saidBefore(text, "restarted").pipe(Effect.orDie),
           costSeen: state.storage.get<CostSeen>("cli:cost").pipe(Effect.orDie),
           saveCostSeen: (seen) => state.storage.put("cli:cost", seen).pipe(Effect.orDie),
@@ -2329,29 +2296,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
       };
 
-      /**
-       * The session of the thread that this one is a fork of, as `lendSession` gives it. The other
-       * thread can have to start its workspace for it. Null: the fork gets the text.
-       */
-      const borrowed = (current: Meta) =>
-        Effect.gen(function* () {
-          const point = pointOf(current);
-
-          if (point === null || point.holder === null) return null;
-
-          const lent = yield* upcallAsk(
-            point.holder.projectId,
-            UpcallBody.cases.LendSession.make({
-              threadId: point.holder.threadId,
-              sessionId: point.sessionId,
-              at: point.at,
-              inThread: (yield* promptOf(point.key))?.inThread === true,
-            }),
-          ).pipe(Effect.timeoutOrElse({ duration: BORROW_LIMIT, orElse: () => Effect.void }));
-
-          return lent === undefined || lent === "" ? null : lent;
-        });
-
       /** Open (or reuse) the session for the thread's current credential and model. */
       const sessionFor = (current: Meta) =>
         Effect.gen(function* () {
@@ -2428,11 +2372,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             sessionId,
             generation,
             from:
-              sessionId === null ||
-              current.sessionAt === undefined ||
-              current.copyFrom === undefined
-                ? null
-                : { at: current.sessionAt, elsewhere: current.copyFrom !== null },
+              sessionId !== null && current.copies === true ? (current.sessionAt ?? null) : null,
             controls,
             servers: serversOf(current),
           };
@@ -6535,48 +6475,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         entriesUpTo: (upTo: number | null) =>
           meta.pipe(Effect.flatMap((current) => entriesUpTo(upTo ?? current.seq))),
 
-        /** The agent's session after entry `upTo` (now when null), for a fork. Null: only the text. */
-        forkedSession: (upTo: number | null) =>
-          Effect.gen(function* () {
-            const current = yield* meta;
-            const { id: threadId, projectId } = current.summary;
-            const found = yield* pointBefore(current, (upTo ?? current.seq) + 1);
-
-            if (found === null) return null;
-
-            const point = { ...found, holder: found.holder ?? { projectId, threadId } };
-            const forked: ForkedSession = { point, prompt: yield* promptOf(point.key) };
-
-            return forked;
-          }),
-
-        /**
-         * A conversation of this thread, for a fork that starts: the messages up to `at` from Pi,
-         * or the packed files of Claude Code. Null when they are gone.
-         */
-        lendSession: (sessionId: string, at: string, inPi: boolean) =>
-          Effect.gen(function* () {
-            if (inPi) return yield* lend(state.raw.storage, { sessionId, at });
-
-            if (!(yield* box.running)) {
-              // Only a saved workspace has them. A new one would clone and set up for nothing.
-              const saved = yield* savedSnapshot;
-
-              if (saved === null || saved.image !== (yield* box.image)) return null;
-            }
-
-            yield* ensureContainer("claude-subscription");
-            yield* touch;
-
-            const packed = (yield* Box.sh(box, packTalk(sessionId))).stdout.trim();
-
-            return packed === "" ? null : packed;
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("thread: session not lent", cause).pipe(Effect.as(null)),
-            ),
-          ),
-
         /** The newest entry id. */
         lastEntryId: () => meta.pipe(Effect.map((current) => current.seq)),
 
@@ -6617,10 +6515,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { rewoundForward: _older, ...current } = replaced(yield* meta);
             const { forwarded } = target.value;
             const generation = (current.generation ?? 0) + 1;
-            const copy = point === null ? null : copyOf(point, generation, "rewound");
+            const copy = point === null ? null : copyOf(point, generation);
 
-            if (point !== null && copy !== null)
-              yield* putPrompt(copy.sessionKey, yield* promptOf(point.key));
+            if (point !== null && copy !== null) yield* copyPrompt(point.key, copy.sessionKey);
 
             chatRecord = AutoMode.EMPTY;
 
@@ -6666,14 +6563,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /**
          * Fill a new thread with a copy of another thread's entries. Call once, right after
-         * init and before any message. The first turn goes on in a copy of the agent's session, or
-         * gets the copied conversation as text.
+         * init and before any message. The first turn gets the copied conversation.
          */
         importFork: (
           entries: ReadonlyArray<Entry>,
           baseBranch: string | null,
-          baseThread: string | null,
-          session: ForkedSession | null,
+          baseThread: string | null = null,
         ) =>
           Effect.gen(function* () {
             const current = yield* meta;
@@ -6688,16 +6583,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* kv.put(Entry, entryKey(seq), { ...entry, id: String(seq) });
             }
 
-            const copy = session === null ? null : copyOf(session.point, 1, "forked");
-
-            if (session !== null && copy !== null)
-              yield* putPrompt(copy.sessionKey, session.prompt);
-
             yield* saveMeta({
               ...current,
               seq,
               generation: 1,
-              ...(copy ?? { carry: carryOf(copied, "forked", current.summary.kind) }),
+              carry: carryOf(copied, "forked", current.summary.kind),
               baseBranch,
               baseThread,
             });

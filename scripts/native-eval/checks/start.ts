@@ -113,7 +113,6 @@ const start = async (length: number, letter: string, kind: "worker" | "orchestra
     saveOffset: () => Effect.void,
     costSeen: Effect.succeed(undefined),
     saveCostSeen: () => Effect.void,
-    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 

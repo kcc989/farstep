@@ -11,7 +11,7 @@
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
  *   … bun scripts/acceptance.ts ready
- *   … bun scripts/acceptance.ts fork
+ *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -690,11 +690,11 @@ const program = Effect.gen(function* () {
       return;
     }
 
-    case "fork": {
-      // A fork and a rewind keep what the agent saw, not only what the chat shows: the number is
-      // only in the result of a tool. What came after the chosen message must be gone.
+    case "rewind": {
+      // A rewind keeps what the agent saw, not only what the chat shows: the number is
+      // only in the result of a tool. What came from the chosen message on must be gone.
       const project = yield* client.CreateProject({
-        name: `acceptance-fork-${Date.now()}`,
+        name: `acceptance-rewind-${Date.now()}`,
         instructions: "",
         repositories: [],
       });
@@ -702,7 +702,7 @@ const program = Effect.gen(function* () {
       const settings = yield* client.GetModelSettings({});
       const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
 
-      if (credential === undefined) throw new Error("fork needs a model: store a key first.");
+      if (credential === undefined) throw new Error("rewind needs a model: store a key first.");
 
       const model = {
         credentialId: credential.id,
@@ -731,7 +731,7 @@ const program = Effect.gen(function* () {
 
       yield* client.CreateCodeRepo({
         projectId: project.id,
-        name: `fork-${Date.now().toString(36)}`,
+        name: `rewind-${Date.now().toString(36)}`,
       });
 
       // A worker: a chat has no shell.
@@ -744,7 +744,7 @@ const program = Effect.gen(function* () {
 
       const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
 
-      if (threadId === null) throw new Error("fork: no thread started.");
+      if (threadId === null) throw new Error("rewind: no thread started.");
 
       const first = yield* askUntil(
         transcript(threadId),
@@ -765,27 +765,18 @@ const program = Effect.gen(function* () {
         Entry.guards.ToolResult(entry) ? (entry.output.match(/\b\d{6,10}\b/g) ?? []) : [],
       );
 
-      if (taken === undefined) throw new Error("fork: the second message is not in the chat.");
-
-      const forked = yield* client.ForkThread({ threadId, upTo: first.at(-1)?.id ?? null });
-
-      yield* client.UpdateProject({ projectId: forked.projectId, model });
-      console.log("fork: the copy");
-
-      const copy = spoken(yield* say(forked.threadId, question));
+      if (taken === undefined) throw new Error("rewind: the second message is not in the chat.");
 
       yield* client.RewindThread({ threadId, entryId: taken.id });
-      console.log("fork: the same chat after a rewind");
+      console.log("rewind: the same chat after a rewind");
 
       const back = spoken(yield* say(threadId, question));
       const knows = (text: string) => numbers.some((number) => text.includes(number));
 
       const checks = {
         numberOnlyInTheTool: numbers.length > 0 && !knows(spoken(first)),
-        forkKnowsTheNumber: knows(copy),
-        forkDropsLater: copy !== "" && !copy.includes("PELICAN"),
-        rewindKnowsTheNumber: knows(back),
-        rewindDropsLater: back !== "" && !back.includes("PELICAN"),
+        knowsTheNumber: knows(back),
+        dropsLater: back !== "" && !back.includes("PELICAN"),
       };
 
       console.log(JSON.stringify(checks));
@@ -2820,7 +2811,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, fork, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

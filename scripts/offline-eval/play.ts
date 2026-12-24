@@ -301,7 +301,6 @@ export const play = async (
       Effect.sync(() => {
         costSeen = seen;
       }),
-    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 

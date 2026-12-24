@@ -95,7 +95,7 @@ import {
   type SessionContext,
   type TurnInput,
 } from "./Adapter.ts";
-import * as PiFork from "./PiFork.ts";
+import { copyAt } from "./PiCopy.ts";
 
 export type PiConversationId = Conversation["id"];
 
@@ -123,8 +123,6 @@ export interface PiHost {
       id: PiConversationId,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
-  /** The messages of a conversation in another thread (`PiFork.exportAt`), for a fork of it. */
-  readonly borrow: Effect.Effect<string | null, never, RuntimeContext>;
   /** The conversation before the message `text`, as text for a new conversation in place of a lost one. */
   readonly earlier: (text: string) => Effect.Effect<string, never, RuntimeContext>;
   /**
@@ -1453,20 +1451,11 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         context.generation === 0 ? undefined : yield* host.conversations.get(context.generation);
 
       const { from, sessionId } = context;
-      const borrowed = known === undefined && from?.elsewhere === true ? yield* host.borrow : null;
 
-      const copied = async () => {
-        if (from === null || sessionId === null) return;
-
-        if (from.elsewhere)
-          return borrowed === null
-            ? undefined
-            : PiFork.importInto(harness, borrowed, agent, ctx).catch(() => undefined);
-
-        return PiFork.forkAt(harness, { sessionId, at: from.at }, agent, ctx).catch(
-          () => undefined,
-        );
-      };
+      const copied = async () =>
+        from === null || sessionId === null
+          ? undefined
+          : copyAt(harness, { sessionId, at: from }, agent, ctx).catch(() => undefined);
 
       const conversation = yield* Effect.tryPromise({
         try: async () => {
@@ -1961,17 +1950,3 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       return session;
     }),
 });
-
-/** The messages of a conversation of this thread up to `at`, for a fork in another thread. */
-export const lend = (storage: PiHost["storage"], point: { sessionId: string; at: string }) =>
-  Effect.tryPromise(async () => {
-    const harness = await Harness.open(
-      await openDurableObjectSqliteStorage(storage),
-      { models: createModels(), registry: createRegistry(), readOnly: true },
-      BACKGROUND_CONTEXT,
-    );
-
-    return PiFork.exportAt(harness, point, BACKGROUND_CONTEXT).finally(() =>
-      harness.close(BACKGROUND_CONTEXT),
-    );
-  });

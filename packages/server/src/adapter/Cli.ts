@@ -45,8 +45,6 @@ export interface CliHost {
   /** The newest running cost total a CLI conversation reported, and which conversation. */
   readonly costSeen: Effect.Effect<CostSeen | undefined, never, RuntimeContext>;
   readonly saveCostSeen: (seen: CostSeen) => Effect.Effect<void, never, RuntimeContext>;
-  /** Bring the files of a conversation from the thread that this one is a fork of. */
-  readonly borrow: Effect.Effect<void, never, RuntimeContext>;
   /** The conversation before the message `text`, as text for a CLI that has lost its own copy. */
   readonly earlier: (text: string) => Effect.Effect<string, never, RuntimeContext>;
 }
@@ -370,7 +368,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
       }
 
-      // Where the conversation stands: a rewind or a fork can go on from here (`SessionPoints`).
+      // Where the conversation stands: a rewind can go on from here (`SessionPoints`).
       if (
         (line.type === "assistant" || line.type === "user") &&
         line.session_id !== undefined &&
@@ -641,25 +639,6 @@ const claudeFlags = ({
 /** Where Claude Code keeps its conversations: a folder for each directory it ran in. */
 const CLAUDE_TALKS = "/root/.claude/projects";
 
-/** The most bytes of a packed conversation that go to another thread. */
-const TALK_LIMIT = 15_000_000;
-
-/** Shell: the files of a conversation, packed, in base64. It prints nothing when they are not there. */
-export const packTalk = (sessionId: string, root = CLAUDE_TALKS) =>
-  [
-    `cd ${root} 2>/dev/null || exit 0`,
-    // The folder of that name has the long tool results that the conversation points to.
-    // Each folder's name starts with "-", which is an option without the "./".
-    `set -- ./*/${quote(sessionId)}.jsonl ./*/${quote(sessionId)}/`,
-    `[ -f "$1" ] || exit 0`,
-    `[ -d "$2" ] || set -- "$1"`,
-    `p=$(mktemp); tar -czf "$p" "$@" && [ "$(wc -c < "$p")" -le ${TALK_LIMIT} ] && base64 -w0 "$p"; rm -f "$p"`,
-  ].join("\n");
-
-/** Shell: put what `packTalk` printed, on stdin, in its place. */
-export const unpackTalk = (root = CLAUDE_TALKS) =>
-  `mkdir -p ${root} && base64 -d | tar -C ${root} -xzf -`;
-
 /** See `CliSpec.find`. */
 export const findTalk = (sessionId: string, at: string | null, root = CLAUDE_TALKS) =>
   [
@@ -800,7 +779,7 @@ const cliAdapter =
       Effect.sync(() => {
         let sessionId = context.sessionId;
         /** The conversation to copy, until the CLI says the id of the copy. */
-        let copyOf = context.from === null ? null : { ...context.from, sessionId };
+        let copyOf = context.from === null ? null : { at: context.from, sessionId };
         let turnId = "";
         let lastText = "";
         /** A turn answered here without the CLI, such as `/compact` where it has none. */
@@ -831,21 +810,17 @@ const cliAdapter =
             // The CLI keeps its conversations on the workspace disk. A workspace that
             // started from the image (no snapshot, or a new image) has none, and a resume
             // of a missing conversation fails. The CLI gets the conversation as text then.
-            const look = Effect.suspend(() =>
+            const found =
               sessionId === null
-                ? Effect.succeed(null)
-                : host
-                    // The open process writes what the conversation cost when it ends.
-                    .sh(`${copy === null ? "" : END_OPEN}${spec.find(sessionId, copy?.at ?? null)}`)
-                    .pipe(Effect.map((out) => (out.exitCode === 0 ? out.output.trim() : null))),
-            );
-
-            let found = yield* look;
-
-            if (found === null && copy?.elsewhere === true) {
-              yield* host.borrow;
-              found = yield* look;
-            }
+                ? null
+                : yield* (
+                    host
+                      // The open process writes what the conversation cost when it ends.
+                      .sh(
+                        `${copy === null ? "" : END_OPEN}${spec.find(sessionId, copy?.at ?? null)}`,
+                      )
+                      .pipe(Effect.map((out) => (out.exitCode === 0 ? out.output.trim() : null)))
+                  );
 
             const lost = sessionId !== null && found === null;
 
