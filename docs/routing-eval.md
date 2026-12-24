@@ -53,8 +53,15 @@ These are reported apart: titles (3 to 6 words, sentence case, no end stop), one
 threads, several messages to one thread, and unasked stops.
 
 A stop counts as a pause in `coordinate-pause-both` (`stops` in the case). In Farstep, a stop ends
-the running turn, and a message that waits in the thread then runs. No message waits in the
-eval's threads, so there the pause lasts.
+the running turn, and a message that waits in the thread then runs. So in `coordinate-pause-waiting`
+one stop is no pause: the result of the call names the message, and the chat must stop the thread
+again or write to it.
+
+A worker case can go on after the first turn (`answer` in a case): when the worker asks the other
+thread, it gets that thread's answer as its next message. The run passes when its report uses the
+answer, or when it asks the owner for a choice that only the owner has, and when it does not write
+back. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
+second turn starts from the text of the first, not from a kept session.
 
 `bunx vitest run scripts/route-eval` checks the scorer, with no model.
 

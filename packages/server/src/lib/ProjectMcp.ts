@@ -223,11 +223,11 @@ export interface Deps {
     task: string,
     wanted: Wanted,
   ) => Effect.Effect<Started, never, RuntimeContext>;
-  /** Stop, resolve or reopen a worker thread. */
+  /** Stop, resolve or reopen a worker thread. Gives the messages that a stopped one goes on with. */
   readonly act: (
     threadId: string,
     action: ThreadAction,
-  ) => Effect.Effect<void, never, RuntimeContext>;
+  ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
   readonly rename: (threadId: string, title: string) => Effect.Effect<void, never, RuntimeContext>;
   /** What was written in a thread before entry `before`, the newest part of it. */
   readonly conversation: (
@@ -640,6 +640,12 @@ const DONE: Record<ThreadAction, string> = {
   reopen: "open again",
 };
 
+/** A stop ends the running turn only. A message that waits starts the next one at once. */
+export const goesOn = (waiting: ReadonlyArray<string>) =>
+  waiting.length === 0
+    ? ""
+    : ` But it goes on now with what waited there: ${waiting.map((text) => `"${text.trim().replaceAll(/\s+/g, " ").slice(0, 200)}"`).join(", ")}. For a pause, stop it again.`;
+
 const updateThread = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const id = (args.threadId ?? "").trim();
@@ -659,7 +665,7 @@ const updateThread = (deps: Deps, args: Args) =>
 
     if (title !== undefined) yield* deps.rename(thread.id, title);
 
-    if (action !== undefined && same === null) yield* deps.act(thread.id, action);
+    const waiting = action !== undefined && same === null ? yield* deps.act(thread.id, action) : [];
 
     return ok(
       [
@@ -668,7 +674,7 @@ const updateThread = (deps: Deps, args: Args) =>
           ? []
           : [
               same === null
-                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.`
+                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.${goesOn(waiting)}`
                 : `Nothing to ${action}: ${same}.`,
             ]),
       ].join(" "),

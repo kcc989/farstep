@@ -2594,7 +2594,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (action === "stop") return target.stop("the project chat");
 
-              return action === "resolve" ? target.resolve() : target.reopen();
+              return (action === "resolve" ? target.resolve() : target.reopen()).pipe(
+                Effect.as([]),
+              );
             },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),

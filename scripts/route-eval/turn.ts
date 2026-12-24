@@ -39,8 +39,7 @@ export const turnOf = (caller: Caller, ending: Ending) => {
       texts.push(step.text);
 
       for (const { args, name } of step.calls) {
-        const before = calls.flatMap((call) => (call.handoff === null ? [] : [call.handoff]));
-        const call = { name, args, ...answer(caller, name, args, before) };
+        const call = { name, args, ...answer(caller, name, args, calls) };
 
         answered.push(call);
         calls.push(call);
@@ -87,6 +86,7 @@ const ResultLine = Schema.fromJsonString(
     type: Schema.Literal("result"),
     result: Schema.optional(Schema.String),
     is_error: Schema.optional(Schema.Boolean),
+    total_cost_usd: Schema.optional(Schema.Number),
   }),
 );
 

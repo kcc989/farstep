@@ -6081,7 +6081,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** End the running turn. What waits in the queue goes on after it. */
-        stop: (by: string | null) => endTurn((current) => current.queue, true, by),
+        /** Gives the messages that wait here: the thread goes on with them. */
+        stop: (by: string | null) =>
+          Effect.gen(function* () {
+            const { queue } = yield* meta;
+
+            yield* endTurn((current) => current.queue, true, by);
+
+            return queue.map(({ text }) => text);
+          }),
 
         /**
          * Start the workspace ahead of a message. A thread that never ran a turn has no
