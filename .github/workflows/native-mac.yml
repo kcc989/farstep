@@ -18,6 +18,7 @@ on:
       - scripts/contract-check.ts
       - scripts/mac-flows.ts
       - .github/workflows/native-mac.yml
+      - "!native/mac/**/*.md"
   push:
     branches: [main]
     paths:
