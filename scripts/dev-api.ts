@@ -38,12 +38,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import {
-  type AgentEdit,
-  BUTTONS_TARGET,
-  HOST_TARGET,
-  INSTRUCTIONS_TARGET,
-} from "@farstep/contract/AgentEdit";
+import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -1338,12 +1333,6 @@ addThread(
       text: "Proposed: Buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
-    Entry.cases.Notice.make({
-      id: "e12",
-      at: now - 1 * MINUTE,
-      text: "Blocked: api.example.com",
-      edit: { projectId, editId: "edt_host" },
-    }),
   ],
 );
 
@@ -1386,24 +1375,7 @@ const agentEdit = (
   };
 };
 
-const blockedHost = agentEdit(
-  "edt_host",
-  `${HOST_TARGET}api.example.com`,
-  "An agent tried to reach api.example.com, and the network access blocked it.",
-  null,
-  "api.example.com",
-  1,
-);
-
 agentEdits.set("proj_farstep", [
-  {
-    ...blockedHost,
-    edit: {
-      ...blockedHost.edit,
-      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
-      state: "proposed",
-    },
-  },
   agentEdit(
     "edt_rule",
     INSTRUCTIONS_TARGET,
@@ -1822,6 +1794,20 @@ addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.",
     stopped: false,
     page: false,
   }),
+});
+
+const HOSTS = {
+  hosts: ["api.stripe.com", "shopfiles.blob.core.windows.net"],
+  environment: "Default",
+};
+
+addAsking("thr_network", "Import the old invoices", "Import last year's invoices from the shop.", {
+  tool: "mcp__project__network_request",
+  input: JSON.stringify(HOSTS),
+  card: ApprovalCards.hostsCard(
+    HOSTS,
+    "Stripe has the list of invoices, and the shop keeps their PDF files in its own storage at Microsoft. Without both I can import the amounts from your export, but not the files.",
+  ),
 });
 
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
@@ -4827,18 +4813,7 @@ const handlers = Api.toLayer({
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
         else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
-        else if (target.startsWith(HOST_TARGET)) {
-          const host = target.slice(HOST_TARGET.length);
-
-          for (const [index, environment] of environments.entries())
-            environments[index] = {
-              ...environment,
-              allowedHosts: [
-                ...environment.allowedHosts.filter((item) => item !== host),
-                ...(text === null ? [] : [host]),
-              ],
-            };
-        } else if (text === null) filesOf(key).delete(target);
+        else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 

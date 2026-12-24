@@ -188,6 +188,7 @@ const SCENES: &[Scene] = &[
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
+    ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),
     ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
     ("models", |s| open_settings(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),

@@ -41,7 +41,6 @@ import {
   isPackageHost,
   isRead,
   requestAllowed,
-  worthAsking,
 } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
@@ -197,6 +196,7 @@ import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -310,14 +310,18 @@ const forward = (
   headers: Headers,
   /** What a check already read from the request's body, and has to be sent in its place. */
   body: BodyInit | null = request.body,
+  /** What to give back in place of the answer. */
+  then: (answer: Response) => Promise<Response> = (answer) => Promise.resolve(answer),
 ) =>
-  Effect.tryPromise(() =>
-    fetch(request.url, {
-      method: request.method,
-      headers,
-      body: request.method === "GET" || request.method === "HEAD" ? null : body,
-      redirect: "manual",
-    }),
+  Effect.tryPromise(async () =>
+    then(
+      await fetch(request.url, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? null : body,
+        redirect: "manual",
+      }),
+    ),
   ).pipe(
     Effect.map((response) => HttpServerResponse.fromWeb(response)),
     Effect.orElseSucceed(() =>
@@ -1866,29 +1870,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only. Tell the owner which host you need. Do not guess what the page holds`,
             );
 
-          const { projectId, threadId } = props;
-
-          const asks =
-            projectId !== null &&
-            threadId !== null &&
-            props.ci === undefined &&
-            props.reviewer !== true &&
-            worthAsking(url.hostname, request.headers.get("sec-fetch-dest"));
-
-          // Before the answer: work that is left when a request ends is dropped.
-          if (asks) yield* askForHost(projectId, threadId, url.hostname, environment?.name ?? null);
+          const mayAsk =
+            props.threadId !== null && props.ci === undefined && props.reviewer !== true;
 
           return denied(
             `${
               isPackageHost(policy, url.hostname)
                 ? `host ${url.hostname} is for downloads only: to send to it, the environment must list it`
                 : `host ${url.hostname} is not in the environment's allowed hosts`
-            }${asks ? ". The owner can allow it, on a card in the chat or in the environment's settings. Say in your answer that you need this host, and go on with what does not need it" : ""}`,
+            }${mayAsk ? ". Go on without it if you can. Only if the work cannot be finished without it, ask the owner with the network_request tool" : ""}`,
           );
         }
 
         const headers = new Headers(request.headers);
         let body: BodyInit | null = request.body;
+        let download = false;
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
@@ -1951,6 +1947,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           let workflows = true;
 
           if (server != null) {
+            download = GitHubDownloads.isDownload(server, request.method, url);
+
             const asked =
               props.system === true || props.threadId === null
                 ? null
@@ -2008,7 +2006,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
         }
 
-        const answered = yield* forward(request, headers, body);
+        const answered = yield* forward(
+          request,
+          headers,
+          body,
+          download ? GitHubDownloads.open : undefined,
+        );
 
         // Only this proxy says where a page is from, never the page's own server.
         const response =
@@ -2413,6 +2416,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           // The person answered a card a moment ago; the card does not say who.
           grantMerges: (until, allPaths) =>
@@ -3485,8 +3489,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
           );
 
-    /** The environment's hosts with this one or without it. A project with none gets one. */
-    const setHost = (scope: string, host: string, on: boolean) =>
+    /** The environment's hosts with these or without them. A project with none gets one. */
+    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
       Effect.gen(function* () {
         const project = projects.getByName(scope);
         const { environmentId, name } = yield* project.get();
@@ -3504,10 +3508,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           envVars: "",
         };
 
-        const others = environment.allowedHosts.filter((item) => item !== host);
+        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
 
         yield* owner().saveEnvironment(
-          { ...environment, allowedHosts: on ? [...others, host] : others },
+          { ...environment, allowedHosts: on ? [...others, ...hosts] : others },
           {},
         );
 
@@ -3515,42 +3519,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return null;
       });
-
-    /** An agent wanted a host that is not allowed: the owner gets a card. */
-    const askForHost = (
-      projectId: string,
-      threadId: string,
-      host: string,
-      environment: string | null,
-    ) =>
-      Effect.gen(function* () {
-        const summary = yield* threads.getByName(threadId).summary();
-
-        if (summary === null || summary.projectId !== projectId) return;
-
-        const target = `${HOST_TARGET}${host}`;
-
-        yield* projects.getByName(projectId).askForHost(
-          {
-            id: newId("edt"),
-            at: Date.now(),
-            threadId,
-            threadTitle: summary.title,
-            title: AgentEdits.titleOf(target),
-            target,
-            reason: `An agent tried to reach ${host}, and the network access blocked it.`,
-            asks: `Commands and the browser can then read from ${host} and send data to it${
-              environment === null ? "" : `, in each project with the environment “${environment}”`
-            }.`,
-            state: "proposed",
-            patch: AgentEdits.patchOf(null, host),
-          },
-          host,
-        );
-      }).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.catchCause((cause) => Effect.logWarning("host not asked for", cause)),
-      );
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
@@ -3639,7 +3607,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Put `text` there. A string is why it was refused. */
     const writeTarget = (scope: string, target: string, text: string | null) =>
       target.startsWith(HOST_TARGET)
-        ? setHost(scope, target.slice(HOST_TARGET.length), text !== null)
+        ? setHosts(scope, [target.slice(HOST_TARGET.length)], text !== null)
         : target.startsWith(AUTOMATION_TARGET)
           ? projects
               .getByName(scope)

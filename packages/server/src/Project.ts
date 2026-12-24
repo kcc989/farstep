@@ -1080,7 +1080,6 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** Hosts that this object asked about, or found asked before. */
-      const hostsAsked = new Set<string>();
 
       /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
       const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
@@ -4384,35 +4383,6 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         addAgentEdit,
-
-        /**
-         * Ask the owner about a host that was blocked, with a card in the thread and the project
-         * chat: once for each host, and not again after a no.
-         */
-        askForHost: (edit: AgentEdit, host: string) =>
-          Effect.gen(function* () {
-            if (hostsAsked.has(host)) return;
-
-            // Before the first read: requests to one host come many at a time.
-            hostsAsked.add(host);
-
-            const edits = yield* agentEdits;
-
-            if (edits.some((item) => item.target === edit.target && item.state !== "applied"))
-              return;
-
-            const now = Date.now();
-            const asked = yield* lastHour("hosts-asked", now);
-
-            if (asked.length >= AgentEdits.HOST_LIMIT) {
-              hostsAsked.delete(host);
-
-              return;
-            }
-
-            yield* kv.put(RelayLog, "hosts-asked", { at: [...asked, now] });
-            yield* recordEdit(edit, { before: null, after: host }, `Blocked: ${host}`);
-          }),
 
         /** Addresses that a person, a search or a page named: agents may read them (Pages.ts). */
         notePages: (urls: ReadonlyArray<string>) => notePages(urls),

@@ -30,6 +30,7 @@ const RARE: Lists = new Map([
       "goal_read",
       "issue_update",
       "merge_grant",
+      "network_request",
       "settings_read",
       "settings_update",
       "thread_update",

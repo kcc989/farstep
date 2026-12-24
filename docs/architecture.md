@@ -322,9 +322,16 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
 ### Blocked hosts
 
 `Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
-`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
-Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
-hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+A refusal alone asks nobody: many programs try hosts that the work does not need. The agent goes on
+without the host, or asks with `network_request`: all hosts in one call, with a reason. The card
+(`hostsCard`) shows that reason as the agent's words, and beside each host what Farstep itself knows
+about its owner (`lib/HostOwner.ts`). The yes is for these hosts, whatever the reason says when the
+agent calls again. Cards from before are agent edits with the target `host:<name>`; Apply and Undo
+still work on them, and `customize` refuses the target.
+GitHub answers a request for an Actions log or artifact with a link to storage on
+`blob.core.windows.net`, where anyone can rent an address. `Egress` opens that link itself and gives
+back what is there (`lib/GitHubDownloads.ts`), so `gh run view --log-failed` works and the storage
+stays closed.
 Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
