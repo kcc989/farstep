@@ -151,11 +151,6 @@ import * as Team from "./lib/Team.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
-/** Runs one MCP event subscription's tick; set once the events host exists. */
-interface EventRunner {
-  run: (subscriptionId: string) => Effect.Effect<void, never, RuntimeContext>;
-}
-
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
 /** A thread that reads the change of another one: what it is told, its model and the commit. */
 interface Reader {
@@ -212,6 +207,8 @@ interface MergeNews {
 interface AutomationRunner {
   tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   fire: (job: Automations.Job) => Effect.Effect<void, never, RuntimeContext>;
+  /** The timer of a subscription to an MCP event. */
+  mcpTick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** When each recent message from one thread was sent. */
@@ -2056,6 +2053,7 @@ This project is shared, so it has no general memory: use only the project scope,
       const automationRunner: AutomationRunner = {
         tick: () => Effect.void,
         fire: () => Effect.void,
+        mcpTick: () => Effect.void,
       };
 
       // The name is from before automations: timers that wait now were set under it.
@@ -2072,6 +2070,37 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* automationRunner.fire(job);
         }),
       );
+
+      const mcpTick = yield* Alchemy.makeCallback(
+        "mcpEvents",
+        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
+          yield* automationRunner.mcpTick(payload.subscriptionId);
+        }),
+      );
+
+      const mcpEvents = McpEvents.make({
+        kv,
+        signed: (id) =>
+          signed(id).pipe(
+            Effect.map(({ server }) => server),
+            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
+          ),
+        allowed: (id) => Effect.map(reachById(id), (found) => found !== null),
+        address: (id) =>
+          Effect.gen(function* () {
+            const origin = Option.getOrNull(yield* kv.get(Schema.String, "public-origin"));
+
+            return origin === null
+              ? null
+              : `${origin}${McpEvents.PATH}${encodeURIComponent((yield* info).id)}/${id}`;
+          }),
+        schedule: (subscriptionId, afterMs) =>
+          mcpTick
+            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
+            .pipe(Effect.orDie),
+        cancel: (subscriptionId) => mcpTick.cancel(subscriptionId).pipe(Effect.orDie),
+        emit: (draft) => emit(draft),
+      });
 
       const automations = Automations.make({
         kv,
@@ -2129,10 +2158,13 @@ This project is shared, so it has no general memory: use only the project scope,
             ? tick.cancel(id)
             : tick.schedule(id, { ...schedule, payload: { taskId: id } })
           ).pipe(Effect.orDie),
+        mcp: mcpEvents,
       });
 
       automationRunner.tick = automations.tick;
       automationRunner.fire = automations.fire;
+      // The list first: it takes over the subscriptions from before automations had them.
+      automationRunner.mcpTick = (id) => Effect.andThen(automations.list, mcpEvents.tick(id));
 
       /** Webhooks of a GitHub repository go to the projects that the first space lists for it. */
       const noteGithub = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) =>
@@ -2512,56 +2544,6 @@ This project is shared, so it has no general memory: use only the project scope,
             .pipe(Effect.orDie);
         }),
       );
-
-      /* MCP events: each event starts work, like an automation. */
-      // The callback is made before the events host that it runs, so it reads it here.
-      const eventRunner: EventRunner = { run: () => Effect.void };
-
-      const eventTick = yield* Alchemy.makeCallback(
-        "mcpEvents",
-        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
-          yield* eventRunner.run(payload.subscriptionId);
-        }),
-      );
-
-      const events = McpEvents.make({
-        kv,
-        signed: (id) =>
-          signed(id).pipe(
-            Effect.map(({ connection, server }) => ({ server, name: connection.name })),
-            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
-          ),
-        schedule: (subscriptionId, afterMs) =>
-          eventTick
-            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
-            .pipe(Effect.ignore),
-        cancel: (subscriptionId) => eventTick.cancel(subscriptionId).pipe(Effect.ignore),
-        deliver: (subscription, title, task) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-            const requestId = `evt:${subscription.id}:${newId("e")}`;
-
-            if (project.kind === "conversation") {
-              yield* threads
-                .getByName(project.orchestratorId)
-                .send(
-                  task,
-                  requestId,
-                  yield* contextFor("orchestrator"),
-                  undefined,
-                  [],
-                  undefined,
-                  "event",
-                );
-
-              return;
-            }
-
-            yield* startWorker(title, task, requestId, "event");
-          }).pipe(Effect.ignore),
-      });
-
-      eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
 
       /** The thread whose agent asks to start one, or why it may not. */
       const starterOf = (from: string) =>
@@ -4156,6 +4138,16 @@ This project is shared, so it has no general memory: use only the project scope,
 
         automations: () => automations.list,
 
+        /** The connections whose events an automation can wait for. */
+        eventServers: () =>
+          Effect.map(reach, (all) =>
+            all.flatMap(({ connection }) =>
+              connection.status === "active"
+                ? [{ connectionId: connection.id, name: connection.name }]
+                : [],
+            ),
+          ),
+
         /** Create (id null) or change one. A string is why not; null: the id names none. */
         saveAutomation: (id: AutomationId | null, draft: AutomationDraft, routine?: string) =>
           Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true, routine)),
@@ -5071,38 +5063,40 @@ This project is shared, so it has no general memory: use only the project scope,
               );
           }),
 
-        mcpEventTypes: (id: McpConnectionId) => events.list(id),
+        mcpEventTypes: (id: McpConnectionId) => mcpEvents.list(id),
 
-        mcpSubscriptions: () => events.subscriptions,
-
-        mcpSubscribe: (
-          id: McpConnectionId,
-          event: string,
-          argumentsJson: string,
-          instructions: string,
-          publicBase: string | null,
-        ) =>
+        /** The same for an agent, which knows the server by its name. A string is why not. */
+        mcpEventsOf: (name: string) =>
           Effect.gen(function* () {
-            const project = yield* info;
+            const found = yield* reachByName(name);
 
-            return yield* events.subscribe(
-              id,
-              event,
-              argumentsJson,
-              instructions,
-              publicBase,
-              project.id,
+            if (found === null) {
+              const names = (yield* reach).map((item) => item.connection.name);
+
+              return `This project uses no server named ${name}. It uses: ${names.join(", ") || "none"}.`;
+            }
+
+            const connectionId = found.connection.id;
+
+            return yield* mcpEvents.list(connectionId).pipe(
+              Effect.map((types) => ({ connectionId, types })),
+              Effect.catchTag("McpEventsError", (cause) => Effect.succeed(cause.message)),
             );
           }),
 
-        mcpUnsubscribe: (subscriptionId: string) => events.unsubscribe(subscriptionId),
+        /** Where servers on the internet reach this deployment, from a request of a person. */
+        noteOrigin: (origin: string) =>
+          Effect.gen(function* () {
+            if (Option.getOrNull(yield* kv.get(Schema.String, "public-origin")) !== origin)
+              yield* kv.put(Schema.String, "public-origin", origin);
+          }),
 
         /** A webhook delivery from an MCP server, already routed by subscription id. */
         mcpWebhook: (
           subscriptionId: string,
           headers: { readonly id: string; readonly timestamp: string; readonly signature: string },
           body: string,
-        ) => events.webhook(subscriptionId, headers, body),
+        ) => Effect.andThen(automations.list, mcpEvents.webhook(subscriptionId, headers, body)),
 
         /** This project's layer: for one kind of thread, or (null) what both kinds share. */
         controls: (kind: ThreadSummary["kind"] | null) =>

@@ -4,12 +4,11 @@
 
 use rune::TextEdit;
 
-use crate::app::{Route, State, Update, navigate, run_job};
+use crate::app::{Route, State, Update, run_job};
 use crate::generated::contract::{
     AddMcpConnection, AddMcpConnectionPayload, AddMcpConnectionPayloadClient, AddMcpConnectionPayloadClientSignIn,
     CheckMcpConnection, McpConnection, McpGateway, McpGatewayServer, Project, RemoveMcpConnection,
-    RemoveMcpConnectionPayload, SetMcpGateway, SetMcpGatewayPayload, StartMcpSignIn, UnsubscribeMcpEvent,
-    UnsubscribeMcpEventPayload,
+    RemoveMcpConnectionPayload, SetMcpGateway, SetMcpGatewayPayload, StartMcpSignIn,
 };
 use crate::integrations::error_text;
 
@@ -83,8 +82,6 @@ pub enum News {
     Connections(Result<Vec<McpConnection>, String>),
     SignIn(Result<(String, String), String>),
     Gateway(Result<Box<Project>, String>),
-    /// An event no longer starts threads.
-    Stopped(Result<(), String>),
 }
 
 /// The project whose use of the connections is on show.
@@ -119,14 +116,7 @@ pub fn take(s: &mut State, news: News) {
             s.data.project = Some(*project);
             None
         }
-        News::Stopped(Ok(())) => {
-            navigate(s, s.route.clone());
-            None
-        }
-        News::Connections(Err(reason))
-        | News::SignIn(Err(reason))
-        | News::Gateway(Err(reason))
-        | News::Stopped(Err(reason)) => Some(reason),
+        News::Connections(Err(reason)) | News::SignIn(Err(reason)) | News::Gateway(Err(reason)) => Some(reason),
     };
     if failed.is_some() {
         s.plugins.notice = failed;
@@ -305,15 +295,6 @@ pub fn use_all_tools(s: &mut State, connection_id: &str) {
         for entry in entries.iter_mut().filter(|entry| entry.connection_id == connection_id) {
             entry.tools = None;
         }
-    });
-}
-
-/// The event starts no more threads.
-pub fn stop_event(s: &mut State, subscription_id: String) {
-    let Some(project_id) = project_on_show(s).map(|project| project.id.clone()) else { return };
-    call(s, move |client| {
-        let stopped = client.call::<UnsubscribeMcpEvent>(&UnsubscribeMcpEventPayload { project_id, subscription_id });
-        News::Stopped(stopped.map(drop).map_err(|e| error_text(e, "Could not stop it. Try again.")))
     });
 }
 

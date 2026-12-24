@@ -17,7 +17,6 @@ import { AppRoute, PluginsTab } from "../routes.ts";
 import { segments, toggle } from "../ui/Settings.ts";
 import { AgentEdits } from "./AgentEdits.ts";
 import { McpPage, monogram, shortUrl, statusText } from "./Mcp.ts";
-import { McpEvents } from "./McpEvents.ts";
 import { SkillsPage } from "./Skills.ts";
 import { Dropdown } from "./Dropdown.ts";
 
@@ -259,12 +258,6 @@ const ProjectConnections = Html.component({
                         .on("click", GatewayMessage.AllowedAll({ id: connection.id }))
                         .children("Allow all, also new ones"),
                 ),
-            !on || connection.status !== "active"
-              ? null
-              : McpEvents(h, {
-                  key: `events-${connection.id}`,
-                  props: { projectId: h.props.projectId, connectionId: connection.id },
-                }),
           );
       };
 
