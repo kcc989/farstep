@@ -97,12 +97,19 @@ const loadSignIn = LoadSignIn.make().pipe(
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
-/** The pages with a chat, and the inbox: another thread can stand beside them. */
-const besideFits = (route: AppRoute) =>
-  AppRoute.guards.Thread(route) ||
-  AppRoute.guards.Project(route) ||
-  AppRoute.guards.Chat(route) ||
-  AppRoute.guards.Inbox(route);
+/**
+ * A thread stands beside the inbox, which is of all projects, or beside a chat of its own project
+ * that is not the thread itself.
+ */
+const besideFits = (
+  route: AppRoute,
+  beside: { readonly projectId: string; readonly threadId: string },
+) =>
+  AppRoute.guards.Inbox(route) ||
+  (AppRoute.guards.Project(route) && route.params.projectId === beside.projectId) ||
+  (AppRoute.guards.Thread(route) &&
+    route.params.projectId === beside.projectId &&
+    route.params.threadId !== beside.threadId);
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
@@ -205,10 +212,7 @@ export const App = Html.component({
         if (isWindow(route)) return $.evolve({ route, drawer: false, search: false });
 
         // The page now shows the thread that was beside it, or is no place for one.
-        const keeps =
-          beside !== null &&
-          besideFits(route) &&
-          !(AppRoute.guards.Thread(route) && route.params.threadId === beside.threadId);
+        const keeps = beside !== null && besideFits(route, beside);
 
         const next = $.evolve({
           route,

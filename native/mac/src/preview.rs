@@ -54,6 +54,7 @@ pub fn open_staged(s: &mut State, file: &Staged) {
 }
 
 pub fn open(s: &mut State, file: Attachment, local: Option<PathBuf>) {
+    let local = local.or_else(|| crate::first::local_file(s, &file.path));
     let preview = Preview { file, local, text: None, failed: false, busy: false };
     let kind = preview.kind();
     let has_picture = s.thumbs.contains_key(&preview.file.path);
