@@ -584,7 +584,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
     let reacted = reactions::by_id(&entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
-    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let unsent = crate::first::unsent(s);
+    let working =
+        crate::first::waits(s) || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let at_rest = !working && s.data.thread.as_ref().is_some_and(|thread| thread.state != ThreadState::Resolved);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
@@ -637,7 +639,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                             .child(user_message(s, p, text, attachments))
                             .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
-                            .child(
+                            .children((!unsent).then(|| {
                                 // In the space below the bubble, out of the flow.
                                 turn_tools(
                                     false,
@@ -649,8 +651,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                                     ],
                                 )
                                 .mt(0.0)
-                                .pin(None, None, Some(0.0), Some(-28.0)),
-                            )
+                                .pin(None, None, Some(0.0), Some(-28.0))
+                            }))
                     }
                 }
             }

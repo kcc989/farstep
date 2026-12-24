@@ -67,7 +67,7 @@ It is on for every project and runs on each change. It does not run when a chang
 
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in **How to run it** what it needs.
 
-A failed scenario goes back to the thread by itself, for up to 3 rounds. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
+A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
 
 **To say what must always work**, add Markdown files to `.farstep/acceptance/` on the default branch. Each `##` heading is one scenario:
 

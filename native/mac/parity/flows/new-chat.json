@@ -1,0 +1,6 @@
+[
+  { "t": 0.2, "type": "tap", "key": "composer" },
+  { "t": 0.3, "type": "type", "text": "Plan a trip in May" },
+  { "t": 1.2, "type": "key", "name": "Enter" },
+  { "t": 1.4, "type": "mark", "name": "end" }
+]

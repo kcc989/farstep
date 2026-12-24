@@ -45,7 +45,10 @@ owner gets a card only when the verifier is off, or ran and did not pass.
 1. A thread ends a turn with a change: a change request on a stored repository, or its own
    pull request on GitHub.
 2. Each agent that is on, and whose patterns fit the change, reviews the newest commit.
-3. When no review runs, the open findings of high severity go to the thread as one message.
+3. When no review runs, the open findings of high severity go to the thread as one message. They
+   also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
+   `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
+   limit or a sign-in holds the thread.
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.

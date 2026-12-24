@@ -43,6 +43,8 @@ const FLOWS = {
   inbox: { scene: "home", shows: "Later · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
+  // The thread is open beside the list already, and changed two repositories.
+  "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
@@ -59,6 +61,9 @@ const FLOWS = {
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
   "model-menu": { scene: "thread", shows: "Extra high" },
+  // The chat is there with its message while the server still makes it.
+  "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
+  "new-chat-answer": { scene: "home", shows: "Updated the task list" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },

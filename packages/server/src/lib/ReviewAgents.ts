@@ -26,6 +26,7 @@ import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
+import { waitsWithReport } from "./Report.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -102,6 +103,9 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
  */
 export type Step = "wait" | "keep" | "start" | "ask" | "giveUp";
 
+/** What `next` reads of the thread that made the change. */
+type Author = Parameters<typeof waitsWithReport>[0] & Pick<ThreadSummary, "ask">;
+
 const BUSY: ReadonlyArray<ThreadSummary["state"]> = ["Working", "Landing", "Resolved"];
 
 /** What to do next with one agent's review of a thread's change. */
@@ -109,10 +113,10 @@ export const next = (
   agent: Pick<ReviewAgent, "enabled" | "fix" | "kind">,
   stored: Stored | null,
   change: Pick<Change, "head" | "patch">,
-  state: ThreadSummary["state"],
+  author: Author,
   now: number,
 ): Step => {
-  if (BUSY.includes(state)) return "wait";
+  if (BUSY.includes(author.state)) return "wait";
 
   // Off means that nothing runs, also when it asked for a fix before.
   if (!agent.enabled) return "wait";
@@ -144,8 +148,11 @@ export const next = (
 
   if (stored.rounds >= MAX_REVIEW_ROUNDS) return stored.gaveUp ? "wait" : "giveUp";
 
-  // The thread asked its owner something: the findings must not bury the question.
-  return state === "WaitingOnYou" ? "wait" : "ask";
+  // A card, an error or a sign-in holds the thread until a person acts. A report that says what the
+  // agent needs does not: most faults can be fixed without it.
+  return author.state === "WaitingOnYou" && (author.ask !== undefined || !waitsWithReport(author))
+    ? "wait"
+    : "ask";
 };
 
 /**
@@ -156,10 +163,10 @@ export const nextAsked = (
   agent: Parameters<typeof next>[0],
   stored: Stored | null,
   change: Parameters<typeof next>[2],
-  state: ThreadSummary["state"],
+  author: Author,
   now: number,
 ): Step => {
-  const step = next(agent, stored, change, state, now);
+  const step = next(agent, stored, change, author, now);
 
   const noResult =
     stored !== null &&
@@ -168,7 +175,9 @@ export const nextAsked = (
     // A record that says "running" for too long is a lost review.
     stored.state !== "done";
 
-  return step === "wait" && agent.enabled && !BUSY.includes(state) && noResult ? "start" : step;
+  return step === "wait" && agent.enabled && !BUSY.includes(author.state) && noResult
+    ? "start"
+    : step;
 };
 
 /** What agents know about reviews, so that they start one themselves and never ask for one. */
@@ -533,9 +542,15 @@ const findingsText = (reviews: ReadonlyArray<Stored>, branch: string) =>
 
 /**
  * The message that sends what is wrong to the thread that made the changes. `alone`: the
- * thread has one change, so the text need not say which repository it is about.
+ * thread has one change, so the text need not say which repository it is about. `needs`: what the
+ * thread waits for its owner with, which the next report replaces.
  */
-export const askText = (reviews: ReadonlyArray<Stored>, branch: string, alone: boolean) => {
+export const askText = (
+  reviews: ReadonlyArray<Stored>,
+  branch: string,
+  alone: boolean,
+  needs: string | null = null,
+) => {
   const repositories = [...new Set(reviews.map((stored) => stored.repository))];
 
   return [
@@ -556,6 +571,9 @@ export const askText = (reviews: ReadonlyArray<Stored>, branch: string, alone: b
       ),
     ),
     "Check each one against the code first. Fix it when it is right. When it is wrong, do not change the code for it: say why in your last message, and name the finding or scenario. The reviewer reads your answer and looks again. Commit your work; do not merge.",
+    needs === null
+      ? ""
+      : `The owner has not answered your last report yet:\n${block("last-report", needs)}\nDo not guess the answer. Fix what you can without it. If you still need it, report "blocked" again and say all that you need, because your new report replaces the last one.`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");
