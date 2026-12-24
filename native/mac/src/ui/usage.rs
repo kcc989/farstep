@@ -3,9 +3,10 @@
 
 use rune::{El, col, el, row};
 
+use super::cost;
 use super::parts::{label, quiet_button, window_head, window_page};
 use crate::app::{State, refresh_plan_usage};
-use crate::generated::contract::{PlanUsage, Provider, UsageRow};
+use crate::generated::contract::{PlanUsage, Provider, Role, UsageRow};
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 
@@ -125,7 +126,7 @@ fn card(p: &Palette) -> El {
     col().py(14.0).px(16.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()).border(1.0, p.line.c()).border_layout()
 }
 
-fn section_title(p: &Palette, title: &str) -> El {
+pub fn section_title(p: &Palette, title: &str) -> El {
     label(title, sans(14.0, 21.0, 600.0), p.ink.c())
 }
 
@@ -338,6 +339,9 @@ pub fn view(s: &State, p: &Palette) -> El {
     );
     let head = window_head(p, "Usage", &sub, None);
     let mut children = vec![plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
+    if s.data.me.as_ref().is_some_and(|me| me.role == Role::Admin) {
+        children.push(cost::section(s, p));
+    }
     if s.data.usage.is_none() {
         let text = if s.data.loaded { "Usage could not be read." } else { "Loading" };
         children.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));

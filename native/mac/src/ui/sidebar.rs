@@ -248,12 +248,15 @@ fn version_row(app: &State, p: &Palette) -> Option<El> {
     let known = crate::version::here();
     let run = known.update.as_ref().and_then(|update| update.run.as_ref()).map(|run| run.state);
     let ready = crate::update::ready(app).is_some();
+    // The next version can be out minutes after an update. It waits on General.
+    let newer =
+        known.update.as_ref().is_some_and(|update| !update.changes.is_empty() && update.calm.flatten() != Some(true));
     let text = match run {
         Some(UpdateState::Approve) => "Approve the update",
         Some(UpdateState::Working) => "Updating Farstep",
         Some(UpdateState::Failed) => "The update did not finish",
         _ if crate::update::away(app) && ready => "Install Farstep",
-        _ if ready || known.update.as_ref().is_some_and(|update| !update.changes.is_empty()) => "Update Farstep",
+        _ if newer || (ready && !crate::update::calm()) => "Update Farstep",
         _ if known.older == Some(Older::App) => "This app is older",
         _ if known.older == Some(Older::Deployment) => "The deployment is older",
         _ => return None,

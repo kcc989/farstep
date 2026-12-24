@@ -30,6 +30,7 @@ const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },
+  cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },

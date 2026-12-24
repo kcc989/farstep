@@ -495,6 +495,8 @@ pub struct State {
     pub seen: usize,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
+    /// The Cloudflare cost on the Usage page.
+    pub cost: crate::cost::Panel,
     /// The memory browser on Settings, Memory and on a project's settings.
     pub memory: crate::memory::Browser,
     /// The Context tab of the project chat.
@@ -732,6 +734,7 @@ impl Default for State {
             far_up: false,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
+            cost: crate::cost::Panel::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
@@ -896,6 +899,9 @@ pub enum Update {
     ControlsSaved(Option<Box<ControlsView>>),
     /// "Check now" read the plans again (`None`: the call failed).
     PlanUsage(Option<Vec<PlanUsage>>),
+    /// The Cloudflare cost, read for the Usage page, or after a press there.
+    CostRead(Result<crate::generated::contract::CloudflareCost, ()>),
+    CostChanged(Result<crate::generated::contract::CloudflareCost, String>),
     /// Preferences saved (as saved), or why not.
     PreferencesSaved(Result<Preferences, String>),
     /// A change on Models, Account or Team ended, or why it failed.
@@ -1011,6 +1017,9 @@ pub fn open_now(s: &mut State, route: Route) {
     s.read = true;
     crate::context::read_pages_now(s, &client());
     crate::principles::read_files_now(s, &client());
+    if s.route == Route::Usage {
+        crate::cost::read_now(s, &client());
+    }
     fill_forms(s);
     ask_thumbs(s, true);
     ask_favicons(s, true);
@@ -1051,6 +1060,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
+        s.cost = crate::cost::Panel::default();
         s.account = crate::account::Page::default();
         s.plugins = crate::plugins::Page::default();
         s.edits = crate::edits::Page::default();
@@ -1116,6 +1126,9 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     if !opened {
         crate::review::read_again(s);
+    }
+    if s.route == Route::Usage {
+        crate::cost::read(s);
     }
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
@@ -1861,6 +1874,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let signed_in = crate::deployments::poll(s);
     crate::update::when_idle(s, tx);
+    crate::update::when_pressed(s, tx);
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
@@ -2183,6 +2197,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(Err(reason)),
             Update::Account(result) => crate::account::settled(s, result),
             Update::Cloudflare(result) => crate::integrations::cloudflare_answered(s, result),
+            Update::CostRead(cost) => s.cost.cost = Some(cost),
+            Update::CostChanged(answer) => crate::cost::answered(s, answer),
             Update::PlanUsage(plans) => {
                 s.usage_refreshing = false;
                 if let Some(plans) = plans {

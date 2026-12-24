@@ -75,6 +75,8 @@ export const DeploymentUpdate = Schema.Struct({
   run: Schema.NullOr(UpdateRun),
   /** Missing: a server from before this, or a copy that cannot update itself. */
   signIn: Schema.optional(UpdateSignIn),
+  /** An update went in some hours ago or less: the sidebar does not ask for the next one yet. */
+  calm: Schema.optional(Schema.Boolean),
 });
 
 export type DeploymentUpdate = typeof DeploymentUpdate.Type;

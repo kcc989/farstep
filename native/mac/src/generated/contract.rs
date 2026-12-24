@@ -4364,6 +4364,8 @@ pub struct DeploymentUpdate {
     pub run: Option<UpdateRun>,
     #[serde(rename = "signIn", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub sign_in: Option<Option<UpdateSignIn>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub calm: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

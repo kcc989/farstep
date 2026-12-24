@@ -14,7 +14,7 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
-use crate::update::{Own, own, restart_now};
+use crate::update::{Own, calm, own, restart_now, restarting};
 use crate::version::{Known, Older, cancel, keep_sign_in, look, start};
 
 /// Which part under the row is open: a key in `State::open_steps`.
@@ -166,7 +166,7 @@ fn app_state(own: &Own) -> String {
         Own::Away => "Not in Applications, so it cannot update.".into(),
         Own::Checking => "Looking for a newer build.".into(),
         Own::Downloading(build) => format!("Downloading build {build}."),
-        Own::Newest(build) => format!("The newest, build {build}."),
+        Own::Newest(build) => format!("Up to date, build {build}."),
         Own::Failed(why) => why.clone(),
     }
 }
@@ -179,14 +179,14 @@ fn deployment_state(update: Option<&DeploymentUpdate>, admin: bool, older: bool)
     Some(match (&update.version, &update.problem, update.changes.len()) {
         (None, ..) => "Updated from where it was deployed. With GitHub Actions, sync your fork. From your own checkout, get the newest code and run the setup.".into(),
         (_, Some(problem), 0) => problem.clone(),
-        (_, _, 0) => "The newest.".into(),
+        (_, _, 0) => "Up to date.".into(),
                 _ => "An update is ready.".into(),
     })
 }
 
 /// What to do now, for the two together. The deployment goes first: it takes longer, and a restart
 /// of the app then ends the update.
-fn next(p: &Palette, known: &Known, own: &Own, admin: bool) -> El {
+fn next(s: &State, p: &Palette, known: &Known, own: &Own, admin: bool) -> El {
     let update = known.update.as_ref().filter(|_| admin);
     let checked = update.and_then(|update| {
         let time = ago(update.checked_at?.0, now_ms());
@@ -194,16 +194,19 @@ fn next(p: &Palette, known: &Known, own: &Own, admin: bool) -> El {
     });
     let checked = checked.unwrap_or_default();
     let updated = update.and_then(|update| update.run.as_ref()).is_some_and(|run| run.state == UpdateState::Done);
+    let going = restarting(s);
     if let Some(update) = update.filter(|update| !update.changes.is_empty()) {
         let offer = primary(p, if known.busy { "Starting" } else { "Update" }).key("deployment-update").on_press(start);
         let sub = format!("{} {checked}", behind_text(update));
         return line(p, None, "A new version is out", sub.trim(), [offer]);
     }
-    let restart = |text| primary(p, text).key("update-install").on_press(restart_now);
+    let restart =
+        |text| primary(p, if going { "Restarting" } else { text }).key("update-install").on_press(restart_now);
     let looking = known.busy || matches!(own, Own::Checking);
     let check = || soft_button(p, if looking { "Checking" } else { "Check now" }).key("deployment-look").on_press(look);
     match own {
-        Own::Ready(_) if updated => {
+        // Not when the app restarted for it a moment ago: then this is one more build.
+        Own::Ready(_) if updated && !calm() => {
             let sub = "The deployment is updated. Restart the app to finish. It opens on the same chat.";
             line(p, None, "One more step", sub, [restart("Restart")])
         }
@@ -238,7 +241,7 @@ fn next(p: &Palette, known: &Known, own: &Own, admin: bool) -> El {
         Own::Local if update.is_none_or(|update| update.version.is_none()) => {
             line(p, None, "This is a local build", "", [])
         }
-        _ => line(p, None, "This is the newest version", &checked, [check()]),
+        _ => line(p, None, "Farstep is up to date", &checked, [check()]),
     }
 }
 
@@ -252,7 +255,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         .filter(|run| run.state != UpdateState::Done || run.problem.is_some());
     let first = match update.zip(run) {
         Some((update, run)) => running(s, p, update, run, known.busy),
-        None => vec![next(p, &known, &own, admin)],
+        None => vec![next(s, p, &known, &own, admin)],
     };
     // Which one, when there are more.
     let here = (s.deployments.len() > 1).then(crate::config::here);

@@ -18,6 +18,7 @@ mod code;
 mod config;
 mod connect;
 mod context;
+mod cost;
 mod cron;
 mod customize;
 mod deployments;

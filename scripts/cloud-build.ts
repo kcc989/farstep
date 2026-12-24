@@ -35,7 +35,7 @@ import {
 import { RESOURCE_PREFIX, SANDBOX_SOURCE } from "../packages/server/src/lib/DeployConfig.ts";
 import { REGISTRY, published } from "./cloud-build/registry.ts";
 
-const CONTEXT = join(import.meta.dirname, "../packages/server/workspace");
+const CONTEXT = join(import.meta.dirname, "../packages/server/workspace/image");
 const PARTS = join(import.meta.dirname, "cloud-build");
 const WORKER = join(import.meta.dirname, "../packages/server/src/builder/worker.ts");
 

@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { fail, ok, tool } from "./ChangeTools.ts";
 import * as Goals from "./Goals.ts";
-import type { ToolCall } from "./MemoryMcp.ts";
+import type { ToolCall } from "./McpServer.ts";
 
 /**
  * The tools of the `project` server for goals. The project chat plans, a checker judges, and

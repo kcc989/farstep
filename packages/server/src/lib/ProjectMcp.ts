@@ -11,7 +11,7 @@ import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 import * as Explain from "./Explain.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
@@ -902,7 +902,7 @@ const updateIssue = (deps: Deps, wanted: number, args: Args) =>
   });
 
 /** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
+export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =>
   Effect.gen(function* (): Effect.fn.Return<ChangeTools.Result, never, RuntimeContext> {
     const tool = toolsFor(caller).find((item) => item.name === call.name);
 
@@ -1092,62 +1092,13 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       : fail(`No thread was started: ${started.reason}`);
   });
 
-const answer = (deps: Deps, caller: Caller, request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const reply = { jsonrpc: "2.0" as const, id: request.id };
-
-    if (request.method === "initialize")
-      return {
-        ...reply,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-project", version: "1.0.0" },
-        },
-      };
-
-    if (request.method === "ping") return { ...reply, result: {} };
-
-    if (request.method === "tools/list")
-      return {
-        ...reply,
-        result: { tools: RareTools.marked(PROJECT_SERVER, toolsFor(caller), caller.kind) },
-      };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, caller, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      const said = { content: [{ type: "text", text: result.text }], isError: result.isError };
-
-      return {
-        ...reply,
-        result:
-          result.structured === undefined
-            ? said
-            : { ...said, structuredContent: result.structured },
-      };
-    }
-
-    return {
-      ...reply,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, caller: Caller, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, caller, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, caller, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, caller: Caller, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-project",
+      tools: Effect.sync(() => RareTools.marked(PROJECT_SERVER, toolsFor(caller), caller.kind)),
+      call: (call) => callTool(deps, caller, call),
+    },
+    body,
+  );
