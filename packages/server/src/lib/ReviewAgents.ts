@@ -14,6 +14,7 @@ import {
   Review,
   REVIEW_FILE,
   type ReviewAgent,
+  reviewLabel,
   type RunNotes,
   Severity,
 } from "@farstep/contract/ReviewAgent";
@@ -314,6 +315,52 @@ export const submit = (stored: Stored, given: Result): Stored => {
   return given.proof === undefined
     ? ended
     : { ...ended, proof: Acceptance.worstFirst(given.proof), proofHead: stored.head };
+};
+
+const RESULT: Readonly<Record<Proof["result"], string>> = {
+  failed: "Failed",
+  blocked: "Could not run",
+  passed: "Passed",
+};
+
+const SEVERITY: Readonly<Record<Severity, string>> = { high: "High", medium: "Medium", low: "Low" };
+
+const inItem = (text: string) => text.replaceAll("\n", "\n  ");
+
+/**
+ * The result as the reviewer's own thread shows it, in Markdown. The call that gave it is folded
+ * away with the other steps. `before`: the review as it was, to tell what this round closed.
+ */
+export const resultText = (before: Stored, after: Stored) => {
+  const wasOpen = new Set(openFindings(before).map((finding) => finding.id));
+
+  const items =
+    after.proof !== undefined
+      ? after.proof.map((item) =>
+          item.result === "passed"
+            ? `- Passed: ${item.title}`
+            : `- **${RESULT[item.result]}: ${item.title}**\n\n  ${inItem(item.notes)}`,
+        )
+      : [
+          ...openFindings(after).map(
+            (finding) =>
+              `- **${SEVERITY[finding.severity]}: ${finding.title}**\n\n  \`${finding.path}:${finding.line}\`\n\n  ${inItem(finding.explanation)}`,
+          ),
+          ...after.findings
+            .filter((finding) => finding.status !== "open" && wasOpen.has(finding.id))
+            .map(
+              (finding) =>
+                `- ${finding.status === "fixed" ? "Fixed" : "Dismissed"}: ${finding.title}`,
+            ),
+        ];
+
+  return [
+    `### ${reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
+    after.summary,
+    items.join("\n"),
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
 };
 
 /** A reviewer's turn ended: the review is done, or it failed without a result. */

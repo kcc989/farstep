@@ -23,6 +23,71 @@ pub const MAX_ROUNDS: u32 = 3;
 /// The agent that runs the change (`VERIFIER.id`).
 pub const VERIFIER: &str = "verify";
 
+/// One part of a reviewer's task: Markdown, drawn on its own.
+#[derive(Debug, PartialEq)]
+pub struct BriefPart<'a> {
+    pub heading: Option<&'a str>,
+    pub text: String,
+}
+
+/// The task that Farstep gives a reviewer, as people read it (`Brief`).
+pub struct Brief<'a> {
+    pub title: String,
+    pub parts: Vec<BriefPart<'a>>,
+}
+
+/// The name in a line that is only `<name>`.
+fn tag_in(line: &str) -> Option<&str> {
+    let name = line.strip_prefix('<')?.strip_suffix('>')?;
+    let fits =
+        name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    fits.then_some(name)
+}
+
+/// Takes the message that starts a reviewer apart (`briefOf`): Markdown would hide its tags with
+/// the text after them, so a line "Name:" with a tag under it becomes a heading.
+pub fn brief_of(message: &str) -> Brief<'_> {
+    let (first, rest) = message.trim().split_once("\n\n").unwrap_or((message.trim(), ""));
+    let mut parts = Vec::new();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut heading = None;
+    let mut tag: Option<&str> = None;
+    for line in rest.split('\n') {
+        let name = lines.last().and_then(|name| name.strip_suffix(':'));
+        match (tag, tag_in(line), name) {
+            (None, Some(opened), Some(name)) => {
+                lines.pop();
+                push_part(&mut parts, &mut lines, heading.take());
+                heading = Some(name);
+                tag = Some(opened);
+            }
+            (Some(open), ..) if line.strip_prefix("</").and_then(|end| end.strip_suffix('>')) == Some(open) => {
+                push_part(&mut parts, &mut lines, heading.take());
+                tag = None;
+            }
+            _ => lines.push(line),
+        }
+    }
+    push_part(&mut parts, &mut lines, heading);
+    Brief { title: without_thread(first), parts }
+}
+
+fn push_part<'a>(parts: &mut Vec<BriefPart<'a>>, lines: &mut Vec<&str>, heading: Option<&'a str>) {
+    let text = lines.join("\n").trim().to_owned();
+    lines.clear();
+    if !text.is_empty() {
+        parts.push(BriefPart { heading, text });
+    }
+}
+
+/// The id of a thread says nothing to a person.
+fn without_thread(line: &str) -> String {
+    const NAMED: &str = " of the thread thr_";
+    let Some((before, after)) = line.split_once(NAMED) else { return line.to_owned() };
+    let rest = after.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    format!("{before}{rest}")
+}
+
 /// What the change's card has open.
 #[derive(Default)]
 pub struct Card {
@@ -405,4 +470,34 @@ pub fn delete(s: &mut State) {
             .map(|agents| (agents, None))
             .map_err(|e| error_text(e, "It was not deleted. Try again."))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same message as in `ReviewAgent.test.ts`.
+    #[test]
+    fn a_brief_hides_no_text_behind_a_tag() {
+        let message = [
+            "Check the change \"Add import\" of the thread thr_a1b2 in kcc989/notes.",
+            "The commit abc is checked out in /workspace/notes.",
+            "What the author was asked to do:\n<task>\nImport notes:\n<b>\n\n```sh\nbun dev\n</task>",
+            "Your notes:\n<how-to-run>\n- `bun dev`\n</how-to-run>",
+            "Open findings:\n- f1",
+        ]
+        .join("\n\n");
+        let brief = brief_of(&message);
+        let part = |heading, text: &str| BriefPart { heading, text: text.to_owned() };
+        assert_eq!(brief.title, "Check the change \"Add import\" in kcc989/notes.");
+        assert_eq!(
+            brief.parts,
+            [
+                part(None, "The commit abc is checked out in /workspace/notes."),
+                part(Some("What the author was asked to do"), "Import notes:\n<b>\n\n```sh\nbun dev"),
+                part(Some("Your notes"), "- `bun dev`"),
+                part(None, "Open findings:\n- f1"),
+            ]
+        );
+    }
 }

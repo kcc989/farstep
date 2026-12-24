@@ -1,6 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { briefOf } from "@farstep/contract/ReviewAgent";
 import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
@@ -1762,6 +1763,41 @@ const unansweredLine = (h: H) =>
     .class("msg-unanswered")
     .children("Farstep read this and did not reply. Write @Farstep for an answer.");
 
+/** The task that Farstep gives a reviewer: one line, which opens to the whole text. */
+const briefCard = (h: H, id: string, text: string) => {
+  const { title, parts } = briefOf(text);
+
+  return h.div
+    .class("thread-message")
+    .children(
+      h.div.class("thread-message-head").children(h.span.children("Task from Farstep")),
+      h.div.class("brief-title").children(title),
+      parts.length === 0
+        ? null
+        : h.details
+            .class("steps")
+            .children(
+              h.summary
+                .class("steps-summary")
+                .children("Show the full task", icon(h, "chevronRight", 12, 2.4)),
+              h.div
+                .class("brief-parts")
+                .children(
+                  parts.map((part, index) =>
+                    h.section
+                      .key(String(index))
+                      .children(
+                        part.heading === null
+                          ? null
+                          : h.h3.class("brief-heading").children(part.heading),
+                        prose(h, `${id}-${index}`, part.text),
+                      ),
+                  ),
+                ),
+            ),
+    );
+};
+
 /** Below a message that the project chat passed on: where it is from, and what the chat adds. */
 const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -1783,6 +1819,8 @@ const turnTools = (
   /** The newest reply; `again` when the message it answers is the person's own. */
   last: boolean,
   again: boolean,
+  /** Farstep wrote the message, so there is nothing of the person's to edit. */
+  brief: boolean,
 ): Content | null => {
   if (block.kind === "user")
     return h.div
@@ -1791,7 +1829,7 @@ const turnTools = (
         h.span.class("turn-time").children(clockTime(block.entry.at)),
         reactTool(h, ui, block.entry.id, block.entry.reactions),
         copyTool(h, ui, block.entry.id, block.entry.text),
-        isOwn(block.entry.author, ui.me)
+        !brief && isOwn(block.entry.author, ui.me)
           ? turnTool(
               h,
               "pen",
@@ -2938,6 +2976,12 @@ const transcript = (
       block !== lastReply &&
       (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
 
+    // A person can ask a reviewer something too: that is a message like any other.
+    const brief =
+      block.kind === "user" &&
+      view.summary?.kind === "reviewer" &&
+      block.entry.relayed !== undefined;
+
     const body: TranscriptContent = (() => {
       switch (block.kind) {
         case "user":
@@ -2948,6 +2992,8 @@ const transcript = (
                 messageAttachments(h, projectId, block.entry.attachments),
                 editBox(h, ui.editing.text, ui.editing.files),
               );
+
+          if (brief) return briefCard(h, block.entry.id, block.entry.text);
 
           return h.div
             .class("msg-user-body")
@@ -3078,6 +3124,7 @@ const transcript = (
         "block",
         `block-${block.kind}`,
         block.kind === "said" && "block-user",
+        brief && "block-brief",
         middle && "block-middle",
         ui.menu === `react:${blockKey(block)}` && "block-menu-open",
       )
@@ -3088,7 +3135,7 @@ const transcript = (
           : null,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
-          : turnTools(h, block, ui, block === lastReply, again),
+          : turnTools(h, block, ui, block === lastReply, again, brief),
       );
   });
 

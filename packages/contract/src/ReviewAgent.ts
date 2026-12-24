@@ -326,6 +326,57 @@ export const worstResult = (
 export const runningText = (review: Pick<Review, "agentId" | "agentName">) =>
   `${review.agentName} is ${review.agentId === VERIFIER.id ? "testing" : "reading"} this change`;
 
+/** The task that Farstep gives a reviewer, as people read it. */
+export interface Brief {
+  /** What the reviewer does, in one line. */
+  readonly title: string;
+  /** Markdown, each part on its own: a code block that one leaves open does not reach the next. */
+  readonly parts: ReadonlyArray<{ readonly heading: string | null; readonly text: string }>;
+}
+
+const OPENS = /^<([a-z][a-z-]*)>$/;
+
+/**
+ * Takes the message that starts a reviewer apart. The agent needs its tags, which Markdown would
+ * hide with the text after them: a line "Name:" with a tag under it becomes a heading here.
+ */
+export const briefOf = (message: string): Brief => {
+  const [first = "", ...rest] = message.trim().split("\n\n");
+  const parts: Array<{ heading: string | null; text: string }> = [];
+  let lines: Array<string> = [];
+  let heading: string | null = null;
+  let tag: string | null = null;
+
+  const end = () => {
+    const text = lines.join("\n").trim();
+
+    if (text !== "") parts.push({ heading, text });
+
+    lines = [];
+    heading = null;
+  };
+
+  for (const line of rest.join("\n\n").split("\n")) {
+    const opened: string | undefined = tag === null ? OPENS.exec(line)?.[1] : undefined;
+    const name = lines.at(-1);
+
+    if (opened !== undefined && name?.endsWith(":") === true) {
+      lines.pop();
+      end();
+      heading = name.slice(0, -1);
+      tag = opened;
+    } else if (tag !== null && line === `</${tag}>`) {
+      end();
+      tag = null;
+    } else lines.push(line);
+  }
+
+  end();
+
+  // The id says nothing to a person.
+  return { title: first.replace(/ of the thread thr_\w+/, ""), parts };
+};
+
 /** Findings as line comments, to show in the review pane or to send to an agent. */
 export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray<ReviewComment> =>
   findings.slice(0, MAX_REVIEW_COMMENTS).map((finding) => ({

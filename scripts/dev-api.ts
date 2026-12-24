@@ -3659,10 +3659,35 @@ addThread(
     Entry.cases.User.make({
       id: "rv1",
       at: now - 9 * MINUTE,
-      text: 'Review the change "Fix Safari export button".',
+      relayed: "review",
+      text: [
+        'Review the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.',
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff and its commits are in /workspace/farstep-review/commits.txt.",
+        "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n\n- Fix it in `Export.ts`\n- Try a call again after a **429**, and wait as long as `Retry-After` says\n</task>",
+        "What the author says about it:\n<author-report>\nThe button works in Safari, and a call that was refused is tried again.\n</author-report>",
+      ].join("\n\n"),
+    }),
+    Entry.cases.ToolCall.make({
+      id: "rv2",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      name: "read",
+      input: '{"path":"/workspace/farstep-review/change.diff"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "rv3",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      output: "diff --git a/packages/server/src/lib/Retry.ts b/packages/server/src/lib/Retry.ts",
+      isError: false,
     }),
     Entry.cases.Assistant.make({
-      id: "rv2",
+      id: "rv4",
+      at: now - 5 * MINUTE,
+      text: "### 2 open findings\n\nI checked the retry rules and their callers.\n\n- **High: A Retry-After date makes the wait NaN, so it is dropped**\n\n  `packages/server/src/lib/Retry.ts:24`\n\n  Parse the date and wait for the time that is left.\n- **Medium: The jitter can make the first wait longer than the limit**\n\n  `packages/server/src/lib/Retry.ts:16`\n\n  Cap the wait after the jitter.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "rv5",
       at: now - 5 * MINUTE,
       text: "The review is saved: one high finding and one medium finding.",
     }),
