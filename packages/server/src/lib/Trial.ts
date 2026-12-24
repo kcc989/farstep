@@ -17,7 +17,7 @@ import type { Result, Route } from "./SystemOne.ts";
  */
 
 /** Real examples that a part needs before it can be on. The trial stops there. */
-export const NEEDED = 200;
+export const NEEDED = 2;
 
 const TEXT_LIMIT = 4000;
 

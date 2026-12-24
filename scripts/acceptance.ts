@@ -2672,6 +2672,144 @@ process.exit(1);
       return;
     }
 
+    case "trial": {
+      // Temporary, for one test deployment: System One from off to a trial to on.
+      yield* offerOnly("openrouter-key");
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("trial needs a model: store a key first.");
+
+      const project = yield* newProject(`acceptance-trial-${Date.now()}`);
+      const chat = project.orchestratorId;
+      const name = `trial-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(yield* client.GetModelSettings({}), credential.provider)[0] ??
+            DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const trials = client.ListTrials();
+      const show = (label: string, value: unknown) =>
+        Effect.sync(() => {
+          console.log(`${label}: ${JSON.stringify(value)}`);
+        });
+
+      const lines = (entries: ReadonlyArray<Entry>) =>
+        entries.map((entry) => {
+          const text = "text" in entry ? entry.text : "name" in entry ? entry.name : "";
+          const more = "title" in entry ? entry.title : "";
+
+          return `${entry._tag} ${more} ${text}`.replaceAll(/\s+/g, " ").slice(0, 400);
+        });
+
+      /** Sends a message to the chat, waits until all is quiet, and shows what is new. */
+      const say = (text: string, to: ThreadId = chat) =>
+        Effect.gen(function* () {
+          const before = (yield* transcript(to)).length;
+          const from = Date.now();
+
+          yield* send(to, text);
+
+          let routedMs: number | null = null;
+
+          for (;;) {
+            yield* Effect.sleep("2 seconds");
+
+            const fresh = (yield* transcript(to)).slice(before);
+            const threads = yield* client.ListThreads({ projectId: project.id });
+            const first = fresh.find(Entry.guards.Routed);
+            const asked = fresh.find(Entry.guards.User);
+
+            if (first !== undefined && asked !== undefined) routedMs = first.at - asked.at;
+
+            const quiet = threads.every(({ state }) => settled(state));
+
+            if ((quiet && Date.now() - from > 15_000) || Date.now() - from > 8 * MINUTE) {
+              yield* show(`\n## ${text}`, { routedMs, ms: Date.now() - from });
+              for (const line of lines(fresh)) console.log(`   ${line}`);
+
+              for (const { id, kind, title, state, report } of threads)
+                if (kind === "worker") yield* show("   thread", { id, title, state, report });
+
+              return { fresh, threads, routedMs };
+            }
+          }
+        });
+
+      const mode = (value: "off" | "trial" | "on") =>
+        Effect.gen(function* () {
+          yield* client.SetTrial({ part: "routes", mode: value });
+
+          return yield* client.SetTrial({ part: "results", mode: value });
+        });
+
+      const early = yield* mode("on");
+
+      yield* show(
+        "on before a trial is refused",
+        early.map((trial) => trial.mode),
+      );
+      yield* mode("trial");
+
+      yield* say("Add a file tides.md that explains in five lines how tides work.");
+      yield* say("Add a file bees.md with five facts about how bees find flowers.");
+      yield* say("The tides text must also say why spring tides are higher.");
+      yield* Effect.sleep("10 seconds");
+
+      for (const { open } of yield* trials)
+        for (const { key, text, now, small } of open) {
+          yield* show("differs", { text, now, small });
+          yield* client.JudgeTrial({ key, right: "small" });
+        }
+
+      yield* show("after the trial", yield* trials);
+      yield* show(
+        "turned on",
+        (yield* mode("on")).map((trial) => trial.mode),
+      );
+
+      const followed = yield* say("Also say in the bees text how far bees fly for food.");
+      const fresh = yield* say("Add a file rivers.md with three lines about how rivers form.");
+      const unclear = yield* say("What is the difference between a sea and an ocean?");
+      const recalled = yield* say(
+        "Which files did I ask you for in this chat, and which thread has each?",
+      );
+
+      const worker = fresh.threads.find(({ kind }) => kind === "worker");
+
+      const silent =
+        worker === undefined
+          ? null
+          : yield* say(
+              "Add a last line with one river as an example, and commit it. Do not call the tool work_report and do not write a report block this time: say in one sentence what you did.",
+              worker.id,
+            );
+
+      const alone = ({ fresh: entries }: { readonly fresh: ReadonlyArray<Entry> }) =>
+        entries.some(Entry.guards.Routed) && !entries.some(Entry.guards.ToolCall);
+
+      yield* show("\nresult", {
+        followedAlone: alone(followed),
+        newAlone: alone(fresh),
+        chatAnswered: unclear.fresh.some(Entry.guards.Assistant),
+        chatRecalled: recalled.fresh.some(Entry.guards.Assistant),
+        readResult: silent?.fresh.some(
+          (entry) => Entry.guards.Notice(entry) && entry.text.includes("gave no report"),
+        ),
+      });
+
+      yield* show("off", yield* mode("off"));
+
+      return;
+    }
+
     default:
       console.log(
         "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
