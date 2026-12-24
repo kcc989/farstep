@@ -260,7 +260,7 @@ describe("the text that a restart, a switch, a fork or a rewind gives (carryOf)"
     "%s: says who wrote what, without the message of the turn",
     (why) => {
       const stored = structuredClone(entries);
-      const text = carryOf(beforeMessage(entries, "Go on"), why);
+      const text = carryOf(beforeMessage(entries, "Go on"), why, "worker");
 
       expect(text).toContain(
         "\n\nOwner: Investigate only\n\nYou: The cookie is too old.\n\nScheduled task: Follow up: merge now\n</earlier-conversation>",
