@@ -71,7 +71,7 @@ import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
-import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
+import { type Finding, openProblems, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
@@ -203,6 +203,7 @@ interface MergeNews {
   stopped: MergeQueue.Deps["stopped"];
   /** `merge` names the merge, which can be told more than once. */
   merged: (threadId: ThreadId, merge: string) => Effect.Effect<void, never, RuntimeContext>;
+  found: MergeQueue.Deps["stopped"];
 }
 
 /** Runs what an automation or its timer starts; set once the automations exist. */
@@ -1443,6 +1444,10 @@ This project is shared, so it has no general memory: use only the project scope,
                   ? ""
                   : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
+            {
+              key: "reviews",
+              text: repos === "" ? "" : ReviewAgents.guide(yield* reviews.agents),
+            },
             ...(models === null ? [] : [{ key: "models", text: ThreadSetup.modelGuide(models) }]),
             ...art.guide,
             ...mem,
@@ -1859,10 +1864,29 @@ This project is shared, so it has no general memory: use only the project scope,
               Option.match({
                 onNone: () => Effect.void,
                 onSome: (author) =>
-                  Effect.andThen(
-                    emit(Events.ofReview(review, author)),
-                    merges.reviewEnded(author.id),
-                  ),
+                  Effect.gen(function* () {
+                    yield* emit(Events.ofReview(review, author));
+                    yield* merges.reviewEnded(author.id);
+
+                    const change = changesOf(author).find(
+                      (item) => item.repository === review.repository,
+                    );
+
+                    // No thread repairs a change that is merged, so a person has to hear of it.
+                    if (change?.state === "merged" && openProblems(review) > 0)
+                      yield* mergeNews.found(author.id);
+
+                    if (change === undefined || change.url === null) return;
+
+                    const key = Reviews.commentKey(review.id);
+                    const before = Option.getOrNull(yield* kv.get(Schema.Number, key));
+
+                    const id = yield* threads
+                      .getByName(author.id)
+                      .commentReview(review, change.url, before);
+
+                    if (id !== null && id !== before) yield* kv.put(Schema.Number, key, id);
+                  }),
               }),
             ),
           ),
@@ -1949,6 +1973,7 @@ This project is shared, so it has no general memory: use only the project scope,
       const mergeNews: MergeNews = {
         stopped: () => Effect.void,
         merged: () => Effect.void,
+        found: () => Effect.void,
       };
 
       const merges = MergeQueue.make({
@@ -2879,6 +2904,22 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
         checks: checksAt,
         reviews: reviews.standing,
+        foundInMerged: (id) =>
+          Effect.gen(function* () {
+            const thread = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${id}`));
+
+            const merged = new Set(
+              (thread === null ? [] : changesOf(thread)).flatMap((change) =>
+                change.state === "merged" ? [change.repository] : [],
+              ),
+            );
+
+            const bad = (yield* reviews.list(id)).filter(
+              (review) => merged.has(review.repository) && openProblems(review) > 0,
+            );
+
+            return bad.length === 0 ? null : ReviewAgents.describe(bad, Date.now());
+          }),
         merging: merges.standing,
         authorOf,
         wake: (requestId, text, author) =>
@@ -2899,6 +2940,7 @@ This project is shared, so it has no general memory: use only the project scope,
       newsRunner.run = news.look;
       mergeNews.stopped = news.stopped;
       mergeNews.merged = news.merged;
+      mergeNews.found = news.found;
 
       /** Whether this thread is the project chat, which plans the goal. */
       const isChat = (threadId: string) =>
@@ -3537,6 +3579,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** The change that this thread runs to prove it, or null. */
         changeRunBy: (threadId: string) => reviews.runBy(threadId),
+
+        /** An agent asks for a review of a thread's change. */
+        requestReview: (threadId: ThreadId) => reviews.request(threadId),
 
         startReview: (threadId: ThreadId, agentId: string | null) =>
           reviews.startNow(threadId, agentId),

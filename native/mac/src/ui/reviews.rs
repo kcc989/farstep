@@ -248,7 +248,11 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
 pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let all = &s.data.reviews;
     let open = changes::has_open(thread);
-    if all.is_empty() && !open {
+    // Only an agent that is on can be asked for a review.
+    let on = |verifier: bool| {
+        open && s.data.review_agents.iter().any(|agent| agent.enabled && (agent.id == VERIFIER) == verifier)
+    };
+    if all.is_empty() && !on(true) && !on(false) {
         return None;
     }
     let running = all.iter().any(|review| reviews::is_running(review, s.now));
@@ -259,7 +263,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let read = all.iter().any(|review| review.agent_id != VERIFIER);
     let ran = all.iter().any(|review| review.agent_id == VERIFIER);
     let starts = |text: &str, key: &'static str, help: &str, agent: Option<&'static str>| {
-        (open && !running).then(|| {
+        (on(agent.is_some()) && !running).then(|| {
             let start = quiet_button(p, text).key(key).help(help);
             if s.reviews.busy {
                 start.opacity(0.45)
@@ -286,7 +290,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
             .key("review-closed")
             .on_press(|s: &mut State| s.reviews.show_closed = !s.reviews.show_closed)
     });
-    let foot = (start.is_some() || show.is_some())
+    let foot = (start.is_some() || verify.is_some() || show.is_some())
         .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify).children(show));
     Some(
         col()

@@ -7,15 +7,16 @@ message to the agent is not shown in the chat; its answer is.
 
 ## When
 
-| A thread…                              | The chat hears of it…                                                          |
-| -------------------------------------- | ------------------------------------------------------------------------------ |
-| waits for the owner, failed or crashed | at once                                                                        |
-| is done, with no open change           | at once                                                                        |
-| is done, with an open change           | when its checks and reviews ended, or after 45 minutes                         |
-| has a failed check                     | after 5 minutes: `SelfWake.follow` wakes the thread first, and it can fix it   |
-| has a change that merged               | at once, also when a person merged it on its Git host, and once for each merge |
-| has a change in the merge queue        | when the queue leaves it to a person                                           |
-| had a yes to its merge, and it stopped | at once, with the reason: it calls `change_merge` again, or says what stops it |
+| A thread…                               | The chat hears of it…                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| waits for the owner, failed or crashed  | at once                                                                        |
+| is done, with no open change            | at once                                                                        |
+| is done, with an open change            | when its checks and reviews ended, or after 45 minutes                         |
+| has a failed check                      | after 5 minutes: `SelfWake.follow` wakes the thread first, and it can fix it   |
+| has a change that merged                | at once, also when a person merged it on its Git host, and once for each merge |
+| has a change in the merge queue         | when the queue leaves it to a person                                           |
+| merged, and a review then found a fault | at once: it tells the owner and offers a thread that fixes it                  |
+| had a yes to its merge, and it stopped  | at once, with the reason: it calls `change_merge` again, or says what stops it |
 
 A merge is told by the event `change.merged` (`automations.md`). The owner can have said "when it merges,
 tell the other thread", and then no other turn would come to do it.
