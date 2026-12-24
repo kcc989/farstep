@@ -102,6 +102,19 @@ export const newerThan = (
   };
 };
 
+/**
+ * What the Worker answers for the object that keeps the update. That object goes on with the code and
+ * the version from before the update for as long as the apps ask it often, and would offer the update
+ * that just went in again. The Worker is the new one at once.
+ */
+export const asRunning = (
+  update: DeploymentUpdate,
+  running: Pick<Installed, "version"> | null,
+): DeploymentUpdate =>
+  running === null || update.version === running.version
+    ? update
+    : { ...update, version: running.version, changes: [], more: false };
+
 /* ---------- the run ---------- */
 
 const Stored = Schema.Struct({
