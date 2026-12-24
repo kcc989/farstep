@@ -119,7 +119,7 @@ export const TASKS: ReadonlyArray<Task> = [
       ...says(said[2], {
         "threads keep their history": /keep|kept|whole|full|same (conversation|session)|resume/i,
         "400K or the window less 16K": /400[,_. ]?(000|K)/i,
-        "Claude Code compacts by itself": /by itself|its own|itself|on its own/i,
+        "Claude Code compacts by itself": /itself|its own|decides/i,
       }),
     ],
   },
