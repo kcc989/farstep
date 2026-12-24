@@ -5,7 +5,7 @@ use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 use super::look::project_icon;
 use super::parts::{icon, label, link, state_glyph};
 use crate::app::{Route, State};
-use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
+use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState, UpdateState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
@@ -213,13 +213,19 @@ fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
-/// The deployment and this app do not fit. The words that go with it are in General.
+/// `UpdateLine` in `DeploymentUpdate.ts`: the deployment can be updated, or it and this app do
+/// not fit. The words that go with it are in General.
 fn version_row(app: &State, p: &Palette) -> Option<El> {
-    let text = match crate::version::here().older? {
-        Older::Deployment => "The deployment is older",
-        Older::App if crate::update::ready(app).is_none() => "This app is older",
-        // The button beside the name updates it.
-        Older::App => return None,
+    let known = crate::version::here();
+    let run = known.update.as_ref().and_then(|update| update.run.as_ref()).map(|run| run.state);
+    let text = match run {
+        Some(UpdateState::Approve) => "Approve the update",
+        Some(UpdateState::Working) => "Updating Farstep",
+        Some(UpdateState::Failed) => "The update did not finish",
+        _ if known.older == Some(Older::App) && crate::update::ready(app).is_none() => "This app is older",
+        _ if known.update.as_ref().is_some_and(|update| !update.changes.is_empty()) => "Update Farstep",
+        _ if known.older == Some(Older::Deployment) => "The deployment is older",
+        _ => return None,
     };
     let line = nav_row(p, &icons::DOWNLOAD, text, false, None).key("version");
     Some(el().w_full().pt(8.0).px(12.0).child(link(line, Route::General)))

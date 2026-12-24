@@ -114,7 +114,7 @@ Anyone can download the signed app there. A server whose own `/mac/latest.json` 
 makes the app update from that feed instead.
 
 A deployment can be older or newer than the app: [docs/versions.md](../../docs/versions.md)
-(`src/version.rs`).
+(`src/version.rs`). An admin can update the deployment on Settings > General.
 
 Connect link: `farstep://connect?api=<url>&web=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app

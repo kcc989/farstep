@@ -576,7 +576,10 @@ export const SidebarNoDeps = Html.component({
             ? null
             : h.div.class("side-error").attr("role", "alert").children(model.error),
         ),
-      UpdateLine(h, { key: "update" }),
+      UpdateLine(h, {
+        key: "update",
+        onEmit: { Navigated: () => SidebarMessage.ClickedLink() },
+      }),
       account,
     );
   },

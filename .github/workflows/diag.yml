@@ -19,6 +19,8 @@ on:
       - scripts/vault-tokens.ts
       - scripts/cloud-build.ts
       - scripts/cloud-build/**
+      - packages/server/src/builder/**
+      - packages/server/src/lib/Builder.ts
       - alchemy.run.ts
       - bun.lock
       - .github/workflows/diag.yml

@@ -12206,6 +12206,60 @@ a.game:hover .game-logo-image img {
   color: var(--danger);
 }
 
+/* ---------- An update of the deployment ---------- */
+
+.update-none {
+  display: none;
+}
+
+.update-changes {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.update-changes summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.update-changes ul {
+  padding-left: 18px;
+  margin: 8px 0 0;
+  color: var(--ink-2);
+}
+
+.update-log {
+  overflow: auto;
+  max-height: 260px;
+  padding: 10px 12px;
+  border-radius: var(--radius-button);
+  margin: 8px 0 0;
+  background: var(--field);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.update-steps {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0 0 10px;
+  gap: 8px;
+  list-style: none;
+}
+
+.update-step {
+  display: flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 8px;
+}
+
+.update-step.going {
+  color: var(--ink);
+}
+
 .side-update {
   padding: 8px 12px 0;
 }

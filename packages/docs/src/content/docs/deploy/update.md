@@ -5,6 +5,16 @@ description: Move your deployment to the newest version, or delete it.
 
 ## Update
 
+**In the app:** when a new version is out, **Update Farstep** shows at the foot of the sidebar for admins.
+
+1. Open **Settings > General** and press **Update**.
+2. Press **Open Cloudflare**, compare the code and approve the sign-in. Pick the account that Farstep runs in.
+3. Wait 3 to 15 minutes. You can close the app. Farstep can stop answering for a moment, and agents go on after it.
+
+Farstep gives the access back to Cloudflare at the end. If an update fails, the app says whether something changed, and you can try again.
+
+The button works for a copy that you installed with `npx farstep` or `bun run setup`. If you do not see it, update one time from your machine.
+
 **From your machine:**
 
 ```sh
@@ -16,6 +26,10 @@ It uses the answers from the install. In a checkout of your own, run `git pull &
 **From a fork:** press **Sync fork** on GitHub. The push to `main` deploys the new version.
 
 Your data stays. The [Mac app](/reference/apps/) updates itself.
+
+## When the app and the deployment do not match
+
+The Mac app and your deployment update at different times, and both go on working. If something needs the newer version, the foot of the sidebar says which one is older.
 
 ## Check each deploy
 
