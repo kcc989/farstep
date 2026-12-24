@@ -1837,9 +1837,19 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      /** The project is deleted now: its threads end one after the other, and none gets a review. */
+      let closing = false;
+
+      const reviewedThread = (id: string) =>
+        Effect.suspend(() =>
+          closing
+            ? Effect.succeed(null)
+            : kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        );
+
       const reviews = Reviews.make({
         kv,
-        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        thread: reviewedThread,
         repositories: info.pipe(Effect.map((project) => project.repositories)),
         newThreadId: () => ThreadId.make(newId("thr")),
         open: (id, title) =>
@@ -1901,7 +1911,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const explanations = Explanations.make({
         kv,
-        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        thread: reviewedThread,
         repositories: info.pipe(Effect.map((project) => project.repositories)),
         newThreadId: () => ThreadId.make(newId("thr")),
         open: (id, title) =>
@@ -3644,8 +3654,13 @@ This project is shared, so it has no general memory: use only the project scope,
         deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
 
         /** Remove the reviews of one thread, or all, with their reviewer threads. */
+        /** Null: of all threads, because the project is deleted. */
         dropReviews: (threadId: ThreadId | null) =>
-          Effect.andThen(reviews.drop(threadId), explanations.drop(threadId)),
+          Effect.suspend(() => {
+            if (threadId === null) closing = true;
+
+            return Effect.andThen(reviews.drop(threadId), explanations.drop(threadId));
+          }),
 
         explanations: (threadId: ThreadId | null) => explanations.list(threadId),
 
