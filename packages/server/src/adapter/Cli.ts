@@ -69,6 +69,13 @@ const CHAT_TURN = "/opt/farstep/bin/chat-turn";
 
 const EXIT_MARK = '\n{"type":"farstep_exit"';
 
+/** The exit code that `read-turn` gives a turn whose log did not change for 30 minutes. */
+const HUNG = 124;
+
+/** The chat shows it after "Turn ended: ". */
+export const HUNG_TEXT =
+  "no output for 30 minutes, so Farstep stopped it. Its last command or tool call hung.";
+
 /**
  * One `read-turn` answer: the log's complete new lines, and the exit line once the turn
  * is over. A line the CLI is still writing has no newline yet and waits for the next read.
@@ -443,7 +450,8 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.TurnEnded.make({
             stopReason: line.code === 0 ? "end" : "interrupted",
-            error: line.code === 0 ? null : `exit ${line.code ?? -1}`,
+            error:
+              line.code === 0 ? null : line.code === HUNG ? HUNG_TEXT : `exit ${line.code ?? -1}`,
           }),
         );
       }
@@ -454,9 +462,11 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
 
 /** What the chat shows when the CLI stopped without a result: its exit and its last words. */
 export const exitMessage = (exit: string, stderr: string) =>
-  stderr === ""
-    ? `The agent's CLI stopped (${exit}).`
-    : `The agent's CLI stopped (${exit}): ${stderr}`;
+  exit === HUNG_TEXT
+    ? exit
+    : stderr === ""
+      ? `The agent's CLI stopped (${exit}).`
+      : `The agent's CLI stopped (${exit}): ${stderr}`;
 
 interface CommandInput {
   readonly prompt: string;
