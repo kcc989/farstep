@@ -18,7 +18,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
 | `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                                                   |
 | `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                              |
-| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                                                 |
+| `wake_me`, `ask_owner`                                                         | Reminders, and a question card: each choice can say what it leads to, and one can be recommended.              |
 | `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                  |
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
 | `react`                                                                        | An emoji on the message that the agent answers.                                                                |
@@ -43,7 +43,7 @@ use the caller's own change. The same tools work on both hosts.
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
   again, and the merge itself takes only that commit. `change_merge` does not ask when the
   owner's own words in the chat, the project's merge rule or a grant allow the change (see
-  [merging](merging.md)).
+  [merging](merging.md)). The card says how the checks and reviews ended.
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.

@@ -100,6 +100,8 @@ export type ChatItem =
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "McpApp" }>;
     }
+  /** What a person answered on a card. */
+  | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
       readonly id: string;
@@ -125,6 +127,10 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     }
 
     items.push({ kind: "threads", id: link.id, threads: [link] });
+  };
+
+  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
+    if (item.said !== undefined) items.push({ kind: "said", id: item.id, text: item.said });
   };
 
   const answered = new Map<string, string>();
@@ -233,7 +239,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           entry: item,
           done: answered.get(item.inputId) ?? null,
         }),
-      McpInputDone: () => undefined,
+      McpInputDone: pushSaid,
       McpApp: (item) => items.push({ kind: "app", id: item.id, entry: item }),
       Approval: (item) =>
         items.push({
@@ -242,7 +248,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           entry: item,
           done: decided.get(item.approvalId) ?? null,
         }),
-      ApprovalDone: () => undefined,
+      ApprovalDone: pushSaid,
     });
 
   return items;

@@ -648,7 +648,7 @@ fn at_rest(s: &State) -> bool {
         && s.chat_name.is_none()
         && s.renaming.is_none()
         && s.editing.is_none()
-        && s.denying.is_none()
+        && s.own_answer.as_ref().is_none_or(|(_, text)| text.text.trim().is_empty())
         && matches!(s.voice, Voice::Idle)
         && s.connect.is_empty()
         && s.browser_sign_in.is_none()

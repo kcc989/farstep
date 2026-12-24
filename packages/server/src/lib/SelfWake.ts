@@ -1,3 +1,4 @@
+import { AskChoice } from "@farstep/contract/Ask";
 import type { MessageSource } from "@farstep/contract/Run";
 import { Entry, type McpInputAnswer } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -42,6 +43,7 @@ const Question = Schema.Struct({
   inputId: Schema.String,
   question: Schema.String,
   options: Schema.optionalKey(Schema.Array(Schema.String)),
+  choices: Schema.optionalKey(Schema.Array(AskChoice)),
 });
 
 /** What `ci_status` says about a change now. Null: it could not be read. */
@@ -224,14 +226,16 @@ export const make = (deps: Deps) => {
   );
 
   /** Show the owner a card: choices to press, or a field to fill in. */
-  const ask = (question: string, options: ReadonlyArray<string>) =>
+  const ask = (question: string, choices: ReadonlyArray<AskChoice>) =>
     Effect.gen(function* () {
+      const options = choices.map((item) => item.label);
+
       if ((yield* questions).length >= QUESTIONS_LIMIT)
         return "The owner has three questions of yours already. End your turn and wait.";
 
       const inputId = `${QUESTION}${crypto.randomUUID()}`;
 
-      yield* kv.put(Question, inputId, { inputId, question, options });
+      yield* kv.put(Question, inputId, { inputId, question, options, choices });
       yield* deps.append(
         Entry.cases.McpInput.make({
           id: "",
@@ -255,6 +259,7 @@ export const make = (deps: Deps) => {
                 },
                 required: ["answer"],
               }),
+              choices,
             },
           ],
         }),
@@ -263,10 +268,13 @@ export const make = (deps: Deps) => {
       return null;
     }).pipe(Effect.orDie);
 
-  const close = (inputId: string, action: "accept" | "decline" | "cancel") =>
-    kv
+  const close = (inputId: string, action: "accept" | "decline" | "cancel", said = "") => {
+    const done = { id: "", at: 0, inputId, action };
+
+    return kv
       .remove(inputId)
-      .pipe(Effect.as(Entry.cases.McpInputDone.make({ id: "", at: 0, inputId, action })));
+      .pipe(Effect.as(Entry.cases.McpInputDone.make(said === "" ? done : { ...done, said })));
+  };
 
   /** The owner answered a card. */
   const answer = (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
@@ -277,9 +285,7 @@ export const make = (deps: Deps) => {
 
       const given = answers["answer"] ?? { action: "cancel" as const };
       const said = given.action === "accept" ? String(given.content?.["answer"] ?? "") : "";
-      const done = yield* close(inputId, given.action);
-
-      if (said !== "") yield* deps.append(notice(`Your answer: ${said}`));
+      const done = yield* close(inputId, given.action, said);
 
       yield* deps.enqueue(
         "answer",

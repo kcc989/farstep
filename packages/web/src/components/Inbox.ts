@@ -1,8 +1,10 @@
+import type { AskChoice } from "@farstep/contract/Ask";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Inbox, InboxGroup, InboxItem } from "@farstep/contract/Inbox";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
+import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
@@ -18,6 +20,7 @@ import {
   SetInboxLater,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
+import { factRows } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { ago } from "../ui/View.ts";
@@ -79,11 +82,12 @@ const settled = (id: string) =>
     onFailure: (error: Error) => InboxMessage.Failed({ id, error: failure(error) }),
   });
 
-const button = (h: H, label: string, message: Msg) =>
+const button = (h: H, label: string, message: Msg, says = "") =>
   h.button
     .key(label)
     .class("button button-small")
     .attr("type", "button")
+    .attr("title", says === "" ? undefined : says)
     .on("click", message)
     .children(label);
 
@@ -122,6 +126,56 @@ const openButton = (h: H, item: InboxItem, label: string) =>
     .on("click", opens(item), { preventDefault: true })
     .children(label);
 
+/** The answers to a call from a server that did not write them. */
+const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };
+
+/** What runs, word for word, when the card does not say all of it. */
+const detailOf = ({ card, detail }: ThreadAsk) =>
+  card === undefined ? detail : (card.code ?? (card.covered ? null : detail));
+
+/** What each choice of a question leads to. */
+const choiceLines = (h: H, choices: ReadonlyArray<AskChoice>) =>
+  choices.every(({ says }) => says === "")
+    ? null
+    : h.ul
+        .class("inbox-choices")
+        .children(
+          ...choices.map(({ label, says }) =>
+            h.li.key(label).children(h.span.children(label), says === "" ? null : ` ${says}`),
+          ),
+        );
+
+const askBody = (h: H, ask: ThreadAsk) => {
+  const detail = detailOf(ask);
+  const { card, choices = [], reason, whole } = ask;
+
+  return [
+    reason === null
+      ? null
+      : h.p
+          .key("reason")
+          .class("inbox-reason danger")
+          .children(card === undefined ? reason : `Auto mode stopped this. ${reason}`),
+    detail === null
+      ? null
+      : h.pre
+          .key("detail")
+          .class("inbox-detail")
+          .children(whole ? detail : `${detail}…`),
+    card === undefined ? null : factRows(h, card.facts),
+    card === undefined || card.link === null
+      ? null
+      : h.a
+          .key("link")
+          .class("ask-link")
+          .attr("href", card.link.url)
+          .attr("target", "_blank")
+          .attr("rel", "noreferrer")
+          .children(card.link.label, icon(h, "external", 13)),
+    choiceLines(h, choices),
+  ];
+};
+
 const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never>> => {
   const { ask, id, threadId, version } = item;
 
@@ -138,7 +192,12 @@ const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, neve
   const decide = (decision: "once" | "deny") =>
     InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
 
-  return [button(h, "Deny", decide("deny")), button(h, "Allow once", decide("once"))];
+  const { deny, once } = ask.card ?? PLAIN;
+
+  return [
+    button(h, deny.label, decide("deny"), deny.says),
+    button(h, once.label, decide("once"), once.says),
+  ];
 };
 
 /** What the person can do here. All other items open. */
@@ -231,14 +290,7 @@ const row = (
           ? null
           : h.p.class("inbox-reason", item.ask?.whole === true && "inbox-note").children(item.text),
         item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
-        item.ask?.detail == null
-          ? null
-          : h.pre
-              .class("inbox-detail")
-              .children(item.ask.whole ? item.ask.detail : `${item.ask.detail}…`),
-        item.ask?.reason == null
-          ? null
-          : h.p.class("inbox-reason danger").children(item.ask.reason),
+        ...(item.ask === null ? [] : askBody(h, item.ask)),
         item.change === null ? null : changeLine(h, item.change),
         shown.error === null
           ? null

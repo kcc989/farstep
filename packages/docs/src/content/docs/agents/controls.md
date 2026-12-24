@@ -79,4 +79,8 @@ The setting nearest to the chat wins. A control that gets its value from another
 
 ## Answer a request
 
-When a tool needs approval, the thread shows the command or the input. Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it. For a call that auto mode stopped, 2 allows calls like that one, and not every call of the tool. The two actions that agents always ask about have no choice 2. When you deny, you can say what to do instead.
+When a tool needs approval, the chat shows a card with a question, such as **Merge "Add dark mode" into main?** The card says what you need to know, such as the result of the checks and reviews. A command shows word for word, and **Exact input** shows all that the agent sends.
+
+Press an answer, or its number. Each one says what happens next. To say no and give another instruction, write it in the last row. Your answer then shows in the chat as your message.
+
+A yes is good for that one call. When a card has a choice that allows more in this chat, it says what. For a call that auto mode stopped, that choice allows calls like that one, and not every call of the tool. The actions that agents always ask about do not have it.
