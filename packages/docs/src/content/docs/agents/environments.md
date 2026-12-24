@@ -13,7 +13,7 @@ Each container has 4 vCPU, 4 GB of memory and 8 GB of disk by default. Choose a 
 
 A project chat runs no builds or tests, so with the default size its container has 2 GB of memory.
 
-A container that runs keeps its size until it stops, 15 minutes after its last use. It stops sooner after a review (2 minutes), and when you only opened the thread (5 minutes). If you choose a smaller size, a thread whose saved files do not fit keeps a larger one.
+A container that runs keeps its size until it stops, 5 minutes after its last use, or 2 minutes after a review. If you choose a smaller size, a thread whose saved files do not fit keeps a larger one.
 
 ## Setup script
 
