@@ -190,7 +190,8 @@ const SCENES: &[Scene] = &[
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
     ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
     ("models", |s| open_settings(s, Route::Models)),
-    ("usage", |s| open(s, Route::Usage)),
+    ("usage", |s| open_settings(s, Route::Usage)),
+    ("shortcuts", |s| open_settings(s, Route::Shortcuts)),
     // A connect link that waits for a yes.
     ("connect-link", |s| {
         open(s, Route::Home);

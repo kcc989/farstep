@@ -3,7 +3,7 @@ title: Keyboard shortcuts
 description: Every key in the Farstep app.
 ---
 
-Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
+Press ⌘/ in the app to see this list, or open **Settings > Keyboard shortcuts**. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 
 ## Anywhere
 

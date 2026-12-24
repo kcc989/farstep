@@ -6,7 +6,7 @@ use rune::{El, Icon, col, el, row, text_input};
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
     account, app_general, automations, controls, environment, general, integrations, memory, models, preferences,
-    reviews, sidebar, team, tools,
+    reviews, shortcuts, sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -108,7 +108,7 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 28] = [
+const INDEX: [Entry; 31] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
@@ -126,11 +126,14 @@ const INDEX: [Entry; 28] = [
     ("Run commands", "agent controls permissions bash allow ask", Route::Tools),
     ("Change files", "agent controls permissions edit", Route::Tools),
     ("Search the web and read pages", "agent controls permissions browse", Route::Tools),
+    ("Keyboard shortcuts", "keys hotkeys commands", Route::Shortcuts),
     ("Name and email", "profile", Route::Account),
     ("Deployments", "switch server account add another sign in", Route::Account),
     ("Signed in on", "devices sign out token cli sessions", Route::Account),
     ("Passkeys", "touch id face id sign-in security", Route::Account),
     ("Connection details", "server address url token cloudflare access this device", Route::Account),
+    ("What is left on each plan", "limits subscription balance credits", Route::Usage),
+    ("Tokens and cost", "spend price money days projects models", Route::Usage),
     ("People", "members invite admin", Route::Team),
     ("Organization keys", "shared projects api key", Route::Team),
     ("Monthly limit", "budget cost spend shared projects", Route::Team),
@@ -145,7 +148,9 @@ fn page_name(route: &Route) -> &'static str {
         Route::Preferences | Route::Memory => "Preferences",
         Route::Models => "Models",
         Route::Tools => "Tools",
+        Route::Shortcuts => "Keyboard shortcuts",
         Route::Account => "Account",
+        Route::Usage => "Usage",
         Route::Team => "Team",
         _ => "General",
     }
@@ -251,8 +256,10 @@ fn account_nav(s: &State, p: &Palette) -> El {
         tab("Preferences", &icons::THREADS, Route::Preferences, s.data.pending_memory > 0),
         tab("Models", &icons::LAYERS, Route::Models, sidebar::renewals(s) > 0),
         tab("Tools", &icons::BLOCKS, Route::Tools, false),
+        tab("Keyboard shortcuts", &icons::KEYBOARD, Route::Shortcuts, false),
         rule,
         tab("Account", &icons::PERSON, Route::Account, false),
+        tab("Usage", &icons::CHART, Route::Usage, false),
     ];
     if admin(s) {
         tabs.push(tab("Team", &icons::PEOPLE, Route::Team, false));
@@ -280,7 +287,9 @@ fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
         Route::Memory => below(p, "Preferences", Route::Preferences, memory::view(s, p)),
         Route::Models => models::view(s, p),
         Route::Tools => tools::view(s, p),
+        Route::Shortcuts => shortcuts::view(p),
         Route::Account => account::view(s, p),
+        Route::Usage => usage::view(s, p),
         Route::Team => team::view(s, p),
         _ => app_general::view(s, p),
     };

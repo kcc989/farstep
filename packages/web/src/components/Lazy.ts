@@ -32,10 +32,6 @@ export const SharedPage = Component.lazy("SharedPage", () =>
   import("./Shared.ts").then((module) => module.SharedPage),
 );
 
-export const UsagePage = Component.lazy("UsagePage", () =>
-  import("./Usage.ts").then((module) => module.UsagePage),
-);
-
 export const WelcomePage = Component.lazy("WelcomePage", () =>
   import("./Welcome.ts").then((module) => module.WelcomePage),
 );
@@ -59,7 +55,6 @@ const REST = [
   ProjectSettingsWindow,
   NewProjectDialog,
   PluginsPage,
-  UsagePage,
   RunsPage,
   ChecksPage,
   ArtifactPage,

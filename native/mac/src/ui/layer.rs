@@ -1,5 +1,5 @@
-//! Search, the side question, the list of keys and the question before a delete, over the app
-//! (`Search.ts`, `asideSheet`, `Keys.ts`).
+//! Search, the side question and the question before a delete, over the app (`Search.ts`,
+//! `asideSheet`).
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -10,38 +10,6 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, open_found, pick, results, step};
 use crate::theme::{mono, sans};
-
-/// What the keys do, as `KEY_GROUPS` lists them.
-const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
-    (
-        "Anywhere",
-        &[
-            ("⌘K", "Search"),
-            ("⌘N", "New chat"),
-            ("⌥↑  ⌥↓", "Previous or next chat or project"),
-            ("⌘,", "Settings"),
-            ("⌘/", "This list"),
-            ("Esc", "Close what is on top, or stop the agent"),
-        ],
-    ),
-    (
-        "Chat",
-        &[
-            ("Return", "Send. An agent at work reads it after its current step"),
-            ("⇧Return", "New line"),
-            ("↑", "Edit the last message, in an empty box"),
-            ("/", "Skills and commands"),
-            ("!", "Run a command in the thread's workspace"),
-            ("@", "Files, threads and connections"),
-            ("⌘.", "Model"),
-            ("⌘\\", "Review changes"),
-            ("⌘;", "Side question, which adds nothing to the chat"),
-            ("⌘'", "More or less detail of the agent's work"),
-            ("Tab", "Use the suggested message, in an empty box"),
-            ("1  2  3", "Pick an answer on a card that asks you"),
-        ],
-    ),
-];
 
 pub fn close(s: &mut State) {
     s.layer = None;
@@ -172,24 +140,6 @@ fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
         .children(below)
 }
 
-fn keys(p: &Palette) -> El {
-    let groups = KEY_GROUPS.iter().map(|(title, keys)| {
-        let rows = keys.iter().map(|(key, does)| {
-            row()
-                .w_full()
-                .min_h(32.0)
-                .gap(16.0)
-                .items_center()
-                .child(label(*does, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0))
-                .child(label(*key, sans(13.0, 19.5, 500.0), p.ink3.c()))
-        });
-        let title = label(*title, sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c()).mt(8.0).mb(4.0);
-        col().w_full().child(title).children(rows)
-    });
-    let list = col().key("keys-list").w_full().max_h(540.0).scroll(ScrollSpec { stick_bottom: false }).children(groups);
-    sheet(p, 460.0, "Keyboard shortcuts").child(list)
-}
-
 fn delete(p: &Palette, name: &str) -> El {
     let text = "Delete this chat and its files? This cannot be undone.";
     sheet(p, 420.0, "Delete chat")
@@ -214,7 +164,6 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let panel = match layer {
         Layer::Search { query, marked: mark } => search(s, p, query, marked(query, mark)),
         Layer::Aside { question, answer } => aside(p, question, answer),
-        Layer::Keys => keys(p),
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
         Layer::User { .. } => return None,

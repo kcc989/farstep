@@ -10257,18 +10257,6 @@ button.ask-choice:hover {
 
 /* ---------- The list of keys ---------- */
 
-.keys-sheet {
-  max-height: min(640px, calc(100% - 48px));
-  overflow: auto;
-}
-
-.keys-title {
-  margin: 8px 0 4px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  font-weight: 500;
-}
-
 .keys-row {
   display: flex;
   min-height: 32px;
@@ -13418,10 +13406,10 @@ button.ask-choice:hover {
     gap: 8px;
   }
 
-  /* All six at once: a strip that scrolls would hide the last ones. */
+  /* All at once: a strip that scrolls would hide the last ones. */
   .st-tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 
   .st-tabs .side-row > :has(svg) {

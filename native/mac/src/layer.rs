@@ -1,5 +1,5 @@
 //! What stands over the app for a moment: search, a side question, the list of keys, and the
-//! menu actions of a chat (`Search.ts`, `asideSheet`, `Keys.ts`, `Sidebar.ts`).
+//! menu actions of a chat (`Search.ts`, `asideSheet`, `Sidebar.ts`).
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
@@ -23,7 +23,6 @@ pub enum Layer {
         question: TextEdit,
         answer: Answer,
     },
-    Keys,
     NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
     Delete(String, String),
