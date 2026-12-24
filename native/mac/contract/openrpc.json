@@ -5342,6 +5342,37 @@
               "starred": {
                 "type": "boolean"
               },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
+                "type": "boolean"
+              },
               "waiting": {
                 "type": "array",
                 "items": {
@@ -6296,6 +6327,37 @@
               "starred": {
                 "type": "boolean"
               },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
+                "type": "boolean"
+              },
               "waiting": {
                 "type": "array",
                 "items": {
@@ -6664,6 +6726,7 @@
                       "stopped",
                       "broken",
                       "change",
+                      "reminder",
                       "edit"
                     ]
                   },
@@ -9410,6 +9473,37 @@
                     "starred": {
                       "type": "boolean"
                     },
+                    "reminder": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "due": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "due"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "attachmentsHidden": {
+                      "type": "boolean"
+                    },
                     "waiting": {
                       "type": "array",
                       "items": {
@@ -11940,6 +12034,37 @@
                         "starred": {
                           "type": "boolean"
                         },
+                        "reminder": {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "due": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "at",
+                            "due"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "attachmentsHidden": {
+                          "type": "boolean"
+                        },
                         "waiting": {
                           "type": "array",
                           "items": {
@@ -14467,6 +14592,37 @@
                       "starred": {
                         "type": "boolean"
                       },
+                      "reminder": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "due": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "due"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "attachmentsHidden": {
+                        "type": "boolean"
+                      },
                       "waiting": {
                         "type": "array",
                         "items": {
@@ -15508,6 +15664,120 @@
         "required": [
           "threadId",
           "starred"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "RemindThread",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "at",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "HideAttachments",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "hidden",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "threadId",
+          "hidden"
         ],
         "additionalProperties": false
       }
@@ -26835,6 +27105,37 @@
             "starred": {
               "type": "boolean"
             },
+            "reminder": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "due": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "due"
+              ],
+              "additionalProperties": false
+            },
+            "attachmentsHidden": {
+              "type": "boolean"
+            },
             "waiting": {
               "type": "array",
               "items": {
@@ -31233,6 +31534,37 @@
                 "type": "boolean"
               },
               "starred": {
+                "type": "boolean"
+              },
+              "reminder": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "due": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "at",
+                  "due"
+                ],
+                "additionalProperties": false
+              },
+              "attachmentsHidden": {
                 "type": "boolean"
               },
               "waiting": {

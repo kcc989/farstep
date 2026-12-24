@@ -140,6 +140,11 @@ pub fn list() -> Vec<Deployment> {
 /// Saves a change of the deployments. When another one is in use after it, the app shows that one.
 /// When the one in use is signed out, the app shows an empty page and forgets all that is kept of it.
 fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
+    // The page of a deployment, and what is kept of it, are the main window's.
+    if s.alone.is_some() {
+        s.device_notice = Some("Do this in the main window.".into());
+        return false;
+    }
     let mut saved = config::read();
     let before = saved.here.clone();
     act(&mut saved);
@@ -154,6 +159,10 @@ fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
         crate::drafts::save(s);
         crate::transcripts::keep(s);
         crate::cache::save();
+    }
+    if moves || leaves {
+        crate::thread_window::close_all();
+        crate::drafts::forget_shared();
     }
     if let Err(e) = config::write(&saved) {
         s.device_notice = Some(format!("Could not save: {e}"));

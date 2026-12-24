@@ -540,6 +540,12 @@ pub struct ThreadSpend {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadReminder {
+    pub at: Num,
+    pub due: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub path: String,
     pub name: String,
@@ -676,6 +682,10 @@ pub struct ThreadSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<ThreadReminder>,
+    #[serde(rename = "attachmentsHidden", default, skip_serializing_if = "Option::is_none")]
+    pub attachments_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<Vec<WaitingMessage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
@@ -705,6 +715,8 @@ pub enum InboxKind {
     Broken,
     #[serde(rename = "change")]
     Change,
+    #[serde(rename = "reminder")]
+    Reminder,
     #[serde(rename = "edit")]
     Edit,
 }
@@ -1154,6 +1166,21 @@ pub struct StarThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub starred: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemindThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HideAttachmentsPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5041,6 +5068,24 @@ pub struct StarThread;
 impl Rpc for StarThread {
     const TAG: &'static str = "StarThread";
     type Payload = StarThreadPayload;
+    type Success = ();
+}
+
+/// The `RemindThread` RPC.
+pub struct RemindThread;
+
+impl Rpc for RemindThread {
+    const TAG: &'static str = "RemindThread";
+    type Payload = RemindThreadPayload;
+    type Success = ();
+}
+
+/// The `HideAttachments` RPC.
+pub struct HideAttachments;
+
+impl Rpc for HideAttachments {
+    const TAG: &'static str = "HideAttachments";
+    type Payload = HideAttachmentsPayload;
     type Success = ();
 }
 

@@ -434,6 +434,23 @@ export class StarThread extends UiRpc.CommandService<StarThread>()("farstep/Star
   invalidates: () => [ThreadsTag],
 }) {}
 
+export class RemindThread extends UiRpc.CommandService<RemindThread>()("farstep/RemindThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "RemindThread",
+  invalidates: () => [ThreadsTag, InboxTag],
+}) {}
+
+export class HideAttachments extends UiRpc.CommandService<HideAttachments>()(
+  "farstep/HideAttachments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "HideAttachments",
+    invalidates: () => [ThreadsTag],
+  },
+) {}
+
 export class DeleteThread extends UiRpc.CommandService<DeleteThread>()("farstep/DeleteThread", {
   group: Api,
   client: ApiClient,

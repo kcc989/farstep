@@ -787,11 +787,13 @@ export const ProjectsPage = Html.component({
 
 const ProjectMessage = UiSchema.TaggedEnum({
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  DeletedThread: { threadId: Schema.String },
 });
 
 const ProjectEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the chat. */
   Beside: { projectId: Schema.String, threadId: Schema.String },
+  Deleted: { threadId: Schema.String },
 });
 
 const projectChat = (h: Html.H<typeof ProjectMessage.Type>, project: Project) =>
@@ -801,6 +803,7 @@ const projectChat = (h: Html.H<typeof ProjectMessage.Type>, project: Project) =>
     props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId) },
     onEmit: {
       Beside: ({ projectId, threadId }) => ProjectMessage.OpenedBeside({ projectId, threadId }),
+      Deleted: ({ threadId }) => ProjectMessage.DeletedThread({ threadId }),
     },
   });
 
@@ -824,6 +827,7 @@ export const ProjectPage = Html.component({
     update: {
       OpenedBeside: ($, { projectId, threadId }) =>
         $.emit(ProjectEvents.Beside({ projectId, threadId })),
+      DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },
     view: (h) =>
       AsyncResult.match(h.queries.project, {

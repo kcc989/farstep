@@ -49,12 +49,16 @@ file is silent, the Claude Code Projects design applies.
   The project chat's Threads panel lists threads by whose turn it is: the person's first.
 - A thread's summary also holds what it asks (`ask`) and what it does now (`doing`, from the
   agent's own task list), so a list can show them, and an answer needs no visit to the thread.
+- **Reminder**: a person sets a thread aside until a time (`RemindThread`, `reminder`). Until then it is
+  in no list of what needs them, and has its own group in the Threads panel. At that time the thread's
+  alarm makes it `due`: it is back in the lists, with a notification, until the person is done with it or
+  writes in the thread. A thread that starts to wait for the person comes back early.
 
 ## Inbox
 
 `GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
-sign-ins, stopped threads, merges that broke the default branch, finished changes and proposals
-of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
+sign-ins, stopped threads, merges that broke the default branch, finished changes, reminders that are
+due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
 threads, merges, reviews and checks that are there, so an item goes away when its cause does.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the

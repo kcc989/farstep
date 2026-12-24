@@ -1,6 +1,7 @@
 //! What is typed and not sent, one for each chat: a draft stays with its chat when the owner
 //! opens another one, and its text is kept between runs of the app (`Drafts.ts` on the web).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use rune::TextEdit;
@@ -17,6 +18,37 @@ impl Drafts {
     pub fn hold_files(&self) -> bool {
         self.0.values().any(|(_, files)| !files.is_empty())
     }
+}
+
+thread_local! {
+    /// What is typed in the windows of single threads (`thread_window.rs`), also after they close.
+    /// The main window writes it to the file with its own.
+    static SHARED: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Each poll of a thread's own window: the other windows can see its draft.
+pub fn share(s: &State) {
+    let Some(key) = key_of(&s.route) else { return };
+    SHARED.with_borrow_mut(|shared| {
+        if shared.get(&key).is_none_or(|text| *text != s.draft.text) {
+            shared.insert(key, s.draft.text.clone());
+        }
+    });
+}
+
+/// Writes them to the file with what is there: the main window may be closed.
+pub fn save_shared() {
+    let mut texts = crate::config::read_drafts();
+    texts.extend(SHARED.with_borrow(Clone::clone));
+    texts.retain(|_, text| !text.trim().is_empty());
+    if let Err(e) = crate::config::write_drafts(&texts) {
+        eprintln!("Farstep: could not save the drafts: {e}");
+    }
+}
+
+/// The deployment they belong to is no longer in use.
+pub fn forget_shared() {
+    SHARED.take();
 }
 
 /// The message box a route shows, if it has one.
@@ -44,6 +76,11 @@ pub fn swap(s: &mut State, to: &Route) {
     if let Some((text, files)) = to.as_ref().and_then(|to| s.drafts.0.remove(to)) {
         s.draft = text;
         s.staged = files;
+    }
+    // What was typed in the thread's own window is newer.
+    let shared = to.as_ref().and_then(|to| SHARED.with_borrow_mut(|shared| shared.remove(to)));
+    if let Some(text) = shared.filter(|text| *text != s.draft.text) {
+        s.draft = TextEdit::new(text);
     }
     // The person goes on typing in the chat that opens.
     s.draft.focused = focused && to.is_some();
@@ -76,7 +113,8 @@ pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>) {
 
 /// Whether the chat has text or files that wait to be sent.
 pub fn waits(s: &State, route: &Route) -> bool {
-    key_of(route).is_some_and(|key| s.drafts.0.contains_key(&key))
+    let shared = |key: &str| SHARED.with_borrow(|shared| shared.get(key).map(|text| !text.trim().is_empty()));
+    key_of(route).is_some_and(|key| shared(&key).unwrap_or_else(|| s.drafts.0.contains_key(&key)))
 }
 
 /// Puts away what is typed on a side that closes.
@@ -106,6 +144,10 @@ pub fn save(s: &State) {
 
 /// `shown` is the chat whose draft is in the message box now.
 fn write(s: &State, shown: Option<String>) {
+    if s.alone.is_some() {
+        share(s);
+        return;
+    }
     let shown = shown.map(|key| (key, s.draft.text.clone()));
     // The other side, and the page under a window with its own other side.
     let under = s.under.as_deref();
@@ -113,6 +155,7 @@ fn write(s: &State, shown: Option<String>) {
     let others = others.filter_map(|other| Some((key_of(&other.route)?, other.draft.text.clone())));
     let texts: BTreeMap<String, String> = (s.drafts.0.iter())
         .map(|(key, (text, _))| (key.clone(), text.text.clone()))
+        .chain(SHARED.with_borrow(Clone::clone))
         .chain(shown)
         .chain(others)
         .filter(|(_, text)| !text.trim().is_empty())

@@ -29,7 +29,6 @@ import {
   type ArtifactTabChange,
   Entry,
   type Fault,
-  type ThreadShare,
   type ChangeRequest,
   type ThreadChange,
   changesOf,
@@ -183,6 +182,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
+import { shareSheet } from "../ui/ShareSheet.ts";
 import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
 import {
   PromptArgument,
@@ -261,6 +261,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedContext: {},
   /** A thread of this project, opened in the panel beside its chat. */
   OpenedThread: { threadId: Schema.String },
+  /** The person deleted a thread in the Threads panel. */
+  DeletedOther: { threadId: Schema.String },
   ToggledAside: {},
   ChangedAside: { question: Schema.String },
   SubmittedAside: {},
@@ -352,9 +354,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
 });
 
 const Navigation = Router.navigable(AppRoute);
-
-/** The page a shared link opens: the web app's own origin, no sign-in. */
-const shareUrl = (share: ThreadShare) => `${globalThis.location.origin}/s/${share.token}`;
 
 type Msg = typeof ThreadPageMessage.Type;
 
@@ -1422,9 +1421,9 @@ const header = (
               worker ? summary.title : projectName,
               summary.starred === true
                 ? h.span
-                    .class("thread-star-mark")
-                    .attr("aria-label", "Starred")
-                    .children(icon(h, "star", 14))
+                    .class("thread-pin-mark")
+                    .attr("aria-label", "Pinned")
+                    .children(icon(h, "pin", 14))
                 : null,
             ),
       worker ? statePill(h, summary.state) : null,
@@ -1465,14 +1464,14 @@ const header = (
   );
 };
 
-/** What the header needs to rename, star or delete the thread. */
+/** What the header needs to rename, pin or delete the thread. */
 type ThreadEdit = {
   readonly menuOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
 };
 
-/** The header's "more" menu on a worker thread: the actions without their own button, then star, rename, delete. */
+/** The header's "more" menu on a worker thread: the actions without their own button, then pin, rename, delete. */
 const threadMenu = (
   h: H,
   summary: ThreadSummary,
@@ -1547,7 +1546,7 @@ const threadMenu = (
                     .attr("type", "button")
                     .attr("role", "menuitem")
                     .on("click", ThreadPageMessage.ClickedStar({ starred: !starred }))
-                    .children(icon(h, "star", 15), starred ? "Unstar" : "Star"),
+                    .children(icon(h, "pin", 15), starred ? "Unpin" : "Pin"),
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
@@ -1960,88 +1959,18 @@ const exportButton = (
     .children(icon(h, "download", 14), label);
 };
 
-/** The share dialog: make, copy, move or turn off the read-only link, or export the thread. */
-const shareSheet = (
-  h: H,
-  share: ThreadShare | null,
-  loading: boolean,
-  copied: boolean,
-  exported: { readonly title: string; readonly entries: ReadonlyArray<Entry> },
-) =>
-  h.div.class("sheet-layer").children(
-    h.button
-      .class("sheet-scrim")
-      .attr("aria-label", "Close")
-      .on("click", ThreadPageMessage.ClosedShare()),
-    h.div
-      .class("auth-sheet share-sheet")
-      .attr("role", "dialog")
-      .attr("aria-modal", "true")
-      .attr("aria-labelledby", "share-sheet-title")
-      .children(
-        h.span.class("sheet-grip").attr("aria-hidden", "true"),
-        h.h2.class("auth-sheet-title").attr("id", "share-sheet-title").children("Share or export"),
-        h.p
-          .class("auth-sheet-text")
-          .children(
-            "Anyone with the link can read the messages up to now, and the names of the tools used. Tool output, thinking and files stay private.",
-          ),
-        loading
-          ? h.p.class("muted").children("Loading")
-          : share === null
-            ? h.button
-                .class("button button-primary")
-                .attr("type", "button")
-                .on("click", ThreadPageMessage.ClickedMakeLink())
-                .children("Create link")
-            : h.div.class("share-link").children(
-                h.input
-                  .class("share-url")
-                  .attr("readonly", "readonly")
-                  .attr("aria-label", "Link")
-                  .value(shareUrl(share)),
-                h.button
-                  .class("button button-primary")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedCopyShare({ url: shareUrl(share) }))
-                  .children(copied ? "Copied" : "Copy link"),
-              ),
-        share === null || loading
-          ? null
-          : h.div
-              .class("share-meta")
-              .children(
-                h.span
-                  .class("muted")
-                  .children(
-                    ago(share.sharedAt, Date.now()) === "now"
-                      ? "Shows every message so far."
-                      : `Shows messages up to ${ago(share.sharedAt, Date.now())} ago.`,
-                  ),
-                h.span.class("spacer"),
-                h.button
-                  .class("button-quiet")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedMakeLink())
-                  .children("Update to now"),
-                h.button
-                  .class("button-quiet danger")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedUnshare())
-                  .children("Turn off link"),
-              ),
-        h.div
-          .class("share-export")
-          .attr("role", "group")
-          .attr("aria-label", "Export")
-          .children(
-            h.span.class("share-export-label").children("Export"),
-            exportButton(h, "Markdown", exported.title, exported.entries, "messages"),
-            exportButton(h, "Markdown with tools", exported.title, exported.entries, "full"),
-            exportButton(h, "JSON", exported.title, exported.entries, "json"),
-          ),
-      ),
-  );
+/** The export of the thread, in the share dialog. */
+const exportRow = (h: H, title: string, entries: ReadonlyArray<Entry>) =>
+  h.div
+    .class("share-export")
+    .attr("role", "group")
+    .attr("aria-label", "Export")
+    .children(
+      h.span.class("share-export-label").children("Export"),
+      exportButton(h, "Markdown", title, entries, "messages"),
+      exportButton(h, "Markdown with tools", title, entries, "full"),
+      exportButton(h, "JSON", title, entries, "json"),
+    );
 
 const waitingBanner = (
   h: H,
@@ -2664,6 +2593,7 @@ const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
           Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }),
           OpenedPage: ({ artifactId, version }) =>
             ThreadPageMessage.OpenedArtifact({ artifactId, version }),
+          Deleted: ({ threadId }) => ThreadPageMessage.DeletedOther({ threadId }),
         },
       }),
     );
@@ -3666,6 +3596,8 @@ const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
 const ThreadPageEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the page. */
   Beside: { projectId: Schema.String, threadId: Schema.String },
+  /** This thread is no more: it cannot stay beside the page. */
+  Deleted: { threadId: Schema.String },
 });
 
 export const ThreadPageNoDeps = Html.component({
@@ -4035,7 +3967,7 @@ export const ThreadPageNoDeps = Html.component({
         StarThread.make({ threadId: $.props.threadId, starred }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not star the thread." }),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not save the pin." }),
           }),
         ),
       ),
@@ -4179,6 +4111,7 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ panelFull: false }).emit(
         ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId }),
       ),
+    DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
@@ -5031,10 +4964,19 @@ export const ThreadPageNoDeps = Html.component({
             model.share
               ? shareSheet(
                   h,
-                  AsyncResult.getOrElse(h.queries.shareLink, () => null),
-                  AsyncResult.isInitial(h.queries.shareLink),
-                  model.copied === "share",
-                  { title: summary?.title ?? projectName, entries: value.entries },
+                  {
+                    title: "Share or export",
+                    share: AsyncResult.getOrElse(h.queries.shareLink, () => null),
+                    loading: AsyncResult.isInitial(h.queries.shareLink),
+                    copied: model.copied === "share",
+                  },
+                  {
+                    close: ThreadPageMessage.ClosedShare(),
+                    make: ThreadPageMessage.ClickedMakeLink(),
+                    unshare: ThreadPageMessage.ClickedUnshare(),
+                    copy: (url) => ThreadPageMessage.ClickedCopyShare({ url }),
+                  },
+                  exportRow(h, summary?.title ?? projectName, value.entries),
                 )
               : null,
             model.change && summary?.change !== undefined

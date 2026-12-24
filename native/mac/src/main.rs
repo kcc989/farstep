@@ -55,6 +55,8 @@ mod sizes;
 mod slash;
 mod tasks;
 mod theme;
+mod thread_menu;
+mod thread_window;
 mod transcripts;
 mod ui;
 mod update;
@@ -67,7 +69,7 @@ use app::{Route, State};
 use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
-use rune::{AppSpec, MenuItem};
+use rune::{App, AppSpec, MenuItem};
 
 /// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -328,6 +330,22 @@ fn probe(url: &str, token: Option<String>) -> std::process::ExitCode {
     }
 }
 
+/// The fonts, the frame and the keys that all windows of the app have.
+fn with_look(spec: AppSpec<State>) -> App<State> {
+    App::new(AppSpec {
+        fonts: FONTS,
+        families: (tokens::FONT_SANS, tokens::FONT_MONO),
+        on_key: Some(keys::rest),
+        ..spec
+    })
+    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
+    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
+    .font_smoothing(rune::FontSmoothing::Off)
+    .on_key_capture(keys::first)
+    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if let Some(index) = args.iter().position(|arg| arg == "--probe") {
@@ -356,22 +374,13 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         };
     }
-    let app = rune::App::new(AppSpec {
+    let app = with_look(AppSpec {
         scenes: SCENES,
-        fonts: FONTS,
-        families: (tokens::FONT_SANS, tokens::FONT_MONO),
         setup: Some(app::setup),
         poll: Some(app::poll),
-        on_key: Some(keys::rest),
         ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
     })
-    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
-    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
-    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
-    .font_smoothing(rune::FontSmoothing::Off)
-    .on_key_capture(keys::first)
     .on_open_url(app::open_url)
-    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
         beside::go(s, Route::General);

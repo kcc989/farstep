@@ -66,6 +66,7 @@ import {
   sameRepo,
   withChanges,
   type ThreadChange,
+  type ThreadReminder,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
@@ -1334,8 +1335,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(Entry.cases.StateChanged.make({ id: "", at: 0, state: next }));
           }
 
-          return yield* changeSummary(({ ask: _asked, doing: _did, ...summary }) => {
-            const now = { ...summary, state: next, waitingReason, reauthUrl };
+          return yield* changeSummary(({ ask: _asked, doing: _did, reminder, ...summary }) => {
+            // A thread that starts to need the person comes back early.
+            const over = next === "Resolved" || (next === "WaitingOnYou" && summary.state !== next);
+
+            const now = {
+              ...(reminder === undefined || over ? summary : { ...summary, reminder }),
+              state: next,
+              waitingReason,
+              reauthUrl,
+            };
 
             return ask === null ? now : { ...now, ask };
           });
@@ -4218,6 +4227,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
       );
 
+      const setReminder = (reminder: ThreadReminder | null) =>
+        changeSummary(
+          ({ reminder: _before, ...summary }) =>
+            reminder === null ? summary : { ...summary, reminder },
+          true,
+        );
+
+      /** The time of the person's own reminder came. A newer one, or none, has nothing to do here. */
+      const asideJob = yield* Alchemy.makeCallback(
+        "aside",
+        Effect.fn(function* (payload: { readonly at: number }) {
+          const { reminder } = (yield* meta).summary;
+
+          if (reminder?.at === payload.at && !reminder.due)
+            yield* setReminder({ at: payload.at, due: true });
+        }),
+      );
+
       const ciJob = yield* Alchemy.makeCallback(
         "ciwatch",
         Effect.fn(function* () {
@@ -5507,6 +5534,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const before = yield* meta;
 
+            // The person is back in the thread.
+            if (source === "person" && before.summary.reminder?.due === true)
+              yield* setReminder(null);
+
             // An edited or repeated message keeps what the project chat added to it.
             const passed = passedOn(
               forwarded ?? (source === "person" ? before.rewoundForward : undefined),
@@ -6317,9 +6348,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         reopen: () => setState("Idle").pipe(Effect.asVoid),
 
-        /** A new title or star; the project's list follows through the upcall. */
+        /** A new title or pin; the project's list follows through the upcall. */
         relabel: (patch: { readonly title?: string; readonly starred?: boolean }) =>
           setSummary(patch).pipe(Effect.asVoid),
+
+        /** The thread stays aside until `at`; null ends that, or the reminder that is due. */
+        remindAt: (at: number | null) =>
+          Effect.gen(function* () {
+            yield* setReminder(at === null ? null : { at, due: false });
+
+            if (at === null) yield* asideJob.cancel("aside").pipe(Effect.ignore);
+            else
+              yield* asideJob
+                .schedule("aside", { after: Math.max(0, at - Date.now()), payload: { at } })
+                .pipe(Effect.orDie);
+          }),
+
+        hideAttachments: (attachmentsHidden: boolean) =>
+          changeSummary((summary) => ({ ...summary, attachmentsHidden }), true).pipe(Effect.asVoid),
 
         /** Stop everything and wipe this thread's storage. The thread no longer exists after. */
         erase: () =>

@@ -6,7 +6,7 @@ import type { InboxItem } from "@farstep/contract/Inbox";
 import { isForReview, LATER_MS } from "@farstep/contract/Inbox";
 import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
-import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import { changesOf, isAside, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 
 /** What needs the person: one list from all the places where something can wait for them. */
@@ -87,8 +87,30 @@ const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
 
 const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
   ...source.threads
-    .filter((thread) => thread.state === "WaitingOnYou" && thread.reauthUrl === null)
+    .filter(
+      (thread) => thread.state === "WaitingOnYou" && thread.reauthUrl === null && !isAside(thread),
+    )
     .map((thread) => waitingItem(thread, source)),
+  // A thread that needs the person for another reason too is there with that.
+  ...source.threads
+    .filter(
+      (thread) =>
+        thread.reminder?.due === true &&
+        thread.state !== "WaitingOnYou" &&
+        !isForReview(thread, source.merges.queue),
+    )
+    .map((thread): InboxItem => ({
+      ...NOTHING,
+      id: `thread:${thread.id}`,
+      version: `reminder ${thread.reminder?.at}`,
+      group: "waiting",
+      kind: "reminder",
+      projectId: source.projectId,
+      threadId: thread.id,
+      title: thread.title,
+      text: "You asked to be reminded.",
+      at: thread.reminder?.at ?? thread.updatedAt,
+    })),
   ...source.merges.records
     .filter((record) => isBroken(record) && record.revertThreadId === null)
     .map((record): InboxItem => ({
@@ -153,7 +175,7 @@ const signIns = (
   const waiting = Map.groupBy(
     sources.flatMap(({ projectId, threads }) =>
       threads.flatMap((thread) =>
-        thread.state === "WaitingOnYou" && thread.reauthUrl !== null
+        thread.state === "WaitingOnYou" && thread.reauthUrl !== null && !isAside(thread)
           ? [{ projectId, thread, url: thread.reauthUrl }]
           : [],
       ),

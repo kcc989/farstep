@@ -345,6 +345,8 @@ pub struct State {
     pub thread_filter: Filter,
     /// The threads at rest are on show. `None` until the person folds or opens them.
     pub idle_open: Option<bool>,
+    /// The same for the threads that wait for their reminder.
+    pub aside_open: Option<bool>,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) in Connection details.
@@ -436,6 +438,12 @@ pub struct State {
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
     pub model_menu: Option<crate::model_menu::Menu>,
+    /// The menu of a thread in the Threads panel.
+    pub thread_menu: Option<crate::thread_menu::Menu>,
+    /// The thread that gets a new name in the panel, and what is typed.
+    pub thread_name: Option<(String, rune::TextEdit)>,
+    /// The thread that a window of its own was opened for (`thread_window.rs`).
+    pub alone: Option<Route>,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -668,6 +676,7 @@ impl Default for State {
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
             idle_open: None,
+            aside_open: None,
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -744,6 +753,9 @@ impl Default for State {
             tools_open: false,
             usage_open: false,
             model_menu: None,
+            thread_menu: None,
+            thread_name: None,
+            alone: None,
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -927,6 +939,11 @@ impl Live {
         self.waker.clone()
     }
 
+    /// Gives the loaders the waker of a new window.
+    pub fn wake_with(&mut self, waker: Waker) {
+        self.waker = Some(waker);
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -983,6 +1000,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.thread_query = rune::TextEdit::default();
         s.thread_filter = Filter::Open;
         s.idle_open = None;
+        s.aside_open = None;
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
@@ -1021,6 +1039,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.tools_open = false;
         s.usage_open = false;
         s.model_menu = None;
+        s.thread_menu = None;
+        s.thread_name = None;
         s.share = None;
         s.models.adding = None;
         s.models.notice = None;
@@ -2770,7 +2790,7 @@ pub fn effort_label(effort: Effort) -> &'static str {
     }
 }
 
-/// Stars or unstars the thread on show.
+/// Pins or unpins the thread on show.
 pub fn star_thread(s: &mut State, starred: bool) {
     let Route::Thread(_, thread_id) = s.route.clone() else { return };
     if let Some(thread) = s.data.thread.as_mut() {
@@ -3086,6 +3106,8 @@ mod tests {
 /// The Share or export sheet (`shareSheet`).
 #[derive(Debug, Clone, Default)]
 pub struct ShareSheet {
+    /// The thread in a list that it was opened for; `None` for the thread on show.
+    pub of: Option<String>,
     pub loading: bool,
     pub link: Option<ThreadShare>,
     pub copied: bool,
@@ -3097,7 +3119,8 @@ pub struct ShareSheet {
 
 /// Runs one share call off the UI thread; `Update::Shared` brings back the link.
 fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<ThreadShare>, ()> + Send + 'static) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let of = s.share.as_ref().and_then(|sheet| sheet.of.clone());
+    let Some(thread_id) = of.or_else(|| thread_on_show(s)) else { return };
     if let Some(sheet) = s.share.as_mut() {
         sheet.loading = sheet.link.is_none();
     }
@@ -3115,7 +3138,16 @@ fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<T
 
 /// Opens the sheet and loads the thread's link, if it has one.
 pub fn open_share(s: &mut State) {
-    s.share = Some(ShareSheet { loading: true, ..ShareSheet::default() });
+    show_share(s, None);
+}
+
+/// The same for a thread in a list, whose messages are not here to export.
+pub fn open_share_of(s: &mut State, thread_id: String) {
+    show_share(s, Some(thread_id));
+}
+
+fn show_share(s: &mut State, of: Option<String>) {
+    s.share = Some(ShareSheet { of, loading: true, ..ShareSheet::default() });
     share_job(s, |client, thread_id| client.call::<GetThreadShare>(&WatchThreadPayload { thread_id }).map_err(drop));
 }
 

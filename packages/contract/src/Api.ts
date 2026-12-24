@@ -341,9 +341,23 @@ const RenameThread = Rpc.make("RenameThread", {
   error: ApiError,
 });
 
-/** Star or unstar a thread. Starred threads sort first. */
+/** Pin or unpin a thread. Pinned threads sort first. */
 const StarThread = Rpc.make("StarThread", {
   payload: { threadId: ThreadId, starred: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Set a worker thread aside until `at`. Null: no reminder, or done with the one that is due. */
+const RemindThread = Rpc.make("RemindThread", {
+  payload: { threadId: ThreadId, at: Schema.NullOr(Schema.Number) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Show a thread in lists with or without its changes and pages. */
+const HideAttachments = Rpc.make("HideAttachments", {
+  payload: { threadId: ThreadId, hidden: Schema.Boolean },
   success: Schema.Void,
   error: ApiError,
 });
@@ -2145,6 +2159,8 @@ export class Api extends RpcGroup.make(
   ResolveThread,
   RenameThread,
   StarThread,
+  RemindThread,
+  HideAttachments,
   DeleteThread,
   LandThread,
   GetMerges,

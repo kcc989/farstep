@@ -63,6 +63,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledKeys: {},
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
   ClosedBeside: {},
+  DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
@@ -217,6 +218,8 @@ export const App = Html.component({
           beside: { projectId: beside.projectId, threadId: beside.threadId },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
+      DeletedThread: ($, { threadId }) =>
+        $.evolve({ beside: (beside) => (beside?.threadId === threadId ? null : beside) }),
       ToggledKeys: ($) => {
         const { route, shown } = $.model;
         const next = $.evolve({ search: false });
@@ -629,6 +632,7 @@ export const App = Html.component({
             props: { projectId: params.projectId },
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
             },
           }),
         Thread: ({ params }) =>

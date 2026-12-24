@@ -112,13 +112,14 @@ fn link_row(p: &Palette, sheet: &ShareSheet) -> Option<El> {
 
 pub fn sheet(s: &State, p: &Palette) -> Option<El> {
     let sheet = s.share.as_ref()?;
+    let title = if sheet.of.is_some() { "Public link" } else { "Share or export" };
     let mut body = col()
         .w(460.0)
         .padding(24.0)
         .gap(12.0)
         .radius(tokens::RADIUS_WINDOW)
         .fill(p.sheet.c())
-        .child(label("Share or export", sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
         .child(label(ABOUT, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap());
     if sheet.loading {
         body = body.child(label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()));
@@ -154,7 +155,7 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    body = body.child(
+    let export = sheet.of.is_none().then(|| {
         row()
             .w_full()
             .pt(12.0)
@@ -165,8 +166,9 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
             .child(label("Export", sans(tokens::TYPE_META, 18.75, 600.0), p.ink2.c()).grow(1.0))
             .child(export_button(p, "Markdown", "export-md", Format::Markdown(Detail::Messages)))
             .child(export_button(p, "Markdown with tools", "export-full", Format::Markdown(Detail::Full)))
-            .child(export_button(p, "JSON", "export-json", Format::Json)),
-    );
+            .child(export_button(p, "JSON", "export-json", Format::Json))
+    });
+    body = body.children(export);
     if let Some(notice) = &sheet.notice {
         body = body.child(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap());
     }

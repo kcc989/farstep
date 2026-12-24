@@ -1521,6 +1521,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
+          if (next.reminder?.due === true && previous?.reminder?.due !== true)
+            return yield* tell({
+              id: newId("ntf"),
+              // Clients know only these two kinds, and this one says that it is the person's turn.
+              kind: "WaitingOnYou",
+              projectId: next.projectId,
+              threadId: next.id,
+              title: next.title,
+              body: "You asked to be reminded.",
+              at: Date.now(),
+            });
+
           if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
@@ -3026,7 +3038,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return {
               threads: all.filter(
-                (thread) => shown.has(thread.id) || thread.state === "WaitingOnYou",
+                (thread) =>
+                  shown.has(thread.id) ||
+                  thread.state === "WaitingOnYou" ||
+                  thread.reminder?.due === true,
               ),
               working: all.filter(Inbox.isWorking).length,
               merges: parts,

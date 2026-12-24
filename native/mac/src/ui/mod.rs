@@ -53,6 +53,7 @@ mod steps;
 mod tasks;
 mod team;
 pub(crate) mod thread;
+mod thread_menu;
 mod threads;
 mod tools;
 mod usage;
@@ -106,10 +107,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
     let page_room = if split { space - sizes::beside(s, space) } else { space };
-    let show = hidden.then(|| {
+    // A thread in a window of its own has no sidebar to show.
+    let alone = s.alone.is_some();
+    let show = (hidden && !alone).then(|| {
         sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
     });
-    let title_at = if hidden { lead + 46.0 } else { 24.0 };
+    let title_at = match (hidden, alone) {
+        (_, true) => lead + 14.0,
+        (true, _) => lead + 46.0,
+        _ => 24.0,
+    };
     row()
         .w_full()
         .h_full()
@@ -157,6 +164,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
+        .children(thread_menu::view(s, &p))
         .children(document::bubble(shown, &p, cx))
 }
 
