@@ -23,21 +23,9 @@ const KNOB: &[Shadow] =
 
 pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
-/// `TOOL_KEYS`.
-const TOOL_KEYS: [(&str, &str); 10] = [
-    ("bash", "Run shell commands"),
-    ("edit", "Edit and write files"),
-    ("read", "Read files"),
-    ("web_search", "Search the web"),
-    ("web_fetch", "Fetch web pages"),
-    ("code_mode", "Run small programs that call the connected tools"),
-    ("github", "Read GitHub (issues, pull requests, code)"),
-    ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
-    ("linear", "Read Linear (issues, projects, comments)"),
-    ("linear_write", "Change Linear (create and update issues, comment)"),
-];
-
 const EFFORT_HINT: &str = "How long the model thinks before it answers. More effort is slower and uses more tokens.";
+
+const RULES: [ToolRule; 3] = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny];
 
 fn rule_label(rule: ToolRule) -> &'static str {
     match rule {
@@ -176,30 +164,88 @@ fn select(p: &Palette, text: &str, width: Option<f32>) -> El {
     ))
 }
 
-/// The rule menu of one tool: Default, Allow, Ask or Off.
-fn rule_select(p: &Palette, key: &str, own: Option<ToolRule>) -> El {
-    let anchor = format!("rule-{key}");
-    let key = key.to_owned();
-    select(p, own.map_or("Default", rule_label), Some(96.0)).key(anchor.clone()).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            let key = key.clone();
-            let mut items = vec![("default".to_owned(), "Default".to_owned())];
-            items.extend(
-                [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny]
-                    .into_iter()
-                    .map(|rule| (rule_id(rule).to_owned(), rule_label(rule).to_owned())),
-            );
-            let selected = own.map_or("default", rule_id);
-            tx.popup_menu(PopupMenu::picker(items, selected), anchor.as_str(), move |s: &mut State, picked, _| {
-                let Some(picked) = picked else { return };
-                let rule = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].into_iter().find(|r| rule_id(*r) == picked);
-                let mut patch = empty_patch();
-                patch.rules = Some(BTreeMap::from([(key, rule)]));
-                save_controls(s, patch);
-            });
-            let _ = s;
-        },
-    )
+/// What a layer says about the tools of one row (`layerRule`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum LayerRule {
+    One(ToolRule),
+    /// Two web rules that differ, from before they were one row.
+    Mixed,
+}
+
+impl LayerRule {
+    fn text(self) -> &'static str {
+        match self {
+            Self::One(rule) => rule_label(rule),
+            Self::Mixed => "Mixed",
+        }
+    }
+}
+
+/// `webRuleOf`: a layer can hold a switch for the web, a rule for each tool, or all three.
+fn layer_rule(layer: &Controls, keys: &[&str]) -> Option<LayerRule> {
+    let of = |key: &str| layer.rules.as_ref().and_then(|rules| rules.get(key)).copied();
+    if keys != WEB_KEYS {
+        return of(keys.first()?).map(LayerRule::One);
+    }
+    if layer.web_search == Some(false) {
+        return Some(LayerRule::One(ToolRule::Deny));
+    }
+    let (search, fetch) = (of(WEB_KEYS[0]), of(WEB_KEYS[1]));
+    if search != fetch {
+        return Some(LayerRule::Mixed);
+    }
+    search.or((layer.web_search == Some(true)).then_some(ToolRule::Allow)).map(LayerRule::One)
+}
+
+/// Sets the rule of a row in one layer (`webPatch` for the web). `None` takes it away.
+fn rule_patch(keys: &[&str], rule: Option<ToolRule>) -> ControlsPatch {
+    let mut patch = empty_patch();
+    patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), rule)).collect());
+    if keys == WEB_KEYS {
+        patch.web_search = Some(rule.map(|rule| rule != ToolRule::Deny));
+    }
+    patch
+}
+
+/// One row of tools: where its rule comes from, and the choice of this layer (`ruleRow`).
+fn rule_row(
+    p: &Palette,
+    view: &ControlsView,
+    scope: ControlsScope,
+    compact: bool,
+    text: &str,
+    tool: bool,
+    keys: &[&str],
+) -> El {
+    let own = layer_of(view, scope).and_then(|layer| layer_rule(layer, keys));
+    let project = view.project.as_ref().filter(|_| scope == ControlsScope::Chat);
+    let general = (scope != ControlsScope::General).then_some(&view.general);
+    let below = project.and_then(|layer| layer_rule(layer, keys)).or_else(|| layer_rule(general?, keys));
+    let default = below.map_or("Default".to_owned(), |rule| format!("Default ({})", rule.text()));
+
+    let anchor = format!("rule-{}", keys.join("-"));
+    let keys_owned: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    let shown = own.map_or(default.clone(), |rule| rule.text().to_owned());
+    let pick = select(p, &shown, Some(96.0)).key(anchor.clone()).on_press(move |_: &mut State, tx: &mut Tx| {
+        let keys = keys_owned.clone();
+        let mut items = vec![("default".to_owned(), default.clone())];
+        items.extend(RULES.map(|rule| (rule_id(rule).to_owned(), rule_label(rule).to_owned())));
+        let selected = match own {
+            None => "default",
+            Some(LayerRule::One(rule)) => rule_id(rule),
+            Some(LayerRule::Mixed) => "mixed",
+        };
+        tx.popup_menu(PopupMenu::picker(items, selected), anchor.as_str(), move |s: &mut State, picked, _| {
+            let Some(picked) = picked else { return };
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            save_controls(s, rule_patch(&keys, RULES.into_iter().find(|rule| rule_id(*rule) == picked)));
+        });
+    });
+
+    control_row(p, compact)
+        .child(row_text(p, text, None, tool))
+        .children(from_note(p, scope, source_of(view, |layer| layer_rule(layer, keys).is_some())))
+        .child(pick)
 }
 
 fn pick_effort(s: &mut State, tx: &mut Tx) {
@@ -268,14 +314,6 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         .children((!compact).then(|| hint_line(p, EFFORT_HINT)));
 
     // Capabilities.
-    let web = control_row(p, compact)
-        .child(row_text(p, "Web search", (!compact).then_some("Search the web and read pages."), false))
-        .children(from_note(p, scope, source_of(view, |l| l.web_search.is_some())))
-        .child(switch(p, effective.web_search).key("controls-web").on_press(move |s: &mut State| {
-            let mut patch = empty_patch();
-            patch.web_search = Some(Some(!effective_web(s)));
-            save_controls(s, patch);
-        }));
     let skills_on = effective.skills;
     let skills = control_row(p, compact)
         .child(row_text(p, "Skills", (!compact).then_some("Agents load the project's skills when a task fits."), false))
@@ -285,7 +323,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             patch.skills = Some(Some(!skills_on));
             save_controls(s, patch);
         }));
-    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(web).child(skills);
+    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(skills);
 
     let mut sections = Vec::new();
     // A project sets effort beside each model, in General.
@@ -372,19 +410,9 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             );
             let mut block = col().w_full().child(line);
             if expanded && on {
-                let rows = tools.iter().map(|tool| {
-                    let key = mcp_tool_key(&name, tool);
-                    let note = from_note(
-                        p,
-                        scope,
-                        source_of(view, |l| l.rules.as_ref().is_some_and(|m| m.contains_key(&key))),
-                    );
-                    let own_rule = own.rules.as_ref().and_then(|rules| rules.get(&key)).copied();
-                    control_row(p, compact)
-                        .child(row_text(p, tool, None, true))
-                        .children(note)
-                        .child(rule_select(p, &key, own_rule))
-                });
+                let rows = tools
+                    .iter()
+                    .map(|tool| rule_row(p, view, scope, compact, tool, true, &[&mcp_tool_key(&name, tool)]));
                 block = block.child(col().ml(18.0).mt(6.0).gap(6.0).children(rows));
             }
             section = section.child(block);
@@ -393,14 +421,10 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     }
 
     // Built-in tools.
-    let tools = TOOL_KEYS.iter().map(|&(key, text)| {
-        let note = from_note(p, scope, source_of(view, |l| l.rules.as_ref().is_some_and(|m| m.contains_key(key))));
-        let own_rule = own.rules.as_ref().and_then(|rules| rules.get(key)).copied();
-        control_row(p, compact)
-            .child(row_text(p, text, None, false))
-            .children(note)
-            .child(rule_select(p, key, own_rule))
-    });
+    let tools = RULE_GROUPS
+        .iter()
+        .flat_map(|(_, group)| group.iter())
+        .map(|(text, keys)| rule_row(p, view, scope, compact, text, false, keys));
     sections.push(col().w_full().gap(8.0).child(section_head(p, "Built-in tools", None)).children(tools));
 
     // Foot: which layer this is, or why the last change failed, and Reset.
@@ -430,10 +454,6 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     sections.push(foot);
 
     col().w_full().max_w(680.0).gap(if compact { 14.0 } else { 18.0 }).children(sections)
-}
-
-fn effective_web(s: &State) -> bool {
-    s.data.controls.as_ref().is_none_or(|view| resolve_controls(view).web_search)
 }
 
 fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
@@ -520,30 +540,23 @@ fn is_guarded(keys: &[&str]) -> bool {
 
 /// What a row offers. `None` is Auto: the tool has no rule, and auto mode checks each call.
 fn rule_choices(keys: &[&str]) -> Vec<(Option<ToolRule>, &'static str)> {
-    let rules = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].map(|rule| (Some(rule), rule_label(rule)));
+    let rules = RULES.map(|rule| (Some(rule), rule_label(rule)));
     is_guarded(keys).then_some((None, "Auto")).into_iter().chain(rules).collect()
 }
 
 /// The choice of a row; `None` when its keys have different ones.
 fn rule_of(own: &Controls, keys: &[&str]) -> Option<Option<ToolRule>> {
-    if keys == WEB_KEYS && own.web_search == Some(false) {
-        return Some(Some(ToolRule::Deny));
+    match layer_rule(own, keys) {
+        Some(LayerRule::Mixed) => None,
+        Some(LayerRule::One(rule)) => Some(Some(rule)),
+        None => Some((!is_guarded(keys)).then_some(ToolRule::Allow)),
     }
-    let none = (!is_guarded(keys)).then_some(ToolRule::Allow);
-    let of = |key: &&str| own.rules.as_ref().and_then(|rules| rules.get(*key)).copied().or(none);
-    let first = keys.first().map(of)?;
-    keys.iter().all(|key| of(key) == first).then_some(first)
 }
 
 fn pick_rule(s: &mut State, keys: &[&str], rule: Option<ToolRule>) {
-    let mut patch = empty_patch();
     // Where auto mode checks nothing, Allow is what a tool does with no rule.
     let kept = rule.filter(|rule| is_guarded(keys) || *rule != ToolRule::Allow);
-    patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), kept)).collect());
-    if keys == WEB_KEYS {
-        patch.web_search = Some(Some(rule != Some(ToolRule::Deny)));
-    }
-    save_controls(s, patch);
+    save_controls(s, rule_patch(keys, kept));
 }
 
 fn not_saved(s: &State, p: &Palette) -> Option<El> {

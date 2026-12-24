@@ -10,8 +10,12 @@ import {
   mcpToolKey,
   resolveControls,
   PLAN_KEY,
+  ruleFor,
   TOOL_KEYS,
   ToolRule,
+  WEB_KEYS,
+  webPatch,
+  webRuleOf,
 } from "@farstep/contract/Controls";
 import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
@@ -66,14 +70,49 @@ const scopeHint: Record<ControlsScope, string> = {
   chat: "Only this chat. Changes apply from the next message.",
 };
 
+/* ---------- Tools ---------- */
+
+interface RuleRow {
+  readonly label: string;
+  readonly keys: ReadonlyArray<string>;
+}
+
+const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: ReadonlyArray<RuleRow> }> =
+  [
+    {
+      title: "Workspace",
+      rows: [
+        { label: "Run commands", keys: ["bash"] },
+        { label: "Change files", keys: ["edit"] },
+        { label: "Read files", keys: ["read"] },
+        { label: "Search the web and read pages", keys: WEB_KEYS },
+        { label: "Run small programs that call tools", keys: ["code_mode"] },
+      ],
+    },
+    {
+      title: "GitHub and Linear",
+      rows: [
+        { label: "Read GitHub", keys: ["github"] },
+        { label: "Change GitHub", keys: ["github_write"] },
+        { label: "Read Linear", keys: ["linear"] },
+        { label: "Change Linear", keys: ["linear_write"] },
+      ],
+    },
+  ];
+
+const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
+
+/** Sets the rule of a row in one layer. Null takes it away. */
+const rulePatch = (keys: ReadonlyArray<string>, rule: ToolRule | null): ControlsPatch =>
+  isWeb(keys) ? webPatch(rule) : { rules: Object.fromEntries(keys.map((key) => [key, rule])) };
+
 /* ---------- Editor ---------- */
 
 const EditorMessage = UiSchema.TaggedEnum({
-  ToggledWebSearch: { on: Schema.Boolean },
   ToggledSkills: { on: Schema.Boolean },
   ToggledSkill: { name: Schema.String, on: Schema.Boolean },
   ToggledServer: { name: Schema.String, on: Schema.Boolean },
-  PickedRule: { key: Schema.String, rule: Schema.String },
+  PickedRule: { keys: Schema.Array(Schema.String), rule: Schema.String },
   ExpandedServer: { name: Schema.String },
   ClearedLayer: {
     servers: Schema.Array(Schema.String),
@@ -97,24 +136,56 @@ const switchButton = (h: H, label: string, on: boolean, message: EditorMsg) =>
     .on("click", message)
     .children(h.span.class("switch-knob"));
 
-const ruleSelect = (h: H, key: string, label: string, own: ToolRule | undefined) =>
-  h.select
-    .class("controls-rule")
-    .attr("aria-label", `${label}: rule`)
-    .on("change", ({ value }) => EditorMessage.PickedRule({ key, rule: value }))
-    .children(
-      h.option
-        .attr("value", "")
-        .selected(own === undefined)
-        .children("Default"),
-      ToolRule.literals.map((rule) =>
+const ruleText = { ...ruleLabel, mixed: "Mixed" };
+
+/** What a layer says about the tools of one row, or null when it says nothing. */
+const layerRule = (layer: Controls, keys: ReadonlyArray<string>) =>
+  isWeb(keys) ? webRuleOf(layer) : ruleFor(resolveControls(layer), keys[0] ?? "");
+
+/** One row of tools: where its rule comes from, and the choice of this layer. */
+const ruleRow = (h: H, view: ControlsView, scope: ControlsScope, { label, keys }: RuleRow) => {
+  const own = layerRule(layerOf(view, scope) ?? {}, keys);
+  const project = scope === "chat" && view.project !== null ? layerRule(view.project, keys) : null;
+  const below = project ?? (scope === "general" ? null : layerRule(view.general, keys));
+
+  return row(
+    h,
+    keys.join(" "),
+    label,
+    null,
+    fromNote(
+      h,
+      scope,
+      sourceOf(view, (layer) => layerRule(layer, keys) !== null),
+    ),
+    h.select
+      .class("controls-rule")
+      .attr("aria-label", `${label}: rule`)
+      .on("change", ({ value }) => EditorMessage.PickedRule({ keys, rule: value }))
+      .children(
         h.option
-          .key(rule)
-          .attr("value", rule)
-          .selected(own === rule)
-          .children(ruleLabel[rule]),
+          .attr("value", "")
+          .selected(own === null)
+          .children(below === null ? "Default" : `Default (${ruleText[below]})`),
+        // Two web rules that differ, from before they were one row.
+        own === "mixed"
+          ? h.option
+              .key("mixed")
+              .attr("value", "mixed")
+              .selected(true)
+              .disabled(true)
+              .children("Mixed")
+          : null,
+        ToolRule.literals.map((rule) =>
+          h.option
+            .key(rule)
+            .attr("value", rule)
+            .selected(own === rule)
+            .children(ruleLabel[rule]),
+        ),
       ),
-    );
+  );
+};
 
 const fromNote = (h: H, scope: ControlsScope, source: ControlsScope | null) =>
   source === null || source === scope
@@ -195,14 +266,13 @@ export const ControlsEditor = Html.component({
   .make({
     init: () => ({ open: null, error: null }),
     update: {
-      ToggledWebSearch: ($, { on }) => $.run(save($.props, { webSearch: on })),
       ToggledSkills: ($, { on }) => $.run(save($.props, { skills: on })),
       ToggledSkill: ($, { name, on }) => $.run(save($.props, { skill: { [name]: on } })),
       ToggledServer: ($, { name, on }) => $.run(save($.props, { servers: { [name]: on } })),
-      PickedRule: ($, { key, rule }) => {
+      PickedRule: ($, { keys, rule }) => {
         const decoded = Option.getOrNull(Schema.decodeUnknownOption(ToolRule)(rule));
 
-        return $.run(save($.props, { rules: { [key]: decoded } }));
+        return $.run(save($.props, rulePatch(keys, decoded)));
       },
       ExpandedServer: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
       ClearedLayer: ($, { servers, rules, skill }) => {
@@ -230,7 +300,6 @@ export const ControlsEditor = Html.component({
           const scope = props.scope;
           const own = layerOf(view, scope) ?? {};
           const effective = resolveControls(view.general, view.project, view.chat);
-          const searchSource = sourceOf(view, (layer) => layer.webSearch !== undefined);
           const skillsSource = sourceOf(view, (layer) => layer.skills !== undefined);
           const active = props.servers.filter((server) => server.status !== "pending");
 
@@ -241,19 +310,6 @@ export const ControlsEditor = Html.component({
                 h.div
                   .class("controls-section-head")
                   .children(h.span.class("controls-section-title").children("Capabilities")),
-                row(
-                  h,
-                  "web",
-                  "Web search",
-                  props.compact ? null : "Search the web and read pages.",
-                  fromNote(h, scope, searchSource),
-                  switchButton(
-                    h,
-                    "Web search",
-                    effective.webSearch,
-                    EditorMessage.ToggledWebSearch({ on: !effective.webSearch }),
-                  ),
-                ),
                 row(
                   h,
                   "skills",
@@ -342,20 +398,9 @@ export const ControlsEditor = Html.component({
                         expanded && on
                           ? h.div.class("controls-tools").children(
                               tools.map((tool) => {
-                                const key = mcpToolKey(server.name, tool);
+                                const keys = [mcpToolKey(server.name, tool)];
 
-                                return row(
-                                  h,
-                                  key,
-                                  tool,
-                                  null,
-                                  fromNote(
-                                    h,
-                                    scope,
-                                    sourceOf(view, (layer) => layer.rules?.[key] !== undefined),
-                                  ),
-                                  ruleSelect(h, key, tool, own.rules?.[key]),
-                                );
+                                return ruleRow(h, view, scope, { label: tool, keys });
                               }),
                             )
                           : null,
@@ -363,25 +408,16 @@ export const ControlsEditor = Html.component({
                   }),
                 ),
 
-            h.div.class("controls-section").children(
-              h.div
-                .class("controls-section-head")
-                .children(h.span.class("controls-section-title").children("Built-in tools")),
-              ...Object.entries(TOOL_KEYS).map(([key, label]) =>
-                row(
-                  h,
-                  key,
-                  label,
-                  null,
-                  fromNote(
-                    h,
-                    scope,
-                    sourceOf(view, (layer) => layer.rules?.[key] !== undefined),
-                  ),
-                  ruleSelect(h, key, label, own.rules?.[key]),
+            h.div
+              .class("controls-section")
+              .children(
+                h.div
+                  .class("controls-section-head")
+                  .children(h.span.class("controls-section-title").children("Built-in tools")),
+                ...ruleGroups.flatMap((group) =>
+                  group.rows.map((item) => ruleRow(h, view, scope, item)),
                 ),
               ),
-            ),
 
             h.div.class("controls-foot").children(
               model.error === null
@@ -444,39 +480,6 @@ const notSaved = <M>(h: Html.H<M>, failed: boolean) =>
         .children("Could not save. Try again.")
     : null;
 
-/** Both web tools go on and off together, with the old switch for web search. */
-const WEB_KEYS = ["web_search", "web_fetch"];
-
-interface RuleRow {
-  readonly label: string;
-  readonly keys: ReadonlyArray<string>;
-}
-
-const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: ReadonlyArray<RuleRow> }> =
-  [
-    {
-      title: "Workspace",
-      rows: [
-        { label: "Run commands", keys: ["bash"] },
-        { label: "Change files", keys: ["edit"] },
-        { label: "Read files", keys: ["read"] },
-        { label: "Search the web and read pages", keys: WEB_KEYS },
-        { label: "Run small programs that call tools", keys: ["code_mode"] },
-      ],
-    },
-    {
-      title: "GitHub and Linear",
-      rows: [
-        { label: "Read GitHub", keys: ["github"] },
-        { label: "Change GitHub", keys: ["github_write"] },
-        { label: "Read Linear", keys: ["linear"] },
-        { label: "Change Linear", keys: ["linear_write"] },
-      ],
-    },
-  ];
-
-const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
-
 /** Tools whose calls auto mode checks when they have no rule. The others only read. */
 const isGuarded = (keys: ReadonlyArray<string>) =>
   keys.some((key) => key === "bash" || key === "edit");
@@ -490,13 +493,9 @@ const choiceLabel: Readonly<Record<Choice, string>> = { auto: "Auto", ...ruleLab
 
 /** The rule of a row, or null when its keys have different ones. */
 const ruleOf = (own: Controls, keys: ReadonlyArray<string>): Choice | null => {
-  if (isWeb(keys) && own.webSearch === false) return "deny";
+  const rule = layerRule(own, keys) ?? (isGuarded(keys) ? "auto" : "allow");
 
-  const none = isGuarded(keys) ? "auto" : "allow";
-  const rules = new Set(keys.map((key) => own.rules?.[key] ?? none));
-  const [rule] = rules;
-
-  return rules.size === 1 && rule !== undefined ? rule : null;
+  return rule === "mixed" ? null : rule;
 };
 
 const RulesMessage = UiSchema.TaggedEnum({
@@ -518,14 +517,8 @@ export const ToolRules = Html.component({
         // What a tool does with no rule: a check of each call, or a plain yes.
         const none = isGuarded(keys) ? "auto" : "allow";
         const saved = rule === none || rule === "auto" ? null : rule;
-        const rules = Object.fromEntries(keys.map((key) => [key, saved]));
 
-        return $.run(
-          saveGeneral(
-            isWeb(keys) ? { webSearch: rule !== "deny", rules } : { rules },
-            RulesMessage.Saved,
-          ),
-        );
+        return $.run(saveGeneral(rulePatch(keys, saved), RulesMessage.Saved));
       },
       Saved: ($, { ok }) => $.evolve({ failed: !ok }),
     },
