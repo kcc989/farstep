@@ -91,14 +91,7 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
-import {
-  DEFAULT_EXPLAIN,
-  type Explanation,
-  isExplaining,
-  isOldPage,
-} from "@farstep/contract/Explain";
-import type { PageContent } from "../packages/server/src/lib/Explain.ts";
-import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
+import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Trial from "../packages/server/src/lib/Trial.ts";
@@ -3744,73 +3737,31 @@ const devReview = (threadId: string, over: Partial<Review>): Review => ({
   ...over,
 });
 
-/* A page as the agents' tool makes it, for a change of Farstep itself. */
-const devPage: PageContent = JSON.parse(
-  readFileSync(new URL("./dev-artifacts/explain.json", import.meta.url), "utf8"),
-);
-
 saveArtifact(
-  "explain-guide",
-  devPage.title,
-  ExplainPage.render(devPage),
-  "thr_guide",
+  "explain-safari-export",
+  "How the export retries in Safari",
+  '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"><meta name="explains" content="kcc989/farstep@a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c"><link rel="stylesheet" href="farstep.css"></head><body><main><h1>How the export retries in Safari</h1><p>An export that Safari stops now starts again by itself, up to three times.</p><h2>What is different</h2><p>Before, a stopped download left the button waiting. Now the button works again.</p><p class="muted">An agent wrote the text. The code is from commit a7d3e9f.</p></main></body></html>',
+  "thr_safari",
   now - 6 * MINUTE,
 );
 
-addThread(
-  {
-    ...summary("thr_guide", "Explain: Fix Safari export button", "Idle", 6, {}),
-    kind: "reviewer",
-  },
-  [
-    Entry.cases.User.make({
-      id: "ex1",
-      at: now - 9 * MINUTE,
-      text: 'Explain the change "Fix Safari export button".',
-    }),
-    Entry.cases.Artifact.make({
-      id: "ex2",
-      at: now - 6 * MINUTE,
-      artifactId: "explain-guide",
-      version: 1,
-      title: devPage.title,
-    }),
-    Entry.cases.Assistant.make({ id: "ex3", at: now - 6 * MINUTE, text: "The page is ready." }),
-  ],
-);
-
-let devExplain = DEFAULT_EXPLAIN;
-
 /** The page is about an older commit than the change's newest one. */
-let devExplanations: ReadonlyArray<Explanation> = [
+const devExplanations: ReadonlyArray<Explanation> = [
   {
     threadId: ThreadId.make("thr_safari"),
     repository: "kcc989/farstep",
-    guideId: ThreadId.make("thr_guide"),
+    guideId: ThreadId.make("thr_safari"),
     head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     state: "done",
     problem: null,
     page: {
-      artifactId: ArtifactId.make("explain-guide"),
+      artifactId: ArtifactId.make("explain-safari-export"),
       version: 1,
       head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     },
     startedAt: now - 9 * MINUTE,
   },
 ];
-
-const devExplains = (artifactId: string) => {
-  const found = devExplanations.find((item) => item.page?.artifactId === artifactId);
-
-  return found === undefined
-    ? null
-    : {
-        threadId: found.threadId,
-        repository: found.repository,
-        old: isOldPage(found, "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192"),
-        running: isExplaining(found, Date.now()),
-      };
-};
 
 let devReviews: ReadonlyArray<Review> = [
   devReview("thr_safari", {
@@ -4738,21 +4689,9 @@ const handlers = Api.toLayer({
     Effect.succeed(
       devExplanations.filter((item) => threadId === null || item.threadId === threadId),
     ),
-  ExplainChange: ({ threadId }) =>
-    Effect.sync(() => {
-      devExplanations = devExplanations.map((item) =>
-        item.threadId === threadId
-          ? { ...item, state: "running" as const, startedAt: Date.now() }
-          : item,
-      );
-    }),
-  GetExplainSettings: () => Effect.succeed(devExplain),
-  SaveExplainSettings: ({ settings }) =>
-    Effect.sync(() => {
-      devExplain = settings;
-
-      return devExplain;
-    }),
+  ExplainChange: () => Effect.void,
+  GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
+  SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
   SetAutoFix: ({ threadId, on }) =>
     Effect.map(threadOf(threadId), (thread) => {
       thread.summary = { ...thread.summary, autoFix: on };
@@ -4784,7 +4723,6 @@ const handlers = Api.toLayer({
           state: "ready" as const,
           allowed: artifactGrants.has(`${artifactId}:${server}/${tool}`),
         })),
-        explains: devExplains(artifactId),
       };
     }),
   ArtifactData: ({ projectId: project, artifactId, request }) =>

@@ -1660,27 +1660,6 @@ export class ExplainChange extends UiRpc.CommandService<ExplainChange>()("farste
   invalidates: () => [ReviewsTag, ArtifactsTag],
 }) {}
 
-export class GetExplainSettings extends UiRpc.QueryService<GetExplainSettings>()(
-  "farstep/GetExplainSettings",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "GetExplainSettings",
-    tags: [ReviewsTag],
-    staleTime: "10 seconds",
-  },
-) {}
-
-export class SaveExplainSettings extends UiRpc.CommandService<SaveExplainSettings>()(
-  "farstep/SaveExplainSettings",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "SaveExplainSettings",
-    invalidates: () => [ReviewsTag],
-  },
-) {}
-
 /* ---------- people ---------- */
 
 export const MeTag = Query.Tag("me");

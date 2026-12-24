@@ -32723,37 +32723,6 @@
                 ],
                 "additionalProperties": false
               }
-            },
-            "explains": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "threadId": {
-                      "type": "string"
-                    },
-                    "repository": {
-                      "type": "string"
-                    },
-                    "old": {
-                      "type": "boolean"
-                    },
-                    "running": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "threadId",
-                    "repository",
-                    "old",
-                    "running"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": [

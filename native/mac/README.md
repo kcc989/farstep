@@ -207,8 +207,8 @@ Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and 
 `--scene reviewer` and `--scene review-agents` render it.
 
 Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on the change's card
-and in the review pane opens the thread that made the page, with the page in place of the rail
-(`--scene explanation`). Project settings, Review agents, has the switch and the model.
+and in the review pane opens the page in place of the rail (`--scene explanation`), or asks the
+thread for one.
 
 Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, not in a web view: one
 rich text field, a field for each cell of a table, a bar with the formats, and the comments under

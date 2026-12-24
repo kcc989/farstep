@@ -2964,22 +2964,11 @@ pub struct ArtifactToolState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ArtifactViewExplains {
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    pub repository: String,
-    pub old: bool,
-    pub running: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactView {
     pub summary: ArtifactSummary,
     pub current: ArtifactVersion,
     pub versions: Vec<Num>,
     pub tools: Vec<ArtifactToolState>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub explains: Option<Option<ArtifactViewExplains>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

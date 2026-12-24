@@ -207,6 +207,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
@@ -2583,15 +2584,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return refused;
               }),
-            explain: (given) =>
-              Effect.gen(function* () {
-                const made = yield* stub.explained(given);
-
-                return made.ok
-                  ? yield* project.saveExplanation(threadId, made.page)
-                  : { ok: false, text: made.problem };
-              }),
-            report: (report) => stub.keepReport(report),
+            report: (report) =>
+              Effect.flatMap(project.explainSettings(), ({ auto }) =>
+                stub.keepReport(report, auto),
+              ),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
             threads: project.threads(),
@@ -2661,7 +2657,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
-            explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
           body,
         );
@@ -5822,16 +5817,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           ExplainChange: (payload) =>
-            Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap((thread) =>
+                deliver(thread, {
+                  text: Explanations.request(payload.repository),
+                  requestId: `explain-${crypto.randomUUID()}`,
+                  attachments: [],
+                  source: "person",
+                }),
+              ),
+              Effect.asVoid,
+              asApiError,
+            ),
 
-              const problem = yield* projects
-                .getByName(summary.projectId)
-                .explainChange(payload.threadId, payload.repository);
-
-              if (problem !== null) return yield* new Invalid({ message: problem });
-            }).pipe(asApiError),
-
+          // Until 2026-12-24 a project had a switch for these pages. Older apps still show it.
           GetExplainSettings: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((stub) => stub.explainSettings()),
@@ -5839,14 +5838,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           SaveExplainSettings: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-              const known = yield* stub.explainSettings();
-
-              yield* onlyOwnThings([payload.settings.model], null, [known.model]);
-
-              return yield* stub.saveExplainSettings(payload.settings);
-            }).pipe(asApiError),
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveExplainSettings(payload.settings)),
+              asApiError,
+            ),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(

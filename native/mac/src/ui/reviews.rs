@@ -375,8 +375,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         None => list_box(p, s.data.review_agents.iter().map(|agent| agent_row(p, agent))),
     };
     let failed = open.notice.as_ref().filter(|_| open.form.is_none()).map(|text| note(text, true, p));
-    let explain = open.form.is_none().then(|| super::explain::setting(s, p)).flatten();
-    window_page(head, [failed, Some(body), explain].into_iter().flatten())
+    window_page(head, [failed, Some(body)].into_iter().flatten())
 }
 
 /// `.review-agent-row`.

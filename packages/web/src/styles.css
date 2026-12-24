@@ -12906,29 +12906,17 @@ button.ask-choice:hover {
   padding: 0 16px 10px;
 }
 
-.explain-setting {
-  display: flex;
-  flex-direction: column;
-  margin-top: 28px;
-  gap: 12px;
+.explanation-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
 }
 
-.explain-setting .switch {
-  flex: none;
-}
-
-.explain-model {
-  display: flex;
-  align-items: center;
-  color: var(--ink-2);
-  font-size: 13px;
-  gap: 10px;
-}
-
-.explain-model .dropdown {
-  min-width: 0;
-  max-width: 340px;
-  flex: 1;
+.explanation-open:hover {
+  text-decoration: underline;
 }
 
 .review-agent {
