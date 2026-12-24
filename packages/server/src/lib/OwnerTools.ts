@@ -1,3 +1,4 @@
+import type { AskChoice } from "@farstep/contract/Ask";
 import {
   type Automation,
   type AutomationDraft,
@@ -71,7 +72,7 @@ export interface Deps {
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
-    options: ReadonlyArray<string>,
+    options: ReadonlyArray<AskChoice>,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** The agent's emoji on the message of this turn. A string is why not. */
   readonly react: (
@@ -174,13 +175,25 @@ export const CHAT_TOOLS = [
   ),
   tool(
     "ask_owner",
-    "Ask the owner one question on a card, with choices to press. Use it for a decision that only the owner can make. End your turn after it: the answer arrives as your next message.",
+    "Ask the owner one question on a card, with choices to press. They can also write another answer. Use it for a decision that only the owner can make. End your turn after it, and do not write the question or the choices again in your message: the answer arrives as your next message.",
     {
       question: text,
       options: {
         type: "array",
-        items: { type: "string" },
-        description: "2 to 6 short choices, your recommendation first. Omit for a free answer.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "1 to 6 words, starting with a verb." },
+            says: {
+              type: "string",
+              description:
+                "One sentence: what happens if they pick it. Only when the label does not say it.",
+            },
+            recommended: { type: "boolean", description: "True for the one that you would pick." },
+          },
+          required: ["label"],
+        },
+        description: "2 to 6 choices, your recommendation first. Omit for a free answer.",
       },
     },
     ["question"],
@@ -267,6 +280,12 @@ export const PROJECT_TOOLS = [
   ),
 ];
 
+const Option = Schema.Struct({
+  label: Schema.String,
+  says: Schema.optional(Schema.String),
+  recommended: Schema.optional(Schema.Boolean),
+});
+
 export const Args = Schema.Struct({
   minutes: Schema.optional(Schema.Finite),
   note: Schema.optional(Schema.String),
@@ -281,7 +300,7 @@ export const Args = Schema.Struct({
   target: Schema.optional(Target),
   maxPerDay: Schema.optional(Schema.Finite),
   question: Schema.optional(Schema.String),
-  options: Schema.optional(Schema.Array(Schema.String)),
+  options: Schema.optional(Schema.Array(Schema.Union([Schema.String, Option]))),
   paths: Schema.optional(Schema.Array(Schema.String)),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
@@ -593,7 +612,7 @@ const requestSecret = (deps: Deps, args: Args) =>
 
     const problem = yield* deps.ask(
       `Add the secret ${name} for ${host} in the ${environment === null ? "project's environment (it has none yet)" : `environment "${environment.name}"`}, under Settings. Do not type the value in this chat. ${(args.reason ?? "").trim()}`,
-      ["I added it", "Go on without it"],
+      ["I added it", "Go on without it"].map((label) => ({ label, says: "" })),
     );
 
     return problem === null ? ok(ASKED) : fail(problem);
@@ -603,6 +622,21 @@ const ASKED =
   "The owner has the question. End your turn now; the answer arrives as your next message.";
 
 const OPTIONS_LIMIT = 6;
+
+/** The choices of a question, each label once, and at most one that is recommended. */
+const choicesOf = (options: NonNullable<Args["options"]>): ReadonlyArray<AskChoice> => {
+  const all = options.map((item) => (Schema.is(Schema.String)(item) ? { label: item } : item));
+  const best = all.find((item) => item.recommended === true)?.label.trim();
+  const says = new Map(all.map((item) => [item.label.trim(), (item.says ?? "").trim()] as const));
+
+  says.delete("");
+
+  return [...says].map(([label, after]) => {
+    const choice = { label, says: after };
+
+    return label === best ? { ...choice, recommended: true } : choice;
+  });
+};
 
 /** Run one of these tools. */
 export const call = (deps: Deps, name: string, args: Args) =>
@@ -669,9 +703,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
       default: {
         const question = (args.question ?? "").trim();
 
-        const options = [...new Set((args.options ?? []).map((item) => item.trim()))].filter(
-          (item) => item !== "",
-        );
+        const options = choicesOf(args.options ?? []);
 
         if (question === "") return fail("Give a question.");
 

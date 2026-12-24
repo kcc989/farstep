@@ -448,8 +448,8 @@ pub struct State {
     pub editing: Option<(String, rune::TextEdit)>,
     /// The files stay as they are when the edited message is sent; else they go back too.
     pub edit_keeps_files: bool,
-    /// The question whose Deny was pressed, and what to tell the agent.
-    pub denying: Option<(String, rune::TextEdit)>,
+    /// The card that the person answers in their own words, and those words.
+    pub own_answer: Option<(String, rune::TextEdit)>,
     /// What stands over the app: search, a side question, the keys, or a delete to confirm.
     pub layer: Option<crate::layer::Layer>,
     /// The `/` and `@` lists of the message box.
@@ -699,7 +699,7 @@ impl Default for State {
             copied: None,
             editing: None,
             edit_keeps_files: false,
-            denying: None,
+            own_answer: None,
             layer: None,
             slash: crate::slash::Menu::default(),
             chat_name: None,
@@ -988,7 +988,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
-        s.denying = None;
+        s.own_answer = None;
         s.tasks_open = false;
         s.far_up = false;
         s.open_steps.clear();
@@ -2098,7 +2098,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::ApprovalFailed(id) => {
                 s.approvals_sent.remove(&id);
-                s.approval_error = Some((id, "Could not send the answer.".into()));
+                s.approval_error = Some((id, "Could not send the answer. Try again.".into()));
             }
             Update::Shared(result) => {
                 if let Some(sheet) = s.share.as_mut() {
@@ -3153,8 +3153,10 @@ impl State {
         self.editing.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
     }
 
-    pub fn deny_text(&mut self) -> &mut rune::TextEdit {
-        self.denying.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
+    /// The person's own words for the card `id`. One card at a time has them.
+    pub fn own_text(&mut self, id: &str) -> &mut rune::TextEdit {
+        let kept = self.own_answer.take().filter(|(of, _)| of == id);
+        &mut self.own_answer.insert(kept.unwrap_or_else(|| (id.to_owned(), rune::TextEdit::default()))).1
     }
 
     pub fn chat_name_text(&mut self) -> &mut rune::TextEdit {
@@ -3268,18 +3270,13 @@ pub fn resolve_thread(s: &mut State, resolved: bool) {
     });
 }
 
-/// Denies the question whose reason is typed.
-pub fn submit_deny(s: &mut State) {
-    let Some((id, reason)) = s.denying.take() else { return };
-    answer_with(s, &id, EntryApprovalDoneDecision::Deny, Some(reason.text.trim().to_owned()).filter(|r| !r.is_empty()));
-}
-
 /// Answers an approval card; the card closes at once and opens again if the call fails.
 pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision) {
     answer_with(s, approval_id, decision, None);
 }
 
-fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
+/// `reason` is the person's own words with a no.
+pub fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
     let Some(thread_id) = thread_on_show(s) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;

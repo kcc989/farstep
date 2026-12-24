@@ -38,7 +38,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("⌘;", "Side question, which adds nothing to the chat"),
             ("⌘'", "More or less detail of the agent's work"),
             ("Tab", "Use the suggested message, in an empty box"),
-            ("1  2  3", "Answer a permission question"),
+            ("1  2  3", "Pick an answer on a card that asks you"),
         ],
     ),
 ];

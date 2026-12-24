@@ -61,6 +61,7 @@ threads, merges, reviews and checks that are there, so an item goes away when it
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
 - An approval or a question has its buttons in the inbox only when all of it can be read there
   (`ask.whole`). Else the item opens the thread.
+- The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
   each person.
 - `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
@@ -258,6 +259,23 @@ need, such as automations and settings, wait until the agent looks for them (the
 - Antigravity: gets all tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.
+
+### Cards that ask
+
+An approval and a question of the agent (`ask_owner`) are one kind of card (`contract/Ask.ts`):
+a question in plain words, the facts to decide with, and a numbered row for each answer with what
+happens after it. The last row takes the person's own words.
+
+- The server writes the card of a call from its input (`lib/ApprovalCards.ts`). The card is only
+  words. The yes is for the exact tool and input, which the approval also holds.
+- A card never hides what runs. A command shows word for word. `covered` is false when the input
+  has something that the card does not say, and then the exact input is open on the card.
+- A merge says how the checks and the reviews ended, also that a review did not finish.
+  "Recommended" is there only when the checks and all reviews of that commit passed.
+- The agent is told that the person sees the card, so its text does not say the same again.
+- The answer shows as the person's own message (`said` on `ApprovalDone` and `McpInputDone`). It
+  is not a `User` entry, so auto mode and the merge words do not read a pressed button as a
+  request that the person wrote.
 
 ### Code mode
 

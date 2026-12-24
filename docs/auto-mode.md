@@ -21,8 +21,9 @@ one tool (Allow, Ask, Off) goes before the check.
    DeepSeek model for one account, so a busy minute goes down the list.
 
 A stopped call gives the agent the reason and tells it to go on with other work. The person gets
-a card: allow once (exactly this call), allow calls like this in this chat, or deny. The model
-reads the last two for later calls.
+a card: run it once (exactly this call), allow calls like this in this chat, or not. The model
+reads the last two for later calls. The card says "Auto mode stopped this" with the reason, and
+never recommends a choice. See "Cards that ask" in [the architecture](architecture.md).
 
 ### Allow from before the check
 

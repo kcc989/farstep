@@ -18,6 +18,7 @@ import {
   patchOf,
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
@@ -101,6 +102,7 @@ import {
 } from "@farstep/contract/Explain";
 import type { PageContent } from "../packages/server/src/lib/Explain.ts";
 import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
+import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
@@ -1644,7 +1646,24 @@ const OLD_BUILD = "rm -rf packages/*/dist && git push origin --delete old-build"
 const OLD_BUILD_REASON =
   "This also deletes the branch old-build on GitHub, which you did not ask for.";
 
-const EXPORT_PLACES = ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"];
+const OLD_BUILD_CARD = ApprovalCards.cardOf({
+  tool: "bash",
+  input: JSON.stringify({ command: OLD_BUILD }),
+  stopped: true,
+  page: false,
+});
+
+const EXPORT_CHOICES: ReadonlyArray<AskChoice> = [
+  {
+    label: "In R2, for 30 days",
+    says: "People can download a file again for a month. It costs almost nothing.",
+    recommended: true,
+  },
+  { label: "In R2, for good", says: "Old files stay until somebody deletes them." },
+  { label: "Only by email", says: "Nothing is stored, so a lost email means a new export." },
+];
+
+const EXPORT_PLACES = EXPORT_CHOICES.map(({ label }) => label);
 
 addThread(
   summary("thr_perm", "Clean up old build output", "WaitingOnYou", 3, {
@@ -1654,6 +1673,7 @@ addThread(
       tool: "bash",
       input: JSON.stringify({ command: OLD_BUILD }),
       reason: OLD_BUILD_REASON,
+      card: OLD_BUILD_CARD,
     }),
   }),
   [
@@ -1669,6 +1689,7 @@ addThread(
       tool: "bash",
       input: JSON.stringify({ command: OLD_BUILD }),
       reason: OLD_BUILD_REASON,
+      card: OLD_BUILD_CARD,
     }),
   ],
 );
@@ -1680,6 +1701,7 @@ addThread(
       inputId: "ask:demo",
       question: "Where should finished exports be stored?",
       options: EXPORT_PLACES,
+      choices: EXPORT_CHOICES,
     }),
   }),
   [
@@ -1711,18 +1733,96 @@ addThread(
             },
             required: ["answer"],
           }),
+          choices: EXPORT_CHOICES,
         },
       ],
     }),
-    Entry.cases.Approval.make({
-      id: "q3",
-      at: now - 4 * MINUTE,
-      approvalId: "appr_merge",
-      tool: "mcp__project__change_merge",
-      input: JSON.stringify({ change: "acme/app#9", title: "Add search", commit: "4a436bc" }),
-    }),
   ],
 );
+
+/** A thread that waits for a yes to one call. */
+const addAsking = (
+  threadId: string,
+  title: string,
+  task: string,
+  call: { readonly tool: string; readonly input: string; readonly card: AskCard },
+) => {
+  const approvalId = `appr_${threadId}`;
+
+  addThread(
+    summary(threadId, title, "WaitingOnYou", 3, {
+      waitingReason: call.card.question,
+      ask: Asks.ofApproval({ approvalId, ...call }),
+    }),
+    [
+      Entry.cases.User.make({ id: `${threadId}1`, at: now - 9 * MINUTE, text: task }),
+      Entry.cases.Approval.make({ id: `${threadId}2`, at: now - 3 * MINUTE, approvalId, ...call }),
+    ],
+  );
+};
+
+const PLUGINS_COMMIT = "4815883f05ad6bce69cdda4d5e29b8bcc5fd736e";
+
+addAsking(
+  "thr_land",
+  "Move Plugins to the main sidebar",
+  "Move Plugins to the main sidebar, and merge it.",
+  {
+    tool: "mcp__project__change_merge",
+    input: JSON.stringify({
+      change: "acme/app#224",
+      title: "Move Plugins to the main sidebar",
+      commit: PLUGINS_COMMIT,
+    }),
+    card: ApprovalCards.mergeCard(
+      {
+        title: "Move Plugins to the main sidebar",
+        link: { label: "View pull request 224", url: "https://github.com/acme/app/pull/224" },
+        base: "main",
+        commit: PLUGINS_COMMIT,
+        checks: "success",
+        reviews: [
+          {
+            id: "review_224",
+            agentId: "code-review",
+            agentName: "Code review",
+            threadId: ThreadId.make("thr_land"),
+            reviewerId: ThreadId.make("thr_land_review"),
+            repository: "acme/app",
+            head: PLUGINS_COMMIT,
+            state: "failed",
+            summary: "",
+            problem: "The reviewer stopped.",
+            findings: [],
+            rounds: 0,
+            startedAt: now - 8 * MINUTE,
+            endedAt: now - 7 * MINUTE,
+          },
+        ],
+        queued: true,
+      },
+      now,
+    ),
+  },
+);
+
+const ISSUE_INPUT = JSON.stringify({
+  team: "Web",
+  title: "Export fails for more than 10,000 rows",
+  labels: ["bug", "export"],
+  priority: 2,
+});
+
+addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.", {
+  tool: "mcp__linear__create_issue",
+  input: ISSUE_INPUT,
+  card: ApprovalCards.cardOf({
+    tool: "mcp__linear__create_issue",
+    input: ISSUE_INPUT,
+    stopped: false,
+    page: false,
+  }),
+});
 
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
@@ -4308,11 +4408,23 @@ const handlers = Api.toLayer({
 
       return controlsView(key, threadId);
     }),
-  AnswerApproval: ({ threadId, approvalId, decision }) =>
+  AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      const asked = threads
+        .get(threadId)
+        ?.entries.find((entry) => Entry.guards.Approval(entry) && entry.approvalId === approvalId);
+
+      const card = asked !== undefined && Entry.guards.Approval(asked) ? asked.card : undefined;
+
       yield* append(
         threadId,
-        Entry.cases.ApprovalDone.make({ id: id("e"), at: Date.now(), approvalId, decision }),
+        Entry.cases.ApprovalDone.make({
+          id: id("e"),
+          at: Date.now(),
+          approvalId,
+          decision,
+          said: reason?.trim() || (card?.[decision]?.label ?? decision),
+        }),
       );
       yield* setState(threadId, "Working");
     }),
@@ -5270,21 +5382,25 @@ const handlers = Api.toLayer({
     Effect.sync(() => {
       devLinear = DEV_LINEAR;
     }),
-  AnswerMcpInput: ({ threadId, inputId, answers }) =>
-    Effect.andThen(
-      append(
-        threadId,
-        Entry.cases.McpInputDone.make({
-          id: id("e"),
-          at: Date.now(),
-          inputId,
-          action: Object.values(answers).some((item) => item.action === "accept")
-            ? "accept"
-            : "decline",
-        }),
-      ),
-      SelfWake.isQuestion(inputId) ? setState(threadId, "Working") : Effect.void,
-    ),
+  AnswerMcpInput: ({ threadId, inputId, answers }) => {
+    const done = Entry.cases.McpInputDone.make({
+      id: id("e"),
+      at: Date.now(),
+      inputId,
+      action: Object.values(answers).some((item) => item.action === "accept")
+        ? "accept"
+        : "decline",
+    });
+
+    if (!SelfWake.isQuestion(inputId)) return append(threadId, done);
+
+    const said = answers["answer"]?.content?.["answer"];
+
+    return Effect.andThen(
+      append(threadId, said === undefined ? done : { ...done, said: String(said) }),
+      setState(threadId, "Working"),
+    );
+  },
   GetMcpApp: ({ appId }) =>
     Effect.succeed({
       appId,
