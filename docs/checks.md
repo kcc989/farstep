@@ -231,7 +231,7 @@ keep logs. Production does when its Wrangler file has `observability`.
 Checks belong to a commit. `GetChecks` and `ListChecks` give a `CheckSummary`
 for a repository name and a sha (`none`, `pending`, `success`, `failure`, and
 one row for each step). `ListPipelines`, `GetPipeline` and `GetPipelineLog`
-give the pipelines and logs. The web component `checksBlock` draws a summary.
+give the pipelines and logs.
 
 ## Limits
 

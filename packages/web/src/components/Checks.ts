@@ -1,7 +1,5 @@
 import {
   type Action,
-  type Check,
-  type CheckSummary,
   CI_FILE,
   type LifecycleEvent,
   type Pipeline,
@@ -26,71 +24,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { duration } from "../ui/View.ts";
 
-/**
- * Checks and deploys of a repository. `checksBlock` draws the
- * checks of one commit (for a change request); `ChecksPage` lists a
- * repository's pipelines with their steps and logs.
- */
-
-const CHECK_GLYPH: Record<Check["state"], IconName> = {
-  success: "check",
-  failure: "close",
-  pending: "clock",
-  neutral: "forward",
-};
-
-const SUMMARY_LABEL: Record<CheckSummary["state"], string> = {
-  none: "No checks",
-  pending: "Checks are running",
-  success: "All checks passed",
-  failure: "A check failed",
-};
-
-const seconds = (value: number | null) => (value === null ? "" : duration(value * 1000));
-
-const CHECK_NOTE: Record<Check["state"], string> = {
-  pending: "Running",
-  failure: "Failed",
-  neutral: "Not run",
-  success: "",
-};
-
-const checkNote = (check: Check) => CHECK_NOTE[check.state] || seconds(check.seconds);
-
-/** Where a commit's pipeline and its logs are. */
-export const checksHref = (projectId: string, summary: CheckSummary) =>
-  AppRoute.Checks.href({ params: { projectId, repository: summary.repository } });
-
-/**
- * The checks of one commit: a line that says how they stand, then one row for
- * each check. Draws nothing when no pipeline ran on the commit. The head links
- * to the repository's pipelines, where the logs are.
- */
-export const checksBlock = <Msg>(h: Html.H<Msg>, projectId: string, summary: CheckSummary) =>
-  summary.state === "none"
-    ? null
-    : h.div.class("checks-block", `checks-${summary.state}`).children(
-        h.a
-          .class("checks-head")
-          .attr("href", checksHref(projectId, summary))
-          .attr("title", "Open the logs")
-          .children(
-            icon(h, CHECK_GLYPH[summary.state === "pending" ? "pending" : summary.state], 13, 2),
-            h.span.children(SUMMARY_LABEL[summary.state]),
-          ),
-        h.ul.class("pr-checks").children(
-          summary.checks.map((check) =>
-            h.li
-              .key(check.name)
-              .class("pr-check", `pr-check-${check.state}`)
-              .children(
-                icon(h, CHECK_GLYPH[check.state], 13, 2),
-                h.span.class("pr-check-name").children(check.name),
-                h.span.class("pr-check-note").children(checkNote(check)),
-              ),
-          ),
-        ),
-      );
+/** Checks and deploys of a repository: its pipelines, with their steps and logs. */
 
 const PIPELINE_GLYPH: Record<Pipeline["state"], IconName> = {
   queued: "clock",

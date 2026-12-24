@@ -63,13 +63,6 @@ export const ARTIFACT_BRIDGE = `(() => {
   Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
 })();`;
 
-/** A fault that a page tells the app about, as `{ farstep: 1, fault: { kind, text } }`. */
-export interface PageFault {
-  /** script: its own code failed. load: a file it needs did not come, or the policy stopped it. */
-  readonly kind: "script" | "load";
-  readonly text: string;
-}
-
 /** The most faults one page reports, and the most characters of each. */
 const FAULT_LIMIT = 8;
 
