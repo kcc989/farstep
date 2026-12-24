@@ -1,5 +1,6 @@
 import {
   MessageSource,
+  RepeatedCalls,
   type Run,
   RUN_PROMPT_LIMIT,
   type RunOutcome,
@@ -8,6 +9,7 @@ import {
 import { Author, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AgentEvent } from "../adapter/Adapter.ts";
+import * as Repeats from "./RepeatedCalls.ts";
 import { sourceOf } from "./Source.ts";
 
 /** The `author` field of a message, entry or run, left out when there is none. */
@@ -36,6 +38,8 @@ export const Draft = Schema.Struct({
   calls: Schema.Number,
   tools: Schema.Record(Schema.String, Schema.Number),
   toolErrors: Schema.Number,
+  /** Missing on a run that an older version started. */
+  repeatedCalls: Schema.optionalKey(RepeatedCalls),
   /** How the agent's turn ended, once it said so. */
   stop: Schema.NullOr(Schema.Literals(["end", "interrupted", "error"])),
   error: Schema.NullOr(Schema.String),
@@ -73,6 +77,7 @@ export const start = (from: Start): Draft => ({
   calls: 0,
   tools: {},
   toolErrors: 0,
+  repeatedCalls: Repeats.NONE,
   stop: null,
   error: null,
 });
@@ -103,6 +108,43 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     Context: () => null,
     Compacted: () => null,
   });
+
+/**
+ * What the calls of this run are compared with. It is only in memory, so after a restart of the
+ * object there is none for the run, and the comparison starts again.
+ */
+export const watchOf = (draft: Draft, watched: Repeats.State | null): Repeats.State =>
+  watched?.runId === draft.id ? watched : Repeats.goOn(draft.id, draft.repeatedCalls);
+
+/**
+ * `note`, with the count of repeated calls. The count alone is no reason to write: it goes with the
+ * next change of the draft, or with the end of the run.
+ */
+export const follow = (draft: Draft, watched: Repeats.State | null, event: AgentEvent) => {
+  const now = Repeats.step(watchOf(draft, watched), event);
+  const next = note(draft, event);
+
+  return {
+    watched: now,
+    draft: next === null ? null : { ...next, repeatedCalls: now.counts },
+  };
+};
+
+/** The run is picked up again: its events may have a gap from here. */
+export const resumed = (draft: Draft, watched: Repeats.State | null) => {
+  const now = Repeats.restart(watchOf(draft, watched));
+
+  return {
+    watched: now,
+    draft: { ...draft, resumes: draft.resumes + 1, repeatedCalls: now.counts },
+  };
+};
+
+/** The draft with the last counts, when the run ends. */
+export const counted = (draft: Draft, watched: Repeats.State | null): Draft => ({
+  ...draft,
+  repeatedCalls: Repeats.close(watchOf(draft, watched)),
+});
 
 const outcomeOf = (draft: Draft): RunOutcome => {
   if (draft.stop === "interrupted") return "interrupted";
@@ -149,6 +191,7 @@ export const finish = (draft: Draft, end: End): Run => {
       .map(([name, count]) => ({ name, count }))
       .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     toolErrors: draft.toolErrors,
+    ...(draft.repeatedCalls === undefined ? undefined : { repeatedCalls: draft.repeatedCalls }),
     firstEntryId: draft.firstEntryId,
     lastEntryId: Math.max(end.lastEntryId, draft.firstEntryId),
   };
