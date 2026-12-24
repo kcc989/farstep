@@ -379,7 +379,8 @@ pub struct State {
     /// The package manager hosts are listed.
     pub show_hosts: bool,
     pub host_draft: rune::TextEdit,
-    pub env_notice: Option<String>,
+    /// What the last Save of a project settings page did.
+    pub form_save: FormSave,
     /// What the last save in Connection details did.
     pub device_notice: Option<String>,
     /// The form open on Skills and plugins, its fields, and why its last save failed.
@@ -438,6 +439,8 @@ pub struct State {
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
     pub model_menu: Option<crate::model_menu::Menu>,
+    /// The open menu of a select field.
+    pub select: Option<crate::select::Menu>,
     /// The menu of a thread in the Threads panel.
     pub thread_menu: Option<crate::thread_menu::Menu>,
     /// The thread that gets a new name in the panel, and what is typed.
@@ -700,7 +703,7 @@ impl Default for State {
             env_web_pages: true,
             show_hosts: false,
             host_draft: rune::TextEdit::default(),
-            env_notice: None,
+            form_save: FormSave::Idle,
             project_name: rune::TextEdit::default(),
             project_instructions: rune::TextEdit::default(),
             skills_editor: SkillsEditor::None,
@@ -756,6 +759,7 @@ impl Default for State {
             tools_open: false,
             usage_open: false,
             model_menu: None,
+            select: None,
             thread_menu: None,
             thread_name: None,
             alone: None,
@@ -825,6 +829,10 @@ pub enum Update {
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
     Principles(String, crate::principles::News),
+    /// The principles files that the repository of this project has.
+    PrinciplesFiles(String, Option<Vec<crate::generated::contract::PrinciplesFile>>),
+    /// The Save of a project settings page ended; whether it worked.
+    FormSaved(bool),
     /// The answer to the notice about Auto came back, or null when it failed.
     AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
@@ -976,6 +984,30 @@ pub fn setup(s: &mut State, waker: Waker) {
 /// How often the sidebar's rows are read again.
 const ROWS_EVERY: Duration = Duration::from_secs(15);
 
+/// The Save of a project settings page.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum FormSave {
+    #[default]
+    Idle,
+    Saving,
+    /// It is saved, and the page reads what the server has now.
+    Reading,
+    Saved,
+    Failed,
+}
+
+impl FormSave {
+    pub fn runs(self) -> bool {
+        matches!(self, Self::Saving | Self::Reading)
+    }
+}
+
+/// Discard: the fields show what is saved.
+pub fn discard_form(s: &mut State) {
+    s.form_save = FormSave::Idle;
+    fill_forms(s);
+}
+
 /// Opens `route` with its data fetched before it returns, for headless scenes.
 pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
@@ -984,6 +1016,7 @@ pub fn open_now(s: &mut State, route: Route) {
     s.route = route;
     s.read = true;
     crate::context::read_pages_now(s, &client());
+    crate::principles::read_files_now(s, &client());
     if s.route == Route::Usage {
         crate::cost::read_now(s, &client());
     }
@@ -1049,9 +1082,11 @@ pub fn navigate(s: &mut State, route: Route) {
         s.tools_open = false;
         s.usage_open = false;
         s.model_menu = None;
+        s.select = None;
         s.thread_menu = None;
         s.thread_name = None;
         s.share = None;
+        s.form_save = FormSave::Idle;
         s.models.adding = None;
         s.models.notice = None;
         s.controls_expanded = None;
@@ -1420,14 +1455,11 @@ pub fn fill_forms(s: &mut State) {
 pub fn save_project(s: &mut State) {
     let Route::ProjectSettings(project_id) = s.route.clone() else { return };
     let name = s.project_name.text.trim().to_owned();
-    if name.is_empty() {
-        return;
-    }
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
         project_id,
-        name: Some(Some(name)),
+        name: Some(Some(if name.is_empty() { "Untitled".to_owned() } else { name })),
         instructions: Some(Some(s.project_instructions.text.clone())),
         repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
@@ -1439,7 +1471,16 @@ pub fn save_project(s: &mut State) {
         icon: None,
         hue: None,
     };
-    run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+    save_form(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+}
+
+/// Runs the Save of a project settings page. What is typed stays when it fails.
+fn save_form(s: &mut State, job: impl FnOnce(&Client) -> bool + Send + 'static) {
+    if s.form_save.runs() {
+        return;
+    }
+    s.form_save = FormSave::Saving;
+    run_job(s, |client| Update::FormSaved(job(client)));
 }
 
 /// `DEFAULT_SIZE`: the size of a workspace that nobody chose one for.
@@ -1463,8 +1504,7 @@ pub fn save_environment(s: &mut State) {
         secrets: existing.map(|env| env.secrets).unwrap_or_default(),
         secret_values: Default::default(),
     };
-    s.env_notice = None;
-    run_then_reload(s, move |client| {
+    save_form(s, move |client| {
         let Ok(saved) = client.call::<SaveEnvironment>(&payload) else { return false };
         if payload.id.is_some() {
             return true;
@@ -1894,6 +1934,24 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::principles::take(s, id, news);
             continue;
         }
+        if let Update::PrinciplesFiles(id, present) = update {
+            changed = true;
+            if s.route == Route::ProjectSettings(id) {
+                s.principles.present = present;
+            }
+            continue;
+        }
+        if let Update::FormSaved(ok) = update {
+            changed = true;
+            if ok {
+                s.form_save = FormSave::Reading;
+                let route = s.route.clone();
+                navigate(s, route);
+            } else {
+                s.form_save = FormSave::Failed;
+            }
+            continue;
+        }
         if let Update::AutoNotice(id, result) = update {
             changed = true;
             crate::auto_notice::take(s, &id, result);
@@ -1994,6 +2052,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
+                if s.form_save == FormSave::Reading {
+                    s.form_save = FormSave::Saved;
+                }
+                crate::principles::ask_files(s);
             }
             Update::Event(event) => {
                 let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
@@ -2041,6 +2103,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Context(..)
             | Update::Goal(..)
             | Update::Principles(..)
+            | Update::PrinciplesFiles(..)
+            | Update::FormSaved(..)
             | Update::AutoNotice(..)
             | Update::Issues(..)
             | Update::Merges(..)

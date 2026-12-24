@@ -6,7 +6,7 @@ use rune::{El, col, row};
 use super::parts::{button, elevate, label, quiet_button, setting_head};
 use crate::app::{Route, State};
 use crate::beside::go;
-use crate::generated::contract::PrinciplesAnswer;
+use crate::generated::contract::{PrinciplesAnswer, PrinciplesFile};
 use crate::generated::tokens::{self, Palette};
 use crate::principles;
 use crate::theme::sans;
@@ -48,23 +48,57 @@ pub fn offer(s: &State, p: &Palette, room: bool) -> Option<El> {
     Some(elevate(card.fill(p.raised.c()), p.control).key("principles-offer").child(text).child(buttons))
 }
 
-/// In the project's settings: start the draft, or open the thread that made it.
+const FILES: [(PrinciplesFile, &str); 3] = [
+    (PrinciplesFile::PRODUCTMd, "PRODUCT.md"),
+    (PrinciplesFile::DESIGNMd, "DESIGN.md"),
+    (PrinciplesFile::SECURITYMd, "SECURITY.md"),
+];
+
+fn listed(files: &[&str]) -> String {
+    match files {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => files.concat(),
+    }
+}
+
+/// What the setting says, and the text of its button: `None` when there is nothing to draft (`settingOf`).
+fn setting_of(present: Option<&[PrinciplesFile]>) -> (String, Option<String>) {
+    let Some(present) = present.filter(|present| !present.is_empty()) else {
+        let sub = "Agents and reviewers follow PRODUCT.md, DESIGN.md and SECURITY.md when the repository has them. An \
+                   agent can draft them from your code.";
+        return (sub.to_owned(), Some("Draft them".to_owned()));
+    };
+    let names = |there: bool| -> Vec<&str> {
+        FILES.iter().filter(|(file, _)| present.contains(file) == there).map(|(_, name)| *name).collect()
+    };
+    let (has, missing) = (names(true), names(false));
+    let them = if has.len() == 1 { "it" } else { "them" };
+    let sub = format!("The repository has {}. Agents and reviewers follow {them}.", listed(&has));
+    match missing.as_slice() {
+        [] => (sub, None),
+        [one] => (format!("{sub} An agent can draft {one} from your code."), Some(format!("Draft {one}"))),
+        _ => (format!("{sub} An agent can draft {} from your code.", listed(&missing)), Some("Draft them".to_owned())),
+    }
+}
+
+/// In the project's settings: draft the missing files, or open the thread that made them.
 pub fn setting(s: &State, p: &Palette) -> Option<El> {
     let Route::ProjectSettings(project_id) = &s.route else { return None };
     if s.project_repos.is_empty() {
         return None;
     }
+    let (sub, draft) = setting_of(s.principles.present.as_deref());
     let action = match s.data.principles.as_ref().and_then(|now| now.thread_id.clone()) {
         Some(thread_id) => {
             let project_id = project_id.clone();
-            button(p, "Open the thread", false, 36.0)
-                .key("principles-open")
-                .on_press(move |s: &mut State| go(s, Route::Thread(project_id.clone(), thread_id.clone())))
+            let open = button(p, "Open the thread", false, 36.0).key("principles-open");
+            Some(open.on_press(move |s: &mut State| go(s, Route::Thread(project_id.clone(), thread_id.clone()))))
         }
-        None => waits(s, button(p, "Draft them", false, 36.0).key("principles-draft"), PrinciplesAnswer::Draft, false),
+        None => draft.map(|text| {
+            let draft = button(p, &text, false, 36.0).key("principles-draft");
+            waits(s, draft, PrinciplesAnswer::Draft, false)
+        }),
     };
-    let sub = "Agents and reviewers follow PRODUCT.md, DESIGN.md and SECURITY.md when the repository has them. An \
-               agent can draft them from your code.";
     Some(
         col()
             .w_full()
@@ -75,8 +109,8 @@ pub fn setting(s: &State, p: &Palette) -> Option<El> {
                     .items_end()
                     .justify_between()
                     .gap(16.0)
-                    .child(setting_head(p, "Principles", sub))
-                    .child(action),
+                    .child(setting_head(p, "Principles", &sub))
+                    .children(action),
             )
             .children(s.principles.failed.then(|| label(FAILED, sans(13.0, 19.5, 400.0), p.danger.c()))),
     )

@@ -39,7 +39,7 @@ const LINES: Record<Provider, ReadonlyArray<Line>> = {
 };
 
 /** Below zero when version `a` is newer than `b`: "5-6" and "5.6" are the same version. */
-const newerFirst = (a: string, b: string) => {
+export const newerFirst = (a: string, b: string) => {
   const [left, right] = [a, b].map((version) => version.split(/[.-]/).map(Number));
 
   for (let part = 0; part < Math.max(left?.length ?? 0, right?.length ?? 0); part += 1) {
@@ -71,21 +71,27 @@ const newest = ({ ids, keep }: Line, models: ReadonlyArray<string>) => {
 };
 
 /**
- * The provider's default models. `offered` is its live list, empty when that is not known.
- *
- * Except for Antigravity, whose CLI runs all that it lists, a model must also be in the bundled
+ * The models of a provider that Farstep can run. `offered` is its live list, empty when that is
+ * not known. Except for Antigravity, whose CLI runs all that it lists, a model must also be in the bundled
  * catalog: this version of Farstep cannot run a model that is not.
  */
-export const defaultModels = (
-  provider: Provider,
-  offered: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
+const runnable = (provider: Provider, offered: ReadonlyArray<string>) => {
   const bundled = catalog(provider).map((model) => model.id);
   // Anthropic lists some models only by a dated id, and runs them by the short one too.
   const live = [...new Set(offered.map((id) => id.replace(/-\d{8}$/, "")))];
 
   const runs =
     provider === "antigravity-subscription" ? live : live.filter((id) => bundled.includes(id));
+
+  return { runs, bundled };
+};
+
+/** The provider's default models. `offered` is its live list, empty when that is not known. */
+export const defaultModels = (
+  provider: Provider,
+  offered: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const { runs, bundled } = runnable(provider, offered);
 
   const pick = (models: ReadonlyArray<string>) =>
     LINES[provider].flatMap((line) => newest(line, models));
@@ -104,6 +110,19 @@ export const defaultsOf = (
       (model): ModelEntry => ({ provider, model }),
     ),
   );
+
+/** Every model that Farstep can run, for a model that a person names and that no list shows. */
+export const everyModel = (
+  lists: ReadonlyArray<{ readonly provider: Provider; readonly models: ReadonlyArray<string> }>,
+): ReadonlyArray<ModelEntry> =>
+  Provider.literals.flatMap((provider) => {
+    const { runs, bundled } = runnable(
+      provider,
+      lists.find((list) => list.provider === provider)?.models ?? [],
+    );
+
+    return (runs.length > 0 ? runs : bundled).map((model): ModelEntry => ({ provider, model }));
+  });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

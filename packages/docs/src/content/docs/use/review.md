@@ -33,7 +33,7 @@ Put rules for all review agents, such as what to ignore, in a file named `REVIEW
 
 Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.
 
-After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**.
+After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**, which shows the files that your repository has and drafts only the missing ones.
 
 Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
 
@@ -83,16 +83,13 @@ After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is
 
 Press **Merge**, or type `/land`.
 
-- **On GitHub or [another Git host](/connect/git-hosts/)**, Farstep merges the pull request when the host allows it. If the host refuses or it takes longer than two hours, the thread tells you.
-- **In Farstep**, the change goes into the default branch. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
+The change goes in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
+
+If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
+
+**Merge** in the inbox and on a row of the **Threads** panel always waits for the checks. The panel also shows what the queue does with a change. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
 
 **Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
-
-### Merge when ready
-
-**Merge when ready** puts a change in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on.
-
-The **Threads** panel shows what the queue does with a change on the row of its thread. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
 
 ### Let finished changes merge by themselves
 

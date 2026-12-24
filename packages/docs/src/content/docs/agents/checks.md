@@ -75,7 +75,7 @@ You can also run any action yourself: press its **Run** button on the checks pag
 
 Farstep does not see a push from your own machine, so run the action yourself after one. To open the checks page, go to **Project settings > General**, find the repository and press **Checks**.
 
-A failed check does not stop the **Merge** button. Look at the thread's card before you press it. **Merge when ready** and the [merge rule](/use/review/#let-finished-changes-merge-by-themselves) wait for the checks.
+**Merge** and the [merge rule](/use/review/#let-finished-changes-merge-by-themselves) wait for the checks. A check that failed already does not stop **Merge** on the thread's card, so look at the card before you press it.
 
 ## What agents do with the results
 

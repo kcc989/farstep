@@ -2927,35 +2927,6 @@ const threadOf = (threadId: string) => {
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
 
-/** Put a thread's change in the merge queue, or take it out. */
-const queueMerge = (threadId: ThreadId, on: boolean) =>
-  Effect.gen(function* () {
-    const { summary: thread } = yield* threadOf(threadId);
-    const all = mergesOf(thread.projectId);
-    const repository = thread.change?.repository ?? "kcc989/farstep";
-    const others = all.queue.filter((item) => item.threadId !== threadId);
-
-    return keepMerges(thread.projectId, {
-      ...all,
-      held: all.held.filter((item) => item.threadId !== threadId),
-      queue: on
-        ? [
-            ...others,
-            {
-              id: `${threadId}:${repository}`,
-              threadId,
-              title: thread.title,
-              repository,
-              state: "waiting",
-              note: "Waits for its place",
-              allowed: MergeAllowed.cases.Person.make({ by: null }),
-              at: Date.now(),
-            },
-          ]
-        : others,
-    });
-  });
-
 /** Answers the open merge card of the project chat, from the card or from a Merge button. */
 const answerMergeCard = (decision: "once" | "always" | "deny", reason?: string) =>
   Effect.gen(function* () {
@@ -3918,6 +3889,34 @@ const sendMessage = (
     else yield* take(threadId, message);
   });
 
+const queueMerge = (threadId: ThreadId, on: boolean) =>
+  Effect.gen(function* () {
+    const { summary: thread } = yield* threadOf(threadId);
+    const all = mergesOf(thread.projectId);
+    const repository = thread.change?.repository ?? "kcc989/farstep";
+    const others = all.queue.filter((item) => item.threadId !== threadId);
+
+    return keepMerges(thread.projectId, {
+      ...all,
+      held: all.held.filter((item) => item.threadId !== threadId),
+      queue: on
+        ? [
+            ...others,
+            {
+              id: `${threadId}:${repository}`,
+              threadId,
+              title: thread.title,
+              repository,
+              state: "waiting",
+              note: "Waits for its place",
+              allowed: MergeAllowed.cases.Person.make({ by: null }),
+              at: Date.now(),
+            },
+          ]
+        : others,
+    });
+  });
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -4193,9 +4192,18 @@ const handlers = Api.toLayer({
     }),
   LandThread: ({ threadId }) =>
     Effect.gen(function* () {
-      yield* setState(threadId, "Landing");
+      yield* queueMerge(threadId, true);
+
+      if (threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
       yield* Effect.forkDetach(
-        Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
+        Effect.gen(function* () {
+          yield* Effect.sleep("5 seconds");
+          yield* setState(threadId, "Landing");
+          yield* Effect.sleep("3 seconds");
+          yield* queueMerge(threadId, false);
+          yield* setState(threadId, "Resolved");
+        }),
       );
     }),
   GetMerges: ({ projectId: key }) => Effect.sync(() => mergesOf(key)),
@@ -5197,7 +5205,12 @@ const handlers = Api.toLayer({
       return autoNotice;
     }),
   // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
-  GetPrinciples: () => Effect.sync(() => principles),
+  GetPrinciples: (payload) =>
+    Effect.sync(() =>
+      payload.files === true
+        ? { ...principles, offer: false, present: ["PRODUCT.md", "DESIGN.md"] as const }
+        : principles,
+    ),
   AnswerPrinciples: ({ answer }) =>
     Effect.sync(() => {
       principles = {

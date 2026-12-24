@@ -1,17 +1,20 @@
 //! Merging (`Merging.ts`): the rule and the grant in Project settings, and the buttons on a change.
 //! The queue shows in the Threads panel (`threads.rs`).
 
-use rune::{El, PopupMenu, Tx, col, el, row, text_input};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::controls::switch;
 use super::flat;
 use super::general::{field_box, select_box};
 use super::parts::{button, icon, label, segmented, setting_head};
 use crate::app::State;
-use crate::generated::contract::{MergeAllowed, MergeGrant, MergeRule, MergeRuleMode, ThreadState, ThreadSummary};
+use crate::generated::contract::{
+    MergeAllowed, MergeGrant, MergeRule, MergeRuleMode, Merges, ThreadState, ThreadSummary,
+};
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::merging;
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
@@ -59,10 +62,8 @@ fn scope_menu(s: &mut State, tx: &mut Tx) {
     let names = slugs.iter().map(|slug| (slug.clone(), slug.clone()));
     let items = std::iter::once((String::new(), "All repositories".to_owned())).chain(names);
     let selected = s.merging.scope.clone().unwrap_or_default();
-    tx.popup_menu(PopupMenu::picker(items, &selected), "merge-scope", |s: &mut State, picked, _| {
-        if let Some(slug) = picked {
-            merging::pick_scope(s, (!slug.is_empty()).then(|| slug.to_string()));
-        }
+    crate::select::open(s, tx, "merge-scope", Options::new(items, selected), |s: &mut State, picked| {
+        merging::pick_scope(s, (!picked.is_empty()).then(|| picked.to_owned()));
     });
 }
 
@@ -198,36 +199,55 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
 
 /* ---------- A thread's change ---------- */
 
-/// "Merge when ready" at the foot of the review pane, for a change that can go in the queue.
+/// Whether a person can merge the thread's changes now. After a merge that did not work, the thread
+/// waits for the person, who can try it again.
+fn can_merge(merges: &Merges, thread: &ThreadSummary) -> bool {
+    let rests = match thread.state {
+        ThreadState::ReadyForReview => true,
+        ThreadState::WaitingOnYou => merges.held.iter().any(|kept| kept.thread_id == thread.id),
+        _ => false,
+    };
+    rests && crate::changes::has_open(thread)
+}
+
+fn merge_label(thread: &ThreadSummary) -> &'static str {
+    let open = crate::changes::of(thread).iter().filter(|change| crate::changes::is_open(change)).count();
+    if open > 1 { "Merge all" } else { "Merge" }
+}
+
+/// "Merge" at the foot of the review pane, for a change that can go in the queue.
 pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let merges = s.data.merges.as_ref()?;
-    let is_ready = thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
-    if !is_ready || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
+    if !can_merge(merges, thread) || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
         return None;
     }
     let id = thread.id.clone();
     let right = s.right;
-    Some(waits(s, button(p, "Merge when ready", true, 36.0)).key(s.at("review-merge")).on_press(
+    Some(waits(s, button(p, merge_label(thread), true, 36.0)).key(s.at("review-merge")).on_press(
         move |s: &mut State| {
             // The chat and the change's card say how the merge goes, so the pane gives the room back.
             crate::beside::on_side(s, right, crate::review::close);
-            merging::queue(s, id.clone(), true);
+            merging::merge(s, id.clone());
         },
     ))
 }
 
-/// "Merge when ready" on the change of a thread at rest, or the way out of the queue.
-pub fn when_ready(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let waiting = s.data.merges.as_ref()?.queue.iter().find(|entry| entry.thread_id == thread.id);
-    let ready = thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
-    if waiting.is_none() && !ready {
+/// "Merge" on the change of a thread at rest, or the way out of the queue (`MergeButton`).
+pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let merges = s.data.merges.as_ref()?;
+    let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
+    if waiting.is_none() && !can_merge(merges, thread) {
         return None;
     }
     let (id, on) = (thread.id.clone(), waiting.is_none());
-    let text = if on { "Merge when ready" } else { "Take out of the queue" };
-    let act = waits(s, button(p, text, on, 36.0))
-        .key("merge-when-ready")
-        .on_press(move |s: &mut State| merging::queue(s, id.clone(), on));
+    let text = if on { merge_label(thread) } else { "Take out of the queue" };
+    let act = waits(s, button(p, text, on, 36.0)).key("merge-change").on_press(move |s: &mut State| {
+        if on {
+            merging::merge(s, id.clone());
+        } else {
+            merging::queue(s, id.clone(), false);
+        }
+    });
     Some(
         col()
             .w_full()

@@ -19,7 +19,7 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge-when-ready). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 

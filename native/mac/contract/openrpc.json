@@ -40138,6 +40138,20 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "files",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -40157,6 +40171,27 @@
                   "type": "null"
                 }
               ]
+            },
+            "present": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "PRODUCT.md",
+                      "DESIGN.md",
+                      "SECURITY.md"
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -40171,6 +40206,16 @@
         "properties": {
           "projectId": {
             "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -40214,6 +40259,27 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "present": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "PRODUCT.md",
+                      "DESIGN.md",
+                      "SECURITY.md"
+                    ]
+                  }
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"

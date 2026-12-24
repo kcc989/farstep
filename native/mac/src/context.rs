@@ -15,6 +15,7 @@ use crate::generated::contract::{
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
+use crate::select::Options;
 
 /// Larger text is downloaded, not shown (`TEXT_LIMIT`).
 const TEXT_LIMIT: f64 = 1_000_000.0;
@@ -580,10 +581,10 @@ pub fn add_menu(_: &mut State, tx: &mut Tx) {
 }
 
 pub fn sort_menu(s: &mut State, tx: &mut Tx) {
-    let now = s.context.sort;
-    let items = SORTS.map(|(sort, id, title)| PopupItem::new(id, title).checked(sort == now));
-    tx.popup_menu(PopupMenu::new().items(items), "ctx-sort", |s: &mut State, picked, _| {
-        if let Some((sort, ..)) = SORTS.iter().find(|(_, id, _)| picked == Some(*id)) {
+    let now = SORTS.iter().find(|(sort, ..)| *sort == s.context.sort).map_or("", |(_, id, _)| id);
+    let options = Options::new(SORTS.map(|(_, id, title)| (id, title)), now);
+    crate::select::open(s, tx, "ctx-sort", options, |s: &mut State, picked| {
+        if let Some((sort, ..)) = SORTS.iter().find(|(_, id, _)| picked == *id) {
             s.context.sort = *sort;
             s.context.reversed = false;
         }

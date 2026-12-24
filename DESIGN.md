@@ -334,7 +334,7 @@ A card that asks for a decision has the question as its title, then the facts, t
 
 Sunken, 9px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.
 
-A choice from a list is a field that opens a menu (`Dropdown.ts` in the web app), not the select of the browser or the system.
+A choice from a list is a field that opens a menu (`Dropdown.ts` in the web app, `select.rs` in the Mac app), not the select of the browser or the system.
 
 ### Navigation
 

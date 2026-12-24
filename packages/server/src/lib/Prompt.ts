@@ -60,7 +60,8 @@ const WRITING = `# How to write
 - Use Markdown where it helps to read: lists for real lists, a table to compare things. A short answer needs no headings.
 - Put literal code in single backticks inline: file paths, function, class and method names, commands, flags, config keys, environment variables and tags. Put code of more than one line in a fenced block.
 - Report truthfully: say what is done and checked, what failed (with the error) and what you skipped. Never call work done that you did not check.
-- In a long run of tool calls, say in one line what you are about to do, and again when you find something important or change direction.`;
+- In a long run of tool calls, say in one line what you are about to do, and again when you find something important or change direction. Say what it does for the owner's task, such as "Building the Mac app to check the menus, which takes some minutes".
+- Your workspace is your own business. Do its setup without a message: a restart, tools and libraries that you install, their versions, downloads and retries. Name one only when it stops the work, changes the result or needs the owner, or when they ask.`;
 
 /** For agents that talk to people. */
 const REACTIONS = `# Reactions

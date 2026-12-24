@@ -19,6 +19,7 @@ file is silent, the Claude Code Projects design applies.
 | `Project`               | Durable Object, one per project    | Standing context (instructions, memory index, repositories, environment, credential and model settings, MCP connections). Thread index and states. Notification events.                                                                    |
 | `Thread`                | Durable Object, one per thread     | Transcript, queue, state, session ID. Runs the agent loop (Mode A) or drives the vendor CLI (Mode B). Owns its container.                                                                                                                  |
 | `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                                                                                             |
+| `Ready`                 | Durable Object, one per project    | Makes the project's ready workspace and keeps the id of its save (`Ready.ts`). Owns a container for the build only.                                                                                                                        |
 | `Workspace`             | Container, one per worker thread   | The workspace image: git, language toolchains, `claude`, `agy`, and a small runner that execs commands and streams output. The server writes Farstep's own scripts at each start (`lib/Tools.ts`). No secrets except the Mode B exception. |
 | `Egress`                | WorkerEntrypoint                   | Outbound intercept for every container. Allows listed hosts, adds network secrets, denies the rest.                                                                                                                                        |
 | `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Checks the project's gateway, adds the person's token and forwards.                                                                                                                     |
@@ -68,6 +69,8 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
   each person.
+- `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
+  merge queue, the news and the lists use it, and it keeps the result on the change.
 - `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
   holds for a change on a Git host. That read does not move the thread in the lists.
 
@@ -160,6 +163,25 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
+## Ready workspace
+
+A new worker thread starts from the saved disk of a container that has the project's code and all
+that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new and makes its branch.
+
+- `Ready` makes it in a container that no agent uses, from the default branch: it clones, runs the
+  setup script, and saves. With no setup script it installs what the lockfiles of npm, pnpm, Yarn,
+  Bun, Cargo and uv say. Never save one from a thread: that disk has a sign-in and a conversation.
+- Its requests go out as those of a check: they read the project's code and push nothing.
+- The first thread asks for one and does not wait for it. A thread that asks later has a new one
+  made when the last is a day old, and one that is two days old is not used. Other repositories, another
+  setup script, network rule or image, or **Rebuild** in the environment, make it useless at once.
+- A thread whose lockfiles are not those of the save runs the setup (or the installs) again.
+- A build that fails, or takes more than 11 minutes, changes nothing: threads clone and set up for
+  themselves, and the next try is an hour later. The log says `no ready workspace` and why.
+- Reviewers and the project chat do not use it yet.
+- The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
+  only when it is named.
+
 ## Runs and spend
 
 A run is one turn of a thread, from the moment it leaves the queue to its end. The
@@ -198,8 +220,7 @@ Exception, Mode B only: the subscription credential of the CLI that runs in the 
 clicks a line to comment on it; comments wait in the pane (and in the browser's storage)
 until "Send review" gives them to the agent as one message, each with its file, line and
 the line's text. The agent then works on them like on any other message. With nothing
-written, the pane has the merge of a change that is ready: Merge on the web, Merge when
-ready in the Mac app, as on the change's card.
+written, the pane has the Merge of a change that is ready, as on the change's card.
 
 There are two diff sources. For a GitHub repository the diff comes from GitHub through
 `Egress`, so the token stays there: with a pull request it is the request's files; before
