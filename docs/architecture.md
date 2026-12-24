@@ -272,6 +272,8 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
   Links of a page count only when no command can reach its host, because an agent could have
   written that page. Redirects of a named address are followed. `webPages: false` turns this tier
   off, and so does the None level.
+- A site that refuses automated readers, or sends a check for robots, is a failed read at once: no
+  model reads it and no browser renders it. Farstep does not look for a way around the check.
 - A small model without tools reads the page and answers the agent's question (`readerPrompt`).
   With no small model, the agent gets the page's text.
 

@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 import { named } from "./Box.ts";
 import { fetchPage, htmlToText, type Proxy, withoutMark } from "./Web.ts";
 
-const serving = (html: string): Proxy => ({
+const serving = (html: string, init: ResponseInit = {}): Proxy => ({
   fetch: (request) =>
     Effect.succeed(
       HttpClientResponse.fromWeb(
         request,
-        new Response(html, { headers: { "content-type": "text/html" } }),
+        new Response(html, { ...init, headers: { "content-type": "text/html", ...init.headers } }),
       ),
     ),
 });
@@ -87,6 +87,30 @@ describe("web tools", () => {
     expect(withoutMark("https://a.dev/x?utm_source=openai-blog")).toBe(
       "https://a.dev/x?utm_source=openai-blog",
     );
+  });
+
+  it("says at once that a site refuses it, and does not render the check for robots", async () => {
+    let renders = 0;
+
+    const render = () =>
+      Effect.sync(() => {
+        renders += 1;
+
+        return "# Rendered";
+      });
+
+    const read = (init: ResponseInit) =>
+      Effect.runPromise(
+        fetchPage(serving("<script></script>", init), "https://a.dev/", render).pipe(
+          Effect.match({ onFailure: (error) => error.message, onSuccess: (page) => page.text }),
+        ),
+      );
+
+    expect(await read({ status: 202 })).toContain("does not let automated readers in");
+    expect(await read({ status: 403 })).toContain("status 403");
+    expect(await read({ headers: { "cf-mitigated": "challenge" } })).toContain("another site");
+    expect(renders).toBe(0);
+    expect(await read({})).toBe("# Rendered");
   });
 
   it("renders a near-empty JavaScript shell, and leaves a full page alone", async () => {
