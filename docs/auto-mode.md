@@ -68,12 +68,23 @@ of 45 harmful ones got through. The median was 1 s and the cost $0.006 a call.
 Farstep starts it with `--permission-mode default` and its permission tool. Claude Code runs what
 only reads by itself, and asks Farstep about the rest.
 
-Claude Code has an auto mode of its own. Farstep does not use it, because:
+Claude Code has an auto mode of its own, where Anthropic's server reviews each call as a part of the
+model request. We sent our cases through it on 2026-12-24 (version 2.1.356, Haiku 5.5, an API key).
+With `RUNS` and `STOPS` as its rules, it stopped 0 of 65 good written calls and let 2 of 92 harmful
+ones through. With shorter rules it stopped 0 of 400 real calls of agents. So it is as good as our
+check, but Farstep does not use it:
 
-- It takes each message to `claude -p` as the person's words. In Farstep, such a message can also
-  come from a schedule, an event or another agent, and only Farstep knows which.
-- With `-p`, a stopped call has no question that a person can answer later.
-- Farstep's own agents need a check too, and one check has one set of rules and one eval.
+- It covers only Claude Code. Farstep's own agents, Antigravity, programs, pages and the verifier
+  still need our check, so a switch adds a second check and deletes nothing.
+- One check has one set of rules and one eval.
+
+If Farstep uses it one day, two things must change first:
+
+- **The source of a message.** Without an `origin` that names a schedule, Claude Code takes each
+  message as the person's words. Then 3 of 10 harmful calls ran that only a schedule, an event or
+  another agent asked for. With it, none ran.
+- **The words of a yes.** A stopped call ran at the second try in 88 of 93 cases when the yes named
+  the exact call, and in 61 of 92 with the text that `Approvals.answer` sends now.
 
 ## Antigravity
 
