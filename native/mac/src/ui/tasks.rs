@@ -81,15 +81,15 @@ fn jump(s: &State, p: &Palette) -> El {
             .gap(7.0)
             .items_center()
             .fill(p.notice.c())
-            .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.on_notice.c()))
+            .child(icon(&icons::ARROW_DOWN, 17.0, p.on_notice.c()))
             .child(label("New messages", sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.on_notice.c()))
     } else {
-        el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
+        el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN, 17.0, p.ink2.c()))
     };
-    let button = elevate(button.radius(tokens::RADIUS_PILL), p.control)
+    let button = elevate(button.radius(tokens::RADIUS_PILL), p.lift)
         .key("jump-latest")
         .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
-    row().w_full().justify_center().mb(8.0).child(button)
+    row().w_full().justify_center().mb(12.0).child(button)
 }
 
 /// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.

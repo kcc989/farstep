@@ -279,6 +279,7 @@ Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft
 - **Control** (`--shadow-control`): buttons, chips, the chosen segment.
 - **Composer** (`--shadow-composer`): the message box.
 - **Card** (`--shadow-card`): a card that stands alone, such as a pull request.
+- **Lift** (`--shadow-lift`): the arrow that floats on the text of a chat. A soft shadow and almost no line.
 - **Float** (`--e2`): menus and windows, the only things above the page.
 
 ### Named Rules

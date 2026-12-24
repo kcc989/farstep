@@ -1461,13 +1461,29 @@ button.side-row {
 /* ---------- Composer ---------- */
 
 .composer-dock {
+  --dock-side: 40px;
+  --dock-foot: 10px;
+
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
-  padding: 40px 40px 10px;
-  background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet) 40px);
+  padding: 0 var(--dock-side) var(--dock-foot);
   pointer-events: none;
+}
+
+/*
+ * The chat runs down to the message box and fades out just above it. The cards and chips over the
+ * box float on the chat, so they are positioned: that paints them over the fade.
+ */
+.composer-floor {
+  padding: 24px var(--dock-side) var(--dock-foot);
+  margin: -24px calc(-1 * var(--dock-side)) calc(-1 * var(--dock-foot));
+  background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet) 24px);
+}
+
+.composer-dock > :is(.goal, .offer, .dock-status, .composer-buttons) {
+  position: relative;
 }
 
 .composer {
@@ -6600,7 +6616,8 @@ input.search-input:focus {
   }
 
   .composer-dock {
-    padding: 24px 12px max(12px, env(safe-area-inset-bottom));
+    --dock-side: 12px;
+    --dock-foot: max(12px, env(safe-area-inset-bottom));
   }
 
   .composer-hint {
@@ -9904,7 +9921,7 @@ a.game:hover .game-logo-image img {
 .jump-latest {
   position: absolute;
   z-index: 2;
-  top: -20px;
+  bottom: calc(100% + 12px);
   left: 50%;
   display: grid;
   width: 34px;
@@ -9913,7 +9930,7 @@ a.game:hover .game-logo-image img {
   border: 0;
   border-radius: var(--pill);
   background: var(--raised);
-  box-shadow: var(--shadow-control);
+  box-shadow: var(--shadow-lift);
   color: var(--ink-2);
   opacity: 0;
   place-items: center;
@@ -10677,8 +10694,7 @@ a.game:hover .game-logo-image img {
 }
 
 .sheet-split .composer-dock {
-  padding-right: 20px;
-  padding-left: 20px;
+  --dock-side: 20px;
 }
 
 .beside {

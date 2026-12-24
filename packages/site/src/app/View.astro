@@ -195,7 +195,9 @@ const tabs = [
         <div class="dock-status">
           <slot name="dock" />
         </div>
-        <Dock placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`} />
+        <div class="composer-floor">
+          <Dock placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`} />
+        </div>
       </div>
     </div>
     <slot name="rail" />
