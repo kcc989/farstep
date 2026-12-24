@@ -506,6 +506,10 @@ export const AUTO_COMPACT_NOTICE =
 const readsCode = (current: Meta) =>
   current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
 
+/** The chat of a project, which hands work to threads. A chat of its own does the work itself. */
+const isProjectChat = (current: Meta) =>
+  current.summary.kind === "orchestrator" && current.context?.freshTurns === true;
+
 /** How long the first look at a repository may take before the workspace is the better way. */
 const CODE_WAIT = "60 seconds";
 
@@ -1059,12 +1063,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Looks at the workspace after its idle time; the callback is made further down. */
       const idleArm: IdleArm = { look: () => Effect.void };
 
-      /** The workspace is in use now: its idle time starts again. */
-      const touch = Effect.suspend(() => {
-        usedAt = Date.now();
+      /** When the workspace may stop, if nothing uses it before. */
+      let restAt = 0;
 
-        return idleArm.look(Box.IDLE_MS, usedAt);
-      });
+      /** The workspace is in use now, and may stop after this time with no use. */
+      const stay = (idleMs: number) =>
+        Effect.suspend(() => {
+          usedAt = Date.now();
+          restAt = usedAt + idleMs;
+
+          return idleArm.look(idleMs, usedAt);
+        });
+
+      /** The workspace is in use now: its idle time starts again. */
+      const touch = stay(Box.IDLE_MS);
+
+      /** Someone opened the workspace. That never ends the idle time of a turn earlier. */
+      const touchOpened = Effect.suspend(() => stay(Math.max(Box.OPENED_MS, restAt - Date.now())));
 
       /** `touch` for input that comes many times a second. */
       const touchOften = Effect.suspend(() => (Date.now() - usedAt < 60_000 ? Effect.void : touch));
@@ -1072,6 +1087,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Stop the container; the next start sets everything up again. */
       const dropBox = Effect.suspend(() => {
         prepared = null;
+        restAt = 0;
 
         return box.destroy().pipe(Effect.ignore);
       });
@@ -1859,7 +1875,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, disk?.bytes ?? 0),
+            probeSize ??
+              Box.machineFor(
+                current.context?.size ?? DEFAULT_SIZE,
+                disk?.bytes ?? 0,
+                isProjectChat(current),
+              ),
             disk?.id,
           );
 
@@ -1951,7 +1972,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* showReviewed(true);
           prepared = { armed, config };
           yield* state.storage.delete(RESTED_KEY).pipe(Effect.ignore);
-          yield* touch;
+          // A turn that starts it sets the longer time when it ends.
+          yield* touchOpened;
 
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace ${kept ? "restored" : fromReady ? "started ready" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
@@ -3610,7 +3632,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const { busy, saved } = yield* Box.use(box);
 
-          if (busy && Date.now() - since < BUSY_MAX_MS) {
+          // The load is of the last five minutes, so it still counts the reviewer's own tests.
+          const works = busy && current.summary.kind !== "reviewer";
+
+          if (works && Date.now() - since < BUSY_MAX_MS) {
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
@@ -3889,7 +3914,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kickSnap;
 
           // A chat that runs outside the workspace has none to stop.
-          if (yield* box.running.pipe(Effect.orElseSucceed(() => false))) yield* touch;
+          if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
+            yield* current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch;
 
           const input = (yield* McpThread.openInputs(kv))[0];
           const approval = (yield* approvals.open)[0];
@@ -4112,7 +4138,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
 
           yield* ensureContainer(info.provider);
-          yield* touch;
+          yield* touchOpened;
         }, Effect.ignore),
       );
 

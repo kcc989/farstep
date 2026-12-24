@@ -75,12 +75,24 @@ const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
 ];
 
 /**
+ * What a container starts as: a size that a project can choose, or one of Farstep's own.
+ * - `chat`: a project chat. It reads code and starts threads, and never builds or tests.
+ * - `sign-in`: one vendor CLI, to sign in or to read a plan's usage.
+ * Memory is nearly the whole cost of a container that waits, so these two get less of it.
+ */
+export type Machine = WorkspaceSize | "chat" | "sign-in";
+
+/**
  * What the platform starts for a size. Cloudflare's own "standard-1", "-2" and "-3" have 1/2, 1
  * and 2 vCPU. It bills CPU by use and memory by the hour, so more CPU makes the same work faster
  * at about the same cost. A larger size must never be slower: `sizeFor` picks one for a large save.
  */
-export const instanceFor = (size: WorkspaceSize) => {
+export const instanceFor = (size: Machine) => {
   if (size === "standard-1") return { vcpu: 4, memoryMib: 4096, diskMb: 8000 };
+
+  if (size === "chat") return { vcpu: 4, memoryMib: 2048, diskMb: 8000 };
+
+  if (size === "sign-in") return { vcpu: 4, memoryMib: 1024, diskMb: 8000 };
 
   if (size === "standard-2") return { vcpu: 4, memoryMib: 6144, diskMb: 12_000 };
 
@@ -103,6 +115,17 @@ export const sizeFor = (wanted: WorkspaceSize, savedBytes: number): WorkspaceSiz
   return fits?.[0] ?? "standard-4";
 };
 
+/** `sizeFor`, with the smaller machine for a project chat on the default size. */
+export const machineFor = (
+  wanted: WorkspaceSize,
+  savedBytes: number,
+  projectChat: boolean,
+): Machine => {
+  const size = sizeFor(wanted, savedBytes);
+
+  return projectChat && size === DEFAULT_SIZE ? "chat" : size;
+};
+
 /**
  * How long a workspace stays up with nothing to do. The platform counts it from when the
  * Durable Object went quiet; with no timeout it stops the container a few seconds after each
@@ -111,6 +134,18 @@ export const sizeFor = (wanted: WorkspaceSize, savedBytes: number): WorkspaceSiz
  * (Thread.ts, `stopUnused`).
  */
 export const IDLE_MS = 15 * 60 * 1000;
+
+/**
+ * The same for a workspace that someone only opened. When they write after all, their message
+ * box starts it again.
+ */
+export const OPENED_MS = 5 * 60 * 1000;
+
+/**
+ * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
+ * round. It is long enough for the save after the turn.
+ */
+export const REVIEWED_MS = 2 * 60 * 1000;
 
 const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const TRUSTED_COPY = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
@@ -151,14 +186,14 @@ export interface StartTimes {
  * the egress handler; the MCP host goes to the MCP gateway. Hostname
  * intercepts are registered before the `*` rules so they win.
  */
-export const start = (box: ContainerClient, intercepts: Intercepts, size?: WorkspaceSize) =>
+export const start = (box: ContainerClient, intercepts: Intercepts, size?: Machine) =>
   Effect.map(startTimed(box, intercepts, size), ({ started }) => started);
 
 /** `start`, with the time each part took. */
 export const startTimed = (
   box: ContainerClient,
   intercepts: Intercepts,
-  size: WorkspaceSize = DEFAULT_SIZE,
+  size: Machine = DEFAULT_SIZE,
   /** A saved filesystem (see `snapshot`) to start from in place of the image. */
   snapshotId?: string,
 ) =>
