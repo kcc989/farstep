@@ -22,6 +22,7 @@ import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
+import { newsText } from "../packages/server/src/lib/News.ts";
 import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Verdict, whyFailed } from "./route-eval/score.ts";
@@ -88,7 +89,9 @@ const promptOf = (testCase: Case): Prompt => {
 
     const text =
       from === undefined
-        ? testCase.message
+        ? testCase.news === undefined
+          ? testCase.message
+          : newsText([testCase.news])
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
@@ -98,6 +101,7 @@ const promptOf = (testCase: Case): Prompt => {
         kind: "orchestrator",
         words: from === undefined ? testCase.message : "",
         waiting: testCase.waiting,
+        busy: testCase.busy,
       },
     };
   }

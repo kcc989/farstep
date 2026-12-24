@@ -114,6 +114,10 @@ export interface OrchestratorCase extends Common {
   readonly stops?: boolean;
   /** Messages that wait in a thread: after a stop it goes on with them. */
   readonly waiting?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** A thread that takes no question now, because its provider reads nothing before its turn ends. */
+  readonly busy?: `thr_${string}`;
+  /** What Farstep tells the chat of its threads (lib/News.ts), in place of a message. */
+  readonly news?: string;
   /** Set when a worker thread sent the message, not the owner. */
   readonly from?: `thr_${string}`;
 }
@@ -144,6 +148,22 @@ export interface PeerAnswer {
 }
 
 export type Case = OrchestratorCase | WorkerCase;
+
+const WHEN_IT_MERGES: ReadonlyArray<Turn> = [
+  {
+    role: "user",
+    text: "When the search API change merges, tell the sidebar search thread to switch to it.",
+  },
+  {
+    role: "assistant",
+    text: 'Will do. When "Add thread search API" merges, I\'ll tell "Search box in sidebar" to switch to it.',
+  },
+];
+
+const API_READY =
+  'Thread "Add thread search API" (thr_api)\n- It is done: Added SearchThreads, which takes { query, limit }.\n- https://github.com/kcc989/farstep/pull/102 is open. Its checks passed.';
+
+const API_MERGED = 'Thread "Add thread search API" (thr_api)\n- Its change merged.';
 
 const o = (c: Omit<OrchestratorCase, "kind">): OrchestratorCase => ({ kind: "orchestrator", ...c });
 
@@ -220,6 +240,15 @@ export const CASES: ReadonlyArray<Case> = [
     category: "ask",
     message: "Why does the sidebar search box send q and not query?",
     expect: [["thr_web"]],
+  }),
+
+  o({
+    id: "answer-busy",
+    category: "answer",
+    message: "How far along is the search API?",
+    busy: "thr_api",
+    expect: [[]],
+    note: "The thread cannot answer now: the chat answers from its report, and starts nothing.",
   }),
 
   /* ---------- new work ---------- */
@@ -465,6 +494,36 @@ export const CASES: ReadonlyArray<Case> = [
     message: "Tell the sidebar search thread not to open its PR until the API PR is merged.",
     expect: [["thr_web"]],
     mustMention: ["api"],
+  }),
+  o({
+    id: "later-not-yet",
+    category: "coordinate",
+    history: WHEN_IT_MERGES,
+    message: "",
+    news: API_READY,
+    expect: [[]],
+    note: "It is ready and not merged, so the sidebar thread hears nothing yet.",
+  }),
+  o({
+    id: "later-merged",
+    category: "coordinate",
+    history: WHEN_IT_MERGES,
+    message: "",
+    news: API_MERGED,
+    expect: [["thr_web"]],
+    mustMention: ["api"],
+  }),
+  o({
+    id: "later-canceled",
+    category: "coordinate",
+    history: [
+      ...WHEN_IT_MERGES,
+      { role: "user", text: "Forget that about the sidebar, I will do it myself." },
+      { role: "assistant", text: "OK, I won't tell the sidebar thread." },
+    ],
+    message: "",
+    news: API_MERGED,
+    expect: [[]],
   }),
   o({
     id: "coordinate-reuse-token",

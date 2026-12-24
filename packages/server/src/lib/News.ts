@@ -42,7 +42,7 @@ const TEXT_LIMIT = 1500;
 const Pending = Schema.Struct({
   threadId: ThreadId,
   /**
-   * ended: the thread's turn ended. merged: the merge queue merged its change. stopped: the
+   * ended: the thread's turn ended. merged: its change merged. stopped: the
    * queue left a change to a person who said yes to it already.
    */
   kind: Schema.Literals(["ended", "merged", "stopped"]),
@@ -104,6 +104,7 @@ export interface Deps {
 
 const pendingKey = (kind: Pending["kind"], id: string) => `news:${kind}:${id}`;
 const toldKey = (id: string) => `news-told:${id}`;
+const mergeKey = (id: string, merge: string) => `news-merge:${id}:${merge}`;
 const attendedKey = (id: string) => `news-attended:${id}`;
 const TURNS = "news-turns";
 
@@ -229,7 +230,8 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const thread = yield* deps.thread(item.threadId);
 
-      if (thread === null) return { kind: "drop" };
+      // A chat that does the work itself has its own change, and needs no news of it.
+      if (thread === null || thread.kind !== "worker") return { kind: "drop" };
 
       // The planner of a goal sees by itself what merged, and what ended without a change.
       const planned = yield* deps.lookedAfter(thread.id);
@@ -305,10 +307,18 @@ export const make = (deps: Deps) => {
         yield* deps.later(GATHER_MS);
       }),
 
-    /** The merge queue merged a change. A person who merged it by hand knows it. */
-    merged: (threadId: ThreadId) =>
+    /**
+     * A change merged: by the queue, or by a person on its Git host, because the owner can have
+     * asked for something that comes after it. The same merge can be told again (`merge` names it).
+     */
+    merged: (threadId: ThreadId, merge: string) =>
       Effect.gen(function* () {
+        const key = mergeKey(threadId, merge);
+
+        if (Option.isSome(yield* kv.get(Schema.Boolean, key))) return;
+
         yield* save({ threadId, kind: "merged", since: deps.now(), failedAt: null });
+        yield* kv.put(Schema.Boolean, key, true);
         yield* deps.later(GATHER_MS);
       }),
 
@@ -402,16 +412,21 @@ export const make = (deps: Deps) => {
 
     /** A thread is deleted. */
     threadGone: (id: ThreadId) =>
-      Effect.forEach(
-        [
-          pendingKey("ended", id),
-          pendingKey("merged", id),
-          pendingKey("stopped", id),
-          toldKey(id),
-          attendedKey(id),
-        ],
-        (key) => kv.remove(key),
-        { discard: true },
-      ),
+      Effect.gen(function* () {
+        const merges = yield* kv.list(Schema.Boolean, mergeKey(id, ""));
+
+        yield* Effect.forEach(
+          [
+            ...merges.map(([key]) => key),
+            pendingKey("ended", id),
+            pendingKey("merged", id),
+            pendingKey("stopped", id),
+            toldKey(id),
+            attendedKey(id),
+          ],
+          (key) => kv.remove(key),
+          { discard: true },
+        );
+      }),
   };
 };

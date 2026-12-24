@@ -201,10 +201,31 @@ it("says nothing about a change in the merge queue until it merged", async () =>
   await look();
   expect(turns).toEqual([]);
 
-  await run(news.merged(ThreadId.make("thr_a")));
+  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
   await look();
   expect(turns).toHaveLength(1);
   expect(turns[0]).toContain("Its change merged.");
+});
+
+it("tells of a merge by hand too, and of each merge once", async () => {
+  const { news, turns, turn, look, ended } = project();
+  const merged = (merge: string) => run(news.merged(ThreadId.make("thr_a"), merge));
+
+  // The owner talks with the thread, and merged on the Git host: what comes after it still must.
+  await turn(reported("thr_a", "It is merged."));
+  await ended("thr_a", "person", "completed");
+  await merged("notes@a1");
+  await look();
+  expect(turns).toHaveLength(1);
+
+  // The queue, the thread and the Git host can each tell it, also much later.
+  await merged("notes@a1");
+  await look();
+  expect(turns).toHaveLength(1);
+
+  await merged("docs@b2");
+  await look();
+  expect(turns).toHaveLength(2);
 });
 
 it("says nothing to a person who talks with the thread, or who stopped it", async () => {
@@ -247,7 +268,7 @@ it("tells of a goal's change that waits for the owner, and not of one that merge
   await look();
   expect(turns).toHaveLength(1);
 
-  await run(news.merged(ThreadId.make("thr_a")));
+  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
   await look();
   expect(turns).toHaveLength(1);
 });
