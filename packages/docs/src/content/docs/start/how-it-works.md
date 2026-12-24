@@ -5,15 +5,15 @@ description: What projects, threads, workspaces and environments are, and what h
 
 ## The parts
 
-| Name             | What it is                                                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **Chat**         | One conversation with an agent, outside any project.                                                                           |
-| **Project**      | A place for work on one goal or codebase. It holds instructions, repositories, files, memory, settings and threads.            |
-| **Project chat** | The chat you use to give a project work. Its agent, the orchestrator, answers small questions and starts threads for the rest. |
-| **Thread**       | One piece of work. It has its own conversation, branch and workspace.                                                          |
-| **Workspace**    | The files a thread works on, with a git checkout of the project's repositories.                                                |
-| **Container**    | The temporary machine that runs a workspace. It stops after 15 minutes with no use and starts again when you come back.        |
-| **Environment**  | The template for a project's containers: setup script, variables, network access and secrets.                                  |
+| Name             | What it is                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Chat**         | One conversation with an agent, outside any project.                                                                            |
+| **Project**      | A place for work on one goal or codebase. It holds instructions, repositories, files, memory, settings and threads.             |
+| **Project chat** | The chat you use to give a project work. Its agent, the orchestrator, answers small questions and starts threads for the rest.  |
+| **Thread**       | One piece of work. It has its own conversation, branch and workspace.                                                           |
+| **Workspace**    | The files a thread works on, with a git checkout of the project's repositories.                                                 |
+| **Container**    | The temporary machine that runs a workspace. It stops after at most 15 minutes with no use and starts again when you come back. |
+| **Environment**  | The template for a project's containers: setup script, variables, network access and secrets.                                   |
 
 ## What happens to a message
 

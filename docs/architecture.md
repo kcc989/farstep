@@ -415,12 +415,15 @@ on it. Each finished turn waits in the `Project` object. When no turn of the thr
 5 minutes (30 at most), a small model reads the new turns next to the memory files and names
 the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
 secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
-and thread. The owner's corrections go in `corrections.md`. The thread shows a notice with
+and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
+"Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
+seldom opens another file for a rule. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".
 
-When the owner has to make a correction again that `corrections.md` has from another thread,
+When the owner has to make a correction again that is on file from another thread (in the index, or
+in `corrections.md`, where rules went before),
 the pass names that line. Farstep checks that it is there, and proposes it as a rule in the
 project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
 is proposed once.

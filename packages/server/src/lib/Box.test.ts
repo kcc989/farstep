@@ -2,7 +2,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { CommandTimeout, instanceFor, readUse, run, sizeFor } from "./Box.ts";
+import { CommandTimeout, instanceFor, machineFor, readUse, run, sizeFor } from "./Box.ts";
 
 describe("run", () => {
   it("fails when the workspace never answers", async () => {
@@ -52,5 +52,17 @@ describe("instanceFor", () => {
     expect(instanceFor("standard-2")).toMatchObject({ vcpu: 4, memoryMib: 6144 });
     expect(instanceFor("standard-3")).toMatchObject({ vcpu: 4, memoryMib: 8192 });
     expect(instanceFor("standard-4")).toBe("standard-4");
+  });
+});
+
+describe("machineFor", () => {
+  it("gives a project chat less memory, only on the default size", () => {
+    expect(machineFor("standard-1", 0, true)).toBe("chat");
+    expect(machineFor("standard-1", 0, false)).toBe("standard-1");
+    expect(machineFor("standard-3", 0, true)).toBe("standard-3");
+  });
+
+  it("keeps a disk that holds the save of a project chat", () => {
+    expect(machineFor("standard-1", 6e9, true)).toBe("standard-2");
   });
 });

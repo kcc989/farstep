@@ -2263,18 +2263,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
         // Read before this pass writes: a line it adds now was not said before.
         const repeats = exchanges.some((item) => item.person.trim() !== "")
-          ? Learn.repeatsIn(
-              known.find((file) => file.path === Learn.CORRECTIONS)?.content ?? null,
-              found.again,
-              thread.id,
-            )
+          ? Learn.repeatsIn(known, found.again, thread.id)
           : [];
 
         const author = MemoryRepo.threadAuthor(thread.title, thread.id);
         const stamp = Learn.stampOf(Date.now(), thread.id);
         const saved: Array<string> = [];
 
-        for (const change of found.changes) {
+        for (const change of Learn.placed(found.changes, exchanges)) {
           let lessons: ReadonlyArray<string> = [];
 
           const commit = yield* repo.change(
