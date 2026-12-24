@@ -10,7 +10,7 @@ get a trigger setting of its own.
 | What happened (pure functions)            | `packages/server/src/lib/Events.ts`                                |
 | Matching, chains, limits, runs            | `packages/server/src/lib/Automations.ts`                           |
 | Wiring: `emit`, timers, how a prompt goes | `Project.ts`                                                       |
-| Events of MCP servers                     | `packages/server/src/lib/McpEvents.ts`, `McpModern.ts` (the calls) |
+| Events of MCP servers                     | `packages/server/src/lib/McpEvents.ts`, `McpClient.ts` (the calls) |
 | Tools for agents                          | `automation_*` in `lib/OwnerTools.ts`                              |
 | Pages                                     | `web/src/components/Automations.ts`, `native/mac` `automations.rs` |
 | Ready-made routines                       | `packages/server/src/lib/Routines.ts`                              |

@@ -124,6 +124,45 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
 }
 
+/// The verifier's result is about another commit than the newest one, `head` (`isOldProof`).
+pub fn is_old_proof(review: &Review, head: Option<&str>) -> bool {
+    !proof_of(review).is_empty() && head.is_some() && review.proof_head.as_deref() != head
+}
+
+/// The newest commit of the thread's change to this repository, when it is known.
+pub fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
+    crate::changes::of(thread).iter().find(|change| change.repository == repository)?.head.clone()
+}
+
+/// The result that a person must know of first.
+pub struct Worst<'a> {
+    pub name: &'a str,
+    pub label: String,
+    pub good: bool,
+    /// How many other reviews ended.
+    pub more: usize,
+}
+
+/// A problem, then a review with no full result, then what is good (`worstResult`).
+pub fn worst_result<'a>(thread: &ThreadSummary, reviews: &'a [Review], now: f64) -> Option<Worst<'a>> {
+    let ended: Vec<&Review> =
+        reviews.iter().filter(|review| !is_running(review, now) && review.state != ReviewState::Skipped).collect();
+    let old = |review: &Review| is_old_proof(review, head_of(thread, &review.repository).as_deref());
+    let rank = |review: &Review| {
+        let blocked = proof_of(review).iter().any(|item| item.result == ProofResult::Blocked);
+        let partial = old(review) || review.state != ReviewState::Done || !open_findings(review).is_empty() || blocked;
+        if open_problems(review) > 0 { 0 } else { 1 + usize::from(!partial) }
+    };
+    let first = ended.iter().min_by_key(|review| rank(review))?;
+    let commit = if old(first) { ", older commit" } else { "" };
+    Some(Worst {
+        name: &first.agent_name,
+        label: format!("{}{commit}", state_text(first, now)),
+        good: rank(first) == 2,
+        more: ended.len() - 1,
+    })
+}
+
 /// What a review that runs does, for a person who may not know of it (`runningText`).
 pub fn running_text(review: &Review) -> String {
     let does = if review.agent_id == VERIFIER { "testing" } else { "reading" };

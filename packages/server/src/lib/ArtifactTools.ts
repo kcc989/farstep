@@ -15,8 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
-import * as Legacy from "./McpLegacy.ts";
-import * as Modern from "./McpModern.ts";
+import * as Client from "./McpClient.ts";
 
 /**
  * MCP tool calls from an artifact's page. Page code is written by a model and
@@ -109,15 +108,9 @@ export interface Host<R> {
   /** A client to one connection, signed with its token. */
   readonly signed: (
     id: string,
-  ) => Effect.Effect<{ readonly server: Modern.Server }, { readonly message: string }, R>;
+  ) => Effect.Effect<{ readonly server: Client.Server }, { readonly message: string }, R>;
   /** Settings and project controls added up: what every thread of the project starts from. */
   readonly controls: Effect.Effect<EffectiveControls, never, R>;
-}
-
-/** One server's tools, and which protocol it speaks. */
-interface Listed {
-  readonly modern: boolean;
-  readonly tools: ReadonlyArray<Modern.Tool>;
 }
 
 const reply = (status: ArtifactToolReply["status"], message: string, resultJson = "") => ({
@@ -130,7 +123,10 @@ export const make = <R>(host: Host<R>) => {
   const { kv } = host;
 
   /** Tool lists per connection id, for a minute. */
-  const lists = new Map<string, { readonly at: number; readonly value: Listed }>();
+  const lists = new Map<
+    string,
+    { readonly at: number; readonly value: ReadonlyArray<Client.Tool> }
+  >();
 
   const grants = (id: string) =>
     kv.get(Grants, grantsKey(id)).pipe(Effect.map(Option.getOrElse((): Grants => [])));
@@ -142,16 +138,13 @@ export const make = <R>(host: Host<R>) => {
       ),
     );
 
-  const listed = (connection: Connection, server: Modern.Server) =>
+  const listed = (connection: Connection, server: Client.Server) =>
     Effect.gen(function* () {
       const cached = lists.get(connection.id);
 
       if (cached !== undefined && Date.now() - cached.at < LIST_TTL) return cached.value;
 
-      const value: Listed =
-        (yield* Modern.discover(server)) === null
-          ? { modern: false, tools: yield* Legacy.withSession(server, Legacy.listTools) }
-          : { modern: true, tools: yield* Modern.listTools(server) };
+      const value = yield* Client.using(server, Client.listTools);
 
       lists.set(connection.id, { at: Date.now(), value });
 
@@ -188,7 +181,7 @@ export const make = <R>(host: Host<R>) => {
 
       const { server } = yield* host.signed(connection.id);
       const list = yield* listed(connection, server);
-      const tool = list.tools.find((item) => item.name === wanted.tool);
+      const tool = list.find((item) => item.name === wanted.tool);
 
       if (tool === undefined)
         return reply("refused", `${wanted.server} has no tool named ${wanted.tool}.`);
@@ -200,25 +193,15 @@ export const make = <R>(host: Host<R>) => {
       if (verdict.save)
         yield* kv.put(Grants, grantsKey(artifactId), [...held, { name: nameOf(wanted), readOnly }]);
 
-      let result: Schema.JsonObject;
+      const outcome = yield* Client.using(server, (opened) => Client.callTool(opened, tool, args));
 
-      if (list.modern) {
-        const outcome = yield* Modern.callTool(server, tool, args);
-
-        if (outcome.kind !== "complete")
-          return reply(
-            "refused",
-            `${nameOf(wanted)} needs ${outcome.kind === "task" ? "a long-running task" : "more input from the owner"}, which a page cannot give. Ask the agent in a chat to run it.`,
-          );
-
-        result = outcome.result;
-      } else {
-        result = yield* Legacy.withSession(server, (session) =>
-          Legacy.callTool(session, tool.name, args),
+      if (outcome.kind !== "complete")
+        return reply(
+          "refused",
+          `${nameOf(wanted)} needs ${outcome.kind === "task" ? "a long-running task" : "more input from the owner"}, which a page cannot give. Ask the agent in a chat to run it.`,
         );
-      }
 
-      const resultJson = JSON.stringify(result);
+      const resultJson = JSON.stringify(outcome.result);
 
       return resultJson.length > RESULT_LIMIT
         ? reply("refused", `The result is longer than ${RESULT_LIMIT} characters. Ask for less.`)

@@ -14,9 +14,6 @@ import {
   type WebhookSender,
 } from "@modelcontextprotocol/server/ext/events";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
@@ -138,23 +135,20 @@ const tracker = (send: WebhookSender | null) => {
     () => new McpServer({ name: "tracker", version: "1.0.0" }, { extensions: [events] }),
   );
 
-  const client = HttpClient.make((request) =>
-    Effect.promise(async () => {
-      if (upstream.down)
-        return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+  const fetch = async (url: string | URL, init?: RequestInit) => {
+    if (upstream.down) return new Response("down", { status: 503 });
 
-      const web = await Effect.runPromise(HttpClientRequest.toWeb(request));
+    const web = new Request(url, init);
 
-      seen.push({
-        method: web.headers.get("mcp-method") ?? "",
-        team: web.headers.get("mcp-param-team"),
-      });
+    seen.push({
+      method: web.headers.get("mcp-method") ?? "",
+      team: web.headers.get("mcp-param-team"),
+    });
 
-      return HttpClientResponse.fromWeb(request, await handler.fetch(web));
-    }),
-  );
+    return handler.fetch(web);
+  };
 
-  return { client, issues, chat, upstream, seen, settled: () => events.settled() };
+  return { fetch, issues, chat, upstream, seen, settled: () => events.settled() };
 };
 
 const listenTo = (event: string, args: Readonly<Record<string, string>> = {}): AutomationDraft => ({
@@ -230,7 +224,7 @@ const setUp = (options: { readonly webhook?: boolean } = {}) => {
     kv,
     signed: () =>
       access.allowed
-        ? Effect.succeed({ client: server.client, url: "https://tracker.test/mcp" })
+        ? Effect.succeed({ fetch: server.fetch, url: "https://tracker.test/mcp" })
         : Effect.fail(new McpEventsError({ message: "tracker needs sign-in" })),
     allowed: () => Effect.sync(() => access.allowed),
     address: (id) => Effect.succeed(`${ORIGIN}/mcp/events/proj_a/${id}`),

@@ -137,8 +137,7 @@ import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
-import * as Explain from "./lib/Explain.ts";
-import * as ExplainPage from "./lib/ExplainPage.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as Goals from "./lib/Goals.ts";
@@ -191,7 +190,6 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
-import * as Trial from "./lib/Trial.ts";
 import {
   beforeMessage,
   aroundMessage,
@@ -239,6 +237,9 @@ interface LandHooks {
 
 /** The report that the agent gave in the running turn. */
 const REPORTED = "reported";
+
+/** The agent was asked for the page that explains its large change. That happens once. */
+const EXPLAIN_ASKED = "explain:asked";
 
 /** The questions from the project chat that the agent answered in the running turn. */
 const ANSWERED = "answered";
@@ -324,8 +325,8 @@ export const TurnContext = Schema.Struct({
    * (`recentOf`).
    */
   freshTurns: Schema.optionalKey(Schema.Boolean),
-  /** The space of the person who turned a part of System One on, or its trial. Null: all is off. */
-  trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** The space of the person for whom System One decides something. Null: all is off. */
+  fast: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
@@ -490,9 +491,6 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** An entry before the thread gives it an id and a time. */
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
-
-/** Why a page that explains code was not made. */
-const notExplained = (problem: string) => ({ ok: false as const, problem });
 
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
@@ -1667,6 +1665,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The repositories in the workspace, first the one that a worker starts in. */
       const placesIn = (current: Meta) => WorkTree.placesOf(current.context?.repositories ?? []);
+
+      /** Whether an open change of this thread is large. A workspace with no answer says no. */
+      const madeLargeChange = (current: Meta) =>
+        Effect.gen(function* () {
+          const merged = changesOf(current.summary).filter((change) => change.state !== "open");
+
+          for (const place of placesIn(current)) {
+            if (merged.some((change) => sameRepo(change.repository, place.repo.slug))) continue;
+
+            const { stdout } = yield* Box.sh(box, Explanations.sizeScript(place));
+
+            if (Explanations.isLargeSize(stdout)) return true;
+          }
+
+          return false;
+        }).pipe(Effect.orElseSucceed(() => false));
 
       const setupOf = (current: Meta): SetupCache.SetupOptions => ({
         environmentId: current.context?.environmentId ?? null,
@@ -3115,21 +3129,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
 
-      /** What System One does here for the person whose project this is (lib/Trial.ts). */
-      const trialModes = (current: Meta) => {
-        const space = current.context?.trial ?? null;
+      /** What System One decides here, as the person whose project this is set it. */
+      const fastDecisions = (current: Meta) => {
+        const off = { routes: false, results: false };
+        const space = current.context?.fast ?? null;
 
         return space === null
-          ? Effect.succeed({ routes: "off", results: "off" } as const)
+          ? Effect.succeed(off)
           : owners
               .getByName(space)
-              .trialModes()
-              .pipe(Effect.orElseSucceed(() => ({ routes: "off", results: "off" }) as const));
+              .fastDecisions()
+              .pipe(Effect.orElseSucceed(() => off));
       };
 
       /**
        * A person's message to the project chat that System One sends to its thread, with no turn
-       * of the agent. False: the agent has to look at it. In a trial it always does.
+       * of the agent. False: the agent has to look at it.
        */
       const routedAlone = (current: Meta, turn: Turn) =>
         Effect.gen(function* () {
@@ -3142,13 +3157,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           )
             return false;
 
-          const mode = (yield* trialModes(current)).routes;
-
-          if (mode === "off") return false;
+          if (!(yield* fastDecisions(current)).routes) return false;
 
           const recent = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
 
-          const ask = upcallAsk(
+          const sentTo = yield* upcallAsk(
             current.summary.projectId,
             UpcallBody.cases.Route.make({
               threadId: current.summary.id,
@@ -3163,20 +3176,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       : [],
                 )
                 .slice(-SAID_BEFORE),
-              on: mode === "on",
             }),
           );
 
-          if (mode === "trial") {
-            // The agent does not wait for it: the trial changes nothing for the person.
-            yield* Effect.forkDetach(ask);
-
-            return false;
-          }
-
-          const sentTo = (yield* ask) ?? "";
-
-          if (sentTo === "") return false;
+          if ((sentTo ?? "") === "") return false;
 
           if (!(yield* stands(turn))) return true;
 
@@ -3186,28 +3189,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The agent hears of it with its next turn.
           yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
           yield* setState("Idle");
-          yield* tellRouted(current, turn, false);
+          yield* tellRouted(current, turn);
           yield* learnTurn(current, turn, "");
 
           return true;
         });
 
-      /** The project chat is done with a message, so the trial can compare where it went. */
-      const tellRouted = (current: Meta, turn: Turn, failed: boolean) =>
+      /** The project chat is done with a message. */
+      const tellRouted = (current: Meta, turn: Turn) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Routed.make({
             threadId: current.summary.id,
             requestId: turn.requestId,
-            message: askedIn(turn).text,
-            failed,
           }),
         );
 
       /** What the small models read in the last message of a turn that ended with no report. */
       const readResult = (current: Meta, turn: Turn, last: string) =>
         Effect.gen(function* () {
-          if ((yield* trialModes(current)).results !== "on") return null;
+          if (!(yield* fastDecisions(current)).results) return null;
 
           const read = yield* SystemOne.result(SystemOne.runOn(ai), askedIn(turn).text, last);
 
@@ -3218,34 +3219,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return read;
         });
-
-      /** In a trial: what the small models would have read, next to what the agent reported. */
-      const compareResults = (current: Meta, turn: Turn, reported: WorkerReport) =>
-        Effect.gen(function* () {
-          if ((yield* trialModes(current)).results !== "trial") return;
-
-          const { seq } = yield* meta;
-          const last = Report.lastWordsIn(yield* entriesAfter(Math.max(0, seq - LAST_STEPS)));
-
-          if (last === null) return;
-
-          const at = Date.now();
-          const small = yield* SystemOne.result(SystemOne.runOn(ai), askedIn(turn).text, last);
-          const smallMs = Date.now() - at;
-          const words = small === null ? null : Trial.wordsOfResults(reported, small);
-
-          yield* owners.getByName(current.context?.trial ?? "").recordTrial(
-            Trial.example({
-              part: "results",
-              at,
-              text: last,
-              now: words?.now ?? "",
-              small: words?.small ?? null,
-              smallMs,
-              nowMs: null,
-            }),
-          );
-        }).pipe(Effect.ignore);
 
       /** What the agent reported in this turn with `work_report`, or null. */
       const reportedIn = (turn: Turn) =>
@@ -3326,8 +3299,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
             yield* autoFixArm.run;
-          // Off by choice stays off. Not chosen: a failed check still comes back to the agent.
-          else if (report.outcome === "done" && summary.autoFix === undefined)
+          // Off by choice stays off. Not chosen: a failed check still comes back to the agent, also
+          // when it waits for its owner with something else. At a usage limit no turn could run.
+          else if (summary.autoFix === undefined && limited?.requestId !== turn.requestId)
             yield* Effect.forEach(
               pulls,
               ({ head, url, ...change }) => {
@@ -3351,12 +3325,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* relayMessages(current, answer, turn);
           yield* learnTurn(current, turn, answer);
-
-          if (submitted !== null && !failed) yield* compareResults(current, turn, given);
         });
 
       /** After an orchestrator turn. Its tool calls started and continued threads already. */
-      const finishOrchestratorTurn = (session: AgentSession, turn: Turn, failed: boolean) =>
+      const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
@@ -3366,8 +3338,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The answer is out: the chat is idle before anything learns from the turn.
           yield* setState("Idle");
 
-          // Messages that joined the turn went somewhere too, so the routes are not of one message.
-          yield* tellRouted(current, turn, failed || (turn.joined ?? []).length > 0);
+          yield* tellRouted(current, turn);
           yield* learnTurn(current, turn, answer);
         });
 
@@ -3853,7 +3824,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done, failed);
           // Its result went to the project with `review_submit`, or as a page.
           else if (current.summary.kind === "reviewer") yield* setState("Idle");
-          else yield* finishOrchestratorTurn(session, done, failed);
+          else yield* finishOrchestratorTurn(session, done);
         });
 
       /**
@@ -5865,9 +5836,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
-        keepReport: (given: Report.Submitted) =>
+        keepReport: (given: Report.Submitted, wantsPage: boolean) =>
           Effect.gen(function* () {
-            const { summary, turn } = yield* meta;
+            const current = yield* meta;
+            const { summary, turn } = current;
 
             if (turn === null) return "No turn runs.";
 
@@ -5877,7 +5849,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
-            return null;
+            // Only work that is new has a summary: "Merge it" needs no page.
+            if (
+              !wantsPage ||
+              given.outcome !== "done" ||
+              !given.summary?.trim() ||
+              summary.kind !== "worker"
+            )
+              return null;
+
+            if (Option.isSome(yield* kv.get(Schema.Boolean, EXPLAIN_ASKED))) return null;
+
+            if (!(yield* madeLargeChange(current))) return null;
+
+            yield* kv.put(Schema.Boolean, EXPLAIN_ASKED, true);
+
+            return Explanations.ASK;
           }),
 
         /**
@@ -7081,78 +7068,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(
             Effect.catch((error) =>
               Effect.succeed(proofRefused(`The workspace did not answer: ${String(error)}`)),
-            ),
-          ),
-
-        /** The page that explains code, checked against the workspace's commit; or what is wrong. */
-        explained: (given: Explain.Submission) =>
-          Effect.gen(function* () {
-            const current = yield* meta;
-            const target = current.context?.review;
-            const places = placesIn(current);
-            const wanted = given.repository?.toLowerCase();
-
-            const place =
-              wanted === undefined
-                ? places[0]
-                : places.find((item) => item.repo.slug.toLowerCase() === wanted);
-
-            if (place === undefined)
-              return notExplained(
-                places.length === 0
-                  ? "This thread has no repository."
-                  : `Give one of these repositories: ${places.map((item) => item.repo.slug).join(", ")}.`,
-              );
-
-            // The change that a guide explains is known, so its base is not the agent's to say.
-            const base = target === undefined ? (given.base ?? null) : null;
-
-            if (base !== null && !Explain.isRef(base))
-              return notExplained(`"${base}" does not name a commit.`);
-
-            const mark = `farstep-${crypto.randomUUID()}`;
-
-            const out = yield* Box.sh(
-              box,
-              Explain.readScript(
-                place.dir,
-                base,
-                place.repo.defaultBranch,
-                Explain.sourcesOf(given),
-                mark,
-              ),
-            );
-
-            if (out.exitCode !== 0)
-              return notExplained(
-                `The code could not be read: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
-              );
-
-            // The task and the author's report reach a guide as messages, a worker's task too.
-            const said = (yield* entriesAfter(Math.max(0, current.seq - 500), 500)).flatMap(
-              (entry) => (Entry.guards.User(entry) ? [entry.text] : []),
-            );
-
-            const code = Explain.codeOf(out.stdout, mark, place.repo.slug, said);
-
-            if (target !== undefined && code.head !== target.head)
-              return notExplained(`The checkout is not at ${target.head}.`);
-
-            const checked = Explain.check(given, code);
-
-            return "problems" in checked
-              ? notExplained(Explain.problemsText(checked.problems))
-              : {
-                  ok: true as const,
-                  page: {
-                    title: checked.content.title,
-                    head: code.head,
-                    html: ExplainPage.render(checked.content),
-                  },
-                };
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.succeed(notExplained(`The workspace did not answer: ${String(error)}`)),
             ),
           ),
 

@@ -34,6 +34,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
+use crate::sizes;
 use crate::theme::{mono, sans};
 use crate::web::steps_live;
 
@@ -290,7 +291,24 @@ pub fn state_label(state: ThreadState) -> &'static str {
     }
 }
 
-/// With `split` another chat stands beside this one, and there is no room for the rail.
+/// If the thread's own panel is on show, in a thread `room` wide. It stands beside the chat where
+/// both fit. In a small window and beside another chat (`split`) it waits, and opens over the chat.
+/// The review pane and a page of an agent take its place.
+fn details_on_show(s: &State, split: bool, room: f32) -> bool {
+    let taken = s.review.is_some() || (s.page.open.is_some() && !split);
+    !taken && s.details.unwrap_or(!split && sizes::details_fit(room))
+}
+
+/// Opens or closes the thread's own panel. What stands in its place gives way to it.
+pub fn set_details(s: &mut State, open: bool) {
+    s.details = Some(open);
+    if open {
+        crate::review::close(s);
+        crate::page::close(s);
+    }
+}
+
+/// `split`: another chat stands beside this one.
 pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
     let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     let Some(thread) = &s.data.thread else {
@@ -300,16 +318,24 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
     // So does a page that an agent made.
     let page = s.page.open.as_deref().filter(|_| s.review.is_none() && !split);
     let alone = (s.review.is_some() && split) || ((s.review.is_some() || page.is_some()) && room <= 660.0);
-    col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
+    let details = details_on_show(s, split, room);
+    let over = split || !sizes::details_fit(room);
+    col().w_full().h_full().child(header(s, p, project, thread, title_at, details)).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .children((!alone).then(|| main(s, p, "Reply to this thread", split)))
+            .children((!alone).then(|| main(s, p, "Reply to this thread", split, !details)))
             .children(match (&s.review, page) {
                 (Some(pane), _) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
                 (None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
-                (None, None) => (!split).then(|| rail(s, p, project, thread)),
+                (None, None) => details.then(|| {
+                    let rail = rail(s, p, project, thread);
+                    if !over {
+                        return rail;
+                    }
+                    elevate(rail.fill(p.sheet.c()), p.lift).pin(None, Some(0.0), Some(0.0), Some(0.0))
+                }),
             }),
     )
 }
@@ -329,11 +355,12 @@ pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply", split)))
+    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply", split, false)))
 }
 
-/// `.thread-head`: crumb, title, state pill and Resolve.
-fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &ThreadSummary, title_at: f32) -> El {
+/// `.thread-head`: crumb, title, state pill and Resolve. `details`: the thread's own panel is on show.
+fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_at: f32, details: bool) -> El {
+    let project_id = &thread.project_id;
     let glyph = match thread.state {
         ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
         ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
@@ -356,7 +383,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     let crumb = (!right).then(|| {
         [
             row().pr(10.0).children(look.map(|project| project_icon(p, project, 17.0))),
-            link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.to_owned())),
+            link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.clone())),
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
             el().w(10.0),
@@ -401,15 +428,20 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .children((!right).then(|| row().pl(10.0).child(pill)))
         .child(el().grow(1.0));
     let share = icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share);
+    let panel = icon_button(p, &icons::PANEL_RIGHT)
+        .key(s.at("details-toggle"))
+        .help(if details { "Hide details" } else { "Show details and reviews" })
+        .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, !details)));
     // A reviewer's thread belongs to its change: it is not renamed, resolved, forked or deleted by hand.
     if thread.kind == ThreadKind::Reviewer {
-        return head.child(share);
+        return head.child(share).child(el().w(10.0)).child(panel);
     }
     let more = icon_button(p, &icons::MORE).key(s.at("thread-menu")).help("More thread actions").on_press(thread_menu);
     // Beside another chat only the full-page button and the menu stay; the rest is in the menu.
     if right {
         let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
-        return head.child(expand.on_press(crate::beside::expand)).child(el().w(10.0)).child(more);
+        let expand = expand.on_press(crate::beside::expand);
+        return head.child(expand).child(el().w(10.0)).child(more).child(el().w(10.0)).child(panel);
     }
     let resolved = thread.state == ThreadState::Resolved;
     head.child(
@@ -421,6 +453,8 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     .child(share)
     .child(el().w(10.0))
     .child(more)
+    .child(el().w(10.0))
+    .child(panel)
 }
 
 /// `.thread-menu`: Resolve and Share beside another chat, Fork, Pin or Unpin, Rename, and
@@ -540,7 +574,8 @@ fn gap(above: Turn, below: Turn) -> f32 {
 }
 
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
-fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
+/// `ended`: a chip says how the reviews ended, because the panel with them is not on show.
+fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> El {
     let right = s.right;
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
     let entries = shown(&s.answer, &s.data.entries);
@@ -549,7 +584,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let reacted = reactions::by_id(&entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
-    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let unsent = crate::first::unsent(s);
+    let working =
+        crate::first::waits(s) || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let at_rest = !working && s.data.thread.as_ref().is_some_and(|thread| thread.state != ThreadState::Resolved);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
@@ -602,7 +639,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .child(user_message(s, p, text, attachments))
                             .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
-                            .child(
+                            .children((!unsent).then(|| {
                                 // In the space below the bubble, out of the flow.
                                 turn_tools(
                                     false,
@@ -614,8 +651,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                                     ],
                                 )
                                 .mt(0.0)
-                                .pin(None, None, Some(0.0), Some(-28.0)),
-                            )
+                                .pin(None, None, Some(0.0), Some(-28.0))
+                            }))
                     }
                 }
             }
@@ -779,7 +816,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
-    let dock = dock(p, split, over_composer(s, p, false), composer(s, p, placeholder));
+    let dock = dock(p, split, over_composer(s, p, false, ended), composer(s, p, placeholder));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 

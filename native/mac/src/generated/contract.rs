@@ -2964,22 +2964,11 @@ pub struct ArtifactToolState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ArtifactViewExplains {
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    pub repository: String,
-    pub old: bool,
-    pub running: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactView {
     pub summary: ArtifactSummary,
     pub current: ArtifactVersion,
     pub versions: Vec<Num>,
     pub tools: Vec<ArtifactToolState>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub explains: Option<Option<ArtifactViewExplains>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4726,62 +4715,24 @@ pub struct Notification {
     pub at: Num,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FastDecisions {
+    pub routes: bool,
+    pub results: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TrialPart {
+pub enum FastPart {
     #[serde(rename = "routes")]
     Routes,
     #[serde(rename = "results")]
     Results,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TrialMode {
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "trial")]
-    Trial,
-    #[serde(rename = "on")]
-    On,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TrialCase {
-    pub key: String,
-    pub at: Num,
-    pub text: String,
-    pub now: String,
-    pub small: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Trial {
-    pub part: TrialPart,
-    pub mode: TrialMode,
-    pub passed: bool,
-    pub says: String,
-    pub open: Vec<TrialCase>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetTrialPayload {
-    pub part: TrialPart,
-    pub mode: TrialMode,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TrialRight {
-    #[serde(rename = "now")]
-    Now,
-    #[serde(rename = "small")]
-    Small,
-    #[serde(rename = "neither")]
-    Neither,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct JudgeTrialPayload {
-    pub key: String,
-    pub right: TrialRight,
+pub struct SetFastDecisionPayload {
+    pub part: FastPart,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -6961,31 +6912,22 @@ impl Rpc for ListNotifications {
     type Success = Vec<Notification>;
 }
 
-/// The `ListTrials` RPC.
-pub struct ListTrials;
+/// The `GetFastDecisions` RPC.
+pub struct GetFastDecisions;
 
-impl Rpc for ListTrials {
-    const TAG: &'static str = "ListTrials";
+impl Rpc for GetFastDecisions {
+    const TAG: &'static str = "GetFastDecisions";
     type Payload = ();
-    type Success = Vec<Trial>;
+    type Success = FastDecisions;
 }
 
-/// The `SetTrial` RPC.
-pub struct SetTrial;
+/// The `SetFastDecision` RPC.
+pub struct SetFastDecision;
 
-impl Rpc for SetTrial {
-    const TAG: &'static str = "SetTrial";
-    type Payload = SetTrialPayload;
-    type Success = Vec<Trial>;
-}
-
-/// The `JudgeTrial` RPC.
-pub struct JudgeTrial;
-
-impl Rpc for JudgeTrial {
-    const TAG: &'static str = "JudgeTrial";
-    type Payload = JudgeTrialPayload;
-    type Success = Vec<Trial>;
+impl Rpc for SetFastDecision {
+    const TAG: &'static str = "SetFastDecision";
+    type Payload = SetFastDecisionPayload;
+    type Success = FastDecisions;
 }
 
 /// The `GetMe` RPC.

@@ -43,6 +43,8 @@ const FLOWS = {
   inbox: { scene: "home", shows: "Later · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
+  // The thread is open beside the list already, and changed two repositories.
+  "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
@@ -59,6 +61,9 @@ const FLOWS = {
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
   "model-menu": { scene: "thread", shows: "Extra high" },
+  // The chat is there with its message while the server still makes it.
+  "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
+  "new-chat-answer": { scene: "home", shows: "Updated the task list" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },
@@ -72,6 +77,8 @@ const FLOWS = {
     shows: "The review is saved: one high finding",
     size: "1440x1000",
   },
+  // Beside the chat there is no place for the panel: the chip with the result opens it.
+  "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
@@ -79,7 +86,7 @@ const FLOWS = {
   // Picks an effort at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
-  trials: { scene: "models", shows: "When the last message is not clear" },
+  fast: { scene: "models", shows: "Fast decisions" },
   settings: { scene: "chat", shows: "half a thought" },
   shortcuts: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;

@@ -262,12 +262,14 @@ pub fn show_now(s: &mut State, client: &Client, scope: DiffScope) {
     }
 }
 
-/// ⌘\: opens the pane on the thread's first change, or closes it.
+/// ⌘\: opens the pane on the thread's first open change, or closes it.
 pub fn toggle(s: &mut State) {
     if s.review.is_some() {
         close(s);
     } else if let Some(thread) = s.data.thread.as_ref().filter(|thread| can_open(thread)) {
-        let first = repositories(thread).into_iter().next();
+        // A thread with one change does not name its repository.
+        let several = crate::changes::of(thread).len() > 1;
+        let first = crate::changes::main_of(thread).filter(|_| several).map(|change| change.repository);
         open(s, first);
     }
 }

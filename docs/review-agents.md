@@ -19,6 +19,11 @@ only when an agent for it is on.
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread, and its gear opens the setting.
 
+The change's card is in the thread's own panel. In a small window and beside another chat, that
+panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
+not on show, one more chip says how the reviews ended, the worst result first (`worstResult` in the
+contract), also when a review did not finish. It opens the panel.
+
 ## What the thread's agent knows and can do
 
 The prompt of the project chat and of each thread says which review agents are on
@@ -40,10 +45,17 @@ owner gets a card only when the verifier is off, or ran and did not pass.
 1. A thread ends a turn with a change: a change request on a stored repository, or its own
    pull request on GitHub.
 2. Each agent that is on, and whose patterns fit the change, reviews the newest commit.
-3. When no review runs, the open findings of high severity go to the thread as one message.
+3. When no review runs, the open findings of high severity go to the thread as one message. They
+   also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
+   `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
+   limit or a sign-in holds the thread.
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
+
+A reviewer that cannot start tries again by itself, 4 times in about 18 minutes (`RETRY_MS`). While a
+deployment updates, its objects run different versions for some minutes, and calls between them can
+fail. Only after the last try does the change say that the reviewer could not start.
 
 `next` in `lib/ReviewAgents.ts` decides each step from what is stored, so a step that runs
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`

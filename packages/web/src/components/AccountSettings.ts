@@ -15,10 +15,10 @@ import { IntegrationsPage } from "./Integrations.ts";
 import { KeysPage } from "./Keys.ts";
 import { MemoryPage, MemorySummary } from "./Memory.ts";
 import { ModelsPage } from "./Models.ts";
+import { FastDecisionsSection } from "./FastDecisions.ts";
 import { PeoplePage } from "./People.ts";
 import { PreferencesPage } from "./Preferences.ts";
 import { needsRenewal } from "./Sidebar.ts";
-import { TrialsSection } from "./Trials.ts";
 import { UsagePage } from "./Usage.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -78,7 +78,7 @@ const index: ReadonlyArray<Entry> = [
   ),
   entry("models", "Model list", "default order picker"),
   entry("models", "How long agents think", "effort thinking reasoning"),
-  entry("models", "Fast decisions", "system one small model trial routing report compare"),
+  entry("models", "Fast decisions", "system one small model routing report"),
   entry("tools", "GitHub", "integrations repositories pull requests"),
   entry("tools", "Other Git hosts", "integrations gitlab github enterprise repositories"),
   entry("tools", "Linear", "integrations issues"),
@@ -255,7 +255,7 @@ export const AccountSettingsWindow = Html.component({
               CredentialsPage(h, { key: "credentials" }),
               ModelsPage(h, { key: "models" }),
               ThinkingSection(h, { key: "thinking" }),
-              TrialsSection(h, { key: "trials" }),
+              FastDecisionsSection(h, { key: "fast" }),
             ];
           case "tools":
             return [

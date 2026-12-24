@@ -1,4 +1,4 @@
-import { Entry, type WorkerReport } from "@farstep/contract/Thread";
+import { Entry, type ThreadSummary, type WorkerReport } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -198,3 +198,14 @@ export const waitingReasonOf = (report: WorkerReport) => {
 
   return null;
 };
+
+/**
+ * Whether the agent's own report holds the thread: it ended its turn and said what it needs from the
+ * owner. Else a card, an error or a sign-in holds it.
+ */
+export const waitsWithReport = ({
+  report,
+  state,
+  waitingReason,
+}: Pick<ThreadSummary, "report" | "state" | "waitingReason">) =>
+  state === "WaitingOnYou" && report !== null && waitingReasonOf(report) === waitingReason;

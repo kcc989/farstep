@@ -103,8 +103,7 @@ const changeWords = (thread: ThreadSummary, change: InboxChange, held: string | 
 
   return {
     asks: changeAsks(change, base, held),
-    // The diff of one change opens at once. Of several, the thread shows which there are.
-    opens: change.count === 1 ? "See the changes" : OPEN_THREAD,
+    opens: "See the changes",
     merges: change.count === 1 ? `Merge into ${base}` : `Merge ${change.count} changes`,
   };
 };

@@ -71,7 +71,7 @@ import * as Stream from "effect/Stream";
 import * as Abbreviate from "../lib/Abbreviate.ts";
 import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
-import { type SamplingRequest, textOfSamplingContent } from "../lib/McpModern.ts";
+import { type SamplingRequest, textOfSamplingContent } from "../lib/McpClient.ts";
 import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";

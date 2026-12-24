@@ -271,6 +271,9 @@ export const make = (deps: Deps) => {
   /** Programs (code mode) with a question to the owner. One loop must not ask fifty times. */
   const waiting = new Set<string>();
 
+  /** Calls that no model answered about once. The agent tries again before the owner is asked. */
+  const unanswered = new Set<string>();
+
   /** How many calls of each MCP App's page the owner denied. */
   const appDenials = new Map<string, number>();
 
@@ -363,7 +366,21 @@ export const make = (deps: Deps) => {
       const { alike = [], denied = [] } = yield* deps.grants;
       const opinion = yield* deps.judge(tool, input, { allowed: alike, denied });
 
-      return opinion.kind === "run" ? ALLOW : yield* stop(tool, input, opinion.reason, program);
+      if (opinion.kind === "run") return ALLOW;
+
+      if (opinion.kind === "long") return refuse(TOO_LONG);
+
+      if (opinion.kind === "unsure") {
+        const call = yield* grantFor(tool, input).pipe(Effect.orDie);
+
+        if (!unanswered.delete(call)) {
+          unanswered.add(call);
+
+          return refuse(NO_ANSWER);
+        }
+      }
+
+      return yield* stop(tool, input, opinion.reason, program);
     });
 
   /** The answer of the owner's rules and earlier yeses, or null when they leave it to auto mode. */
@@ -525,12 +542,15 @@ export const make = (deps: Deps) => {
       const { alike = [], denied = [] } = yield* deps.grants;
       const opinion = yield* deps.judge(name, input, { allowed: alike, denied }, server);
 
-      return opinion.kind === "run"
-        ? ALLOW
-        : yield* askForApp(app, name, input, opinion.reason).pipe(
-            Effect.orDie,
-            Semaphore.withPermit(lock),
-          );
+      if (opinion.kind === "run") return ALLOW;
+
+      if (opinion.kind === "long")
+        return refuse(`This ${tool} call is too long for Farstep to check.`);
+
+      return yield* askForApp(app, name, input, opinion.reason).pipe(
+        Effect.orDie,
+        Semaphore.withPermit(lock),
+      );
     });
 
   const answer = (approvalId: string, given: Decision, reason = "") =>
@@ -673,6 +693,14 @@ const NOT_TWICE =
 
 /** What an agent does after auto mode stopped a call. */
 const AFTER_STOP = `Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn: the owner's answer arrives as a message. ${NOT_TWICE}`;
+
+/** Auto mode could not read a call. The agent can make it shorter, and the owner cannot. */
+const TOO_LONG =
+  "Farstep did not run this call: it is too long to check. The owner was not asked, because you can solve this yourself. Write files with your edit tool, one file for each call, and keep shell commands short. If the call cannot be made shorter, go on without it and say so at the end.";
+
+/** No model answered. Most often they are busy for a minute. */
+const NO_ANSWER =
+  "Farstep did not run this call: its check of risky calls did not answer. The owner was not asked. Go on with other work, or wait a minute, and then make the same call once more.";
 
 const MERGING =
   "The owner said yes to the merge that you asked for. Farstep does it now: it merges by itself when its checks and reviews pass, and its thread shows the result. Do not call change_merge for it again, and do not wait for it. If it is your own change, change nothing more in it. Go on with what is left of your task, or end your turn.";

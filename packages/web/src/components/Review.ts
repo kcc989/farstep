@@ -53,9 +53,15 @@ const Message = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
   Noop: {},
   ClickedClose: {},
+  OpenedPage: { artifactId: Schema.String, version: Schema.Number },
 });
 
-const Events = UiSchema.TaggedEnum({ Closed: {}, Sent: {}, Merged: {} });
+const Events = UiSchema.TaggedEnum({
+  Closed: {},
+  Sent: {},
+  Merged: {},
+  OpenedPage: { artifactId: Schema.String, version: Schema.Number },
+});
 
 type Msg = typeof Message.Type;
 
@@ -497,6 +503,8 @@ export const ReviewPanel = Html.component({
       Noop: ($) => $.model,
       ClickedMerge: ($) => $.emit(Events.Merged()),
       ClickedClose: ($) => $.emit(Events.Closed()),
+      OpenedPage: ($, { artifactId, version }) =>
+        $.emit(Events.OpenedPage({ artifactId, version })),
     },
     view: (h, model) => {
       const result = AsyncResult.getOrElse(h.queries.diff, () => null);
@@ -619,6 +627,7 @@ export const ReviewPanel = Html.component({
                   open: h.props.open,
                   head: h.props.head,
                 },
+                onEmit: { OpenedPage: (page) => Message.OpenedPage(page) },
               }),
             )
           : null,

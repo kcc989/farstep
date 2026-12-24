@@ -22,11 +22,11 @@ use crate::generated::contract::{
     Attachment, ResolveThread, ResolveThreadPayload, ResumeThread, ResumeThreadPayload, ThreadState,
 };
 use crate::generated::contract::{
-    CheckSummary, CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload,
-    ListCredentials, ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
-    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
-    ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage,
-    SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
+    CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
+    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
+    ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
+    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary,
+    WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -212,8 +212,6 @@ pub struct Data {
     pub reviews: Vec<crate::generated::contract::Review>,
     /// The pages that explain the change of the thread on show.
     pub explanations: Vec<crate::generated::contract::Explanation>,
-    /// Whether large changes get such a page, in the project's settings.
-    pub explain_settings: Option<crate::generated::contract::ExplainSettings>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
     /// What the verifier knows about running each repository of the project.
@@ -224,8 +222,8 @@ pub struct Data {
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     /// Whether the memory on show learns from threads (`None`: not known).
     pub memory_learning: Option<bool>,
-    /// What small models decide for this person, and the trials.
-    pub trials: Vec<crate::generated::contract::Trial>,
+    /// What a small model decides for this person. None: an older deployment.
+    pub fast: Option<crate::generated::contract::FastDecisions>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -311,6 +309,8 @@ pub struct State {
     pub warmed: Option<(String, std::time::Instant)>,
     /// The drafts of the chats that are not on show.
     pub drafts: crate::drafts::Drafts,
+    /// New conversations whose first message the server has not sent back yet (`first.rs`).
+    pub first: Vec<crate::first::First>,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
     /// Voice input: the microphone records, or a model writes out what was said.
@@ -436,7 +436,7 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
-    pub trials_failed: bool,
+    pub fast_failed: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
@@ -485,6 +485,8 @@ pub struct State {
     pub panel_hidden: bool,
     /// The side panel has the whole page, in place of the chat.
     pub panel_full: bool,
+    /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
+    pub details: Option<bool>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
     pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
@@ -521,7 +523,7 @@ pub struct State {
     pub changes_of: Option<String>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
-    /// The pages that explain a change.
+    /// The buttons that ask for a page that explains a change.
     pub explain: crate::explain::Card,
 }
 
@@ -731,6 +733,7 @@ impl Default for State {
             sidebar_hidden: false,
             panel_hidden: false,
             panel_full: false,
+            details: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
@@ -762,13 +765,14 @@ impl Default for State {
             project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
-            trials_failed: false,
+            fast_failed: false,
             usage_open: false,
             model_menu: None,
             select: None,
             thread_menu: None,
             thread_name: None,
             alone: None,
+            first: Vec::new(),
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -816,8 +820,10 @@ pub enum Update {
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
     AllThreads(Vec<ThreadSummary>),
-    /// A new chat was created: open it.
+    /// Open this page, or read it again.
     Open(Route),
+    /// What became of a new conversation, by its id.
+    First(String, crate::first::News),
     /// What the person said into the microphone, or why it could not be written out.
     Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
@@ -919,7 +925,7 @@ pub enum Update {
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
     /// A memory save ended: the files and commits as they are now, or it failed.
-    Trials(Option<Vec<crate::generated::contract::Trial>>),
+    Fast(Option<crate::generated::contract::FastDecisions>),
     Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
     /// One memory file's commits, for its history.
     MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
@@ -1064,6 +1070,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.editing = None;
         s.own_answer = None;
         s.tasks_open = false;
+        s.details = None;
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
@@ -1126,6 +1133,10 @@ pub fn navigate(s: &mut State, route: Route) {
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
     s.data.entries = crate::transcripts::of_shown(s);
+    crate::first::show(s);
+    if crate::first::unmade(s) {
+        return;
+    }
     // Someone opened this chat: its workspace starts while they read. A load of the same
     // screen again does not start a workspace that stopped unused.
     if opened && !s.data.entries.is_empty() {
@@ -1315,7 +1326,8 @@ fn follow_rows(
 }
 
 /// Sends the composer's text: a reply on a thread, a message in a project chat, or, on
-/// Home, a new conversation (`Pages.ts`). The transcript shows it once the Api echoes it.
+/// Home, a new conversation (`Pages.ts`), which shows it at once. Elsewhere the transcript shows
+/// it once the Api echoes it.
 pub fn send(s: &mut State) {
     let text = s.draft.text.trim().to_owned();
     if text.is_empty() && s.staged.is_empty() {
@@ -1334,7 +1346,10 @@ pub fn send(s: &mut State) {
 /// what is typed in it.
 pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
     s.send_error = None;
-    let choice = new_chat_choice(s);
+    if s.route == Route::Home {
+        crate::first::start(s, text, files);
+        return;
+    }
     let target = match &s.route {
         Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
         Route::Project(project_id) => {
@@ -1342,19 +1357,12 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
         }
         _ => None,
     };
+    let Some((project_id, thread_id)) = target else { return };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     crate::config::spawn(move || {
-        let client = client();
-        let result = match target {
-            Some((project_id, thread_id)) => deliver(&client, &project_id, thread_id, &text, &files).map(|()| None),
-            None => start_chat(&client, &text, &files, choice).map(Some),
-        };
-        let update = match result {
-            Ok(Some(route)) => Update::Open(route),
-            Ok(None) => return,
-            Err(reason) => Update::Unsent(route, reason, text, files),
-        };
+        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files) else { return };
+        let update = Update::Unsent(route, reason, text, files);
         if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
@@ -1364,7 +1372,7 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.
-fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
+pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
     s.send_error = Some(reason);
     s.staged.splice(0..0, files);
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
@@ -1651,7 +1659,13 @@ pub fn resolve_pending(s: &mut State, id: String, approve: bool) {
 }
 
 /// Uploads the files into the thread's attachments folder, then sends the message.
-fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, files: &[Staged]) -> Result<(), String> {
+pub fn deliver(
+    client: &Client,
+    project_id: &str,
+    thread_id: String,
+    text: &str,
+    files: &[Staged],
+) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
     client
         .call::<SendMessage>(&message(thread_id, text.to_owned(), attachments))
@@ -1835,46 +1849,6 @@ pub fn ask_favicons(s: &mut State, wait: bool) {
     }
 }
 
-/// A new conversation, named from the first line of its first message (`chatTitle`).
-fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<ModelChoice>) -> Result<Route, String> {
-    let line = text.lines().next().unwrap_or("").trim();
-    let name = match line.chars().count() {
-        0 => "New chat".to_owned(),
-        n if n > 48 => format!("{}...", line.chars().take(45).collect::<String>()),
-        _ => line.to_owned(),
-    };
-    let project = client
-        .call::<CreateProject>(&CreateProjectPayload {
-            id: None,
-            name,
-            instructions: String::new(),
-            repositories: Vec::new(),
-            kind: Some(Some(ProjectKind::Conversation)),
-        })
-        .map_err(|_| "The chat could not be started.".to_owned())?;
-    if let Some(model) = model {
-        let payload = UpdateProjectPayload {
-            deploys: None,
-            merge_method: None,
-            project_id: project.id.clone(),
-            name: None,
-            instructions: None,
-            repositories: None,
-            environment_id: None,
-            model: Some(Some(model)),
-            orchestrator_model: None,
-            orchestrator_effort: None,
-            thread_effort: None,
-            pinned: None,
-            icon: None,
-            hue: None,
-        };
-        client.call::<UpdateProject>(&payload).map_err(|_| "The model could not be set.".to_owned())?;
-    }
-    deliver(client, &project.id, project.orchestrator_id, text, files)?;
-    Ok(Route::Project(project.id))
-}
-
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: the page under a window goes on like the one on show.
@@ -2041,11 +2015,17 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             continue;
         }
+        // The person can go to another page while the server makes the chat.
+        if let Update::First(id, news) = update {
+            changed = true;
+            crate::first::take(s, &id, news);
+            continue;
+        }
         if generation != current {
             continue;
         }
         match update {
-            Update::Connected(..) | Update::Unsent(..) => {}
+            Update::Connected(..) | Update::Unsent(..) | Update::First(..) => {}
             Update::Loaded(data) => {
                 let before = std::mem::replace(&mut s.data, *data);
                 // The messages, kept or already from the server, are not part of a load. Without
@@ -2129,7 +2109,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
-            Update::Trials(trials) => crate::trials::saved(s, trials),
+            Update::Fast(fast) => crate::fast::saved(s, fast),
             Update::Memory(result) => crate::memory::saved(s, result),
             Update::MemoryVersions(path, versions) => {
                 if s.memory.selected.as_deref() == Some(path.as_str()) {
@@ -2268,6 +2248,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         }
         changed = true;
     }
+    crate::first::show(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
@@ -2281,7 +2262,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = working && thread_on_show(s).is_some();
+    let ticks = (working && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;
@@ -2294,7 +2275,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
-    let (opened, open_next) = s.opening.track(s.read, clock);
+    let (opened, open_next) = s.opening.track(s.read && !crate::first::unsent(s), clock);
     if opened {
         crate::transcripts::keep(s);
     }
@@ -2612,7 +2593,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
         data_out.run_notes = crate::reviews::run_notes(client, project_id);
-        data_out.explain_settings = crate::explain::settings(client, project_id);
     }
 
     if let Route::Automations(project_id) = route {
@@ -2653,7 +2633,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
     if *route == Route::Models {
         // An older deployment does not know the question.
-        data_out.trials = client.call::<crate::generated::contract::ListTrials>(&()).unwrap_or_default();
+        data_out.fast = client.call::<crate::generated::contract::GetFastDecisions>(&()).ok();
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
@@ -2963,6 +2943,8 @@ pub fn thread_on_show(s: &State) -> Option<String> {
         Route::Project(_) => s.data.project.as_ref().map(|project| project.orchestrator_id.clone()),
         _ => None,
     }
+    // A chat that the server has not made yet has none.
+    .filter(|id| !id.is_empty())
 }
 
 /// The standalone chat on show (`kind: "conversation"`), not a project with threads. The
@@ -3562,7 +3544,7 @@ pub fn new_chat_current(s: &State) -> Option<Offer> {
 }
 
 /// The model a chat started from Home runs on.
-fn new_chat_choice(s: &State) -> Option<ModelChoice> {
+pub fn new_chat_choice(s: &State) -> Option<ModelChoice> {
     if s.route != Route::Home {
         return None;
     }

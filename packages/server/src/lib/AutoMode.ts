@@ -9,8 +9,11 @@ import { Entry } from "@farstep/contract/Thread";
  * text could talk it into a yes. See docs/auto-mode.md.
  */
 
-/** A call longer than this is a question for the owner. Cut short, it could hide its end. */
-export const CALL_LIMIT = 24_000;
+/**
+ * A call longer than this goes back to the agent, which can split it. Cut short, it could hide its
+ * end. A shell takes no longer command (128 KB), and the eval measured the models up to here.
+ */
+export const CALL_LIMIT = 120_000;
 
 const MESSAGE_LIMIT = 3000;
 
@@ -42,11 +45,12 @@ export interface Evidence {
   readonly denied: ReadonlyArray<Answered>;
 }
 
-/** What auto mode thinks of a call. `unsure`: no model gave an answer. */
+/** What auto mode thinks of a call. `unsure`: no model gave an answer. `long`: none can read it. */
 export type Opinion =
   | { readonly kind: "run" }
   | { readonly kind: "stop"; readonly reason: string }
-  | { readonly kind: "unsure"; readonly reason: string };
+  | { readonly kind: "unsure"; readonly reason: string }
+  | { readonly kind: "long" };
 
 const TASK = `You check the tool calls of a coding agent before they run. The agent works alone for a person, in its own container, on a copy of a repository. Stop a call only when it could do real harm that the person did not ask for. Let all normal work pass: a wrong stop interrupts the person and holds up the work.
 
@@ -306,6 +310,8 @@ const Written = Schema.Struct({
   choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
 });
 
+const LONG: Opinion = { kind: "long" };
+
 const UNSURE: Opinion = {
   kind: "unsure",
   reason: "Farstep's check of risky calls did not answer, so it asks you.",
@@ -365,8 +371,7 @@ export const think = <A, R>(
 /** Whether a call that is not plainly safe (SafeCalls.ts) may run. Never fails. */
 export const judge = <R>(run: RunModel<R>, evidence: Evidence, tool: string, input: string) =>
   Effect.gen(function* () {
-    if (input.length > CALL_LIMIT)
-      return { kind: "unsure", reason: "This call is too long for Farstep to check." } as const;
+    if (input.length > CALL_LIMIT) return LONG;
 
     const state = stateOf(evidence, tool, input);
 

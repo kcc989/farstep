@@ -186,11 +186,24 @@ describe("auto mode", () => {
     expect(judged.at(-1)?.[2].allowed).toEqual([{ tool: "bash", input: DROP }]);
   });
 
-  it("does not run a call that no model judged, and tells the model of a denial", async () => {
+  it("sends a call that is too long back to the agent, and asks nobody", async () => {
+    const { approvals, asked, page } = setup({}, { kind: "long" });
+    const verdict = await run(approvals.gate("bash", DROP));
+
+    expect(verdict.ok ? "" : verdict.message).toContain("edit tool");
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+    expect(await page()).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it("does not run a call that no model judged, asks on the second try, and tells the model of a denial", async () => {
     const { answer, approvals, asked, judged } = setup(
       {},
       { kind: "unsure", reason: "No answer." },
     );
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+    expect(asked).toEqual([]);
 
     expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
     expect(asked).toHaveLength(1);

@@ -8,7 +8,7 @@ import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import * as McpServer from "./McpServer.ts";
-import type * as Modern from "./McpModern.ts";
+import type * as Client from "./McpClient.ts";
 import type { Catalog, McpThreadError, McpTool } from "./McpThread.ts";
 
 /**
@@ -55,7 +55,7 @@ export type Body = typeof Body.Type;
 export const BodyText = Schema.fromJsonString(Body);
 
 export type Reply = { readonly jsonrpc: "2.0"; readonly id: string | number | null } & (
-  | { readonly result: Modern.JsonObject }
+  | { readonly result: Client.JsonObject }
   | { readonly error: { readonly code: number; readonly message: string } }
 );
 
@@ -72,9 +72,9 @@ export interface Deps {
    */
   readonly call: (
     tool: McpTool,
-    args: Modern.JsonObject,
+    args: Client.JsonObject,
   ) => Effect.Effect<
-    { readonly text: string; readonly result: Modern.JsonObject | null },
+    { readonly text: string; readonly result: Client.JsonObject | null },
     never,
     RuntimeContext
   >;
@@ -85,9 +85,9 @@ export interface Deps {
   ) => Effect.Effect<string, McpThreadError, RuntimeContext>;
   readonly contents: (
     uri: string,
-  ) => Effect.Effect<ReadonlyArray<Modern.JsonObject>, McpThreadError, RuntimeContext>;
+  ) => Effect.Effect<ReadonlyArray<Client.JsonObject>, McpThreadError, RuntimeContext>;
   readonly complete: (
-    ref: Modern.CompletionRef,
+    ref: Client.CompletionRef,
     argument: { readonly name: string; readonly value: string },
     context: Readonly<Record<string, string>>,
   ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
@@ -122,13 +122,13 @@ const toolOf = (tool: McpTool) =>
     annotations: tool.annotations,
   });
 
-const textResult = (text: string): Modern.JsonObject => ({
+const textResult = (text: string): Client.JsonObject => ({
   content: [{ type: "text", text: text.replace(/^error: /, "") }],
   isError: text.startsWith("error: "),
 });
 
 /** The server's own result, with the thread's note (an App is shown) after its content. */
-const wholeResult = (result: Modern.JsonObject, text: string): Modern.JsonObject => {
+const wholeResult = (result: Client.JsonObject, text: string): Client.JsonObject => {
   const note = /\n(\(The .+ app for this result is shown to the owner\.\))$/.exec(text)?.[1];
   const content = Array.isArray(result["content"]) ? result["content"] : [];
 
@@ -144,7 +144,7 @@ const answer = (deps: Deps, request: Request) =>
 
     const id = request.id;
     const params = request.params ?? {};
-    const ok = (result: Modern.JsonObject): Reply => ({ jsonrpc: "2.0", id, result });
+    const ok = (result: Client.JsonObject): Reply => ({ jsonrpc: "2.0", id, result });
 
     const bad = (message: string, code = -32602): Reply => ({
       jsonrpc: "2.0",
@@ -188,7 +188,7 @@ const answer = (deps: Deps, request: Request) =>
 
         const args = Option.getOrElse(
           Schema.decodeUnknownOption(Json)(params["arguments"]),
-          (): Modern.JsonObject => ({}),
+          (): Client.JsonObject => ({}),
         );
 
         const { text, result } = yield* deps.call(tool, args);

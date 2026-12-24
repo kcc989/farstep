@@ -272,6 +272,53 @@ export const reviewLabel = (review: Review, now: number) => {
   return open === 0 ? "Passed" : `${open} open ${open === 1 ? "finding" : "findings"}`;
 };
 
+/** The verifier's result is about another commit than the newest one, `head`. */
+export const isOldProof = (review: Pick<Review, "proof" | "proofHead">, head: string | null) =>
+  (review.proof ?? []).length > 0 && head !== null && review.proofHead !== head;
+
+/**
+ * The result that a person must know of first, for the chip that stands in for the change's card:
+ * a problem, then a review with no full result, then what is good. `more` counts the other
+ * results. Null: no review ended.
+ */
+export const worstResult = (
+  reviews: ReadonlyArray<Review>,
+  headOf: (repository: string) => string | null,
+  now: number,
+) => {
+  const ended = reviews
+    .values()
+    .filter((review) => !isRunning(review, now) && review.state !== "skipped")
+    .map((review) => {
+      const old = isOldProof(review, headOf(review.repository));
+
+      const partial =
+        old ||
+        review.state !== "done" ||
+        openFindings(review).length > 0 ||
+        (review.proof ?? []).some((item) => item.result === "blocked");
+
+      return {
+        name: review.agentName,
+        label: `${reviewLabel(review, now)}${old ? ", older commit" : ""}`,
+        rank: openProblems(review) > 0 ? 0 : partial ? 1 : 2,
+      };
+    })
+    .toArray()
+    .toSorted((a, b) => a.rank - b.rank);
+
+  const [first] = ended;
+
+  return first === undefined
+    ? null
+    : {
+        name: first.name,
+        label: first.label,
+        good: first.rank === 2,
+        more: ended.length - 1,
+      };
+};
+
 /**
  * A review that runs, for a person who may not know that the project has review agents: what
  * works on the change now, and what it does.
