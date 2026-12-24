@@ -74,13 +74,7 @@ const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
  * by use and memory by the hour, so more CPU makes the same work faster at about the same cost.
  */
 export const instanceFor = (size: WorkspaceSize) =>
-  size === "standard-1"
-    ? { vcpu: 4, memoryMib: 4096, diskMb: 8000 }
-    : size === "standard-2"
-      ? { vcpu: 2, memoryMib: 4096, diskMb: 8000 }
-      : size === "standard-3"
-        ? { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 }
-        : ("standard-1" as const);
+  size === "standard-1" ? { vcpu: 4, memoryMib: 4096, diskMb: 8000 } : size;
 
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
