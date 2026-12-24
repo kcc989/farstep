@@ -141,8 +141,14 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let jump = s.far_up.then(|| jump(s, p));
-    [jump, super::goals::card(s, p, room), super::principles::offer(s, p, room), status(s, p)]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        jump,
+        super::goals::card(s, p, room),
+        super::auto_notice::card(s, p),
+        super::principles::offer(s, p, room),
+        status(s, p),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

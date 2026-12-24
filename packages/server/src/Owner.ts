@@ -35,6 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
@@ -774,12 +775,23 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .get(Controls, "controls")
               .pipe(Effect.map(Option.getOrElse((): Controls => ({}))));
 
+            yield* EarlyAllow.open(kv, current);
+
             const next = patchControls(current, patch);
 
             yield* kv.put(Controls, "controls", next);
 
             return next;
           }),
+
+        /** Tools on Allow in Settings since before auto mode checked calls. */
+        earlyAllow: () =>
+          kv.get(Controls, "controls").pipe(
+            Effect.map(Option.getOrElse((): Controls => ({}))),
+            Effect.flatMap((current) => EarlyAllow.open(kv, current)),
+          ),
+
+        closeEarlyAllow: () => EarlyAllow.close(kv),
 
         /** Sealed secret values for the egress handler, which holds the data key. */
         sealedSecrets: (id: EnvironmentId) =>

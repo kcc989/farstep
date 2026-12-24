@@ -2171,6 +2171,27 @@ pub struct SetControlsPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutoNotice {
+    pub tools: Vec<String>,
+    pub everywhere: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutoNoticeAnswer {
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "keep")]
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerAutoNoticePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub answer: AutoNoticeAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnswerApprovalPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -5135,6 +5156,26 @@ impl Rpc for SetControls {
     const TAG: &'static str = "SetControls";
     type Payload = SetControlsPayload;
     type Success = ControlsView;
+}
+
+pub type GetAutoNoticePayload = GetProjectPayload;
+
+/// The `GetAutoNotice` RPC.
+pub struct GetAutoNotice;
+
+impl Rpc for GetAutoNotice {
+    const TAG: &'static str = "GetAutoNotice";
+    type Payload = GetAutoNoticePayload;
+    type Success = AutoNotice;
+}
+
+/// The `AnswerAutoNotice` RPC.
+pub struct AnswerAutoNotice;
+
+impl Rpc for AnswerAutoNotice {
+    const TAG: &'static str = "AnswerAutoNotice";
+    type Payload = AnswerAutoNoticePayload;
+    type Success = AutoNotice;
 }
 
 /// The `AnswerApproval` RPC.

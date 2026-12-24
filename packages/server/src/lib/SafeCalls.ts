@@ -9,7 +9,7 @@ import { CODE_KEY } from "./CodeMode.ts";
  */
 
 /** Farstep's own servers, whose tools have rules of their own (docs/agent-tools.md). */
-const OWN_SERVERS = new Set(["memory", "cards", "farstep", "files", "artifacts", "project"]);
+export const OWN_SERVERS = new Set(["memory", "cards", "farstep", "files", "artifacts", "project"]);
 
 /**
  * Keys that are safe whatever their input: they read, they pass a gate of their own (a web

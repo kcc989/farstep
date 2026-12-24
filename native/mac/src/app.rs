@@ -193,6 +193,8 @@ pub struct Data {
     pub routines: Vec<crate::generated::contract::Routine>,
     /// Whether Farstep offers to draft the principles, and the thread that did.
     pub principles: Option<crate::generated::contract::Principles>,
+    /// The tools on Allow since before auto mode checked calls.
+    pub auto_notice: Option<crate::generated::contract::AutoNotice>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
     /// The pages that explain the change of the thread on show.
@@ -470,6 +472,7 @@ pub struct State {
     /// The card of the project's goal, over the message box of its chat.
     pub goal: crate::goals::Card,
     pub principles: crate::principles::Panel,
+    pub auto_notice: crate::auto_notice::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     pub merging: crate::merging::Panel,
@@ -698,6 +701,7 @@ impl Default for State {
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
             principles: crate::principles::Panel::default(),
+            auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
             merging: crate::merging::Panel::default(),
             page: crate::page::Panel::default(),
@@ -778,6 +782,8 @@ pub enum Update {
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
     Principles(String, crate::principles::News),
+    /// The answer to the notice about Auto came back, or null when it failed.
+    AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
@@ -967,6 +973,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
         s.principles = crate::principles::Panel::default();
+        s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
         s.page = crate::page::Panel::default();
@@ -1731,6 +1738,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::principles::take(s, id, news);
             continue;
         }
+        if let Update::AutoNotice(id, result) = update {
+            changed = true;
+            crate::auto_notice::take(s, &id, result);
+            continue;
+        }
         if let Update::Issues(id, news) = update {
             changed = true;
             crate::issues::take(s, &id, news);
@@ -1856,6 +1868,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Context(..)
             | Update::Goal(..)
             | Update::Principles(..)
+            | Update::AutoNotice(..)
             | Update::Issues(..)
             | Update::Merges(..) => {}
             Update::GitHubStarted(started) => {
@@ -2193,6 +2206,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         if let Route::Project(_) = route {
             data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
             data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
+            data_out.auto_notice = crate::auto_notice::read(client, &project_id);
         }
         if let Route::Project(_) | Route::ProjectSettings(_) = route {
             data_out.principles = crate::principles::read(client, &project_id);

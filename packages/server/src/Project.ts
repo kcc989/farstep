@@ -99,6 +99,7 @@ import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
@@ -4689,7 +4690,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
         setControls: ({ effort, ...patch }: ControlsPatch) =>
           Effect.gen(function* () {
-            const next = patchControls(yield* controls, patch);
+            const current = yield* controls;
+
+            yield* EarlyAllow.open(kv, current);
+
+            const next = patchControls(current, patch);
 
             // Clients made before each had its own effort set one for both.
             if (effort !== undefined)
@@ -4703,6 +4708,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return next;
           }),
+
+        /** Tools on Allow in this project since before auto mode checked calls. */
+        earlyAllow: () => Effect.flatMap(controls, (current) => EarlyAllow.open(kv, current)),
+
+        closeEarlyAllow: () => EarlyAllow.close(kv),
 
         // Routed when it is picked: a pick from before stays on the credential it had.
         setThreadModel: (threadId: ThreadId, choice: ModelChoice | null) =>

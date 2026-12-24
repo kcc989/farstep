@@ -4,6 +4,7 @@
 mod account;
 mod accounts;
 mod app_general;
+mod auto_notice;
 mod automations;
 mod cards;
 mod chat;
