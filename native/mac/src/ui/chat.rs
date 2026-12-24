@@ -402,12 +402,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let content = col().w_full().children(over_composer(s, p, room)).children(buttons).child(composer(
-        s,
-        p,
-        &format!("Message {name}"),
-    ));
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, content))
+    let over = over_composer(s, p, room).into_iter().chain(buttons).collect();
+    let composer = composer(s, p, &format!("Message {name}"));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
 }
 
 /// `.composer-buttons`: the project's own buttons. A press sends the button's message.

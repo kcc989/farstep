@@ -4,7 +4,7 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::cards;
-use super::composer::{almost_full, composer};
+use super::composer::composer;
 use super::look::project_icon;
 use super::mcp_input;
 use super::notice::Notice;
@@ -819,25 +819,32 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(if s.data.thread.as_ref().is_some_and(|t| t.pr_url.is_some()) && almost_full(s, p).is_some() {
-            220.0
-        } else {
-            190.0
-        })
+        .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
-    let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
-    let dock = dock(p, split, column.children(over_composer(s, p, false)).child(composer(s, p, placeholder)));
+    let dock = dock(p, split, over_composer(s, p, false), composer(s, p, placeholder));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
-/// `.composer-dock`: the message box over the foot of the transcript, which fades out above it.
-pub fn dock(p: &Palette, split: bool, content: El) -> El {
-    let fade = el().w_full().h(40.0).linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]);
-    let body =
-        col().w_full().px(if split { 20.0 } else { 40.0 }).pb(10.0).items_center().fill(p.sheet.c()).child(content);
-    col().pin(Some(0.0), None, Some(0.0), Some(0.0)).child(fade).child(body)
+/// `.composer-dock`: the message box over the foot of the transcript, which runs down to the box
+/// and fades out just above it. The cards and chips in `over` float on the transcript.
+pub fn dock(p: &Palette, split: bool, over: Vec<El>, composer: El) -> El {
+    let side = if split { 20.0 } else { 40.0 };
+    let line = || col().w_full().px(side).items_center();
+    let column = || col().w_full().max_w(tokens::COMPOSER_WIDTH);
+    let fade = el().h(24.0).linear_gradient(std::f32::consts::PI, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]).pin(
+        Some(0.0),
+        None,
+        Some(0.0),
+        Some(0.0),
+    );
+    col()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .child(line().child(column().children(over)))
+        // Takes no room, and stands behind the cards and chips.
+        .child(el().w_full().h(0.0).paint_order(-1).child(fade))
+        .child(line().pb(10.0).fill(p.sheet.c()).child(column().child(composer)))
 }
 
 /// `.banner`: why the thread waits on you, with Sign in again when a credential expired.
