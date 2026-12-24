@@ -1,3 +1,4 @@
+import { Entry } from "@farstep/contract/Thread";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,6 +19,7 @@ const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
 const setup = () => {
   const stored = new Map<string, string>();
   const heard: Array<string> = [];
+  const shown: Array<Entry | null> = [];
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
 
@@ -44,7 +46,11 @@ const setup = () => {
     kv,
     now: () => now,
     append: () => Effect.void,
-    enqueue: (_source, _id, text) => Effect.sync(() => void heard.push(text)),
+    enqueue: (_source, _id, text, entry) =>
+      Effect.sync(() => {
+        heard.push(text);
+        shown.push(entry);
+      }),
     scheduleReminder: () => Effect.void,
     startCi: Effect.void,
     stopCi: Effect.void,
@@ -57,7 +63,7 @@ const setup = () => {
     ci = { state, text: state };
   };
 
-  return { at, heard, stored, wake };
+  return { at, heard, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -79,6 +85,30 @@ it("stops a thread that wakes itself again and again, until the owner writes", a
   await run(wake.ownerWrote);
 
   expect(await run(wake.remind(5, "Look again"))).toBeNull();
+});
+
+it("gives a reminder's note to the agent, and shows it to nobody", async () => {
+  const { heard, shown, stored, wake } = setup();
+
+  await run(wake.remind(5, "Read ci_status for acme/app#9"));
+
+  for (const key of stored.keys())
+    if (key.startsWith("wake:")) await run(wake.ring(key.slice("wake:".length)));
+
+  expect(heard[0]).toContain("Read ci_status for acme/app#9");
+  expect(shown).toEqual([null]);
+});
+
+it("knows the reminder lines of old chats from what a person or the agent wrote", () => {
+  const text = "Reminder: read ci_status for acme/app#9";
+  const base = { id: "1", at: 0, text };
+
+  expect(SelfWake.isReminderLine(Entry.cases.Notice.make(base))).toBe(true);
+  expect(SelfWake.isReminderLine(Entry.cases.User.make(base))).toBe(false);
+  expect(SelfWake.isReminderLine(Entry.cases.Assistant.make(base))).toBe(false);
+  expect(
+    SelfWake.isReminderLine(Entry.cases.Notice.make({ ...base, text: "CI of a: passed." })),
+  ).toBe(false);
 });
 
 it("tells the agent of a failed check of the commit it handed in, once, and of nothing else", async () => {
