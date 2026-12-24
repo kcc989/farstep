@@ -16209,6 +16209,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -16439,6 +16442,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -16978,6 +16984,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -17208,6 +17217,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -17770,6 +17782,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18000,6 +18015,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18494,6 +18512,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -18724,6 +18745,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -19210,6 +19234,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -19440,6 +19467,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "goal": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -39516,6 +39546,9 @@
                     }
                   ]
                 },
+                "merges": {
+                  "type": "boolean"
+                },
                 "createdAt": {
                   "anyOf": [
                     {
@@ -39938,6 +39971,9 @@
                 }
               ]
             },
+            "merges": {
+              "type": "boolean"
+            },
             "createdAt": {
               "anyOf": [
                 {
@@ -40111,7 +40147,8 @@
               "resume",
               "stop",
               "finish",
-              "dismiss"
+              "dismiss",
+              "ask"
             ]
           },
           "required": true
@@ -40363,6 +40400,9 @@
                     }
                   ]
                 },
+                "merges": {
+                  "type": "boolean"
+                },
                 "createdAt": {
                   "anyOf": [
                     {
@@ -40434,7 +40474,8 @@
               "resume",
               "stop",
               "finish",
-              "dismiss"
+              "dismiss",
+              "ask"
             ]
           }
         },

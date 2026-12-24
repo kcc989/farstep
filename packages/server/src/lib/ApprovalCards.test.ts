@@ -101,6 +101,7 @@ const merge = (over: Partial<Merge>) =>
       reviewable: true,
       queued: true,
       changed: null,
+      forGoal: false,
       ...over,
     },
     1000,
@@ -143,4 +144,9 @@ it("says that a review crashed, and that a merge waits for its checks", () => {
     label: "Merge it",
     says: "Commit 4815883 goes into main now.",
   });
+});
+
+it("offers to stop asking only for the change of a goal", () => {
+  expect(merge({}).always).toBeNull();
+  expect(merge({ forGoal: true }).always?.label).toContain("this goal");
 });

@@ -117,6 +117,10 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** A person allowed the merges of the goal that this thread works for, and it is active. */
+  readonly goalGrant: (
+    thread: ThreadId,
+  ) => Effect.Effect<Pick<MergeGrant, "at" | "by"> | null, never, RuntimeContext>;
   /** Every file of a change with its lines. Null: not all could be read. */
   readonly diffOf: (
     thread: ThreadId,
@@ -283,6 +287,20 @@ export const make = (deps: Deps) => {
         Option.isSome(found) && grantHolds(found.value, deps.now()) ? found.value : null,
       ),
     );
+
+  /** The grant for the changes of one thread: the project's, or that of its goal. */
+  const grantOf = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const given = yield* grant;
+
+      if (given !== null) return given;
+
+      // The revert of a goal's merge is a part of what the person allowed for the goal.
+      const reverted = (yield* records).find((record) => record.revertThreadId === threadId);
+      const forGoal = yield* deps.goalGrant(reverted?.threadId ?? threadId);
+
+      return forGoal === null ? null : Rule.goalGrant(forGoal);
+    });
 
   const items = kv
     .list(Item, "merge:")
@@ -462,7 +480,7 @@ export const make = (deps: Deps) => {
       if (thread.kind !== "worker" || !isDone(thread)) return;
 
       const all = yield* rules;
-      const given = yield* grant;
+      const given = yield* grantOf(thread.id);
       const now = deps.now();
 
       for (const change of deps.changesOf(thread)) {
@@ -608,7 +626,7 @@ export const make = (deps: Deps) => {
 
         const verdict = Rule.decide(
           mergeRuleOf(yield* rules, item.repository),
-          yield* grant,
+          yield* grantOf(item.threadId),
           { files, lines: change.lines, proved: said.proved },
           deps.now(),
         );
@@ -689,7 +707,9 @@ export const make = (deps: Deps) => {
 
       // Nobody looked at this merge, and nobody has to look at its revert.
       const alone =
-        byItself(record.allowed) && !isRevert && Rule.open(rule, yield* grant, deps.now());
+        byItself(record.allowed) &&
+        !isRevert &&
+        Rule.open(rule, yield* grantOf(record.threadId), deps.now());
 
       if (alone) yield* revert(failed);
 
@@ -800,6 +820,23 @@ export const make = (deps: Deps) => {
         yield* again;
       }),
 
+    /**
+     * A goal allows its merges now, or goes on: look at the finished changes again. What a
+     * person took out of the queue stays out.
+     */
+    goalChanged: Effect.gen(function* () {
+      for (const { threadId, repository, reason } of yield* held)
+        if (
+          reason !== TAKEN_OUT &&
+          reason !== CALLED_OFF &&
+          (yield* deps.goalGrant(threadId)) !== null
+        )
+          yield* kv.remove(heldKey(idOf(threadId, repository)));
+
+      yield* Effect.forEach(yield* deps.threads, consider, { discard: true });
+      yield* deps.later(0);
+    }),
+
     /** Why neither the rule nor a grant lets this change in now; null when one does. */
     problemOf: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
       Effect.gen(function* () {
@@ -813,7 +850,7 @@ export const make = (deps: Deps) => {
 
         const verdict = Rule.decide(
           rule,
-          yield* grant,
+          yield* grantOf(threadId),
           { files, lines: change.lines, proved },
           deps.now(),
         );
@@ -1015,7 +1052,7 @@ export const make = (deps: Deps) => {
         }
 
         const rule = mergeRuleOf(yield* rules, repository);
-        const given = yield* grant;
+        const given = yield* grantOf(threadId);
 
         const stands = MergeAllowed.guards.Grant(item.allowed)
           ? given !== null
@@ -1028,7 +1065,9 @@ export const make = (deps: Deps) => {
         yield* hold(
           item,
           changeOf(thread, repository)?.head ?? "",
-          "The time to merge without a question ended before it was ready.",
+          MergeAllowed.guards.Grant(item.allowed) && item.allowed.goal === true
+            ? "The goal no longer allows merges without a question."
+            : "The time to merge without a question ended before it was ready.",
         );
 
         return "Nothing allows this merge any more.";

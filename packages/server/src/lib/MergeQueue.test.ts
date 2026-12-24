@@ -57,6 +57,8 @@ const project = () => {
   const stored = new Map<string, unknown>();
   const threads = new Map<string, ThreadSummary>();
   const files = new Map<string, ReadonlyArray<string>>();
+  /** Threads of a goal whose merges a person allowed. */
+  const goal = new Set<string>();
   const tickets: Array<{ readonly thread: string; readonly ticket: Ticket }> = [];
   const asked: Array<string> = [];
   const waits: Array<string> = [];
@@ -106,6 +108,7 @@ const project = () => {
               lines: change.insertions + change.deletions,
             },
           ],
+    goalGrant: (id) => Effect.sync(() => (goal.has(id) ? { by: null, at: 0 } : null)),
     filesOf: (id) => Effect.sync(() => files.get(id) ?? ["src/app.ts"]),
     reviews: () =>
       Effect.sync(() => ({
@@ -194,6 +197,7 @@ const project = () => {
     end,
     state,
     files,
+    goal,
     tickets,
     asked,
     waits,
@@ -311,6 +315,39 @@ it("stops a merge that is not ready when its grant ends", async () => {
   flow.pass(60_000);
   expect(await may()).not.toBeNull();
   expect((await flow.state()).held).toHaveLength(1);
+});
+
+it("merges the changes of a goal that a person allowed, and no others", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await flow.finish("b", "h2");
+  flow.files.set("c", ["db/migrations/002.sql"]);
+  await flow.finish("c", "h3");
+
+  flow.goal.add("a").add("c");
+  await run(flow.queue.goalChanged);
+  await run(flow.queue.advance);
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a"]);
+
+  // The goal was paused, stopped, or asks again.
+  const ticket = flow.tickets[0]?.ticket.id ?? "";
+  const may = () => run(flow.queue.mayMerge(ThreadId.make("a"), "notes", ticket));
+
+  expect(await may()).toBeNull();
+  flow.goal.clear();
+  expect(await may()).not.toBeNull();
+});
+
+it("keeps a change out that a person took out, also when its goal goes on", async () => {
+  const flow = project();
+
+  flow.goal.add("a");
+  await flow.finish("a", "h1");
+  await run(flow.queue.leave(ThreadId.make("a")));
+  await run(flow.queue.goalChanged);
+  await run(flow.queue.advance);
+  expect((await flow.state()).queue).toHaveLength(0);
 });
 
 const conflict = MergeResult.cases.Conflict.make({ base: "main" });

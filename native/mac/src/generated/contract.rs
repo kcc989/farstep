@@ -1251,6 +1251,8 @@ pub enum MergeAllowed {
         #[serde(default)]
         by: Option<Author>,
         until: Num,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<bool>,
     },
 }
 
@@ -3796,6 +3798,8 @@ pub struct Goal {
     pub spent_usd: Num,
     #[serde(rename = "workedMs")]
     pub worked_ms: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merges: Option<bool>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(rename = "updatedAt")]
@@ -3826,6 +3830,8 @@ pub enum GoalAction {
     Finish,
     #[serde(rename = "dismiss")]
     Dismiss,
+    #[serde(rename = "ask")]
+    Ask,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

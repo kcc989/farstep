@@ -29,6 +29,8 @@ export const Stored = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   /** Who started it, in a shared project. */
   author: Schema.optional(Author),
+  /** A person allowed its finished changes to merge without a question. */
+  merges: Schema.optional(Schema.Struct({ by: Schema.NullOr(Author), at: Schema.Number })),
   /** What the planner has to look at next. Null: nothing. */
   replan: Schema.NullOr(Schema.String),
   planning: Schema.NullOr(Schema.Struct({ requestId: Schema.String, at: Schema.Number })),
@@ -580,6 +582,7 @@ export const view = (
   })),
   spentUsd: spentOn(goal, threads),
   workedMs: workedOn(goal, now),
+  merges: goal.merges !== undefined,
   createdAt: goal.createdAt,
   updatedAt: goal.updatedAt,
 });
