@@ -65,6 +65,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledKeys: {},
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
   ClosedBeside: {},
+  DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
@@ -220,6 +221,8 @@ export const App = Html.component({
           beside: { projectId: beside.projectId, threadId: beside.threadId },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
+      DeletedThread: ($, { threadId }) =>
+        $.evolve({ beside: (beside) => (beside?.threadId === threadId ? null : beside) }),
       ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
       // Back to the page under the window. Opened by its address, there is none in the history.
@@ -618,6 +621,7 @@ export const App = Html.component({
             props: { projectId: params.projectId },
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
             },
           }),
         Thread: ({ params }) =>

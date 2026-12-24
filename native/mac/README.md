@@ -215,6 +215,10 @@ The Threads panel has groups by whose turn it is, and the merge queue stands on 
 threads (`src/ui/threads.rs`). `parity/flows/inbox.json` and `parity/flows/threads.json` are the
 scripted checks; they answer an approval and put a change in the queue.
 
+A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `src/ui/thread_menu.rs`,
+`parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
+(`src/thread_window.rs`): `--window thread-<id>` draws that one.
+
 Merging: the merge rule and a grant are in Project settings, and a change has Merge when ready
 (`src/merging.rs`, `src/ui/merging.rs`).
 `parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and

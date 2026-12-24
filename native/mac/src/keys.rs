@@ -8,6 +8,7 @@ use crate::beside::{go, keys_side, on_side};
 use crate::generated::contract::ThreadState;
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
 use crate::model_menu::{self, Place};
+use crate::thread_menu;
 use crate::ui::thread::start_edit;
 
 /// Home, for a new chat.
@@ -31,6 +32,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         || s.own_answer.take().is_some_and(|(_, text)| !text.text.is_empty())
         || s.editing.take().is_some()
         || s.renaming.take().is_some()
+        || s.thread_name.take().is_some()
         || s.share.take().is_some()
         || s.review.as_mut().is_some_and(|pane| pane.editing.take().is_some())
     {
@@ -68,7 +70,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
 
 /// The keys that work also while the person types, on the side that has them.
 pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    model_menu::key(s, ev, tx) || on_side(s, keys_side(s), |s| first_here(s, ev, tx))
+    model_menu::key(s, ev, tx) || thread_menu::key(s, ev, tx) || on_side(s, keys_side(s), |s| first_here(s, ev, tx))
 }
 
 fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -81,7 +83,8 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         },
         Key::Command('/') => s.layer = if s.layer == Some(Layer::Keys) { None } else { Some(Layer::Keys) },
         // The menu of the person names this key.
-        Key::Command(',') if matches!(s.layer, None | Some(Layer::User { .. })) => {
+        // The settings belong to the main window.
+        Key::Command(',') if s.alone.is_none() && matches!(s.layer, None | Some(Layer::User { .. })) => {
             s.layer = None;
             crate::window::open_settings(s);
         }

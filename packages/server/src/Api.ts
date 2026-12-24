@@ -332,6 +332,9 @@ const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-ove
 /** How long after an answer the owner may want a suggested next message. */
 const SUGGEST_WITHIN_MS = 60 * 60 * 1000;
 
+/** The longest time a person can set a thread aside for. */
+const REMINDER_LIMIT_MS = 366 * 24 * 60 * 60 * 1000;
+
 const MCP_CALLBACK = "/mcp/callback";
 
 /** This deployment's OAuth client metadata document: its address is the client ID. */
@@ -5162,6 +5165,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
             ),
+
+          RemindThread: ({ at, threadId }) =>
+            Effect.gen(function* () {
+              const now = Date.now();
+
+              if (at !== null && !(at > now && at < now + REMINDER_LIMIT_MS))
+                return yield* new Invalid({ message: "Choose a time in the next 12 months." });
+
+              const { stub, summary } = yield* threadOf(threadId);
+
+              if (summary.kind !== "worker" || (at !== null && summary.state === "Resolved"))
+                return yield* new Invalid({ message: "This thread cannot have a reminder." });
+
+              yield* stub.remindAt(at);
+            }),
+
+          HideAttachments: ({ hidden, threadId }) =>
+            threadOf(threadId).pipe(Effect.flatMap(({ stub }) => stub.hideAttachments(hidden))),
 
           DeleteThread: (payload) =>
             Effect.gen(function* () {

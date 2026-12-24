@@ -2554,7 +2554,7 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
 
     if (thread === undefined) return;
 
-    const { ask: _asked, doing: _did, ...before } = thread.summary;
+    const { ask: _asked, doing: _did, reminder: _over, ...before } = thread.summary;
 
     thread.summary = {
       ...before,
@@ -3990,6 +3990,22 @@ const handlers = Api.toLayer({
   ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
+  RemindThread: ({ threadId, at }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread === undefined) return;
+
+      const { reminder: _before, ...rest } = thread.summary;
+
+      thread.summary = at === null ? rest : { ...rest, reminder: { at, due: false } };
+    }),
+  HideAttachments: ({ threadId, hidden }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread !== undefined) thread.summary = { ...thread.summary, attachmentsHidden: hidden };
+    }),
   DeleteThread: ({ threadId }) =>
     Effect.sync(() => {
       threads.delete(threadId);

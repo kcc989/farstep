@@ -416,7 +416,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     .child(more)
 }
 
-/// `.thread-menu`: Resolve and Share beside another chat, Fork, Star or Unstar, Rename, and
+/// `.thread-menu`: Resolve and Share beside another chat, Fork, Pin or Unpin, Rename, and
 /// Delete, which asks again before it deletes.
 fn thread_menu(s: &mut State, tx: &mut Tx) {
     let thread = s.data.thread.as_ref();
@@ -428,7 +428,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([PopupItem::new("fork", "Fork thread")])
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([
-            PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+            PopupItem::new("pin", if starred { "Unpin" } else { "Pin" }),
             PopupItem::new("rename", "Rename"),
             PopupItem::new("delete", "Delete"),
         ]);
@@ -437,7 +437,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
         Some("share") => on_side(s, right, open_share),
-        Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
+        Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
             let s = s.side(right);
             let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();

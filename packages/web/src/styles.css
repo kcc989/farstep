@@ -2286,6 +2286,12 @@ button.model-picker {
   flex-direction: column;
 }
 
+.rail-threads-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
 .rail-list {
   display: flex;
   flex-direction: column;
@@ -2329,7 +2335,8 @@ button.model-picker {
   gap: 9px;
 }
 
-.rail-thread:hover {
+.rail-thread:hover,
+.rail-thread-on {
   background: var(--sunken);
 }
 
@@ -2438,8 +2445,28 @@ button.model-picker {
   font-variant-numeric: tabular-nums;
 }
 
+.rail-thread-meta:has(> .icon) {
+  align-self: center;
+}
+
 .rail-thread-meta.signal {
   color: var(--signal);
+}
+
+.rail-rename {
+  min-width: 0;
+  flex: 1;
+}
+
+input.rail-rename-input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 0;
+  height: 28px;
+  padding: 0 8px;
+}
+
+.dropdown-panel.thread-context-menu {
+  min-width: 216px;
 }
 
 .rail-none {
@@ -8521,7 +8548,7 @@ input.search-input:focus {
   gap: 6px;
 }
 
-/* ---------- Thread menu: star, rename, delete ---------- */
+/* ---------- Thread menu: pin, rename, delete ---------- */
 
 .thread-menu-anchor {
   position: relative;
@@ -8544,19 +8571,16 @@ input.search-input:focus {
   font-size: var(--text-meta);
 }
 
-.msg-menu-item.danger {
+.msg-menu-item.danger,
+.dropdown-row.danger {
   color: var(--danger);
 }
 
-.thread-star-mark {
+.thread-pin-mark {
   display: inline-flex;
   margin-left: 6px;
   color: var(--signal);
   vertical-align: middle;
-}
-
-.thread-star-mark svg path {
-  fill: currentColor;
 }
 
 .thread-rename {

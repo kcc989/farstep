@@ -7,6 +7,7 @@ use crate::generated::contract::{
     ChangeRequestState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
     ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
+use crate::thread_menu::is_aside;
 
 /// The thread's changes, also of a thread from before it could have several.
 pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
@@ -91,7 +92,7 @@ pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
 /// (`isForReview`).
 pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
     let queued = || merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
-    thread.state == ThreadState::ReadyForReview && has_open(thread) && !queued()
+    thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
 }
 
 /// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has

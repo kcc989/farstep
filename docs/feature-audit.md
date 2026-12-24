@@ -166,13 +166,13 @@ menu, share/fork/rewind, web search, and agent controls.
 
 Checked again against Claude Code and the Claude apps after the gaps above were built.
 
-| Gap                                                | Claude                                 | Plan                                                                    |
-| -------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------- |
-| Conversation export                                | export data, copy as Markdown          | Share or export dialog: Markdown, Markdown with tools, JSON (PR 67)     |
-| Rename, delete and star threads                    | rename, delete, star chats             | thread menu: Star, Rename, Delete; Starred group in the sidebar (PR 68) |
-| Thinking / effort control                          | extended thinking toggle, `/effort`    | per-thread effort, passed to both run modes                             |
-| `/compact` and context usage                       | `/compact`, `/context`                 | manual compaction (Pi `compact()`, CLI `/compact`) and a context meter  |
-| Mode A hooks: UserPromptSubmit, Stop, SessionStart | all hook events                        | done (PR 71): see the section above                                     |
-| Custom subagents in Mode A                         | `.claude/agents/*.md`                  | done (PR 71): `task` tool, Pi child conversation                        |
-| Skill upload as .zip                               | upload a skill in Settings             | done (PR 71): Upload .zip on the Skills pages                           |
-| Auto-fix PRs                                       | watch a PR, fix CI and review comments | PR checks already reach the thread; add a fix loop                      |
+| Gap                                                | Claude                                 | Plan                                                                   |
+| -------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------- |
+| Conversation export                                | export data, copy as Markdown          | Share or export dialog: Markdown, Markdown with tools, JSON (PR 67)    |
+| Rename, delete and star threads                    | rename, delete, star chats             | thread menu: Pin, Rename, Delete; a right click in the Threads panel   |
+| Thinking / effort control                          | extended thinking toggle, `/effort`    | per-thread effort, passed to both run modes                            |
+| `/compact` and context usage                       | `/compact`, `/context`                 | manual compaction (Pi `compact()`, CLI `/compact`) and a context meter |
+| Mode A hooks: UserPromptSubmit, Stop, SessionStart | all hook events                        | done (PR 71): see the section above                                    |
+| Custom subagents in Mode A                         | `.claude/agents/*.md`                  | done (PR 71): `task` tool, Pi child conversation                       |
+| Skill upload as .zip                               | upload a skill in Settings             | done (PR 71): Upload .zip on the Skills pages                          |
+| Auto-fix PRs                                       | watch a PR, fix CI and review comments | PR checks already reach the thread; add a fix loop                     |
