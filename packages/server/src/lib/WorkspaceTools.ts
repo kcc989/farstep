@@ -40,6 +40,37 @@ export const commandScript = (command: string, asked?: number) =>
     `exit $code`,
   ].join("\n");
 
+const LEFT_OUT =
+  /\n\n\[\d+ bytes left out here\. The whole output is in (\/tmp\/command-\w+)\]\n\n/g;
+
+/** What decoding puts in the place of a byte that is no text: three bytes for each one. */
+const NOT_TEXT = /\uFFFD/g;
+
+/**
+ * The two parts of a `commandText` whose middle `commandScript` left out, and the file that it
+ * names. Only a line at the place where the script writes it counts: a command can print one too.
+ */
+export const leftOutIn = (text: string) => {
+  const status = /^exit \d+\n/.exec(text)?.[0].length;
+
+  if (status === undefined) return null;
+
+  for (const found of text.matchAll(LEFT_OUT)) {
+    const head = text.slice(status, found.index);
+    const bytes = new TextEncoder().encode(head).length;
+    const added = (head.match(NOT_TEXT)?.length ?? 0) * 2;
+
+    if (bytes >= OUTPUT.first && bytes - added <= OUTPUT.first)
+      return {
+        before: text.slice(0, found.index),
+        after: text.slice(found.index + found[0].length),
+        log: found[1] ?? null,
+      };
+  }
+
+  return null;
+};
+
 export const commandText = (
   out: { readonly exitCode: number; readonly output: string },
   asked?: number,

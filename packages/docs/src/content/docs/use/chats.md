@@ -26,13 +26,14 @@ Voice input uses your OpenRouter key. Without one, the microphone uses your brow
 
 These commands work in every chat:
 
-| Command                   | What it does                                                             |
-| ------------------------- | ------------------------------------------------------------------------ |
-| `/stop`                   | Stops the current turn                                                   |
-| `/resolve`                | Marks the thread resolved                                                |
-| `/context`                | Opens the project's context panel                                        |
-| `/land`                   | Merges the thread's pull request or change (threads only)                |
-| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity) |
+| Command                   | What it does                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `/stop`                   | Stops the current turn                                                                                                                |
+| `/resolve`                | Marks the thread resolved                                                                                                             |
+| `/context`                | Opens the project's context panel                                                                                                     |
+| `/land`                   | Merges the thread's pull request or change (threads only)                                                                             |
+| `/goal [outcome]`         | Works until the outcome is met. In a project chat, it asks for a [goal](/use/goals/) of the project. Elsewhere it needs a Claude plan |
+| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity)                                                              |
 
 Your own [skills and commands](/agents/skills/) are in the same list.
 
