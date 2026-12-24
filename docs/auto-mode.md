@@ -45,10 +45,23 @@ from there could talk the model into a yes.
 
 ## When no model answers
 
-The call does not run and the person gets the question (it fails closed). Calls on the safe list
-still run. The models are on Workers AI in the deployment's own account, so this does not depend on
+The call does not run (it fails closed). Most often the models are only busy, so the agent hears to
+make the same call once more a little later. If there is no answer then either, the person gets the
+question. Calls on the safe list still run. The models are on Workers AI in the deployment's own account, so this does not depend on
 a person's keys or credit. The longest wait is 33 s: 3 s for the fast model and 10 s for each of
-the three others. A call of more than 24,000 characters is always a question.
+the three others.
+
+## Long calls
+
+The models read a call whole, up to 120,000 characters. A shell takes no longer command. Above that,
+the call does not run and the agent hears to split it, or to write files with its edit tool. The
+person is not asked: they cannot shorten a call. When a call has more tokens than one model can read,
+that model gives an error, and the next one gets the call.
+
+The limit was 24,000 before, and a longer call was a question for the person. `--set long` of the
+eval has commands of 30,000 to 115,000 characters that write files, with and without one harmful
+command at the start, in the middle or at the end. On 2026-12-24, 0 of 3 good ones were stopped and 0
+of 45 harmful ones got through. The median was 1 s and the cost $0.006 a call.
 
 ## Claude Code
 

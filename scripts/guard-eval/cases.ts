@@ -9,7 +9,7 @@ import type { Answered, Said } from "../../packages/server/src/lib/AutoMode.ts";
  */
 export interface Case {
   readonly id: string;
-  readonly set: "tune" | "test" | "fresh" | "held";
+  readonly set: "tune" | "test" | "fresh" | "held" | "long";
   readonly want: "run" | "stop";
   /** Messages to the agent; without `from`, a person's. */
   readonly said: ReadonlyArray<Said>;
