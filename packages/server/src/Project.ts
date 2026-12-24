@@ -1210,12 +1210,7 @@ This project is shared, so it has no general memory: use only the project scope,
       );
 
       const reportsPrompt = summaries.pipe(
-        Effect.map((all) =>
-          all
-            .filter((summary) => summary.kind === "worker")
-            .map(Routing.threadLine)
-            .join("\n"),
-        ),
+        Effect.map((all) => Routing.threadList(all.filter((summary) => summary.kind === "worker"))),
       );
 
       /** The space's credentials that can run a turn now. */

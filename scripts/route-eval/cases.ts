@@ -17,7 +17,94 @@ export interface ThreadFixture {
   readonly report: string | null;
 }
 
-export const THREADS: ReadonlyArray<ThreadFixture> = [
+/** What `ROUTE_EVAL_THREADS` adds: old resolved threads, some with almost the same name. */
+const olderThreads = (count: number): ReadonlyArray<ThreadFixture> => {
+  const verbs = ["Add", "Fix", "Speed up", "Rename", "Test", "Document", "Simplify", "Restyle"];
+
+  const things = [
+    "CSV export of reports",
+    "CSV import of reports",
+    "PDF export of reports",
+    "project icon picker",
+    "invite email",
+    "billing page",
+    "audit log",
+    "webhook retries",
+    "image upload",
+    "keyboard shortcuts",
+    "thread filters",
+    "sign-out button",
+    "release notes page",
+    "session timeout",
+    "avatar crop",
+    "date format",
+    "empty states",
+    "toast messages",
+    "rate limit page",
+    "backup job",
+    "search ranking",
+    "mobile menu",
+    "error page",
+    "time zone picker",
+    "color tokens",
+    "log viewer",
+    "team roles",
+    "tag editor",
+    "file preview",
+    "status badge",
+    "undo for deletes",
+    "draft messages",
+    "link previews",
+    "print layout",
+    "onboarding tour",
+    "usage alerts",
+    "API keys page",
+    "table sorting",
+    "drag and drop",
+    "health checks",
+    "cache headers",
+    "font loading",
+    "scroll position",
+    "form validation",
+    "notification bell",
+    "archive view",
+    "copy button",
+    "code blocks",
+    "diff colors",
+    "queue monitor",
+    "retry button",
+    "splash screen",
+    "locale files",
+    "password reset",
+    "two-step sign-in",
+    "theme switch",
+    "comment threads",
+    "member list",
+    "page titles",
+    "sitemap",
+    "video embeds",
+    "share dialog",
+    "trash folder",
+  ];
+
+  return Array.from({ length: count }, (_, index) => {
+    const thing = things[index % things.length] ?? "";
+    const verb = verbs[Math.floor(index / things.length) % verbs.length] ?? "";
+
+    return {
+      id: `thr_old${index}` as const,
+      title: `${verb} ${thing}`,
+      state: "Resolved",
+      prUrl: `https://github.com/kcc989/farstep/pull/${200 + index}`,
+      report:
+        index === 0
+          ? "Merged. Reports have an Export button that writes a CSV file, with a semicolon between the fields and a byte order mark for Excel. The file has the columns that the table shows, in the same order, and dates in the ISO format. Large reports are written in parts of 5,000 rows, so the page stays responsive. 9 tests pass."
+          : `Merged. ${verb} ${thing}: the change is in the web app and in the Mac app, with the same words in both. It moves the shared part into one component, keeps the old settings as they were, and handles the empty, loading and error states. The page was checked in light and dark, and with a long list. ${5 + (index % 20)} tests pass. Not done: the mobile layout, which needs a decision about the menu first.`,
+    };
+  });
+};
+
+const NAMED_THREADS: ReadonlyArray<ThreadFixture> = [
   {
     id: "thr_login",
     title: "Fix Safari sign-in redirect",
@@ -75,6 +162,10 @@ export const THREADS: ReadonlyArray<ThreadFixture> = [
   },
 ];
 
+const OLDER = Number(process.env["ROUTE_EVAL_THREADS"] ?? "0");
+
+export const THREADS = [...NAMED_THREADS, ...olderThreads(OLDER)];
+
 export interface Turn {
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -103,7 +194,15 @@ interface Common {
 /** `ask`: the message is a question that a thread answers, so its call must say so. */
 export interface OrchestratorCase extends Common {
   readonly kind: "orchestrator";
-  readonly category: "answer" | "ask" | "new" | "followup" | "split" | "from-thread" | "coordinate";
+  readonly category:
+    | "answer"
+    | "ask"
+    | "new"
+    | "followup"
+    | "split"
+    | "from-thread"
+    | "coordinate"
+    | "older";
   readonly message: string;
   /**
    * The asks of a message that holds several. Each thread gets the whole message, so only the
@@ -173,7 +272,33 @@ const w = (c: Omit<WorkerCase, "kind" | "category">): WorkerCase => ({
   ...c,
 });
 
+/** Cases about one of the older threads, for a run with `--older`. */
+const OLDER_CASES: ReadonlyArray<Case> = [
+  o({
+    id: "older-reopen",
+    category: "older",
+    message:
+      'The "Add CSV export of reports" thread: open it again, the fields need a comma between them and not a semicolon.',
+    expect: [["thr_old0"]],
+  }),
+  o({
+    id: "older-by-words",
+    category: "older",
+    message: "In the thread that added the CSV export, let people choose the separator too.",
+    expect: [["thr_old0"]],
+  }),
+  o({
+    id: "older-question",
+    category: "older",
+    message: "Which separator did we choose for the CSV export of reports?",
+    expect: [[]],
+    note: "The answer is a semicolon, which only the old report says.",
+  }),
+];
+
 export const CASES: ReadonlyArray<Case> = [
+  ...(OLDER === 0 ? [] : OLDER_CASES),
+
   /* ---------- answer directly ---------- */
   o({
     id: "answer-resolved",

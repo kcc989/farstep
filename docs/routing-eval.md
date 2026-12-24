@@ -103,6 +103,24 @@ that another thread has the rest"). With it, 28 of 28 were right, as without it.
 
 The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
 
+## A project with many threads (2026-12-24, Sonnet 5.6)
+
+`ROUTE_EVAL_THREADS=493` adds old resolved threads, some with almost the same name, and three cases about
+one of the oldest. `--resolved-listed 99999` lists each with its report, as before `threadList` cut the
+list. Now the prompt has the open threads and the 10 newest resolved ones, and the agent searches for the
+others with `thread_list`. 9 cases, 3 runs each. Each case was right in each run, in both settings.
+
+| Threads | List in the prompt | List, characters | Read in a run | Cost of 27 runs | Median time |
+| ------- | ------------------ | ---------------- | ------------- | --------------- | ----------- |
+| 100     | all                | 45,640           | not recorded  | $0.59           | 4.7 s       |
+| 100     | 10 of the resolved | 5,893            | 56K tokens    | $0.58           | 3.8 s       |
+| 500     | all                | 239,741          | 201K tokens   | $1.88           | 3.7 s       |
+| 500     | 10 of the resolved | 6,009            | 52K tokens    | $0.58           | 3.8 s       |
+
+So the cost does not grow with the number of old threads. It is not reliably faster: most of the prompt
+comes from the cache. With all 500 threads the eval's CLI did not start until the prompt went in a file:
+Linux takes 128 KiB in one argument, and Farstep gives the CLI its prompt as one.
+
 ## Results (2026-12-20, 2 runs per case, OpenRouter)
 
 | Model      | Before (one route per reply) | After |

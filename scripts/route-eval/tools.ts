@@ -1,7 +1,13 @@
 import type * as Schema from "effect/Schema";
 import { goesOn, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
-import { forwardedText, noteProblem, ROUTE_LIMIT } from "../../packages/server/src/lib/Routing.ts";
-import { THREADS } from "./cases.ts";
+import {
+  forwardedText,
+  noteProblem,
+  ROUTE_LIMIT,
+  threadPage,
+} from "../../packages/server/src/lib/Routing.ts";
+import { THREADS, type ThreadFixture } from "./cases.ts";
+import { ThreadId } from "@farstep/contract/Ids";
 
 /**
  * The project chat's own tools, as the server defines them, over the fixed threads of the
@@ -35,6 +41,29 @@ export interface Control {
 export const ASK_TOOL = "ask_owner";
 
 export type Kind = "orchestrator" | "worker";
+
+/** The threads of the eval as the server knows them. A later one is newer. */
+export const summariesOf = (threads: ReadonlyArray<ThreadFixture>) =>
+  threads.map(({ id, prUrl, report, state, title }, index) => ({
+    id: ThreadId.make(id),
+    title,
+    state,
+    prUrl,
+    branch: null,
+    updatedAt: index,
+    report:
+      report === null
+        ? null
+        : {
+            outcome: "done" as const,
+            summary: report,
+            prUrl: null,
+            branch: null,
+            testsPassed: null,
+            testsFailed: null,
+            failureCause: null,
+          },
+  }));
 
 export const toolsOf = (kind: Kind) => toolsFor({ threadId: "thr_self", kind });
 
@@ -231,9 +260,7 @@ export const answer = (
   }
 
   if (name === "thread_list")
-    return said(
-      THREADS.map((thread) => `- ${thread.id} "${thread.title}" [${thread.state}]`).join("\n"),
-    );
+    return said(threadPage(summariesOf(THREADS), text("query"), Number(args["page"] ?? 1)));
 
   if (name === "thread_read") {
     const thread = THREADS.find((item) => item.id === text("threadId"));

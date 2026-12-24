@@ -169,7 +169,7 @@ const listChange = (before: Section, after: Section) => {
     headingOf(after),
     "(only the lines that changed; the others stand)",
     ...changed,
-    ...(gone.length === 0 ? [] : [`No longer there: ${gone.join(", ")}`]),
+    ...(gone.length === 0 ? [] : [`No longer listed: ${gone.join(", ")}`]),
   ].join("\n");
 };
 
