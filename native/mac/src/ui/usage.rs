@@ -337,8 +337,8 @@ pub fn view(s: &State, p: &Palette) -> El {
     let sub = format!(
         "How much is left on each plan, then tokens and cost over the last {USAGE_DAYS} days. For a subscription the cost is what the same calls would cost on the API."
     );
-    let mut children =
-        vec![window_head(p, "Usage", &sub, None), plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
+    let head = window_head(p, "Usage", &sub, None);
+    let mut children = vec![plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
     if s.data.me.as_ref().is_some_and(|me| me.role == Role::Admin) {
         children.push(cost::section(s, p));
     }
@@ -358,5 +358,5 @@ pub fn view(s: &State, p: &Palette) -> El {
         children.push(table(p, "By project", &totals_by(rows, |item| item.project_id.clone()), name_of));
         children.push(table(p, "By model", &totals_by(rows, |item| item.model.clone()), str::to_owned));
     }
-    window_page(children)
+    window_page(head, children)
 }

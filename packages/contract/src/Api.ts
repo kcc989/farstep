@@ -1384,13 +1384,14 @@ const ActOnGoal = Rpc.make("ActOnGoal", {
 
 // Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
 
+/** `files` reads the repository, so the project chat, which opens often, does not ask for it. */
 const GetPrinciples = Rpc.make("GetPrinciples", {
-  payload: { projectId: ProjectId },
+  payload: { projectId: ProjectId, files: Schema.optional(Schema.Boolean) },
   success: Principles,
   error: ApiError,
 });
 
-/** "draft": a thread writes them and opens a change. "no": Farstep does not offer it again. */
+/** "draft": a thread writes the missing ones and opens a change. "no": Farstep does not offer it again. */
 const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
   payload: { projectId: ProjectId, answer: PrinciplesAnswer },
   success: Principles,

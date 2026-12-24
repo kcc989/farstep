@@ -1,17 +1,19 @@
 //! Settings, Project, Environment (`Environment.ts`): the container template every
 //! thread of the project starts from.
 
-use rune::{El, PopupMenu, Tx, col, el, row, text_input};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, list_box, quiet_button, segmented, setting_head, window_head, window_page,
+    button, elevate, icon, label, list_box, quiet_button, save_actions, segmented, setting_head, window_head,
+    window_page,
 };
-use crate::app::{DEFAULT_SIZE, State, fill_forms, run_then_reload, save_environment};
+use crate::app::{DEFAULT_SIZE, State, run_then_reload, save_environment};
 use crate::generated::contract::{ClearSetupCache, GetSetupCachePayload, NetworkAccess, WorkspaceSize};
 use crate::generated::icons;
 use crate::generated::network::PACKAGE_MANAGER_HOSTS;
 use crate::generated::tokens::{self, Palette};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 const GITHUB: &str = "GITHUB_TOKEN";
@@ -32,19 +34,28 @@ fn size_title(size: WorkspaceSize, text: &str) -> String {
 fn pick_size(s: &mut State, tx: &mut Tx) {
     let selected = SIZES.iter().find(|(size, ..)| *size == s.env_size).map_or("standard-1", |(_, id, _)| id);
     let items = SIZES.iter().map(|(size, id, text)| ((*id).to_owned(), size_title(*size, text)));
-    tx.popup_menu(PopupMenu::picker(items, selected), "env-size", |s: &mut State, picked, _| {
-        if let Some((size, ..)) = SIZES.iter().find(|(_, id, _)| Some(*id) == picked) {
+    crate::select::open(s, tx, "env-size", Options::new(items, selected), |s: &mut State, picked| {
+        if let Some((size, ..)) = SIZES.iter().find(|(_, id, _)| *id == picked) {
             s.env_size = *size;
         }
     });
 }
 
+/// Whether the page holds something that is not saved. A project's first environment always does.
+fn env_changed(s: &State) -> bool {
+    let Some(env) = &s.data.environment else { return true };
+    env.name != s.env_name.text
+        || env.size.unwrap_or(DEFAULT_SIZE) != s.env_size
+        || env.setup_script != s.env_setup.text
+        || env.allowed_hosts != s.env_hosts
+        || env.env_vars.as_deref().unwrap_or_default() != s.env_vars.text.as_str()
+        || env.network.unwrap_or(NetworkAccess::Limited) != s.env_network
+        || env.package_managers.unwrap_or(true) != s.env_package_managers
+        || env.web_pages.unwrap_or(true) != s.env_web_pages
+}
+
 pub fn view(s: &State, p: &Palette) -> El {
-    let actions = row()
-        .gap(8.0)
-        .items_center()
-        .child(button(p, "Discard", false, 36.0).on_press(fill_forms))
-        .child(button(p, "Save", true, 36.0).on_press(save_environment));
+    let actions = save_actions(s, p, env_changed(s), save_environment);
     let head = window_head(
         p,
         "Default environment",
@@ -206,11 +217,8 @@ pub fn view(s: &State, p: &Palette) -> El {
             p.ink3.c(),
         ));
     }
-    let mut items = vec![head, pair, setup, variables, network, secrets_section];
-    if let Some(notice) = &s.env_notice {
-        items.insert(1, label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-    }
-    window_page(items)
+    let items = vec![pair, setup, variables, network, secrets_section];
+    window_page(head, items)
 }
 
 /// `.secret-row`: name, hosts, a masked value and the actions.

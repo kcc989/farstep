@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Align, El, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{elevate, icon, label, window_head, window_page};
@@ -15,6 +15,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -233,7 +234,7 @@ fn rule_row(
     let anchor = format!("rule-{}", keys.join("-"));
     let keys_owned: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
     let shown = own.map_or(default.clone(), |rule| rule.text().to_owned());
-    let pick = select(p, &shown, Some(96.0)).key(anchor.clone()).on_press(move |_: &mut State, tx: &mut Tx| {
+    let pick = select(p, &shown, Some(96.0)).key(anchor.clone()).on_press(move |s: &mut State, tx: &mut Tx| {
         let keys = keys_owned.clone();
         let mut items = vec![("default".to_owned(), default.clone())];
         items.extend(RULES.map(|rule| (rule_id(rule).to_owned(), rule_label(rule).to_owned())));
@@ -242,8 +243,7 @@ fn rule_row(
             Some(LayerRule::One(rule)) => rule_id(rule),
             Some(LayerRule::Mixed) => "mixed",
         };
-        tx.popup_menu(PopupMenu::picker(items, selected), anchor.as_str(), move |s: &mut State, picked, _| {
-            let Some(picked) = picked else { return };
+        crate::select::open(s, tx, anchor.as_str(), Options::new(items, selected), move |s: &mut State, picked| {
             let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
             save_controls(s, rule_patch(&keys, RULES.into_iter().find(|rule| rule_id(*rule) == picked)));
         });
@@ -262,8 +262,7 @@ fn pick_effort(s: &mut State, tx: &mut Tx) {
     let mut items = vec![("default".to_owned(), default_effort_text(view, scope))];
     items.extend(EFFORTS.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned())));
     let selected = own.map_or("default", effort_id);
-    tx.popup_menu(PopupMenu::picker(items, selected), "controls-effort", |s: &mut State, picked, _| {
-        let Some(picked) = picked else { return };
+    crate::select::open(s, tx, "controls-effort", Options::new(items, selected), |s: &mut State, picked| {
         let mut patch = empty_patch();
         patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
         save_controls(s, patch);
@@ -525,7 +524,7 @@ fn mcp_tool_key(server: &str, tool: &str) -> String {
 pub fn view(s: &State, p: &Palette) -> El {
     let sub =
         "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
-    window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)])
+    window_page(window_head(p, "Agent controls", sub, None), [editor(s, p, false)])
 }
 
 /* ---------- Settings > Tools and Models ---------- */

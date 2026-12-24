@@ -180,6 +180,7 @@ import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Principles from "./lib/Principles.ts";
+import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import * as Routines from "./lib/Routines.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
@@ -1113,6 +1114,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
         { concurrency: 4 },
       ).pipe(Effect.map((all) => all.filter((paths) => paths !== null)));
+
+    /**
+     * The principles files of a project's first repository, the one where Farstep drafts them.
+     * Null: there is none, or it cannot be read now.
+     */
+    const principlesIn = (project: Pick<ProjectInfo, "id" | "orchestratorId" | "repositories">) =>
+      pathsIn({ ...project, repositories: project.repositories.slice(0, 1) }).pipe(
+        Effect.map(([paths]) => (paths === undefined ? null : Principles.presentIn(paths))),
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("principles files not read", cause), null),
+        ),
+      );
 
     /** The previews of these repositories end: the project goes, or it stops to use them. */
     const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
@@ -6471,6 +6484,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const stub = yield* projectOf(payload.projectId);
               const { ask, threadId } = yield* stub.principles();
 
+              // The settings ask what is there. Only the project chat makes the offer.
+              if (payload.files === true)
+                return { offer: false, threadId, present: yield* principlesIn(yield* stub.get()) };
+
               if (!ask) return { offer: false, threadId };
 
               // Read only when it is time, and not again once the files are found.
@@ -6495,7 +6512,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return { offer: false, threadId: null };
               }
 
-              const threadId = yield* stub.draftPrinciples(yield* teamAuthor);
+              const present = (yield* principlesIn(yield* stub.get())) ?? [];
+
+              if (present.length === PRINCIPLES_FILES.length)
+                return yield* new Invalid({ message: "The repository has all of the files." });
+
+              const threadId = yield* stub.draftPrinciples(present, yield* teamAuthor);
 
               if (threadId === null)
                 return yield* new Invalid({ message: "Add a repository to the project first." });

@@ -6,7 +6,7 @@ use rune::{El, TextEdit, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, link, list_box, quiet_button, setting_head, settings_model_menu, shared_files,
+    button, elevate, icon, label, link, list_box, model_field_options, quiet_button, setting_head, shared_files,
     spinner, window_head, window_page,
 };
 use crate::app::{Route, State, model_name};
@@ -372,7 +372,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     };
     let failed = open.notice.as_ref().filter(|_| open.form.is_none()).map(|text| note(text, true, p));
     let explain = open.form.is_none().then(|| super::explain::setting(s, p)).flatten();
-    window_page([Some(head), failed, Some(body), explain].into_iter().flatten())
+    window_page(head, [failed, Some(body), explain].into_iter().flatten())
 }
 
 /// `.review-agent-row`.
@@ -539,9 +539,9 @@ fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El 
 
 fn pick_model(s: &mut State, tx: &mut Tx) {
     let own = s.review_agents.form.as_ref().and_then(|form| form.model.clone());
-    tx.popup_menu(settings_model_menu(s, own.as_ref()), "review-agent-model", |s: &mut State, picked, _| {
-        let (Some(value), Some(form)) = (picked, s.review_agents.form.as_mut()) else { return };
-        form.model = value
+    crate::select::open(s, tx, "review-agent-model", model_field_options(s, own.as_ref()), |s: &mut State, picked| {
+        let Some(form) = s.review_agents.form.as_mut() else { return };
+        form.model = picked
             .split_once('|')
             .map(|(credential_id, model)| ModelChoice { credential_id: credential_id.into(), model: model.into() });
     });
