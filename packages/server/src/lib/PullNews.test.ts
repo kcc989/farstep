@@ -3,7 +3,7 @@ import { ThreadId, ProjectId } from "@farstep/contract/Ids";
 import { withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import * as Events from "./Events.ts";
-import { checksDue, isOldWork, newsOf, nextOf } from "./PullNews.ts";
+import { checksDue, isNewResult, isOldWork, newsOf, nextOf } from "./PullNews.ts";
 
 const url = "https://github.com/acme/app/pull/7";
 
@@ -130,4 +130,21 @@ it("reads the checks of a pull request again only when they can be different", (
   // Right after a push the host has no checks yet.
   expect(due("none")).toBe(true);
   expect(checksDue(known("none"), "a1", false, -20 * minute, minute)).toBe(false);
+});
+
+const read = (state: "pending" | "success", minutes: number, sha = "a1") => ({
+  sha,
+  state,
+  at: minutes * 60_000,
+});
+
+it("keeps the result of a read only when it says something new", () => {
+  expect(isNewResult(undefined, read("pending", 0))).toBe(true);
+  expect(isNewResult(known("pending"), read("success", 1))).toBe(true);
+  expect(isNewResult(known("success"), read("success", 1, "a2"))).toBe(true);
+  // The merge queue asks each 15 seconds: the lists need not hear the same each time.
+  expect(isNewResult(known("pending"), read("pending", 30))).toBe(false);
+  expect(isNewResult(known("success"), read("success", 1))).toBe(false);
+  // Else each look at the lists would ask the host again.
+  expect(isNewResult(known("success"), read("success", 11))).toBe(true);
 });

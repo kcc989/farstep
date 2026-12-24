@@ -128,6 +128,7 @@ import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
+import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as Explain from "./lib/Explain.ts";
@@ -455,7 +456,7 @@ const withSeen = (current: Meta, repository: string, seen: AutoFix.Seen): Meta =
   ],
 });
 
-/** The names that `change` tools know a thread's own changes by (ChangeTools.refOf). */
+/** The names that `change` tools know a thread's own changes by (`ChangeTools.refOf`). */
 const refsOf = (summary: ThreadSummary) =>
   changesOf(summary).flatMap((change) => {
     if (change.url === null) return [summary.id, `${summary.id}:${change.repository}`];
@@ -4252,10 +4253,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
       );
 
-      /** The checks of a change, from the project tool server: it reaches both hosts. */
+      /**
+       * The checks of a change that the agent waits for. The thread reads its own pull requests;
+       * the project tool server knows the changes of other threads and those stored in Farstep.
+       */
       const ciNow = (change: string) =>
         Effect.gen(function* () {
           const current = yield* meta;
+          const { summary: thread } = current;
+
+          for (const { url } of changesOf(thread)) {
+            const found = pullAt(hostsFor("agent", current), url);
+
+            if (found === null || `${found.slug}#${found.number}` !== change) continue;
+
+            const { head: sha } = yield* found.host.pull(found.slug, found.number);
+            const ci = { ...(yield* readChecks(found, url, sha)), sha, pipelineId: null };
+
+            return { state: ci.state, text: ChangeTools.describeCi({ ...found, thread }, ci) };
+          }
 
           const gateway = yield* loopback(
             InterceptProps.cases.Mcp.make({
@@ -4701,35 +4717,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (news.state === "open" && autoFixes(now.summary)) yield* autoFixArm.run;
         });
 
-      /** Keep what the checks of an open pull request say, for the lists of threads. */
-      const followChecks = (
-        { url }: ThreadChange,
-        pull: Pull,
-        host: Host,
-        repo: string,
-        told: boolean,
-      ) =>
+      /**
+       * The checks of a pull request's commit. All that asks its host reads them here, so what
+       * one reader sees is on the change for the others, and for the lists of threads.
+       */
+      const readChecks = (at: PullAt, url: string | null, sha: string) =>
         Effect.gen(function* () {
-          const sha = pull.head;
+          const ci = yield* at.host.ci(at.slug, sha);
+          const checks = { sha, state: ci.state, at: Date.now() };
+          const change = openAt((yield* meta).summary, url);
 
+          if (change !== undefined && PullNews.isNewResult(change.checks, checks))
+            yield* editChange(change.repository, { checks }, true);
+
+          return ci;
+        });
+
+      /** Keep what the checks of an open pull request say, when nothing read them lately. */
+      const followChecks = (found: PullAt, url: string | null, sha: string, told: boolean) =>
+        Effect.gen(function* () {
           const { summary } = yield* meta;
           const change = openAt(summary, url);
 
           if (
-            change === undefined ||
-            !PullNews.checksDue(change.checks, sha, told, summary.updatedAt, Date.now())
+            change !== undefined &&
+            PullNews.checksDue(change.checks, sha, told, summary.updatedAt, Date.now())
           )
-            return;
-
-          const ci = yield* host.ci(repo, sha);
-
-          // The host took its time: the thread can have another change by now.
-          if (openAt((yield* meta).summary, url) !== undefined)
-            yield* editChange(
-              change.repository,
-              { checks: { sha, state: ci.state, at: Date.now() } },
-              true,
-            );
+            yield* readChecks(found, url, sha);
         });
 
       let askedHostsAt = 0;
@@ -4753,7 +4767,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (found !== null)
               yield* found.host.pull(found.slug, found.number).pipe(
                 Effect.tap((pull) => followPull(change, pull, found.host.noun)),
-                Effect.flatMap((pull) => followChecks(change, pull, found.host, found.slug, told)),
+                Effect.flatMap((pull) => followChecks(found, change.url, pull.head, told)),
                 Effect.catchTag("HostRefused", (refused) =>
                   Effect.logWarning(`thread: ${found.slug} not read`, refused.message),
                 ),
@@ -5070,7 +5084,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     UpcallBody.cases.CommitChecks.make({ repository, sha }),
                   ),
                 )
-              : yield* pull.host.ci(pull.slug, sha);
+              : yield* readChecks(pull, url, sha);
 
           return {
             state: found,
@@ -5356,7 +5370,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const pull = yield* host.pull(found.slug, found.number);
 
           const [ci, remarks] = yield* Effect.all(
-            [host.ci(found.slug, pull.head), host.remarks(found.slug, found.number, seen.since)],
+            [
+              readChecks(found, change.url, pull.head),
+              host.remarks(found.slug, found.number, seen.since),
+            ],
             { concurrency: 2 },
           );
 
@@ -7377,21 +7394,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const pulls = changesOf(now.summary).flatMap(({ url }) => {
               const found = pullAt(hosts, url);
 
-              return found === null ? [] : [found];
+              return found === null ? [] : [{ found, url }];
             });
 
             const lists = yield* Effect.forEach(
               pulls,
-              ({ host, slug: name, number }) =>
+              ({ found, url }) =>
                 Effect.gen(function* () {
-                  const pull = yield* host.pull(name, number);
-                  const ci = yield* host.ci(name, pull.head);
+                  const pull = yield* found.host.pull(found.slug, found.number);
+                  const ci = yield* readChecks(found, url, pull.head);
 
                   return ci.checks.map((check): PullRequestCheck => ({
                     name: check.name,
                     state: check.state,
                     seconds: check.seconds,
-                    repository: name,
+                    repository: found.slug,
                   }));
                 }).pipe(Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => [])),
               { concurrency: 4 },
