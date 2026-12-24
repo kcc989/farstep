@@ -202,6 +202,10 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
   readonly criteria?: ReadonlyArray<string> | undefined;
 };
 
+interface MergeNews {
+  stopped: MergeQueue.Deps["stopped"];
+}
+
 /** Runs what an automation or its timer starts; set once the automations exist. */
 interface AutomationRunner {
   tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
@@ -1937,6 +1941,11 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      // The news is made after the queue that it reads.
+      const mergeNews: MergeNews = {
+        stopped: () => Effect.void,
+      };
+
       const merges = MergeQueue.make({
         kv,
         now: () => Date.now(),
@@ -1950,6 +1959,8 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
           ),
+        otherWork: (id, since) => threads.getByName(id).otherWork(since),
+        stopped: (id) => mergeNews.stopped(id),
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
@@ -2878,6 +2889,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       newsRunner.run = news.look;
+      mergeNews.stopped = news.stopped;
 
       /** Whether this thread is the project chat, which plans the goal. */
       const isChat = (threadId: string) =>
@@ -3482,7 +3494,7 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeNeedsCard: (threadId: ThreadId, repository: string) =>
           merges.needsCard(threadId, repository),
 
-        leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
+        leaveQueue: (threadId: ThreadId, byAgent = false) => merges.leave(threadId, byAgent),
 
         pressMerge: (threadId: ThreadId, by: Author | null) =>
           Effect.gen(function* () {

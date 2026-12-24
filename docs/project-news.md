@@ -7,13 +7,14 @@ message to the agent is not shown in the chat; its answer is.
 
 ## When
 
-| A thread…                              | The chat hears of it…                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| waits for the owner, failed or crashed | at once                                                                      |
-| is done, with no open change           | at once                                                                      |
-| is done, with an open change           | when its checks and reviews ended, or after 45 minutes                       |
-| has a failed check                     | after 5 minutes: `SelfWake.follow` wakes the thread first, and it can fix it |
-| has a change in the merge queue        | when it merged, or when the queue leaves it to a person                      |
+| A thread…                              | The chat hears of it…                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| waits for the owner, failed or crashed | at once                                                                        |
+| is done, with no open change           | at once                                                                        |
+| is done, with an open change           | when its checks and reviews ended, or after 45 minutes                         |
+| has a failed check                     | after 5 minutes: `SelfWake.follow` wakes the thread first, and it can fix it   |
+| has a change in the merge queue        | when it merged, or when the queue leaves it to a person                        |
+| had a yes to its merge, and it stopped | at once, with the reason: it calls `change_merge` again, or says what stops it |
 
 "At once" is 10 seconds later, so that threads which end together make one turn.
 

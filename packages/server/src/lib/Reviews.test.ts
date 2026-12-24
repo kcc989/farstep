@@ -305,6 +305,7 @@ it("keeps a proof for each repository of one thread", async () => {
   expect(await run(flow.reviews.standing(author, "notes"))).toEqual({
     running: false,
     problem: null,
+    finding: null,
     proved: true,
   });
   expect(await run(flow.reviews.standing(author, "site"))).toMatchObject({ proved: false });

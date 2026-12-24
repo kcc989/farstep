@@ -192,6 +192,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
+import * as MergeWords from "./lib/MergeWords.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -2338,13 +2339,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
 
+              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
+
+              // The owner talks about a change in the project chat, in its thread, or here.
+              const chats = new Map<string, MergeWords.Line["chat"]>([
+                [threadId, "other"],
+                [info.orchestratorId, "project"],
+                [thread.id, "change"],
+              ]);
+
+              const heard = yield* Effect.forEach(
+                chats,
+                ([id, chat]) =>
+                  Effect.map(threads.getByName(id).heardOfMerge(tool, input), (said) =>
+                    said === null ? null : { ...said, chat },
+                  ),
+                { concurrency: "unbounded" },
+              );
+
+              // A message that no agent read yet can say something else.
+              if (heard.includes(null)) return null;
+
               return yield* stub.mergeWords(
-                `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`,
+                tool,
                 input,
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
+                MergeWords.together(heard.filter((said) => said !== null)),
               );
             }),
+          stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
