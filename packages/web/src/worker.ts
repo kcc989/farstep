@@ -4,6 +4,7 @@
  * service binding. With the Api on the web app's own origin, one Cloudflare
  * Access sign-in covers both, and the browser never makes a cross-origin call.
  * `/connect` hands that sign-in to the Mac app (see connectPage).
+ * `/assets/*` are the built files, which the browser keeps (see keepAsset).
  * `/mac-download` redirects to the latest Mac app build. No other logic lives here.
  */
 interface WebEnv {
@@ -58,6 +59,26 @@ export const toApiRequest = (request: Request, apiUrl: string) => {
   forwarded.headers.set(WEB_ORIGIN_HEADER, url.origin);
 
   return forwarded;
+};
+
+const ASSETS_PREFIX = "/assets/";
+
+/**
+ * A built file has a hash of its content in its name, so the browser keeps it and never asks again.
+ * A file that is not there (from before or after a deploy) gets the app's page as its answer: that
+ * one must be an error and must not stay in the browser under the file's name.
+ */
+export const keepAsset = (response: Response) => {
+  if (response.headers.get("content-type")?.startsWith("text/html") === true)
+    return new Response("Not found\n", { status: 404, headers: { "cache-control": "no-store" } });
+
+  if (!response.ok && response.status !== 304) return response;
+
+  const kept = new Response(response.body, response);
+
+  kept.headers.set("cache-control", "public, max-age=31536000, immutable");
+
+  return kept;
 };
 
 const CONNECT_PATH = "/connect";
@@ -166,6 +187,8 @@ export default {
 
     if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`))
       return env.API.fetch(toApiRequest(request, env.API_URL));
+
+    if (pathname.startsWith(ASSETS_PREFIX)) return env.ASSETS.fetch(request).then(keepAsset);
 
     return env.ASSETS.fetch(request);
   },

@@ -11,6 +11,7 @@ import { watchInputKind } from "./client/InputKind.ts";
 import { loadServedUrl, lockFrames } from "./client/Session.ts";
 import { applySizes } from "./client/Sizes.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
+import { loadRest } from "./components/Lazy.ts";
 import { AppRoute } from "./routes.ts";
 import "./styles.css";
 
@@ -46,6 +47,8 @@ if (root !== null) {
 
   Effect.runFork(loadServedUrl.pipe(Effect.andThen(Effect.sync(lockFrames)), Effect.andThen(app)));
 }
+
+void loadRest();
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register("/sw.js");
