@@ -85,6 +85,22 @@ describe("partial text from Claude Code", () => {
   });
 });
 
+/** A Claude Code `user` line that the CLI wrote itself. */
+const user = (content: ReadonlyArray<unknown>) =>
+  JSON.stringify({ type: "user", message: { role: "user", content }, isSynthetic: true });
+
+describe("a user message in the output of Claude Code", () => {
+  it("is never the agent's text, but still gives the tool's result", () => {
+    const note = { type: "text", text: "[Image: original 2560x1640, displayed at 2000x1281.]" };
+    const result = { type: "tool_result", tool_use_id: "t1", content: "ok" };
+
+    expect(eventsOfLine(user([note]))).toEqual([]);
+    expect(eventsOfLine(user([result, note]))).toEqual([
+      AgentEvent.cases.ToolResult.make({ callId: "t1", output: "ok", isError: false }),
+    ]);
+  });
+});
+
 describe("the cost of a turn from a running total", () => {
   it("is what the conversation's total grew by", () => {
     expect(turnCost(undefined, "s1", 0.5)).toBe(0.5);

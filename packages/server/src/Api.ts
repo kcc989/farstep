@@ -3555,7 +3555,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .getByName(threadId)
           .fetchPage(url, yield* project.knowsPage(url));
 
-        if (!got.ok) return `Fetch failed: ${got.reason}`;
+        if (!got.ok) {
+          if (got.refused !== null)
+            yield* owner().noteRefusal(got.refused.url, got.refused.robots).pipe(Effect.ignore);
+
+          return `Fetch failed: ${got.reason}`;
+        }
 
         const { page } = got;
 

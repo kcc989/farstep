@@ -291,7 +291,10 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
   written that page. Redirects of a named address are followed. `webPages: false` turns this tier
   off, and so does the None level.
 - A site that refuses automated readers, or sends a check for robots, is a failed read at once: no
-  model reads it and no browser renders it. Farstep does not look for a way around the check.
+  model reads it and no browser renders it. Farstep does not look for a way around the check. Signs of
+  a check (headers, status, a few words on a short page) find it, not a model. The owner object
+  keeps the sites that refused for 14 days (`withRefusal`), and the prompt tells agents to pick
+  other results.
 - A small model without tools reads the page and answers the agent's question (`readerPrompt`).
   With no small model, the agent gets the page's text.
 
