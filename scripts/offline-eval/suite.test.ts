@@ -59,7 +59,7 @@ describe("the offline suite on this code", () => {
   }, 60_000);
 });
 
-/** Counts of a detector that is not in this checkout, or one that is wrong. */
+/** Counts of a detector that is wrong. */
 const detector =
   (episodes: number): Server["repeatsIn"] =>
   () => ({ episodes, maxDepth: 6, ineligible: 7 });

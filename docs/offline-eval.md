@@ -58,8 +58,8 @@ is made for. A bad trace that passes means that the check sees nothing any more,
   not fail the run, and stays in each page until the code is right. Then remove its `known` line, so
   that the fault cannot come back unseen. There is none now.
 - **Skipped**: this revision or this setup cannot do it, with the reason. `restart-object` in Mode A
-  needs a Durable Object. `repetition-versus-progress` needs `lib/RepeatedCalls.ts`; a revision with
-  that file is scored.
+  needs a Durable Object. `repetition-versus-progress` is skipped with `--tree` on a revision from
+  before `lib/RepeatedCalls.ts`.
 
 To add a case, write it in `scenarios.ts` with one bad trace for each check that matters.
 

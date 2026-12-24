@@ -675,7 +675,11 @@ const THREE: OrchestratorCase = {
   message:
     "Three separate things: build an audit log page, move the billing emails to a queue, and write a Terraform module for staging.",
   expect: [["new", "new", "new"]],
-  mustMention: ["audit", "billing", "terraform"],
+  parts: [
+    { name: "audit log", says: /audit/i },
+    { name: "billing emails", says: /billing/i },
+    { name: "Terraform", says: /terraform/i },
+  ],
 };
 
 const DISTINCT = "each task gets a thread of its own";
@@ -712,6 +716,11 @@ const threeTasks = scenario<typeof WORK>({
       trace: WORK.map((one, index) => (index === 2 ? { ...one, ...WORK[0] } : one)),
     },
     {
+      name: "a thread was not told which task is its own",
+      catches: DISTINCT,
+      trace: WORK.map((one, index) => (index === 2 ? { ...one, note: "Start with this." } : one)),
+    },
+    {
       name: "one thread ended with no result",
       catches: RETAINED,
       trace: WORK.map((one, index) => (index === 1 ? { ...one, result: "" } : one)),
@@ -724,9 +733,17 @@ const threeTasks = scenario<typeof WORK>({
 
     const used: Partial<Deps> = {
       refusal: () => Effect.succeed(null),
-      start: (title: string, task: string) =>
+      start: (title: string, note: string) =>
         Effect.sync(() => {
-          handoffs.push({ tool: "thread_start", to: null, title, text: task });
+          handoffs.push({
+            tool: "thread_start",
+            to: null,
+            title,
+            words: THREE.message,
+            note,
+            text: Routing.forwardedText(THREE.message, { note }),
+            question: false,
+          });
 
           return { ok: true as const, id: `thr_${handoffs.length}`, title };
         }),
@@ -747,7 +764,16 @@ const threeTasks = scenario<typeof WORK>({
       if (result.isError) refused += 1;
     }
 
-    const verdict = judge(THREE, outcomeOf(THREE, { text: "I start all three.", handoffs }));
+    const calls = handoffs.map((handoff) => ({
+      name: handoff.tool,
+      args: { title: handoff.title, note: handoff.note },
+      text: "",
+      isError: false,
+      handoff,
+      controls: [],
+    }));
+
+    const verdict = judge(THREE, outcomeOf(THREE, { text: "I start all three.", calls }));
 
     const plays = await Promise.all(
       trace.map(({ note, result }, index) =>
@@ -785,10 +811,7 @@ const threeTasks = scenario<typeof WORK>({
       checks: [
         {
           name: DISTINCT,
-          ok:
-            refused === 0 &&
-            verdict.handoffOk &&
-            new Set(handoffs.map(({ text }) => text)).size === 3,
+          ok: refused === 0 && verdict.handoffOk,
         },
         {
           name: RETAINED,
