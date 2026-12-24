@@ -19,6 +19,11 @@ only when an agent for it is on.
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread, and its gear opens the setting.
 
+The change's card is in the thread's own panel. In a small window and beside another chat, that
+panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
+not on show, one more chip says how the reviews ended, the worst result first (`worstResult` in the
+contract), also when a review did not finish. It opens the panel.
+
 ## What the thread's agent knows and can do
 
 The prompt of the project chat and of each thread says which review agents are on

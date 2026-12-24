@@ -72,6 +72,8 @@ const FLOWS = {
     shows: "The review is saved: one high finding",
     size: "1440x1000",
   },
+  // Beside the chat there is no place for the panel: the chip with the result opens it.
+  "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },

@@ -201,7 +201,8 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
-`parity/flows/running-review.json` presses the chip of a review that runs.
+`parity/flows/running-review.json` presses the chip of a review that runs, and
+`parity/flows/review-result.json` the chip that says how they ended.
 `parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
