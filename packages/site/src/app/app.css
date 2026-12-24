@@ -616,16 +616,3 @@
 .block [data-if="learned"] {
   margin-top: 12px;
 }
-
-/* A comment is a plain card: its place under the line says enough. */
-.review-comment {
-  box-shadow: var(--shadow-control);
-}
-
-.review-row-noted {
-  box-shadow: none;
-}
-
-button.review-row.review-row-noted:is(:hover, :focus-visible) {
-  box-shadow: inset 2px 0 0 var(--ink-3);
-}

@@ -39,20 +39,15 @@ fn counts(p: &Palette, additions: f64, deletions: f64) -> El {
     ))
 }
 
-/// The bar at the left of a line or a comment.
+/// The bar at the left of the line under the pointer.
 fn bar(color: rune::Color) -> El {
     el().w(2.0).fill(color).pin(Some(0.0), Some(0.0), None, Some(0.0))
 }
 
-/// `.review-comment`: a raised card with a bar in the signal color.
+/// `.review-comment` and `.review-compose`: a raised card.
 fn card(p: &Palette) -> El {
     let look = col().w_full().py(10.0).px(12.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(look, p.control)
-}
-
-fn noted_card(p: &Palette) -> El {
-    // The bar follows the round corners, as an inset shadow does.
-    card(p).border_sides([0.0, 0.0, 0.0, 2.0], p.signal.c())
 }
 
 /// `.review-thread`: what stands under a line. It stays in view when the code goes sideways.
@@ -62,7 +57,7 @@ fn under(at: f32, content: impl IntoIterator<Item = El>) -> El {
 
 fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
     let (word, ink) = severity_word(finding.severity, p);
-    noted_card(p)
+    card(p)
         .mb(8.0)
         .child(
             row()
@@ -85,7 +80,7 @@ fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
     let remove = quiet_button(p, "Remove")
         .key(format!("review-remove-{id}"))
         .on_press(move |s: &mut State| review::remove_comment(s, &removed));
-    noted_card(p)
+    card(p)
         .child(label(&comment.text, crate::theme::UI, p.ink.c()).wrap_anywhere())
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
@@ -173,7 +168,6 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         })
         .map(|(agent, finding)| found_card(p, agent, finding))
         .collect();
-    let noted = saved.is_some() || editing.is_some() || !found.is_empty();
     let comment = review::comment_on(path, anchor, &item.text);
     let mark =
         row().size(18.0, 18.0).center().radius(6.0).fill(p.ink.c()).child(icon(&icons::PLUS_W24, 12.0, p.on_ink.c()));
@@ -191,7 +185,7 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         .child(code(p, &item.text, &look.language, ink))
         .child(el().grow(1.0).min_w(8.0))
         .child(mark.group_opacity(0.0, 1.0).sticky_right(6.0))
-        .child(if noted { bar(p.signal.c()) } else { bar(p.ink3.c()).group_opacity(0.0, 1.0) })
+        .child(bar(p.ink3.c()).group_opacity(0.0, 1.0))
         .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, comment.clone()));
     let mut lines = vec![match fill {
         Some(fill) => line.fill(fill),
