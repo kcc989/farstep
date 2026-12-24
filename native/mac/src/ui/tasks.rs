@@ -5,10 +5,10 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, spinner};
 use crate::app::State;
+use crate::changes;
 use crate::generated::contract::ThreadState;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::issues::change_word;
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
 
@@ -94,11 +94,11 @@ fn jump(s: &State, p: &Palette) -> El {
 /// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
 fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
-    let status = change_word(thread);
-    let name = match (&thread.pr_url, &thread.change) {
-        (Some(url), _) => format!("#{}", url.rsplit('/').next().unwrap_or_default()),
-        (None, Some(change)) => format!("+{} −{}", change.insertions.0, change.deletions.0),
-        (None, None) => return None,
+    let change = changes::main_of(thread)?;
+    let status = changes::word(thread, &change);
+    let name = match &change.url {
+        Some(url) => format!("#{}", changes::number(url)),
+        None => format!("+{} −{}", change.insertions.0, change.deletions.0),
     };
     let style = sans(13.5, 20.25, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
@@ -113,14 +113,14 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
         .child(label(name, style, p.ink.c()))
         .children((status != "Open").then(|| label(status, style, p.ink3.c())));
     let chip = elevate(chip, p.control).key(s.at("pr-chip"));
-    Some(match thread.pr_url.clone() {
+    Some(match change.url {
         Some(url) => {
             chip.hover_fill(p.sunken.c()).help("View on GitHub").on_press(move |_: &mut State, tx: &mut Tx| {
                 let _ = tx.open_url_redacted(&url);
             })
         }
         None => {
-            let first = crate::review::repositories(thread).first().map(|&name| name.to_owned());
+            let first = crate::review::repositories(thread).into_iter().next();
             chip.hover_fill(p.sunken.c())
                 .help("Review changes")
                 .on_press(move |s: &mut State| crate::review::open(s, first.clone()))

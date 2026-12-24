@@ -2,13 +2,13 @@
 //! show, and the project's setting for them.
 
 use crate::app::{Route, State, Update, run_jobs};
+use crate::changes;
 use crate::generated::contract::{
     ExplainChange, ExplainChangePayload, ExplainSettings, Explanation, ExplanationState, GetExplainSettings,
     GetProjectPayload, ListExplanations, ListExplanationsPayload, ModelChoice, SaveExplainSettings,
-    SaveExplainSettingsPayload, ThreadSummary,
+    SaveExplainSettingsPayload, ThreadChange, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
-use crate::issues::has_open_change;
 use crate::rpc::Client;
 
 /// Work that runs longer than this was lost (`EXPLAIN_LOST_MS`).
@@ -60,35 +60,23 @@ pub fn stand(item: Option<&Explanation>, head: Option<&str>, now: f64) -> Stand 
 }
 
 /// One change of a thread.
-pub struct Target<'a> {
+pub struct Target {
     /// The repository, for a thread with changes in several.
-    pub repository: Option<&'a str>,
-    pub head: Option<&'a str>,
+    pub repository: Option<String>,
+    pub head: Option<String>,
     pub open: bool,
 }
 
-/// The changes of a thread, or its only one.
-pub fn targets(thread: &ThreadSummary) -> Vec<Target<'_>> {
-    let several = thread.changes.as_deref().filter(|changes| changes.len() > 1).unwrap_or_default();
-    if several.is_empty() {
-        let only = thread.changes.as_deref().and_then(|changes| changes.first());
-        let head = match (only, &thread.change) {
-            (Some(change), _) => change.head.as_deref(),
-            (None, Some(change)) => change.head.as_deref(),
-            (None, None) => thread.pr_head.as_deref(),
-        };
-        return vec![Target { repository: None, head, open: head.is_some() && has_open_change(thread) }];
-    }
-    several
-        .iter()
-        .map(|change| Target {
-            repository: Some(&change.repository),
-            head: change.head.as_deref(),
-            open: change.head.is_some()
-                && change.state == crate::generated::contract::ChangeRequestState::Open
-                && thread.state != crate::generated::contract::ThreadState::Resolved,
-        })
-        .collect()
+/// The changes of a thread. Only one of several has the name of its repository.
+pub fn targets(thread: &ThreadSummary) -> Vec<Target> {
+    let changes = changes::of(thread);
+    let several = changes.len() > 1;
+    let target = |change: &ThreadChange| Target {
+        repository: several.then(|| change.repository.clone()),
+        head: change.head.clone(),
+        open: change.head.is_some() && changes::is_open(change) && thread.state != ThreadState::Resolved,
+    };
+    changes.iter().map(target).collect()
 }
 
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Explanation>> {

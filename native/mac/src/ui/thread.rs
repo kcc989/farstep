@@ -22,16 +22,16 @@ use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_na
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
+use crate::changes;
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadKind, ThreadState,
-    ThreadSummary,
+    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadChange,
+    ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::issues::{change_word, has_open_change};
 use crate::layer::is_chat;
 use crate::mcp_input::choose;
 use crate::reveal::{shown, steady_id, writing};
@@ -1186,10 +1186,10 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
 }
 
 /// `.pr-card`: the pull request, its checks and the two actions.
-fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
+fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, url: &str) -> El {
     let small = sans(13.0, 19.5, 400.0);
-    let number = url.rsplit('/').next().unwrap_or("");
-    let status = change_word(thread);
+    let number = changes::number(url);
+    let status = changes::word(thread, change);
     let base = s
         .data
         .project
@@ -1237,7 +1237,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
         })));
     }
     card = card
-        .children(has_open_change(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
+        .children(changes::has_open(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
         .children(super::explain::on_card(s, p, thread))
         .children(reviews::findings(s, p, thread));
     let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
@@ -1300,11 +1300,14 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .pr(20.0)
         .gap(22.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
-    panel = panel.children(match &thread.pr_url {
-        Some(url) => Some(pr_card(s, p, thread, url)),
+    let change = changes::main_of(thread);
+    panel = panel.children(match &change {
+        Some(change) => Some(match &change.url {
+            Some(url) => pr_card(s, p, thread, change, url),
+            None => reviews::change_card(s, p, thread, change),
+        }),
         // Before there is a pull request, the pushed branch can be reviewed.
-        None => reviews::change_card(s, p, thread)
-            .or_else(|| super::review::openers(p, thread).pop().map(|open| row().w_full().child(open))),
+        None => super::review::openers(p, thread).pop().map(|open| row().w_full().child(open)),
     });
     // Findings can be longer than the window.
     panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)

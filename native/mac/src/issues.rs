@@ -3,10 +3,11 @@
 use rune::{TextEdit, Tx};
 
 use crate::app::{Route, State, Update, run_jobs};
+use crate::changes;
 use crate::generated::contract::{
-    ChangeRequestState, CheckSummary, CommitRef, DeleteIssue, DeleteIssuePayload, GetProjectPayload, Issue, IssueState,
-    ListChecks, ListChecksPayload, ListIssues, SaveIssue, SaveIssuePayload, SetIssueState, SetIssueStatePayload,
-    StartIssue, StartIssuePayload, ThreadKind, ThreadState, ThreadSummary,
+    CheckSummary, CommitRef, DeleteIssue, DeleteIssuePayload, GetProjectPayload, Issue, IssueState, ListChecks,
+    ListChecksPayload, ListIssues, SaveIssue, SaveIssuePayload, SetIssueState, SetIssueStatePayload, StartIssue,
+    StartIssuePayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -62,44 +63,17 @@ pub fn status(issue: &Issue, thread: Option<&ThreadSummary>) -> Status {
     }
 }
 
-/// Whether a thread has a change that is not merged yet (`hasOpenChange`).
-/// An old thread has only the address of its pull request.
-pub fn has_open_change(thread: &ThreadSummary) -> bool {
-    thread.state != ThreadState::Resolved
-        && match (&thread.changes, &thread.change) {
-            (Some(changes), _) => {
-                changes.iter().any(|change| change.state == ChangeRequestState::Open && change.closed != Some(true))
-            }
-            (None, Some(change)) => change.state == ChangeRequestState::Open,
-            (None, None) => thread.pr_url.is_some(),
-        }
-}
-
-/// Where the change that the page shows is, in a word (`changeWord`).
-pub fn change_word(thread: &ThreadSummary) -> &'static str {
-    let shown = thread.changes.iter().flatten().find(|change| change.url == thread.pr_url);
-    let merged = |state: ChangeRequestState| state == ChangeRequestState::Merged;
-    if shown.is_some_and(|change| change.closed == Some(true)) {
-        return "Closed";
-    }
-    if shown.is_some_and(|change| merged(change.state)) || thread.change.as_ref().is_some_and(|c| merged(c.state)) {
-        return "Merged";
-    }
-    match thread.state {
-        ThreadState::Landing => "Merging",
-        ThreadState::Resolved => "Merged",
-        _ => "Open",
-    }
-}
-
 /// The checks of the project's open change requests, for the Threads panel (`changeCommits`).
 pub fn change_checks(client: &Client, project_id: &str, threads: &[ThreadSummary]) -> Vec<CheckSummary> {
     let commits: Vec<CommitRef> = threads
         .iter()
-        .filter(|thread| thread.kind == ThreadKind::Worker && has_open_change(thread))
-        .filter_map(|thread| {
-            let change = thread.change.as_ref()?;
-            Some(CommitRef { repository: change.repository.clone(), sha: change.head.clone()? })
+        .filter(|thread| thread.kind == ThreadKind::Worker && thread.state != ThreadState::Resolved)
+        .flat_map(|thread| {
+            let stored = |change: &ThreadChange| {
+                let sha = change.head.clone().filter(|_| change.url.is_none() && changes::is_open(change))?;
+                Some(CommitRef { repository: change.repository.clone(), sha })
+            };
+            changes::of(thread).iter().filter_map(stored).collect::<Vec<_>>()
         })
         .collect();
     if commits.is_empty() {

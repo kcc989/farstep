@@ -20,18 +20,19 @@ fn note(text: &str, danger: bool, p: &Palette) -> El {
 }
 
 /// `.explanation`: the page of one change, or the button that asks for it.
-fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target<'_>, place: &str) -> Option<El> {
+fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: &str) -> Option<El> {
     let item: Option<&Explanation> =
-        s.data.explanations.iter().find(|item| target.repository.is_none_or(|own| own == item.repository));
-    let stand = explain::stand(item, target.head, s.now);
+        s.data.explanations.iter().find(|item| target.repository.as_deref().is_none_or(|own| own == item.repository));
+    let repository = target.repository.as_deref();
+    let stand = explain::stand(item, target.head.as_deref(), s.now);
     let page = item.and_then(|item| item.page.as_ref());
     if page.is_none() && !target.open {
         return None;
     }
     let small = sans(12.5, 18.75, 500.0);
     let words = if page.is_some() { "Open the explanation" } else { "Explanation" };
-    let words = target.repository.map_or_else(|| words.to_owned(), |name| format!("{words}: {name}"));
-    let key = format!("{place}-{}", target.repository.unwrap_or_default());
+    let words = repository.map_or_else(|| words.to_owned(), |name| format!("{words}: {name}"));
+    let key = format!("{place}-{}", repository.unwrap_or_default());
     let name = row().child(label(words, small, p.ink2.c()).truncate());
     let name = match item {
         Some(item) => link(name, Route::Thread(thread.project_id.clone(), item.guide_id.clone()))
@@ -42,7 +43,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target<'_>, pla
     let runs = |text: &str| Some(label(text, sans(12.5, 18.75, 400.0), p.ink3.c()));
     let ask = |text: &str| {
         target.open.then(|| {
-            let (thread_id, repository) = (thread.id.clone(), target.repository.map(str::to_owned));
+            let (thread_id, repository) = (thread.id.clone(), target.repository.clone());
             let ask = quiet_button(p, text)
                 .h(28.0)
                 .mr(-12.0)
@@ -87,7 +88,9 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target<'_>, pla
 /// keys, as the card and the review pane can both be on show.
 pub fn lines(s: &State, p: &Palette, thread: &ThreadSummary, only: Option<&str>, place: &str) -> Option<El> {
     let targets = explain::targets(thread);
-    let shown = targets.iter().filter(|target| only.is_none() || target.repository.is_none_or(|own| Some(own) == only));
+    let shown = targets
+        .iter()
+        .filter(|target| only.is_none() || target.repository.as_deref().is_none_or(|own| Some(own) == only));
     let lines: Vec<El> = shown.filter_map(|target| line(s, p, thread, target, place)).collect();
     if lines.is_empty() {
         return None;

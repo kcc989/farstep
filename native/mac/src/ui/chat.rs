@@ -16,13 +16,13 @@ use super::tasks::over_composer;
 use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
+use crate::changes;
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Fault,
-    ProjectButton, Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+    ProjectButton, Reaction, ThreadChange, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::issues::has_open_change;
 use crate::layer::{is_chat, is_pinned, pin};
 use crate::page;
 use crate::reveal::{shown, steady_id, writing};
@@ -534,7 +534,7 @@ fn listed(s: &State) -> Vec<&ThreadSummary> {
     };
     let rank = |thread: &ThreadSummary| match thread.state {
         ThreadState::WaitingOnYou => 0,
-        ThreadState::ReadyForReview if has_open_change(thread) => 1,
+        ThreadState::ReadyForReview if changes::has_open(thread) => 1,
         _ if thread.starred == Some(true) => 2,
         _ => 3,
     };
@@ -633,10 +633,15 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
 /// Checks that failed or still run say more than the thread's own state.
 fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let small = sans(12.0, 18.0, 400.0);
-    let checks = thread.change.as_ref().and_then(|change| {
+    let changes = changes::of(thread);
+    let open: Vec<_> = changes.iter().filter(|change| changes::is_open(change)).collect();
+    let state_of = |change: &&ThreadChange| {
         let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
         s.data.change_checks.iter().find(of).map(|item| item.state)
-    });
+    };
+    let states: Vec<_> = open.iter().filter_map(state_of).collect();
+    let checks =
+        [CheckSummaryState::Failure, CheckSummaryState::Pending].into_iter().find(|state| states.contains(state));
     let status = match (checks, thread.state) {
         (Some(CheckSummaryState::Failure), _) => Some(("Checks failed", p.danger.c())),
         (Some(CheckSummaryState::Pending), _) => Some(("Checks running", p.ink3.c())),
@@ -644,15 +649,19 @@ fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
         (_, ThreadState::Landing) => Some(("Merging", p.ink3.c())),
         _ => None,
     };
-    let what = match &thread.change {
-        None => {
-            let number = thread.pr_url.as_deref().and_then(|url| url.rsplit('/').next()).unwrap_or("");
-            row().child(label(format!("Pull request #{number}"), small, p.ink3.c()))
+    let sum = |of: fn(&ThreadChange) -> f64| open.iter().map(|change| of(change)).sum::<f64>();
+    let what = match open.as_slice() {
+        [ThreadChange { url: Some(url), .. }] => {
+            row().child(label(format!("Pull request #{}", changes::number(url)), small, p.ink3.c()))
         }
-        Some(change) => row()
-            .child(label("Change request ", small, p.ink3.c()))
-            .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
-            .child(label(format!(" −{}", change.deletions.0), small, p.danger.c())),
+        several => {
+            let name =
+                if several.len() == 1 { "Change request ".into() } else { format!("{} changes ", several.len()) };
+            row()
+                .child(label(name, small, p.ink3.c()))
+                .child(label(format!("+{}", sum(|change| change.insertions.0)), small, p.signal.c()))
+                .child(label(format!(" −{}", sum(|change| change.deletions.0)), small, p.danger.c()))
+        }
     };
     what.children(
         status.map(|(word, color)| row().child(label(" · ", small, p.ink3.c())).child(label(word, small, color))),
@@ -691,7 +700,7 @@ fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
                 .min_w(0.0)
                 .gap(1.0)
                 .child(title.truncate())
-                .children(has_open_change(thread).then(|| change_line(s, p, thread))),
+                .children(changes::has_open(thread).then(|| change_line(s, p, thread))),
         )
         .children((thread.starred == Some(true)).then(|| icon(&icons::STAR, 13.0, p.ink3.c())))
         .child(meta)
