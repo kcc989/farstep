@@ -54,7 +54,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { ThreadPage } from "./ThreadPage.ts";
+import { ThreadPage, untilLoaded } from "./Lazy.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -636,6 +636,7 @@ export const ChatPage = Html.component({
         );
 
       return ThreadPage(h, {
+        fallback: untilLoaded(h),
         key: model.threadId,
         props: {
           projectId: h.props.projectId,
@@ -819,6 +820,7 @@ export const ProjectPage = Html.component({
           h.div.class("thread-loading").children("This project could not be loaded."),
         onSuccess: ({ value }) =>
           ThreadPage(h, {
+            fallback: untilLoaded(h),
             key: value.orchestratorId,
             props: { projectId: value.id, threadId: ThreadId.make(value.orchestratorId) },
             onEmit: {

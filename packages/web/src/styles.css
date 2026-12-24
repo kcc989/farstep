@@ -7231,6 +7231,7 @@ input.search-input:focus {
 .msg-forwarded-note {
   max-width: min(480px, 85%);
   color: var(--ink-2);
+  overflow-wrap: anywhere;
   text-align: right;
   white-space: pre-wrap;
 }
