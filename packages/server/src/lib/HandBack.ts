@@ -1,5 +1,5 @@
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
-import { waitingReasonOf } from "./Report.ts";
+import { waitsWithReport } from "./Report.ts";
 
 /**
  * What a worker hears of a thread that it started with `wait`: the result, as its next message.
@@ -58,11 +58,10 @@ export const handBackOf = (thread: ThreadSummary, stopped: boolean): HandBack | 
   if (state === "WaitingOnYou") {
     const reason = thread.waitingReason ?? "it gave no reason";
     // Its own report ended it. Without one, a card or an error holds it in the middle.
-    const reported = report !== null && waitingReasonOf(report) === thread.waitingReason;
 
     return made(
       thread,
-      `It did not finish${reported ? "" : " yet"}, and waits for the owner: ${cut(reason)}`,
+      `It did not finish${waitsWithReport(thread) ? "" : " yet"}, and waits for the owner: ${cut(reason)}`,
       false,
     );
   }

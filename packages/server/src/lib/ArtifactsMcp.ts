@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { LIST_LIMIT } from "./ArtifactData.ts";
 import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, pageGuide, tabIconOf } from "./Artifacts.ts";
+import { EXPLAIN_GUIDE } from "./ExplainGuide.ts";
 import * as PageCheck from "./PageCheck.ts";
 import * as RareTools from "./RareTools.ts";
 import * as McpServer from "./McpServer.ts";
@@ -145,7 +146,18 @@ export const TOOLS = [
     name: "page_guide",
     description:
       "How to build an artifact's page: its size, sandbox, saved data, stylesheet, design and tab. Read it once before you make or change a page.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        about: {
+          type: "string",
+          enum: ["change"],
+          description:
+            "For a page that explains a change, a pull request or how code works: adds how to make it.",
+        },
+      },
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -403,6 +415,7 @@ export const TOOLS = [
 
 const Args = Schema.Struct({
   artifact: Schema.optional(Schema.String),
+  about: Schema.optional(Schema.String),
   key: Schema.optional(Schema.String),
   prefix: Schema.optional(Schema.String),
   after: Schema.optional(Schema.String),
@@ -443,9 +456,14 @@ const requestOf = (
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
 export const callTool = (deps: Deps, call: McpServer.ToolCall) =>
   Effect.gen(function* () {
-    if (call.name === "page_guide") return ok(pageGuide);
-
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
+
+    if (call.name === "page_guide")
+      return ok(
+        Option.isSome(decoded) && decoded.value.about === "change"
+          ? `${pageGuide}\n\n${EXPLAIN_GUIDE}`
+          : pageGuide,
+      );
 
     if (Option.isNone(decoded)) return fail("The arguments do not match the tool's schema.");
 

@@ -236,7 +236,6 @@ const setup = (
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
-    explain: () => Effect.succeed({ ok: true, text: "Saved." }),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(
@@ -720,13 +719,6 @@ it("a reviewer can only read checks and give its result", () => {
   const names = toolsFor({ threadId: "thr_r", kind: "reviewer" }).map((tool) => tool.name);
 
   expect(names).toEqual(["review_submit", "ci_status", "ci_log"]);
-});
-
-it("a thread that explains a change can only make its page, and reads which field is wrong", async () => {
-  const caller = { threadId: "thr_g", kind: "reviewer", explains: true } as const;
-
-  expect(toolsFor(caller).map((tool) => tool.name)).toEqual(["explain_page"]);
-  expect((await setup(caller).call("explain_page", { title: "A" })).text).toContain("summary");
 });
 
 const verifierAt = (head: string) =>

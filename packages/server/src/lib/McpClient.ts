@@ -1,25 +1,26 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  type JsonRpcMessage,
+  McpClient,
+  McpError,
+  type McpFetch,
+  McpHttpError,
+  STATELESS_PROTOCOL_VERSION,
+  StreamableHttpTransport,
+} from "@earendil-works/pi-mcp";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Skill } from "./McpSkills.ts";
 
 /**
- * A small MCP client for protocol revision 2026-07-28 (stateless), with the
- * features Effect's client leaves out: multi round-trip input (elicitation),
- * the Tasks extension, the Events extension and MCP Apps resources. It also
- * covers resources, templates, prompts and completion, and reads the log and
- * list_changed notifications a server streams before its answer.
- *
- * Every request is one POST that carries its protocol version and client
- * capabilities in `_meta`. The caller gives the HttpClient: the gateway
- * loopback for threads (no token), or a signed client for the Project DO.
+ * The MCP client: `@earendil-works/pi-mcp` speaks the protocol (the stateless revision
+ * 2026-07-28 and the older ones with a handshake and a session). This file adds what it
+ * leaves to its host: which revision to try first, a call that waits for the owner without
+ * staying open, and the Tasks, Events, Skills and Apps extensions.
  */
-
-export const PROTOCOL = "2026-07-28";
 
 export const TASKS = "io.modelcontextprotocol/tasks";
 export const EVENTS = "io.modelcontextprotocol/events";
@@ -27,30 +28,22 @@ export const SKILLS = "io.modelcontextprotocol/skills";
 export const APPS = "io.modelcontextprotocol/ui";
 export const APP_MIME = "text/html;profile=mcp-app";
 
-export class McpModernError extends Schema.TaggedError<McpModernError>()("McpModernError", {
+export class McpClientError extends Schema.TaggedError<McpClientError>()("McpClientError", {
   message: Schema.String,
   /** The JSON-RPC error code, when the server sent one. */
   code: Schema.NullOr(Schema.Number),
+  /** The error's `data`, when the server sent JSON there. */
+  data: Schema.NullOr(Schema.Json),
+  /** The server ended the session of this connection: open a new one. */
+  gone: Schema.Boolean,
 }) {}
 
-const fail = (message: string, code: number | null = null) => new McpModernError({ message, code });
+const fail = (message: string) =>
+  new McpClientError({ message, code: null, data: null, gone: false });
 
 const Json = Schema.JsonObject;
 
 export type JsonObject = Schema.JsonObject;
-
-const RpcResponse = Schema.Struct({
-  jsonrpc: Schema.Literal("2.0"),
-  id: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String, Schema.Null])),
-  result: Schema.optionalKey(Json),
-  error: Schema.optionalKey(
-    Schema.Struct({
-      code: Schema.Number,
-      message: Schema.String,
-      data: Schema.optionalKey(Schema.Unknown),
-    }),
-  ),
-});
 
 /** One input request from a server: elicitation, sampling/createMessage or roots/list. */
 export const InputRequest = Schema.Struct({
@@ -164,26 +157,10 @@ const SubscribeResult = Schema.Struct({
   ),
 });
 
-const DiscoverResult = Schema.Struct({
-  supportedVersions: Schema.Array(Schema.String),
-  capabilities: Schema.optionalKey(
-    Schema.Struct({ extensions: Schema.optionalKey(Schema.JsonObject) }),
-  ),
-  instructions: Schema.optionalKey(Schema.String),
-});
+/** A server that keeps closing the stream of an answer gets this many new requests for the rest. */
+const RESUMES = 20;
 
-const clientMeta = {
-  "io.modelcontextprotocol/protocolVersion": PROTOCOL,
-  "io.modelcontextprotocol/clientInfo": { name: "Farstep", version: "0.1.0" },
-  // A server sends its log lines only to a request that names a level.
-  "io.modelcontextprotocol/logLevel": "warning",
-  "io.modelcontextprotocol/clientCapabilities": {
-    elicitation: { form: {}, url: {} },
-    sampling: {},
-    roots: {},
-    extensions: { [TASKS]: {}, [EVENTS]: {}, [SKILLS]: {}, [APPS]: { mimeTypes: [APP_MIME] } },
-  },
-};
+const CONNECT_MS = 60_000;
 
 /** A header value, in the base64 sentinel form when it is not plain visible ASCII. */
 const headerValue = (value: string) =>
@@ -191,36 +168,7 @@ const headerValue = (value: string) =>
     ? value
     : `=?base64?${Base64.encode(new TextEncoder().encode(value))}?=`;
 
-/** The one JSON-RPC response in a JSON or SSE body. */
-const eventData = (body: string) =>
-  body
-    .split(/\r?\n\r?\n/)
-    .map((event) =>
-      event
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trimStart())
-        .join("\n"),
-    )
-    .filter((data) => data !== "");
-
-const responseOf = (body: string, contentType: string) => {
-  const candidates = contentType.includes("text/event-stream") ? eventData(body) : [body];
-
-  for (const candidate of candidates) {
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(RpcResponse))(candidate);
-
-    if (
-      Option.isSome(decoded) &&
-      (decoded.value.result !== undefined || decoded.value.error !== undefined)
-    )
-      return Option.some(decoded.value);
-  }
-
-  return Option.none<typeof RpcResponse.Type>();
-};
-
-/** A notification a server sent in an SSE answer: a log line or a list_changed. */
+/** A notification from a server: a log line or a list_changed. */
 export type Notice =
   | { readonly kind: "log"; readonly level: LogLevel; readonly text: string }
   | { readonly kind: "changed"; readonly list: "tools" | "prompts" | "resources" };
@@ -244,122 +192,220 @@ const LogParams = Schema.Struct({
   data: Schema.Unknown,
 });
 
-const RpcNotification = Schema.Struct({
-  method: Schema.String,
-  params: Schema.optionalKey(Schema.Unknown),
-});
+const logOf = ({ data, level, logger }: typeof LogParams.Type): Notice => {
+  const text = Predicate.isString(data) ? data : JSON.stringify(data);
 
-/** The notifications in an SSE body that this client acts on. */
-export const noticesOf = (body: string, contentType: string): ReadonlyArray<Notice> => {
-  if (!contentType.includes("text/event-stream")) return [];
-
-  const notices: Array<Notice> = [];
-
-  for (const data of eventData(body)) {
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(RpcNotification))(data);
-
-    if (Option.isNone(decoded)) continue;
-
-    const { method, params } = decoded.value;
-
-    if (method === "notifications/message") {
-      const log = Schema.decodeUnknownOption(LogParams)(params);
-
-      if (Option.isNone(log)) continue;
-
-      const text = Predicate.isString(log.value.data)
-        ? log.value.data
-        : JSON.stringify(log.value.data);
-
-      notices.push({
-        kind: "log",
-        level: log.value.level,
-        text: `${log.value.logger === undefined ? "" : `${log.value.logger}: `}${text}`.slice(
-          0,
-          2000,
-        ),
-      });
-    }
-
-    const changed = /^notifications\/(tools|prompts|resources)\/list_changed$/.exec(method)?.[1];
-
-    if (changed === "tools" || changed === "prompts" || changed === "resources")
-      notices.push({ kind: "changed", list: changed });
-  }
-
-  return notices;
+  return {
+    kind: "log",
+    level,
+    text: `${logger === undefined ? "" : `${logger}: `}${text}`.slice(0, 2000),
+  };
 };
 
-export interface Server {
-  readonly client: HttpClient.HttpClient;
-  readonly url: string;
-  /** Called with each log line or list_changed the server streams. */
-  readonly onNotice?: (notice: Notice) => Effect.Effect<void>;
-  /** Called with a result's `ttlMs`: how long the server says it stays fresh. */
-  readonly onTtl?: (ttlMs: number) => void;
-}
-
-let nextId = 1;
-
-/** Send one request. `name` goes in Mcp-Name; `params` gets the client `_meta`. */
-export const request = (
-  server: Server,
+/** What a server asked the client while a call was open, and the answer to send. */
+export type ServerRequestHandler = (
   method: string,
   params: JsonObject,
-  extraHeaders: Readonly<Record<string, string>> = {},
-) =>
-  Effect.gen(function* () {
-    const id = nextId++;
+) => Promise<
+  | { readonly result: JsonObject }
+  | { readonly error: { readonly code: number; readonly message: string } }
+>;
 
-    const name = Predicate.isString(params["name"])
-      ? params["name"]
-      : Predicate.isString(params["uri"])
-        ? params["uri"]
-        : null;
+export interface Server {
+  readonly url: string;
+  readonly fetch: McpFetch;
+  readonly headers?: Record<string, string>;
+  /** Called with each log line or list_changed the server streams. */
+  readonly onNotice?: (notice: Notice) => void;
+}
 
-    let http = HttpClientRequest.post(server.url).pipe(
-      HttpClientRequest.setHeaders({
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": PROTOCOL,
-        "mcp-method": method,
-        ...extraHeaders,
-      }),
-      HttpClientRequest.bodyJsonUnsafe({
-        jsonrpc: "2.0",
-        id,
+/** What one request adds to the connection that it shares with others. */
+interface Call {
+  readonly headers: Record<string, string>;
+  readonly onRequest: ServerRequestHandler | null;
+  resumes: number;
+}
+
+/**
+ * The request that runs now. pi-mcp answers a server's questions per connection, but a form
+ * belongs to the call that caused it, and the stream of that call is read in its context.
+ */
+const calls = new AsyncLocalStorage<Call>();
+
+/** Where `Transport` puts the kind of a result that is not complete. */
+const KIND = "farstep/resultType";
+
+/**
+ * What pi-mcp gets to see of a message. It answers a result that asks for more at once and
+ * holds the call open for it. The owner may take days, so such a result goes to the caller as
+ * it is.
+ */
+const seen = (message: JsonRpcMessage): JsonRpcMessage => {
+  if (!("result" in message) || !Predicate.isObject(message.result)) return message;
+
+  // Some older servers leave these out of their handshake, and pi-mcp refuses it then.
+  if ("protocolVersion" in message.result)
+    return {
+      ...message,
+      result: { capabilities: {}, serverInfo: { name: "", version: "" }, ...message.result },
+    };
+
+  const { resultType, ...rest } = message.result;
+
+  return resultType === undefined || resultType === "complete"
+    ? message
+    : { ...message, result: { ...rest, [KIND]: resultType } };
+};
+
+class Transport extends StreamableHttpTransport {
+  override send(...[message, options]: Parameters<StreamableHttpTransport["send"]>) {
+    const headers = { ...options?.headers, ...calls.getStore()?.headers };
+
+    return super.send(message, { ...options, headers });
+  }
+
+  override onMessage(listener: (message: JsonRpcMessage) => void) {
+    return super.onMessage((message) => listener(seen(message)));
+  }
+}
+
+/** An open connection. An older server keeps a session for it. */
+export interface Connection {
+  readonly client: McpClient;
+  readonly transport: Transport;
+  /** The server speaks 2026-07-28. */
+  readonly modern: boolean;
+}
+
+const apps = { [APPS]: { mimeTypes: [APP_MIME] } };
+
+const start = async (server: Server, modern: boolean, signal: AbortSignal) => {
+  const transport = new Transport({
+    url: server.url,
+    openGetStream: false,
+    headers: server.headers ?? {},
+    fetch: (url, init) => {
+      const call = calls.getStore();
+
+      if (init?.method === "GET" && call !== undefined && ++call.resumes > RESUMES)
+        throw new Error("the server kept closing the answer");
+
+      return server.fetch(url, init);
+    },
+  });
+
+  const client = new McpClient({
+    name: "Farstep",
+    version: "0.1.0",
+    protocol: modern ? STATELESS_PROTOCOL_VERSION : "auto",
+    logLevel: "warning",
+    capabilities: {
+      elicitation: { form: {}, url: {} },
+      sampling: {},
+      roots: {},
+      extensions: modern ? { ...apps, [TASKS]: {}, [EVENTS]: {}, [SKILLS]: {} } : apps,
+    },
+    connectTimeoutMs: CONNECT_MS,
+    // A tool may take hours, and so may the owner's answer to it. Callers set their own limits.
+    requestTimeoutMs: Number.POSITIVE_INFINITY,
+  });
+
+  for (const method of ["elicitation/create", "sampling/createMessage", "roots/list"])
+    client.setRequestHandler(method, async (params) => {
+      const reply = await calls.getStore()?.onRequest?.(
         method,
-        params: { ...params, _meta: clientMeta },
-      }),
+        Option.getOrElse(Schema.decodeUnknownOption(Json)(params), () => ({})),
+      );
+
+      if (reply === undefined) throw new McpError(-32601, `Method not found: ${method}`);
+
+      if ("error" in reply) throw new McpError(reply.error.code, reply.error.message);
+
+      return reply.result;
+    });
+
+  client.onNotification("notifications/message", (params) => {
+    const log = Schema.decodeUnknownOption(LogParams)(params);
+
+    if (Option.isSome(log)) server.onNotice?.(logOf(log.value));
+  });
+
+  for (const list of ["tools", "prompts", "resources"] as const)
+    client.onNotification(`notifications/${list}/list_changed`, () =>
+      server.onNotice?.({ kind: "changed", list }),
     );
 
-    if (name !== null) http = HttpClientRequest.setHeader(http, "mcp-name", headerValue(name));
+  signal.addEventListener("abort", () => void client.close());
+  await client.connect(transport);
 
-    const response = yield* server.client
-      .execute(http)
-      .pipe(Effect.mapError((cause) => fail(`request failed: ${String(cause)}`)));
+  return { client, transport, modern: client.protocolVersion === STATELESS_PROTOCOL_VERSION };
+};
 
-    const body = yield* response.text.pipe(
-      Effect.mapError(() => fail("could not read the answer")),
-    );
+const errorOf = (cause: unknown, transport?: Transport) => {
+  const message = cause instanceof Error ? cause.message : String(cause);
 
-    const contentType = response.headers["content-type"] ?? "";
+  return new McpClientError({
+    message,
+    code: cause instanceof McpError ? cause.code : null,
+    data:
+      cause instanceof McpError
+        ? Option.getOrNull(Schema.decodeUnknownOption(Schema.Json)(cause.data))
+        : null,
+    // 404 by the spec; some servers answer 400.
+    gone:
+      transport?.sessionId !== undefined &&
+      cause instanceof McpHttpError &&
+      (cause.status === 404 || (cause.status === 400 && /session/i.test(cause.body))),
+  });
+};
 
-    if (server.onNotice !== undefined)
-      yield* Effect.forEach(noticesOf(body, contentType), server.onNotice, { discard: true });
+/**
+ * Connect. pi-mcp begins with the older handshake, but a server that speaks both revisions
+ * gives tasks, events and input that can wait on the new one only: so that one goes first.
+ */
+export const open = (server: Server): Effect.Effect<Connection, McpClientError> => {
+  const attempt = (modern: boolean) =>
+    Effect.tryPromise({
+      try: (signal) => start(server, modern, signal),
+      catch: (cause) => errorOf(cause),
+    });
 
-    const rpc = responseOf(body, contentType);
+  return attempt(true).pipe(Effect.catch(() => attempt(false)));
+};
 
-    if (Option.isNone(rpc)) return yield* fail(`HTTP ${response.status}: ${body.slice(0, 200)}`);
+/** Run `use` with a connection of its own. */
+export const using = <A, E, R>(
+  server: Server,
+  use: (connection: Connection) => Effect.Effect<A, E, R>,
+) =>
+  Effect.acquireUseRelease(open(server), use, ({ client }) => Effect.promise(() => client.close()));
 
-    if (rpc.value.error !== undefined)
-      return yield* fail(rpc.value.error.message, rpc.value.error.code);
+/** Whether the server offers an extension of the protocol. */
+export const offers = ({ client, modern }: Connection, extension: string) =>
+  modern && client.serverCapabilities?.extensions?.[extension] !== undefined;
 
-    const result = rpc.value.result ?? {};
+const send = (
+  { client, transport }: Connection,
+  method: string,
+  params: JsonObject,
+  { headers = {}, onRequest = null }: Partial<Call> = {},
+) =>
+  Effect.tryPromise({
+    try: (signal) =>
+      calls.run({ headers, onRequest, resumes: 0 }, () =>
+        client.request<Schema.Json>(method, { ...params }, { signal }),
+      ),
+    catch: (cause) => errorOf(cause, transport),
+  }).pipe(Effect.flatMap((result) => decode(Json, result)));
 
-    if (Predicate.isNumber(result["ttlMs"])) server.onTtl?.(Math.max(0, result["ttlMs"]));
-
-    return result;
-  }).pipe(Effect.scoped);
+/** Send one request that cannot carry a form to the owner: only a tool call can. */
+const request = (...args: Parameters<typeof send>) =>
+  send(...args).pipe(
+    Effect.filterOrFail(
+      (result) => result[KIND] !== "input_required",
+      () => fail("the server asks for input here, which works for tool calls only"),
+    ),
+  );
 
 const decode = <S extends Schema.Codec<unknown, unknown>>(
   schema: S,
@@ -369,55 +415,41 @@ const decode = <S extends Schema.Codec<unknown, unknown>>(
     Effect.mapError((cause) => fail(`unexpected answer: ${String(cause).slice(0, 200)}`)),
   );
 
-/** Whether the server speaks 2026-07-28, and the extensions it offers. null: an older server. */
-export const discover = (server: Server) =>
-  request(server, "server/discover", {}).pipe(
-    Effect.flatMap((result) => decode(DiscoverResult, result)),
-    Effect.map((result) =>
-      result.supportedVersions.includes(PROTOCOL)
-        ? {
-            extensions: Object.keys(result.capabilities?.extensions ?? {}),
-            instructions: result.instructions ?? null,
-          }
-        : null,
-    ),
-    Effect.orElseSucceed(() => null),
-  );
+/** Called with how long the server says that a list stays fresh. */
+export type OnTtl = (ttlMs: number) => void;
 
 /** Every page of one list method, up to 20 pages. */
 const listAll = <S extends Schema.Codec<unknown, unknown>>(
-  server: Server,
+  connection: Connection,
   method: string,
   key: string,
   item: S,
+  onTtl?: OnTtl,
 ) =>
   Effect.gen(function* () {
     const items: Array<S["Type"]> = [];
-    let cursor: string | undefined;
+    let cursor: Schema.Json | undefined;
 
     for (let page = 0; page < 20; page++) {
-      const result = yield* request(server, method, cursor === undefined ? {} : { cursor });
+      const result = yield* request(connection, method, cursor === undefined ? {} : { cursor });
 
-      const decoded = yield* decode(
-        Schema.Struct({ nextCursor: Schema.optionalKey(Schema.String) }),
-        result,
-      );
+      if (Predicate.isNumber(result["ttlMs"])) onTtl?.(Math.max(0, result["ttlMs"]));
 
-      const list = yield* decode(Schema.Array(item), result[key] ?? []);
+      items.push(...(yield* decode(Schema.Array(item), result[key] ?? [])));
+      cursor = result["nextCursor"];
 
-      items.push(...list);
-      cursor = decoded.nextCursor;
-
-      if (cursor === undefined) break;
+      if (!Predicate.isString(cursor) || cursor === "") break;
     }
 
     return items;
   });
 
 /** The server's tools, without those whose `x-mcp-header` marks break the rules. */
-export const listTools = (server: Server) =>
-  listAll(server, "tools/list", "tools", Tool).pipe(
-    Effect.map((tools) => tools.filter((tool) => headerParams(tool.inputSchema) !== null)),
+export const listTools = (connection: Connection) =>
+  listAll(connection, "tools/list", "tools", Tool).pipe(
+    Effect.map((tools) =>
+      connection.modern ? tools.filter((tool) => headerParams(tool.inputSchema) !== null) : tools,
+    ),
   );
 
 export const Resource = Schema.Struct({
@@ -457,19 +489,29 @@ export const Prompt = Schema.Struct({
 
 export type Prompt = typeof Prompt.Type;
 
-export const listResources = (server: Server) =>
-  listAll(server, "resources/list", "resources", Resource);
+/** A list that an older server may lack: it says so when it connects. */
+const optional =
+  <S extends Schema.Codec<unknown, unknown>>(
+    capability: "prompts" | "resources",
+    method: string,
+    key: string,
+    item: S,
+  ) =>
+  (connection: Connection, onTtl?: OnTtl) =>
+    connection.modern || connection.client.serverCapabilities?.[capability] !== undefined
+      ? listAll(connection, method, key, item, onTtl)
+      : Effect.succeed([]);
 
-export const listResourceTemplates = (server: Server) =>
-  listAll(server, "resources/templates/list", "resourceTemplates", ResourceTemplate);
+export const listResources = optional("resources", "resources/list", "resources", Resource);
 
-export const listPrompts = (server: Server) => listAll(server, "prompts/list", "prompts", Prompt);
+export const listResourceTemplates = optional(
+  "resources",
+  "resources/templates/list",
+  "resourceTemplates",
+  ResourceTemplate,
+);
 
-/** A prompt or resource that asks for input: only a tool call can carry a form to the owner. */
-const noInput = (result: JsonObject) =>
-  result["resultType"] === "input_required"
-    ? Effect.fail(fail("the server asks for input here, which works for tool calls only"))
-    : Effect.succeed(result);
+export const listPrompts = optional("prompts", "prompts/list", "prompts", Prompt);
 
 const PromptResult = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
@@ -503,13 +545,13 @@ export const textOfPrompt = (result: typeof PromptResult.Type) =>
     .filter((text) => text !== "")
     .join("\n\n");
 
-/** A prompts/get result, from either client. */
-export const decodePromptResult = (result: JsonObject) => decode(PromptResult, result);
-
-export const getPrompt = (server: Server, name: string, args: Readonly<Record<string, string>>) =>
-  request(server, "prompts/get", { name, arguments: { ...args } }).pipe(
-    Effect.flatMap(noInput),
-    Effect.flatMap(decodePromptResult),
+export const getPrompt = (
+  connection: Connection,
+  name: string,
+  args: Readonly<Record<string, string>>,
+) =>
+  request(connection, "prompts/get", { name, arguments: { ...args } }).pipe(
+    Effect.flatMap((result) => decode(PromptResult, result)),
   );
 
 /** What completion/complete completes: a prompt argument or a template variable. */
@@ -518,12 +560,12 @@ export type CompletionRef =
   | { readonly type: "ref/resource"; readonly uri: string };
 
 export const complete = (
-  server: Server,
+  connection: Connection,
   ref: CompletionRef,
   argument: { readonly name: string; readonly value: string },
   context: Readonly<Record<string, string>>,
 ) =>
-  request(server, "completion/complete", {
+  request(connection, "completion/complete", {
     ref: { ...ref },
     argument: { ...argument },
     context: { arguments: { ...context } },
@@ -649,7 +691,7 @@ const callParams = (
 
 const outcomeOf = (result: JsonObject) =>
   Effect.gen(function* () {
-    if (result["resultType"] === "input_required") {
+    if (result[KIND] === "input_required") {
       const input = yield* decode(InputRequired, result);
 
       const outcome: CallOutcome = {
@@ -661,7 +703,7 @@ const outcomeOf = (result: JsonObject) =>
       return outcome;
     }
 
-    if (result["resultType"] === "task") {
+    if (result[KIND] === "task") {
       const outcome: CallOutcome = { kind: "task", task: yield* decode(TaskFields, result) };
 
       return outcome;
@@ -674,37 +716,41 @@ const outcomeOf = (result: JsonObject) =>
 
 /** tools/call. A retry after input passes the answers and the server's unchanged state. */
 export const callTool = (
-  server: Server,
+  connection: Connection,
   tool: Tool,
   args: JsonObject,
-  retry?: { readonly inputResponses: JsonObject; readonly requestState: string | null },
+  {
+    onRequest = null,
+    retry,
+  }: {
+    readonly onRequest?: ServerRequestHandler | null;
+    readonly retry?: { readonly inputResponses: JsonObject; readonly requestState: string | null };
+  } = {},
 ) =>
-  request(
-    server,
-    "tools/call",
-    callParams(tool, args, retry),
-    paramHeaders(tool.inputSchema, args),
-  ).pipe(Effect.flatMap(outcomeOf));
+  send(connection, "tools/call", callParams(tool, args, retry), {
+    headers: paramHeaders(tool.inputSchema, args),
+    onRequest,
+  }).pipe(Effect.flatMap(outcomeOf));
 
-export const getTask = (server: Server, taskId: string) =>
-  request(server, "tasks/get", { taskId }).pipe(
+export const getTask = (connection: Connection, taskId: string) =>
+  request(connection, "tasks/get", { taskId }).pipe(
     Effect.flatMap((result) => decode(TaskFields, result)),
   );
 
-export const updateTask = (server: Server, taskId: string, inputResponses: JsonObject) =>
-  request(server, "tasks/update", { taskId, inputResponses }).pipe(Effect.asVoid);
+export const updateTask = (connection: Connection, taskId: string, inputResponses: JsonObject) =>
+  request(connection, "tasks/update", { taskId, inputResponses }).pipe(Effect.asVoid);
 
 /** The skills that a server lists. Entries that break the format are left out. */
-export const listSkills = (server: Server) =>
-  listAll(server, "skills/list", "skills", Json).pipe(
+export const listSkills = (connection: Connection) =>
+  listAll(connection, "skills/list", "skills", Json).pipe(
     Effect.map((items) =>
       items.flatMap((item) => Option.toArray(Schema.decodeUnknownOption(Skill)(item))),
     ),
   );
 
 /** One skill as the server has it now, also one that it does not list. */
-export const getSkill = (server: Server, uri: string) =>
-  request(server, "skills/get", { uri }).pipe(
+export const getSkill = (connection: Connection, uri: string) =>
+  request(connection, "skills/get", { uri }, { headers: { "mcp-name": headerValue(uri) } }).pipe(
     Effect.flatMap((result) => decode(Skill, result["skill"])),
   );
 
@@ -720,19 +766,15 @@ const ReadResult = Schema.Struct({
   ),
 });
 
-/** A resources/read result, from either client. */
-export const decodeReadResult = (result: JsonObject) => decode(ReadResult, result);
-
 /** Read a resource; for an MCP App, the HTML and its `_meta.ui`. */
-export const readResource = (server: Server, uri: string) =>
-  request(server, "resources/read", { uri }).pipe(
-    Effect.flatMap(noInput),
-    Effect.flatMap(decodeReadResult),
+export const readResource = (connection: Connection, uri: string) =>
+  request(connection, "resources/read", { uri }).pipe(
+    Effect.flatMap((result) => decode(ReadResult, result)),
   );
 
 /** The server's event types, without those whose `x-mcp-header` marks break the rules. */
-export const listEvents = (server: Server) =>
-  listAll(server, "events/list", "events", EventType).pipe(
+export const listEvents = (connection: Connection) =>
+  listAll(connection, "events/list", "events", EventType).pipe(
     Effect.map((events) => events.filter((event) => headerParams(event.inputSchema) !== null)),
   );
 
@@ -743,40 +785,50 @@ export interface EventCall {
   readonly inputSchema: JsonObject | undefined;
 }
 
-const eventRequest = (server: Server, method: string, event: EventCall, params: JsonObject) =>
+const eventRequest = (
+  connection: Connection,
+  method: string,
+  event: EventCall,
+  params: JsonObject,
+) =>
   request(
-    server,
+    connection,
     method,
     { name: event.name, arguments: event.args, ...params },
-    paramHeaders(event.inputSchema, event.args),
+    {
+      headers: {
+        "mcp-name": headerValue(event.name),
+        ...paramHeaders(event.inputSchema, event.args),
+      },
+    },
   );
 
 /** `maxAgeMs`: skip events that are older, when the cursor is from long ago. */
 export const pollEvents = (
-  server: Server,
+  connection: Connection,
   event: EventCall,
   cursor: string | null,
   maxAgeMs: number,
 ) =>
-  eventRequest(server, "events/poll", event, { cursor, maxAgeMs, maxEvents: 50 }).pipe(
+  eventRequest(connection, "events/poll", event, { cursor, maxAgeMs, maxEvents: 50 }).pipe(
     Effect.flatMap((result) => decode(PollResult, result)),
   );
 
 export const subscribeWebhook = (
-  server: Server,
+  connection: Connection,
   event: EventCall,
   cursor: string | null,
   maxAgeMs: number,
   { url, secret }: { readonly url: string; readonly secret: string },
 ) =>
-  eventRequest(server, "events/subscribe", event, {
+  eventRequest(connection, "events/subscribe", event, {
     cursor,
     maxAgeMs,
     delivery: { mode: "webhook", url, secret },
   }).pipe(Effect.flatMap((result) => decode(SubscribeResult, result)));
 
-export const unsubscribeWebhook = (server: Server, event: EventCall, url: string) =>
-  eventRequest(server, "events/unsubscribe", event, { delivery: { url } }).pipe(Effect.asVoid);
+export const unsubscribeWebhook = (connection: Connection, event: EventCall, url: string) =>
+  eventRequest(connection, "events/unsubscribe", event, { delivery: { url } }).pipe(Effect.asVoid);
 
 /** A tool's App resource, in the nested form or the deprecated flat one. */
 export const appResourceOf = (meta: JsonObject | undefined) => {
@@ -843,3 +895,21 @@ export const textOfSamplingContent = (
   (Array.isArray(content) ? content : [content])
     .map((part) => (part.type === "text" ? (part.text ?? "") : `[${part.type}]`))
     .join("\n");
+
+/** URLElicitationRequiredError: the call needs the owner to visit a URL first. */
+const URL_ELICITATION_REQUIRED = -32042;
+
+const UrlElicitations = Schema.Struct({
+  elicitations: Schema.Array(
+    Schema.Struct({ mode: Schema.Literal("url"), message: Schema.String, url: Schema.String }),
+  ),
+});
+
+/** The URLs a call needs the owner to visit, from a URLElicitationRequiredError. */
+export const urlElicitationsOf = (error: McpClientError) =>
+  error.code === URL_ELICITATION_REQUIRED
+    ? Option.match(Schema.decodeUnknownOption(UrlElicitations)(error.data), {
+        onNone: () => [],
+        onSome: (data) => data.elicitations,
+      })
+    : [];

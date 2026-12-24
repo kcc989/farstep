@@ -57,8 +57,8 @@ lifecycle). The project's repository changes only when you merge.
   or a change request. `ThreadSummary.changes` lists them; read it with
   `changesOf`. The copy of a repository beside the first one is made at the first
   push, so a repository that the thread only reads costs nothing.
-- The thread shows a change card with its checks. Beside a chat there is no room for the card:
-  the chip over the message box has the number and says how the checks stand, and **Merge** is
+- The thread shows a change card with its checks. The panel with the card can be
+  closed, as beside a chat: the chip over the message box has the number and says how the checks stand, and **Merge** is
   next to it. **View changes** opens the diff. **Merge**
   (or `/land`) makes a fresh clone of the repository, fetches the branch from
   the copy, puts it into the default branch (as one commit, or the way that the project's

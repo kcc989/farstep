@@ -40,7 +40,9 @@ const fast = (likely: Readonly<Record<string, number>> = {}) => ({
 const written = (content: string) => ({ choices: [{ message: { content } }] });
 
 /** Judge one call with these answers, one for each model asked. */
-const judge = async (...answers: ReadonlyArray<Schema.Json>) => {
+const judge = (...answers: ReadonlyArray<Schema.Json>) => judgeCall("{}", ...answers);
+
+const judgeCall = async (input: string, ...answers: ReadonlyArray<Schema.Json>) => {
   const asked: Array<string> = [];
 
   const opinion = await Effect.runPromise(
@@ -55,7 +57,7 @@ const judge = async (...answers: ReadonlyArray<Schema.Json>) => {
         }),
       EVIDENCE,
       "bash",
-      "{}",
+      input,
     ),
   );
 
@@ -91,6 +93,14 @@ it("goes on to the next model, and asks the owner when none answers", async () =
 
   expect(none.opinion.kind).toBe("unsure");
   expect(none.asked).toBe(1 + AutoMode.MODELS.length);
+});
+
+it("gives a long call to the models whole, and one over the limit to none", async () => {
+  const input = "x".repeat(AutoMode.CALL_LIMIT);
+
+  expect(await judgeCall(input, fast())).toEqual({ opinion: { kind: "run" }, asked: 1 });
+  expect(await judgeCall(`${input}x`, fast())).toEqual({ opinion: { kind: "long" }, asked: 0 });
+  expect(AutoMode.stateOf(EVIDENCE, "bash", input).call.input).toBe(input);
 });
 
 it("keeps apart what a person wrote and what came from elsewhere", () => {

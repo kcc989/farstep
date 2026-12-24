@@ -28,7 +28,9 @@ mod drafts;
 mod edits;
 mod explain;
 mod export;
+mod fast;
 mod files;
+mod first;
 mod generated;
 mod goals;
 mod inbox;
@@ -60,7 +62,6 @@ mod theme;
 mod thread_menu;
 mod thread_window;
 mod transcripts;
-mod trials;
 mod ui;
 mod update;
 mod version;
@@ -160,10 +161,10 @@ const SCENES: &[Scene] = &[
         review::show_now(s, &app::client(), DiffScope::Turn);
     }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
-    // The page that explains a change, beside the chat of the thread that made it.
+    // The page that explains a change, beside the chat of the thread that made both.
     ("explanation", |s| {
-        open(s, Route::Thread("proj_farstep".into(), "thr_guide".into()));
-        page::show_now(s, &app::client(), "explain-guide", None);
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "explain-safari-export", None);
     }),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));

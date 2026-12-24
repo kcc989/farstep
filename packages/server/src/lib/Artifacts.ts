@@ -260,6 +260,7 @@ A document is text to read: a plan, research, a report, a spec, a proposal or no
 
 A page is self-contained HTML, for something to look at or use: a chart, a dashboard, a calculator, a prototype or a small game.
 - Before you make or change a page, read page_guide of the "${ARTIFACTS_SERVER}" MCP server once: how a page is built, keeps data and gets its style, and how it becomes a tab. Then save the page with page_write or page_edit. Do not draft it in your thoughts.
+- When the owner asks to explain a change or how code works, and the answer is more than a few sentences, make a page: read page_guide with \`about\` set to "change".
 - When the owner asks about a page or wants something done on it, page_open shows you what is on it with its data, and page_use works it as they do.
 - The owner gets a card that opens the document or the page. In your answer, say in one or two lines what it is; do not repeat its content or explain how it was made.`;
 

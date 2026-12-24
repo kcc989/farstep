@@ -42,9 +42,8 @@ import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
-import * as Trial from "./lib/Trial.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
-import { TrialMode, TrialPart, type TrialRight } from "@farstep/contract/SystemOne";
+import type { FastPart } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
 export const ProjectRef = Schema.Struct({
@@ -145,7 +144,7 @@ const KEEP_NOTIFICATIONS = 200;
 
 /**
  * The owner: the claimed owner token (hash only), the project list,
- * credential IDs, environments, general memory, notifications and the trials of System One.
+ * credential IDs, environments, general memory, notifications and what System One decides.
  * One instance, named "owner".
  */
 export default class Owner extends Cloudflare.DurableObject<Owner>()(
@@ -204,17 +203,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         return spend;
       });
 
-      const trialMode = (part: TrialPart) =>
-        kv
-          .get(TrialMode, `trial:${part}`)
-          .pipe(Effect.map(Option.getOrElse((): TrialMode => "off")));
+      const isFast = (part: FastPart) =>
+        kv.get(Schema.Boolean, `fast:${part}`).pipe(Effect.map(Option.getOrElse(() => true)));
 
-      const trialRecords = (part: TrialPart) => kv.list(Trial.Tried, `tried:${part}:`);
-
-      const trialNow = (part: TrialPart) =>
-        Effect.gen(function* () {
-          return Trial.trialOf(part, yield* trialMode(part), yield* trialRecords(part));
-        });
+      const fastDecisions = Effect.all({ routes: isFast("routes"), results: isFast("results") });
 
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
@@ -899,49 +891,18 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
-        /** What System One does for this person. All is off until they turn it on. */
-        trialModes: () =>
-          Effect.all({ routes: trialMode("routes"), results: trialMode("results") }),
+        /** What System One decides for this person. All is on until they turn it off. */
+        fastDecisions: () => fastDecisions,
 
-        trials: () => Effect.forEach(TrialPart.literals, trialNow),
-
-        /** False when `on` has no trial that passed. Off deletes what the trial kept. */
-        setTrial: (part: TrialPart, mode: TrialMode) =>
+        setFastDecision: (part: FastPart, on: boolean) =>
           Effect.gen(function* () {
-            if (mode === "on" && !(yield* trialNow(part)).passed) return false;
+            yield* kv.put(Schema.Boolean, `fast:${part}`, on);
 
-            yield* kv.put(TrialMode, `trial:${part}`, mode);
+            // What the trials before this switch kept, with the person's words. Nothing reads it.
+            for (const old of ["shadow:", "tried:", "trial:"])
+              for (const [key] of yield* kv.list(Schema.Json, old)) yield* kv.remove(key);
 
-            // What the first trial kept: nothing reads it now.
-            for (const [key] of yield* kv.list(Schema.Json, "shadow:")) yield* kv.remove(key);
-
-            if (mode === "off")
-              for (const [key] of yield* trialRecords(part)) yield* kv.remove(key);
-
-            return true;
-          }),
-
-        /** A turn that ran while the person turned the trial off leaves no record. */
-        recordTrial: (record: Trial.Tried) =>
-          Effect.gen(function* () {
-            if ((yield* trialMode(record.part)) !== "trial") return;
-
-            if ((yield* trialRecords(record.part)).length >= Trial.NEEDED) return;
-
-            yield* kv.put(
-              Trial.Tried,
-              `tried:${record.part}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-              record,
-            );
-          }),
-
-        judgeTrial: (key: string, right: TrialRight) =>
-          Effect.gen(function* () {
-            if (!key.startsWith("tried:")) return;
-
-            const record = yield* kv.get(Trial.Tried, key);
-
-            if (Option.isSome(record)) yield* kv.put(Trial.Tried, key, { ...record.value, right });
+            return yield* fastDecisions;
           }),
       };
     });

@@ -24,7 +24,7 @@ use crate::generated::contract::{
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
     CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
     GetProjectPayload, Project, ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
-    SetArtifactTabPayloadTab, ThreadKind,
+    SetArtifactTabPayloadTab,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -758,10 +758,9 @@ fn answered_comments(entries: &[Entry]) -> usize {
 /// A new card says that a thread just saved a page or changed a tab: read both again.
 fn see_cards(s: &mut State) {
     let newest = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::Artifact { id, artifact_id, .. } => Some((id.clone(), artifact_id.clone())),
+        Entry::Artifact { id, .. } => Some(id.clone()),
         _ => None,
     });
-    let (newest, page) = newest.unzip();
     let first = s.page.seen.is_none();
     let answers = answered_comments(&s.data.entries);
     let has_answer = std::mem::replace(&mut s.page.answers, answers) != answers && !first;
@@ -772,11 +771,6 @@ fn see_cards(s: &mut State) {
         return;
     }
     s.page.seen = Some(newest);
-    // A thread that explains a change shows its page beside the chat.
-    let explains = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Reviewer);
-    if explains && let Some(artifact_id) = page {
-        show_listed(s, artifact_id);
-    }
     if first {
         return;
     }
@@ -834,7 +828,6 @@ pub fn try_page() {
             },
             versions: vec![Num(1.0)],
             tools: Vec::new(),
-            explains: None,
         }
     }
 
