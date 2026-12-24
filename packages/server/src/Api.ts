@@ -183,7 +183,7 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
-import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -2310,6 +2310,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
+          asked: (thread, repository, input) =>
+            Effect.gen(function* () {
+              if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
+
+              return yield* stub.mergeWords(
+                `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`,
+                input,
+                thread.title,
+                (yield* threads.getByName(thread.id).firstUserText()) ?? "",
+              );
+            }),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           queueMerge: (id, repository, allowed) =>

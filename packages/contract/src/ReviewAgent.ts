@@ -282,8 +282,11 @@ export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray
     text: `${finding.title}\n${finding.explanation}`.slice(0, 4000),
   }));
 
-/** Why an agent may not merge this change now, or null. The owner always may. */
-export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): string | null => {
+/**
+ * Why an agent may not merge this change now, or null. The owner always may. A review that still
+ * runs is no reason: the merge queue waits for it.
+ */
+export const mergeProblem = (reviews: ReadonlyArray<Review>): string | null => {
   const high = reviews.flatMap((review) =>
     openHigh(review).map((finding) => `- ${finding.path}:${finding.line} ${finding.title}`),
   );
@@ -293,11 +296,8 @@ export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): strin
 
   const failed = reviews.flatMap((review) => failedProof(review).map((item) => `- ${item.title}`));
 
-  if (failed.length > 0)
-    return `These scenarios failed when the change was run:\n${failed.join("\n")}\nFix the change and end your turn; the verifier then runs them again. The owner can still merge in the app.`;
-
-  return reviews.some((review) => isRunning(review, now))
-    ? "A review of this change still runs. End your turn and try again after it, for example with wake_me."
+  return failed.length > 0
+    ? `These scenarios failed when the change was run:\n${failed.join("\n")}\nFix the change and end your turn; the verifier then runs them again. The owner can still merge in the app.`
     : null;
 };
 

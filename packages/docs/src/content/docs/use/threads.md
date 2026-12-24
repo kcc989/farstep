@@ -25,6 +25,16 @@ Press a thread to open it beside the chat. In a narrow window it opens as a page
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
+## Let the project chat keep you up to date
+
+You do not need to ask how the work stands. When a thread finishes, gets stuck or needs you, the project chat writes to you. For a finished change it waits until the checks and reviews ended, and then says what is ready.
+
+It also does the next step that you asked for. For example:
+
+> Fix the export bug and merge it when it passes. Then start on the import page.
+
+Tell the chat when you want less news, such as "only write when something needs me". When you talk with a thread directly, you get its answer there.
+
 ## See what needs you in all projects
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to review. An item goes away by itself when it is done.

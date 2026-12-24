@@ -155,12 +155,11 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.push("a".repeat(40), "p1");
   expect(flow.sent).toHaveLength(1);
   expect(flow.sent[0]).toContain("Import notes from CSV.");
-  expect(mergeProblem(await flow.list(), Date.now())).toContain("still runs");
 
   await flow.answer({ summary: "One fault.", findings: [HIGH] });
   expect(flow.asked).toHaveLength(1);
   expect(flow.asked[0]).toContain("src/import.ts line 3");
-  expect(mergeProblem(await flow.list(), Date.now())).toContain("Loses the last row");
+  expect(mergeProblem(await flow.list())).toContain("Loses the last row");
 
   await flow.push("b".repeat(40), "p2");
   expect(flow.sent[1]).toContain("f1 (high)");
@@ -178,7 +177,7 @@ it("sends high findings back and closes them when the fix holds", async () => {
     closed: [{ id: "f1", status: "fixed", reason: "The row stays." }],
   });
   expect(await flow.list()).toMatchObject([{ state: "done", findings: [{ status: "fixed" }] }]);
-  expect(mergeProblem(await flow.list(), Date.now())).toBeNull();
+  expect(mergeProblem(await flow.list())).toBeNull();
 
   // A new commit with the same change (newer work of the base) keeps the result.
   await flow.push("c".repeat(40), "p2");
@@ -249,7 +248,7 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   });
   expect(await state(a)).toBe("failed");
   expect(flow.asked[0]).toContain("The last row is missing.");
-  expect(mergeProblem(await flow.list(), Date.now())).toContain("Import a file");
+  expect(mergeProblem(await flow.list())).toContain("Import a file");
 
   await flow.push(b, "p2");
   expect(flow.sent[1]).toContain("own-1");

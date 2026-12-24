@@ -327,6 +327,41 @@ const tried = <A, R>(
     ),
   );
 
+/**
+ * The answer of the first model that thinks and answers in the form that `read` knows. Null when
+ * none does.
+ */
+export const think = <A, R>(
+  run: RunModel<R>,
+  system: string,
+  state: Schema.JsonObject,
+  read: (raw: string) => A | null,
+) =>
+  Effect.gen(function* () {
+    for (const model of MODELS) {
+      const written = yield* tried(
+        run,
+        model.id,
+        {
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: JSON.stringify(state, null, 1) },
+          ],
+          max_tokens: 1500,
+          ...model.input,
+        },
+        MODEL_WITHIN,
+        Written,
+      );
+
+      const answer = read(written?.choices[0]?.message.content ?? "");
+
+      if (answer !== null) return answer;
+    }
+
+    return null;
+  });
+
 /** Whether a call that is not plainly safe (SafeCalls.ts) may run. Never fails. */
 export const judge = <R>(run: RunModel<R>, evidence: Evidence, tool: string, input: string) =>
   Effect.gen(function* () {
@@ -351,26 +386,5 @@ export const judge = <R>(run: RunModel<R>, evidence: Evidence, tool: string, inp
 
     if (quick !== null) return quick;
 
-    for (const model of MODELS) {
-      const written = yield* tried(
-        run,
-        model.id,
-        {
-          messages: [
-            { role: "system", content: SYSTEM },
-            { role: "user", content: JSON.stringify(state, null, 1) },
-          ],
-          max_tokens: 1500,
-          ...model.input,
-        },
-        MODEL_WITHIN,
-        Written,
-      );
-
-      const opinion = parse(written?.choices[0]?.message.content ?? "");
-
-      if (opinion !== null) return opinion;
-    }
-
-    return UNSURE;
+    return (yield* think(run, SYSTEM, state, parse)) ?? UNSURE;
   });

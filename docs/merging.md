@@ -12,6 +12,8 @@ Only a person loosens the rule or gives a grant. The server enforces this:
   needs a person's sign-in. No agent, automation or page has a tool for them.
 - An agent can ask with `merge_grant`. The tool is in `ALWAYS_ASKED`, so the person answers a card
   each time, and "allow in this chat" is not offered. The card shows the end time.
+- The owner's own words in a chat ("merge it when it passes") allow a merge too, see
+  [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.
 - `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
   requests, releases, runs of checks, and branches other than the default one, in the project's own
   repositories. A merge, a push to the default branch and every request that is not on the
@@ -40,6 +42,28 @@ own. The default is `ask`, as before. With `auto`, a change merges by itself whe
 
 If not all files of a change can be read, it asks. A grant takes the place of the mode and of the
 size limit and of proof, but a scenario that failed still stops it. The paths that always ask still ask, unless the grant includes them.
+
+## Words and cards
+
+With the rule `ask`, an agent calls `change_merge` as soon as the owner wants the merge, also while
+checks and reviews run: the queue waits for them. One of two things allows it:
+
+- **The owner's words in that chat.** `lib/MergeWords.ts` gives a second model the last messages of
+  the chat and the change. It must answer with the exact words of the owner that ask for this merge,
+  and the server looks for them in a message that a person wrote. What an agent, an automation or a
+  file says does not count. Open cards about the change are closed then.
+- **A yes on a card**, when the words do not settle it.
+
+It is always a card when:
+
+- the change touches a path that always asks, or its files cannot all be read,
+- a person took this commit out of the merge queue, or no thread of the project made the change,
+- the owner said no on a card about it and nothing newer asks for the merge,
+- the owner wrote a message that the agent did not read yet,
+- no model answers.
+
+Both hold for the commit that is at the tip then. Later work needs `change_merge` again, which reads
+the words again.
 
 ## The queue
 
