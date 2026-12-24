@@ -7,7 +7,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 - `packages/contract`: schemas and RPCs shared by the server and all clients. Change it first.
 - `packages/server`: the Workers and Durable Objects (`Api.ts`, `Project.ts`, `Thread.ts`).
   `src/adapter` runs the agents: `Pi.ts` in the Durable Object, `Cli.ts` in a container.
-  `workspace/` is the container image.
+  `workspace/image` is the container image, and the server writes the scripts beside it into each
+  container (`lib/Tools.ts`).
 - `packages/web`: the web app. `native/mac`: the Mac app in Rust, which shows the same things.
 - `packages/design`: tokens and styles for both. `packages/docs`: the docs for users.
 - `docs/`: how each part works and why. Read the page of the part you change, and keep it right.
@@ -41,8 +42,9 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 - A change of the contract must still read what older versions stored: new fields are optional.
 - The Mac app and a deployment update at different times, in either order. `bun scripts/contract-check.ts`
   finds a change of the contract that breaks one of them (`docs/versions.md`).
-- Containers can run an older image than the server, so a change of `workspace/bin` keeps the old
-  call working.
+- A new workspace image makes every saved workspace useless, so change `workspace/image` rarely.
+- A workspace that still runs gets the new scripts of `workspace/bin` while a process of the old ones
+  goes on, so a change keeps the old call working.
 - The repository is public. No secrets, and no weakness that is not corrected yet, in code,
   commits, issues or pull requests.
 - Comments say why, in short and simple English.
