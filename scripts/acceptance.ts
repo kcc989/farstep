@@ -1310,11 +1310,12 @@ const program = Effect.gen(function* () {
     }
 
     case "signin": {
-      // Four sign-ins on one credential, as a person retrying would do them:
+      // Sign-ins on one credential, as a person retrying would do them:
       // A (browser) is left waiting for its code; B pastes a token and must be stored, not
-      // taken by A; A must end as replaced; C (browser) gets a code that cannot be valid
-      // and must come back with Anthropic's rejection, not wait forever. C leaves the next
-      // sign-in started ahead, so D (browser, after a pause) must get its page at once.
+      // taken by A; A must end as replaced. A new browser sign-in is closed at its page; C
+      // (browser) must go on with it. C gets a code that cannot be valid and must come back
+      // with Anthropic's rejection, not wait forever. C leaves the next sign-in started ahead,
+      // so D (browser, after a pause) must get its page at once.
       const started = Date.now();
       /** Milliseconds from a sign-in's start to its page, and from its answer to its result. */
       const timing = new Map<string, { begin: number; link: number; sent: number; end: number }>();
@@ -1404,6 +1405,16 @@ const program = Effect.gen(function* () {
       );
 
       const replaced = yield* Fiber.join(first);
+      const paged = yield* Deferred.make<AuthSessionId>();
+
+      const closed = yield* Effect.forkChild(
+        signIn("closed", { provider, label: "probe", credentialId }, null, paged),
+      );
+
+      yield* Deferred.await(paged).pipe(Effect.timeout(4 * MINUTE));
+      yield* Effect.sleep(500);
+      yield* Fiber.interrupt(closed);
+      yield* Effect.sleep(1000);
 
       const code = yield* signIn(
         "C",
@@ -1436,9 +1447,10 @@ const program = Effect.gen(function* () {
         codeRejected: code.startsWith("failed") && /OAuth|code/i.test(code),
         retryRejected: again.startsWith("failed") && /OAuth|code/i.test(again),
         retryPageAtOnce: (ms("D")?.toPage ?? 99_999) < 1500,
-        // A was cut off with no code sent: C must go on with A's CLI run, as after a deploy.
+        // It was cut off with no code sent: C must go on with its CLI run, as after a deploy.
         // C's run took a code, so D must get a new one.
-        joinedRunLeftOpen: pages.get("A") !== undefined && pages.get("A") === pages.get("C"),
+        joinedRunLeftOpen:
+          pages.get("closed") !== undefined && pages.get("closed") === pages.get("C"),
         newRunAfterAnswer: pages.get("D") !== undefined && pages.get("D") !== pages.get("C"),
       };
 
@@ -2685,7 +2697,7 @@ process.exit(1);
         ),
       ];
 
-      const [failed] = yield* Effect.partition(removals, (removal) => removal, {
+      const [, failed] = yield* Effect.partition(removals, (removal) => removal, {
         concurrency: 4,
       }).pipe(Effect.timeout(2 * MINUTE));
 
