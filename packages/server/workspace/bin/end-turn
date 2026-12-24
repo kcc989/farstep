@@ -4,7 +4,8 @@
 // nothing left to say.
 //
 // `work_report` is always the last call. Another tool says so with `last`, and ends the turn only
-// when the agent has written to the owner in the same step. A call that failed does not come
+// when the agent has written to the owner in the same step, or passed the owner's question to a
+// thread, which writes the answer. A call that failed does not come
 // here. It never ends a turn of a project with a Stop hook or plugins: their hook would not run.
 "use strict";
 
@@ -67,6 +68,7 @@ const main = () => {
   const end = () => console.log(JSON.stringify({ continue: false, stopReason: "The turn is done." }));
   if (asked.tool_name.endsWith("__work_report")) return end();
   if (asked.tool_input?.last !== true) return;
+  if (asked.tool_input.question === true) return end();
 
   const until = Date.now() + WAIT_MS;
   let said = spoke(asked.tool_use_id);

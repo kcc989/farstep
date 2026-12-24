@@ -14,6 +14,8 @@ export interface Handoff {
   readonly to: string | null;
   readonly title: string;
   readonly text: string;
+  /** The thread answers it in the project chat. */
+  readonly question?: boolean;
 }
 
 export type Kind = "orchestrator" | "worker";
@@ -98,9 +100,14 @@ export const answer = (
 
     if (message instanceof Object) return message;
 
+    const question = caller.kind === "orchestrator" && args["question"] === true;
+
+    if (question && THREADS.some((thread) => thread.id === to && thread.state === "Resolved"))
+      return failed("Not sent: the thread is resolved. Answer the owner yourself.");
+
     return THREADS.some((thread) => thread.id === to) ||
       (caller.kind === "worker" && to === "project")
-      ? take({ tool: name, to, title: "", text: message }, "Sent.")
+      ? take({ tool: name, to, title: "", text: message, question }, "Sent.")
       : failed(`Not sent: no worker thread has the id ${to}`);
   }
 
