@@ -18,7 +18,8 @@
 //! deployment can hold kinds of things that this build does not know: `decode` leaves those out
 //! and reads the rest. `version.rs` tells the person which of the two is older.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
@@ -107,9 +108,17 @@ enum Cause {
     Interrupt,
 }
 
+/// How many open connections wait for the next request: a screen asks for about this many things.
+const IDLE: usize = 16;
+
 impl Client {
     pub fn new(url: impl Into<String>, token: Option<String>) -> Self {
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        // One for the whole app, so that a request uses a connection that is open already.
+        static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+            let config = ureq::Agent::config_builder().http_status_as_error(false);
+            config.max_idle_connections(IDLE).max_idle_connections_per_host(IDLE).build().into()
+        });
+        let agent = AGENT.clone();
         let url = url.into().trim_end_matches('/').to_owned();
         let owner = crate::cache::owner_of(&url, token.as_deref());
         Self { url, token, agent, owner, reads: Reads::Server }
@@ -215,7 +224,7 @@ impl Client {
             let version = response.headers().get("x-farstep-version").and_then(|version| version.to_str().ok());
             version::answered(&self.url, version);
         }
-        let reader = BufReader::new(response.into_body().into_reader());
+        let mut reader = BufReader::new(response.into_body().into_reader());
         if matches!(status.as_u16(), 401 | 403) {
             return Err(RpcError::Denied(format!("{tag}: HTTP {status}")));
         }
@@ -223,7 +232,7 @@ impl Client {
             return Err(RpcError::Transport(format!("{tag}: HTTP {status}")));
         }
 
-        for line in reader.lines() {
+        for line in reader.by_ref().lines() {
             let line = line.map_err(|e| RpcError::Transport(e.to_string()))?;
             if line.trim().is_empty() {
                 continue;
@@ -238,7 +247,11 @@ impl Client {
                         }
                     }
                 }
-                Message::Exit { exit: Exit::Success { value } } => return Ok(value),
+                Message::Exit { exit: Exit::Success { value } } => {
+                    // Only a connection whose answer was read to its end takes another request.
+                    let _ended = std::io::copy(&mut reader, &mut std::io::sink());
+                    return Ok(value);
+                }
                 Message::Exit { exit: Exit::Failure { cause } } => {
                     if let Some(older) = refused(&cause) {
                         version::mismatch(&self.url, older);

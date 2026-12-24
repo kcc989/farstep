@@ -1018,6 +1018,12 @@ pub fn navigate(s: &mut State, route: Route) {
     s.data.reviews.clear();
     s.data.explanations.clear();
     s.route = route.clone();
+    // A project that was not open before is in the list already, with the id of its chat.
+    if s.data.project.is_none()
+        && let Some(id) = s.route.project_id()
+    {
+        s.data.project = s.data.projects.iter().find(|project| project.id == id).cloned();
+    }
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
@@ -1043,23 +1049,33 @@ pub fn navigate(s: &mut State, route: Route) {
         live
     };
     follow_rows(&route, send.clone());
+    // The messages do not wait for the rest of the screen.
+    let known = thread_on_show(s);
+    if let Some(thread_id) = known.clone() {
+        let send = send.clone();
+        crate::config::spawn(move || follow_thread(&client(), thread_id, send));
+    }
     crate::config::spawn(move || {
         let client = client();
         let data = load(&client.clone().or_kept(), &route, false);
         crate::cache::save();
-        let thread_id = match &route {
+        let found = match &route {
             Route::Project(_) => data.project.as_ref().map(|project| project.orchestrator_id.clone()),
-            Route::Thread(_, thread_id) => Some(thread_id.clone()),
             _ => None,
         };
-        if !send(Update::Loaded(Box::new(data))) {
-            return;
-        }
-        if let Some(thread_id) = thread_id {
-            let _ended = client
-                .stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
+        if send(Update::Loaded(Box::new(data)))
+            && known.is_none()
+            && let Some(thread_id) = found
+        {
+            follow_thread(&client, thread_id, send);
         }
     });
+}
+
+/// Sends what the thread holds, then its news, until another screen is on show.
+fn follow_thread(client: &Client, thread_id: String, send: impl Fn(Update) -> bool) {
+    let _ended =
+        client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
 }
 
 /// Puts the last answers where there is nothing on show, until the Api answers.
@@ -1834,12 +1850,15 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         match update {
             Update::Connected(..) | Update::Unsent(..) => {}
             Update::Loaded(data) => {
-                // The kept messages stay until the thread's own come. Without the project, the
-                // person may not see them any more.
-                let kept = std::mem::take(&mut s.data.entries);
-                s.data = *data;
+                let before = std::mem::replace(&mut s.data, *data);
+                // The messages, kept or already from the server, are not part of a load. Without
+                // the project, the person may not see them any more.
                 if s.data.project.is_some() {
-                    s.data.entries = kept;
+                    s.data.entries = before.entries;
+                    s.data.making = before.making;
+                    if s.read {
+                        s.data.thread = before.thread.or(s.data.thread.take());
+                    }
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
@@ -2200,6 +2219,34 @@ pub fn client() -> Client {
     Client::new(crate::config::api_url(), crate::config::token())
 }
 
+/// Runs `job` next to the others of `scope`, for the same deployment as this thread.
+fn beside<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    job: impl FnOnce() -> T + Send + 'scope,
+) -> std::thread::ScopedJoinHandle<'scope, T> {
+    let here = crate::config::here();
+    scope.spawn(move || crate::config::on(here, job))
+}
+
+/// What a job of `beside` gave.
+fn done<T>(job: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Whose controls `route` shows, if it shows any.
+fn controls_payload(route: &Route, project: Option<&Project>) -> Option<GetControlsPayload> {
+    let (project_id, thread_id) = match route {
+        Route::Project(id) => (Some(id.clone()), project.map(|project| project.orchestrator_id.clone())),
+        Route::Thread(id, thread_id) => (Some(id.clone()), Some(thread_id.clone())),
+        Route::ProjectControls(id) => (Some(id.clone()), None),
+        Route::Plugins(project_id, Part::Skills) => (project_id.clone(), None),
+        // The effort from Settings, which a role with none of its own gets.
+        Route::Tools | Route::Models | Route::ProjectSettings(_) => (None, None),
+        _ => return None,
+    };
+    Some(GetControlsPayload { project_id, thread_id })
+}
+
 /// Fetches everything `route` shows. Blocking: run it off the UI thread, or in a headless scene.
 /// With `transcript`, it also reads what the thread on show holds so far; without, the caller
 /// follows the thread with `WatchThread`, which starts with the same.
@@ -2208,34 +2255,106 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     if !client.signed_in() {
         return Data { projects_read: Some(false), denied: true, loaded: true, ..Data::default() };
     }
-    // An Api that can't be reached leaves the screens empty; say why on stderr.
-    let projects = client.call::<ListProjects>(&()).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
-    let projects_read = Some(projects.is_ok());
-    // A new Mac with no server to reach has no deployment yet: it signs in first.
-    let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
-    let denied = matches!(projects, Err(RpcError::Denied(_))) || none_yet;
-    let projects = projects.unwrap_or_default();
-    let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
-    let mut data_out =
-        Data { projects, projects_read, denied, pending_memory: pending, loaded: true, ..Data::default() };
+    let project_id = route.project_id();
+    let of_project = || project_id.map(|id| GetProjectPayload { project_id: id.to_owned() });
+    let chat = if let Route::Project(id) = route { Some(id.as_str()) } else { None };
+    let thread = if let Route::Thread(project_id, thread_id) = route { Some((project_id, thread_id)) } else { None };
+    // All requests that need no other's answer go out together: each takes about 0.1 s, some
+    // much longer, and one after the other they held up each screen for seconds.
+    let mut data_out = std::thread::scope(|scope| {
+        let projects = beside(scope, || client.call::<ListProjects>(&()));
+        let pending = beside(scope, || client.call::<ListPendingMemory>(&Default::default()));
+        let project = beside(scope, || {
+            let project = of_project().and_then(|payload| client.call::<GetProject>(&payload).ok());
+            let controls = controls_payload(route, project.as_ref());
+            (project, controls.and_then(|payload| client.call::<GetControls>(&payload).ok()))
+        });
+        let threads = beside(scope, || {
+            let Some(project_id) = project_id else { return Default::default() };
+            let threads = client
+                .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
+                .unwrap_or_default();
+            let change_checks = chat.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
+            let checks = thread
+                .filter(|(_, id)| threads.iter().any(|known| known.id == **id && known.pr_url.is_some()))
+                .and_then(|(_, id)| {
+                    client.call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: id.clone() }).ok()
+                });
+            (threads, change_checks, checks.unwrap_or_default())
+        });
+        let merges = beside(scope, || project_id.and_then(|id| crate::merging::list(client, id)));
+        let goal = beside(scope, || chat.and_then(|id| crate::goals::read(client, id).ok().flatten()));
+        let auto_notice = beside(scope, || chat.and_then(|id| crate::auto_notice::read(client, id)));
+        let principles = beside(scope, || match route {
+            Route::Project(id) | Route::ProjectSettings(id) => crate::principles::read(client, id),
+            _ => None,
+        });
+        let project_memory = beside(scope, || {
+            let project_id = Some(project_id?.to_owned());
+            client.call::<ListMemory>(&ListMemoryPayload { project_id }).ok()
+        });
+        // Every screen: the sidebar shows who is signed in.
+        let me = beside(scope, || {
+            let me = client.call::<GetMe>(&()).ok()?;
+            note_time_zone(client);
+            Some(me.member)
+        });
+        // The controls editor lists the project's skills.
+        let customization = beside(scope, || {
+            let scope = match route {
+                Route::ProjectControls(id) | Route::Thread(id, _) | Route::Project(id) => Some(id.as_str()),
+                _ => customization_scope(route),
+            };
+            client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope?.to_owned() }).ok()
+        });
+        let reviews = beside(scope, || thread.and_then(|(project, id)| crate::reviews::list(client, project, id)));
+        let explanations = beside(scope, || thread.and_then(|(project, id)| crate::explain::list(client, project, id)));
+        // Every screen: the sidebar counts the ones to renew.
+        let credentials = beside(scope, || client.call::<ListCredentials>(&()));
+        let model_settings = beside(scope, || {
+            let shows = matches!(
+                route,
+                Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_)
+            );
+            if shows { crate::models::load(client) } else { None }
+        });
 
-    if let Some(project_id) = route.project_id().map(str::to_owned) {
-        data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
-        data_out.threads =
-            client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
-        data_out.merges = crate::merging::list(client, &project_id);
-        if let Route::Project(_) = route {
-            data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
-            data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
-            data_out.auto_notice = crate::auto_notice::read(client, &project_id);
+        // An Api that can't be reached leaves the screens empty; say why on stderr.
+        let projects = done(projects).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
+        // A new Mac with no server to reach has no deployment yet: it signs in first.
+        let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
+        let (project, controls) = done(project);
+        let (threads, change_checks, checks) = done(threads);
+        let project_memory = done(project_memory).unwrap_or_default();
+        let me = done(me);
+        Data {
+            projects_read: Some(projects.is_ok()),
+            denied: matches!(projects, Err(RpcError::Denied(_))) || none_yet,
+            projects: projects.unwrap_or_default(),
+            pending_memory: done(pending).map(|items| items.len()).unwrap_or(0),
+            loaded: true,
+            project,
+            controls,
+            threads,
+            change_checks,
+            checks,
+            merges: done(merges),
+            goal: done(goal),
+            auto_notice: done(auto_notice),
+            principles: done(principles),
+            memory_files: project_memory.len(),
+            project_memory,
+            person: me.as_ref().map(|me| me.name.clone()),
+            person_id: me.as_ref().map(|me| me.id.clone()),
+            me,
+            customization: done(customization),
+            reviews: done(reviews).unwrap_or_default(),
+            explanations: done(explanations).unwrap_or_default(),
+            credentials: done(credentials).unwrap_or_default(),
+            model_settings: done(model_settings),
+            ..Data::default()
         }
-        if let Route::Project(_) | Route::ProjectSettings(_) = route {
-            data_out.principles = crate::principles::read(client, &project_id);
-        }
-        data_out.project_memory =
-            client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
-        data_out.memory_files = data_out.project_memory.len();
-    }
+    });
 
     let thread_id = match route {
         Route::Project(_) => data_out.project.as_ref().map(|p| p.orchestrator_id.clone()),
@@ -2249,14 +2368,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         for event in events {
             apply(&mut data_out, event);
         }
-    }
-
-    if let Route::Thread(_, thread_id) = route
-        && data_out.thread.as_ref().is_some_and(|thread| thread.pr_url.is_some())
-    {
-        data_out.checks = client
-            .call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: thread_id.clone() })
-            .unwrap_or_default();
     }
 
     if let Route::Environment(_) = route {
@@ -2281,46 +2392,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    // Every screen: the sidebar shows who is signed in.
-    if let Ok(me) = client.call::<GetMe>(&()) {
-        data_out.person = Some(me.member.name.clone());
-        data_out.person_id = Some(me.member.id.clone());
-        data_out.me = Some(me.member);
-        note_time_zone(client);
-    }
-    if let Route::Project(id) | Route::Thread(id, _) = route {
-        let thread_id = match route {
-            Route::Thread(_, thread_id) => Some(thread_id.clone()),
-            _ => data_out.project.as_ref().map(|project| project.orchestrator_id.clone()),
-        };
-        data_out.controls =
-            client.call::<GetControls>(&GetControlsPayload { project_id: Some(id.clone()), thread_id }).ok();
-    }
-    if let Route::ProjectControls(id) = route {
-        let payload = GetControlsPayload { project_id: Some(id.clone()), thread_id: None };
-        data_out.controls = client.call::<GetControls>(&payload).ok();
-    }
-    if let Route::Plugins(project_id, Part::Skills) = route {
-        let payload = GetControlsPayload { project_id: project_id.clone(), thread_id: None };
-        data_out.controls = client.call::<GetControls>(&payload).ok();
-    }
-    if let Route::Tools | Route::Models = route {
-        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
-    }
-    // The controls editor lists the project's skills.
-    if let Route::ProjectControls(id) | Route::Thread(id, _) | Route::Project(id) = route {
-        data_out.customization = client.call::<ListCustomizations>(&GetProjectPayload { project_id: id.clone() }).ok();
-    }
-
-    if let Some(scope) = customization_scope(route) {
-        data_out.customization =
-            client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope.to_owned() }).ok();
-    }
-
-    if let Route::Thread(project_id, thread_id) = route {
-        data_out.reviews = crate::reviews::list(client, project_id, thread_id).unwrap_or_default();
-        data_out.explanations = crate::explain::list(client, project_id, thread_id).unwrap_or_default();
-    }
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
         data_out.run_notes = crate::reviews::run_notes(client, project_id);
@@ -2357,8 +2428,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
-    // Every screen: the sidebar counts the ones to renew.
-    data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
     match route {
         Route::Tools => crate::integrations::load(client, &mut data_out),
         Route::Account => crate::account::load(client, &mut data_out),
@@ -2372,14 +2441,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.plan_usage = client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok();
         data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).ok();
     }
-    if matches!(route, Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_))
-    {
-        data_out.model_settings = crate::models::load(client);
-    }
     if matches!(route, Route::ProjectSettings(_)) {
         data_out.model_efforts = client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default();
-        // The effort from Settings, which a role with none of its own gets.
-        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
     }
     data_out
 }

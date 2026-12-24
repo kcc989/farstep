@@ -98,6 +98,7 @@ import { ForgetMessages } from "../client/Transcripts.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
+import { firstRow, NearOldest } from "../client/Older.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
@@ -267,6 +268,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   AnsweredAside: { answer: Schema.NullOr(Schema.String) },
   /** Show more or less of the agent's work. */
   CycledDetail: {},
+  /** The reader comes near the oldest row on the page, or needs them all to search. */
+  NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
   ClickedLand: {},
   ToggledAutoFix: { on: Schema.Boolean },
@@ -1694,6 +1697,8 @@ const Editing = Schema.Struct({
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
 type TurnUi = {
   readonly detail: Detail;
+  /** As in the page's model. */
+  readonly older: number;
   readonly copied: string | null;
   /** The open menu, as in the page's model. */
   readonly menu: string | null;
@@ -3100,6 +3105,14 @@ const promptForm = (h: H, form: PromptForm) =>
 
 /* ---------- Page ---------- */
 
+/** Above the first row on the page, while there are older ones. Each step has its own. */
+const olderMark = (h: H, first: number) =>
+  h.div
+    .key(`older-${first}`)
+    .class("transcript-older")
+    .attr("aria-hidden", "true")
+    .onMount(NearOldest().pipe(Mount.map((all) => ThreadPageMessage.NearedOldest({ all }))));
+
 /** A worker's transcript, or a standalone chat's: replies, folded steps, reports and notes. */
 const transcript = (
   h: H,
@@ -3139,7 +3152,10 @@ const transcript = (
       block.calls.length > 0,
   );
 
-  return shown.map((block, index) => {
+  const first = firstRow(shown.length, ui.older);
+
+  const rows = shown.slice(first).map((block, at) => {
+    const index = first + at;
     const next = shown[index + 1];
 
     // Text between two steps of one turn: its tools float, so they take no room in the turn.
@@ -3300,6 +3316,8 @@ const transcript = (
           : turnTools(h, block, ui, block === lastReply, again),
       );
   });
+
+  return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
 
 /* ---------- Project chat: messages and the threads that hang under them ---------- */
@@ -3457,6 +3475,8 @@ const timeTitle = (at: number) =>
   });
 
 type ChatUi = {
+  /** As in the page's model. */
+  readonly older: number;
   readonly menu: string | null;
   readonly copied: string | null;
   /** The id of the person signed in. */
@@ -3592,7 +3612,11 @@ const chatTranscript = (
 
   const items = chatItemsOf(entries);
 
-  return items.map((item, index) => {
+  const first = firstRow(items.length, ui.older);
+
+  const rows = items.slice(first).map((item, at) => {
+    const index = first + at;
+
     switch (item.kind) {
       case "user":
         return h.div
@@ -3711,6 +3735,8 @@ const chatTranscript = (
           );
     }
   });
+
+  return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
 
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
@@ -3829,6 +3855,8 @@ export const ThreadPageNoDeps = Html.component({
     /** A side question over the chat, with its answer; it is not part of the thread. */
     aside: Schema.NullOr(Aside),
     detail: Detail,
+    /** How many more steps of older rows are on the page (client/Older.ts). */
+    older: Schema.Number,
   }),
   message: ThreadPageMessage,
   events: ThreadPageEvents,
@@ -3957,6 +3985,8 @@ export const ThreadPageNoDeps = Html.component({
     confirmDelete: false,
     aside: null,
     detail: detail(),
+    // A link to one message needs it on the page.
+    older: globalThis.location.hash.startsWith("#m-") ? Infinity : 0,
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
@@ -4302,6 +4332,7 @@ export const ThreadPageNoDeps = Html.component({
         slashIndex: 0,
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
+    NearedOldest: ($, { all }) => $.evolve({ older: all ? Infinity : $.model.older + 1 }),
     ToggledAside: ($) =>
       $.evolve({
         aside:

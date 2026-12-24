@@ -794,6 +794,16 @@ const ProjectEvents = UiSchema.TaggedEnum({
   Beside: { projectId: Schema.String, threadId: Schema.String },
 });
 
+const projectChat = (h: Html.H<typeof ProjectMessage.Type>, project: Project) =>
+  ThreadPage(h, {
+    fallback: untilLoaded(h),
+    key: project.orchestratorId,
+    props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId) },
+    onEmit: {
+      Beside: ({ projectId, threadId }) => ProjectMessage.OpenedBeside({ projectId, threadId }),
+    },
+  });
+
 export const ProjectPage = Html.component({
   name: "ProjectPage",
   props: Schema.Struct({ projectId: Schema.String }),
@@ -805,6 +815,8 @@ export const ProjectPage = Html.component({
       query: GetProject,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
+    // The sidebar has these already: a project that opens for the first time shows its chat at once.
+    projects: { query: ListProjects, args: () => ({}) },
   },
 })
   .make({
@@ -815,19 +827,19 @@ export const ProjectPage = Html.component({
     },
     view: (h) =>
       AsyncResult.match(h.queries.project, {
-        onInitial: () => h.div.class("thread-loading").children("Loading project"),
+        onInitial: () => {
+          const listed = AsyncResult.getOrElse(
+            h.queries.projects,
+            (): ReadonlyArray<Project> => [],
+          ).find((project) => project.id === h.props.projectId);
+
+          return listed === undefined
+            ? h.div.class("thread-loading").children("Loading project")
+            : projectChat(h, listed);
+        },
         onFailure: () =>
           h.div.class("thread-loading").children("This project could not be loaded."),
-        onSuccess: ({ value }) =>
-          ThreadPage(h, {
-            fallback: untilLoaded(h),
-            key: value.orchestratorId,
-            props: { projectId: value.id, threadId: ThreadId.make(value.orchestratorId) },
-            onEmit: {
-              Beside: ({ projectId, threadId }) =>
-                ProjectMessage.OpenedBeside({ projectId, threadId }),
-            },
-          }),
+        onSuccess: ({ value }) => projectChat(h, value),
       }),
   })
-  .pipe(Component.provide(GetProject.layer));
+  .pipe(Component.provide([GetProject.layer, ListProjects.layer]));
