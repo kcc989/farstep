@@ -25,6 +25,7 @@ mod mcp;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
 mod page;
 pub mod parts;
@@ -140,6 +141,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(share)
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, cx.window_height()))
+        .children(model_menu::view(s, &p))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.

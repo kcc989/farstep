@@ -4838,10 +4838,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }).pipe(asApiError),
 
           ListThreads: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.threads())),
+            projectOf(payload.projectId).pipe(
+              // The list does not wait for the Git hosts: the next one has the news.
+              Effect.tap((stub) => exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore))),
+              Effect.flatMap((stub) => stub.threads()),
+            ),
 
           WatchThread: (payload) =>
-            Stream.unwrap(threadOf(payload.threadId).pipe(Effect.map(({ stub }) => stub.watch(0)))),
+            Stream.unwrap(
+              threadOf(payload.threadId).pipe(
+                Effect.tap(({ stub }) =>
+                  exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore)),
+                ),
+                Effect.map(({ stub }) => stub.watch(0)),
+              ),
+            ),
 
           SendMessage: (payload) =>
             Effect.gen(function* () {

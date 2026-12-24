@@ -197,7 +197,14 @@ export interface Deps {
       readonly allowed: ReadonlyArray<Answered>;
       readonly denied: ReadonlyArray<Answered>;
     },
+    /** The MCP App whose page makes the call, and not the agent. */
+    app?: string,
   ) => Effect.Effect<Opinion, never, RuntimeContext>;
+  /**
+   * Nobody answers questions in this chat (a review agent). Its Allow is Farstep's choice and
+   * not a person's, so auto mode checks these calls too, and a stop is final.
+   */
+  readonly unattended: Effect.Effect<boolean, never, RuntimeContext>;
   /** Queue a message for the agent, shown as `shown`. */
   readonly enqueue: (
     requestId: string,
@@ -222,6 +229,10 @@ const shownOf = (input: string, limit: number) =>
   input.length <= limit
     ? input
     : `${input.slice(0, limit)}\n… ${input.length - limit} more characters are not shown.`;
+
+/** What one yes to the page of an MCP App allows. Not good for a call of the agent. */
+const appGrant = (app: string, name: string, input: string) =>
+  Effect.map(grantFor(name, input), (grant) => `app:${app}|${grant}`);
 
 export const make = (deps: Deps) => {
   // One at a time: two calls of one program must not both use a single approval.
@@ -269,9 +280,13 @@ export const make = (deps: Deps) => {
   /** Auto mode stopped a call: the owner can still allow it, and the agent hears why. */
   const stop = (tool: string, input: string, reason: string, program: string | undefined) =>
     Effect.gen(function* () {
+      const why = `Auto mode stopped this call. ${reason}`;
+
+      if (yield* deps.unattended)
+        return refuse(`${why} Nobody can allow it here. Go on without it, and say so at the end.`);
+
       const grant = yield* grantFor(tool, input);
       const open = yield* waits;
-      const why = `Auto mode stopped this call. ${reason}`;
 
       if (open.some((item) => item.grant === grant))
         return refuse(`${why} The owner has this question already. ${AFTER_STOP}`);
@@ -336,7 +351,9 @@ export const make = (deps: Deps) => {
 
       const rule = ruleFor(controls, tool);
 
-      if (rule === "allow" || grants.always.includes(tool)) return ALLOW;
+      if (rule === "allow") return (yield* deps.unattended) ? null : ALLOW;
+
+      if (grants.always.includes(tool)) return ALLOW;
 
       if (grants.alike?.some((item) => item.tool === tool && item.input === input) === true)
         return ALLOW;
@@ -402,12 +419,24 @@ export const make = (deps: Deps) => {
       return yield* ask(tool, input, PLAN_LIMIT, single);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
-  /**
-   * Whether the page of an MCP App may call a tool of its server now, by the same controls as
-   * the agent. An "ask" files an Approval and refuses this call; the page calls again after a
-   * yes. One question of a page at a time, and its single approvals are not the agent's.
-   */
-  const gateApp = (app: string, server: string, tool: string, input: string) =>
+  /** File the question about a call of a page: one at a time for each App. */
+  const askForApp = (app: string, name: string, input: string, reason: string | null) =>
+    Effect.gen(function* () {
+      if ((appDenials.get(app) ?? 0) >= APP_DENIAL_LIMIT)
+        return refuse(`The owner did not allow ${name}.`);
+
+      const asked = yield* deps.kv.list(PendingApproval, "appr:");
+
+      if (!asked.some(([, item]) => item.app === app))
+        yield* ask(name, input, INPUT_LIMIT, yield* appGrant(app, name, input), app, reason);
+
+      return refuse(
+        `${name} needs the owner's approval. The question is in the chat: try again after they allow it.`,
+      );
+    });
+
+  /** What the owner's rules and yeses say about a call of a page, or null for auto mode. */
+  const byRuleForApp = (app: string, server: string, tool: string, input: string) =>
     Effect.gen(function* () {
       const controls = yield* deps.controls;
       const name = mcpToolKey(server, tool);
@@ -418,9 +447,9 @@ export const make = (deps: Deps) => {
 
       const grants = yield* deps.grants;
 
-      if (verdict === "allow" || grants.always.includes(name)) return ALLOW;
+      if (ruleFor(controls, name) === "allow" || grants.always.includes(name)) return ALLOW;
 
-      const single = `app:${app}|${yield* grantFor(name, input)}`;
+      const single = yield* appGrant(app, name, input);
 
       if (grants.once.includes(single)) {
         yield* deps.saveGrants({ ...grants, once: grants.once.filter((item) => item !== single) });
@@ -428,18 +457,34 @@ export const make = (deps: Deps) => {
         return ALLOW;
       }
 
-      if ((appDenials.get(app) ?? 0) >= APP_DENIAL_LIMIT)
-        return refuse(`The owner did not allow ${tool}.`);
-
-      const asked = yield* deps.kv.list(PendingApproval, "appr:");
-
-      if (!asked.some(([, item]) => item.app === app))
-        yield* ask(name, input, INPUT_LIMIT, single, app);
-
-      return refuse(
-        `${tool} needs the owner's approval. The question is in the chat: try again after they allow it.`,
-      );
+      return verdict === "ask" ? yield* askForApp(app, name, input, null) : null;
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+  /**
+   * Whether the page of an MCP App may call a tool of its server now, by the same controls and
+   * the same check as the agent. A question refuses this call; the page calls again after a
+   * yes. One question of a page at a time, and its single approvals are not the agent's.
+   */
+  const gateApp = (app: string, server: string, tool: string, input: string) =>
+    Effect.gen(function* () {
+      const ruled = yield* byRuleForApp(app, server, tool, input);
+
+      if (ruled !== null) return ruled;
+
+      const name = mcpToolKey(server, tool);
+
+      if (isSafe(name, input)) return ALLOW;
+
+      const { alike = [], denied = [] } = yield* deps.grants;
+      const opinion = yield* deps.judge(name, input, { allowed: alike, denied }, server);
+
+      return opinion.kind === "run"
+        ? ALLOW
+        : yield* askForApp(app, name, input, opinion.reason).pipe(
+            Effect.orDie,
+            Semaphore.withPermit(lock),
+          );
+    });
 
   const answer = (approvalId: string, given: Decision, reason = "") =>
     Effect.gen(function* () {

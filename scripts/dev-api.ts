@@ -152,6 +152,7 @@ import {
   type ThreadShare,
   type ThreadSummary,
   type WaitingMessage,
+  changesOf,
   withChanges,
   mcpAppMessage,
 } from "@farstep/contract/Thread";
@@ -2264,6 +2265,35 @@ addThread(both, [
     id: "two2",
     at: now - 4 * MINUTE,
     text: "The endpoint has its new name in both repositories. Merge the service first.",
+  }),
+]);
+
+/** One whose pull request someone closed on the host without a merge. */
+const closedThere = withChanges(
+  summary("thr_closed", "Show the route in the chat", "Idle", 5, {
+    branch: "farstep/show-the-route",
+  }),
+  changesOf(both)
+    .slice(0, 1)
+    .map((change) => ({
+      ...change,
+      branch: "farstep/show-the-route",
+      state: "closed",
+      url: "https://github.com/kcc989/farstep/pull/19",
+    })),
+);
+
+addThread(closedThere, [
+  Entry.cases.User.make({ id: "cl1", at: now - 30 * MINUTE, text: "Show the route in the chat." }),
+  Entry.cases.Assistant.make({
+    id: "cl2",
+    at: now - 25 * MINUTE,
+    text: "The route shows above each answer. The pull request is open.",
+  }),
+  Entry.cases.Notice.make({
+    id: "cl3",
+    at: now - 5 * MINUTE,
+    text: "The pull request https://github.com/kcc989/farstep/pull/19 was closed without merging.",
   }),
 ]);
 

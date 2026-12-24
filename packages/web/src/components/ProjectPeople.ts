@@ -309,13 +309,31 @@ export const ProjectPeoplePage = Html.component({
         others: ReadonlyArray<Person>,
         add: (id: string) => typeof Message.Type,
       ) =>
-        others.length === 0
-          ? null
-          : h.div
-              .class("setting")
-              .children(
-                h.h2.class("setting-title").children(title),
-                h.div
+        h.div
+          .class("setting")
+          .children(
+            h.h2.class("setting-title").children(title),
+            others.length === 0
+              ? h.div
+                  .class("setting-list")
+                  .children(
+                    h.p
+                      .class("setting-sub")
+                      .children(
+                        admin
+                          ? "There is nobody else to add. Invite people in Settings > Team."
+                          : "There is nobody else to add. Ask an admin to invite people in Settings > Team.",
+                      ),
+                    admin
+                      ? h.div.children(
+                          h.a
+                            .class("button button-small")
+                            .attr("href", AppRoute.Team.href())
+                            .children("Invite people"),
+                        )
+                      : null,
+                  )
+              : h.div
                   .class("setting-list")
                   .children(
                     others.map((person) =>
@@ -333,7 +351,7 @@ export const ProjectPeoplePage = Html.component({
                       ),
                     ),
                   ),
-              );
+          );
 
       const shareForm = (project: Project) => {
         const what = project.kind === "conversation" ? "chat" : "project";
