@@ -14,6 +14,7 @@ import { Command, Query } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
 import { keepDraft, readDraft } from "./Drafts.ts";
 import { SendResult } from "./Feeds.ts";
+import { readFile } from "./Files.ts";
 import { FilesTag, ThreadsTag } from "./Rpc.ts";
 import * as Session from "./Session.ts";
 
@@ -26,8 +27,6 @@ export const StagedFile = Schema.Struct({
   name: Schema.String,
   size: Schema.Number,
   contentType: Schema.String,
-  /** An object URL for an image preview, or null. */
-  preview: Schema.NullOr(Schema.String),
   /** Where the file is already stored, when it comes from a message that was taken back. */
   stored: Schema.optionalKey(Schema.String),
 });
@@ -35,6 +34,30 @@ export const StagedFile = Schema.Struct({
 export type StagedFile = typeof StagedFile.Type;
 
 const staged = new Map<string, File>();
+
+const STAGED = "staged:";
+
+/** A file in the composer as an attachment, so that it shows and opens as a sent one does. */
+export const attachmentOf = (file: StagedFile): Attachment => ({
+  // The name at the end says how the file shows, as in storage.
+  path: file.stored ?? `${STAGED}${file.id}/${file.name}`,
+  name: file.name,
+  contentType: file.contentType,
+  size: file.size,
+});
+
+/** A file that waits in the composer is not in storage: there is nothing to download. */
+export const isStored = ({ path }: Attachment) => !path.startsWith(STAGED);
+
+/** The bytes of an attachment: from the composer before it is sent, else from storage. */
+export const readAttachment = (projectId: string, path: string) =>
+  Effect.suspend((): ReturnType<typeof readFile> => {
+    const waiting = path.startsWith(STAGED)
+      ? staged.get(path.slice(STAGED.length).split("/")[0] ?? "")
+      : undefined;
+
+    return waiting === undefined ? readFile(projectId, path) : Effect.succeed(waiting);
+  });
 
 /** A failure that names its own error class is for the console, not for the person. */
 const isTechnical = (text: string) => /^\w*Error\b|\bTransport error\b/.test(text);
@@ -95,7 +118,6 @@ export const StageFiles = Command.make(
           name: nameOf(file, index),
           size: file.size,
           contentType: file.type || "application/octet-stream",
-          preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
         };
       });
 
@@ -117,7 +139,6 @@ export const stagedAgain = (attachments: ReadonlyArray<Attachment>): ReadonlyArr
     name: item.name,
     size: item.size,
     contentType: item.contentType,
-    preview: null,
     stored: item.path,
   }));
 
@@ -128,8 +149,6 @@ export const UnstageFile = Command.make(
   ({ file }) =>
     Effect.sync(() => {
       staged.delete(file.id);
-
-      if (file.preview !== null) URL.revokeObjectURL(file.preview);
     }),
 );
 
@@ -207,11 +226,7 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
               Effect.mapError(reasonOf),
             );
 
-          for (const file of files) {
-            staged.delete(file.id);
-
-            if (file.preview !== null) URL.revokeObjectURL(file.preview);
-          }
+          for (const file of files) staged.delete(file.id);
         }).pipe(
           // The person may have opened another chat meanwhile: the text waits in this one.
           Effect.tapCause(() =>
@@ -238,19 +253,10 @@ export class AttachmentUrl extends Query.Service<AttachmentUrl>()("farstep/Attac
 }) {
   static readonly layer = this.toLayer(
     Effect.succeed(({ projectId, path }) =>
-      Effect.gen(function* () {
-        const response = yield* Effect.tryPromise(() =>
-          fetch(fileUrl(projectId, path), { headers: authorization() }),
-        ).pipe(Effect.mapError(() => "not loaded"));
-
-        if (!response.ok) return yield* Effect.fail("not loaded");
-
-        const blob = yield* Effect.tryPromise(() => response.blob()).pipe(
-          Effect.mapError(() => "not loaded"),
-        );
-
-        return URL.createObjectURL(blob);
-      }),
+      readAttachment(projectId, path).pipe(
+        Effect.map((blob) => URL.createObjectURL(blob)),
+        Effect.mapError(() => "not loaded"),
+      ),
     ),
   );
 }

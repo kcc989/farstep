@@ -12,7 +12,7 @@ import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
 import { AwaitChatTitle } from "../client/ChatTitle.ts";
@@ -30,7 +30,8 @@ import {
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { stagedFiles } from "./Attachments.ts";
+import { FilesNear } from "../client/FilesNear.ts";
+import { dropHint, stagedFiles } from "./Attachments.ts";
 import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
 import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
 import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
@@ -120,6 +121,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** Files are dragged somewhere over the window, or no more. */
+  DraggedFiles: { here: Schema.Boolean },
   /** Voice input: words for the draft, or why there are none. */
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
@@ -136,6 +139,8 @@ export const NewChatPage = Html.component({
     slashClosed: Schema.Boolean,
     files: Schema.Array(StagedFile),
     dragging: Schema.Boolean,
+    /** Files are dragged somewhere over the window. */
+    filesNear: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     /** The picked model as "credentialId|model"; null until a pick or a saved one. */
     picked: Schema.NullOr(Schema.String),
@@ -190,6 +195,7 @@ export const NewChatPage = Html.component({
       slashClosed: false,
       files: [],
       dragging: false,
+      filesNear: false,
       error: null,
       picked: readNewChatModel(),
       onboarding: readOnboarding(),
@@ -250,6 +256,7 @@ export const NewChatPage = Html.component({
           UnstageFile.make({ file }).pipe(Command.asNoop),
         ),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+      DraggedFiles: ($, { here }) => $.evolve({ filesNear: here }),
       Dictated: ($, { text, error }) =>
         $.evolve({ draft: (draft) => withHeard(draft, text), error }),
       LoadedSetup: ($) => {
@@ -310,7 +317,15 @@ export const NewChatPage = Html.component({
 
       const hasNone = model.draft === "/" && customizations !== null && rows.length === 0;
 
-      return h.section.class("page new-chat").children(
+      // A file dropped anywhere on the page goes to the message box, which says so (`dropHint`).
+      const page = h.section
+        .class("page new-chat")
+        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+        .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
+        .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
+        .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }));
+
+      return page.children(
         model.onboarding === "seen"
           ? setupCard(h, {
               credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
@@ -329,11 +344,8 @@ export const NewChatPage = Html.component({
           .on("submit", submit, { preventDefault: true })
           .children(
             h.div
-              .class("composer", model.dragging && "composer-over")
-              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-              .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
-              .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
-              .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
+              .class("composer")
+              .onMount(FilesNear().pipe(Mount.map((here) => NewChatMessage.DraggedFiles({ here }))))
               .children(
                 hasNone && !model.slashClosed
                   ? h.p
@@ -347,7 +359,7 @@ export const NewChatPage = Html.component({
                 rows.length === 0
                   ? null
                   : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
-                stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
+                stagedFiles(h, "", model.files, (file) => NewChatMessage.RemovedFile({ file })),
                 h.div.class("composer-row").children(
                   PlusMenu(h, {
                     key: "plus",
@@ -409,6 +421,7 @@ export const NewChatPage = Html.component({
                     .disabled(model.draft.trim() === "" && model.files.length === 0)
                     .children(icon(h, "arrowUp", 16, 2.4)),
                 ),
+                dropHint(h, model),
               ),
             h.div.class("composer-foot").children(
               model.error === null

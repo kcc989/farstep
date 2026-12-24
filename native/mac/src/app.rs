@@ -304,6 +304,9 @@ pub struct State {
     pub send_error: Option<String>,
     /// Files waiting in the composer.
     pub staged: Vec<Staged>,
+    /// Files from another app are dragged over the window, and over this side of it.
+    pub files_near: bool,
+    pub files_over: bool,
     /// Decodes attachment images; made with the app's waker.
     pub images: Option<rune::ImageCache>,
     /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
@@ -632,6 +635,8 @@ impl Default for State {
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
+            files_near: false,
+            files_over: false,
             images: None,
             thumbs: HashMap::new(),
             thumbs_asked: HashSet::new(),
@@ -777,6 +782,8 @@ pub enum Update {
     Thumb(String, Vec<u8>),
     /// A small picture for a list: its key, size and RGBA pixels.
     Small(String, u32, u32, Vec<u8>),
+    /// What a job of the open file of a message brought back, by its path.
+    Preview(String, crate::preview::News),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
     /// What a job of the card of this project's goal brought back.
@@ -1480,7 +1487,7 @@ pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
             && let Ok(bytes) = std::fs::read(&file.path)
         {
             let image = image_cache(s).load(bytes);
-            s.thumbs.insert(format!("staged:{}", file.id), image);
+            s.thumbs.insert(crate::preview::staged_key(file), image);
         }
     }
     s.staged.extend(kept);
@@ -1994,6 +2001,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
             Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
             Update::Catalog(catalog) => crate::slash::got_catalog(s, catalog),

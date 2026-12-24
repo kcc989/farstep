@@ -32,6 +32,7 @@ mod page;
 pub mod parts;
 mod plugins;
 mod preferences;
+mod preview;
 mod principles;
 mod projects;
 mod prose;
@@ -52,13 +53,13 @@ mod usage;
 mod user_menu;
 mod window;
 
-use rune::{Cx, El, col, row};
+use rune::{Cx, El, Tx, col, row};
 
 pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
 use self::parts::icon_button;
-use crate::app::{Route, State};
-use crate::beside::point;
+use crate::app::{Route, State, stage_files};
+use crate::beside::{on_side, point};
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::sizes::{self, Part};
@@ -141,7 +142,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(usage)
         .children(share)
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
-        .children(layer::view(s, &p, cx.window_height()))
+        .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
 }
 
@@ -172,7 +173,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Automations(_) => col(),
     };
 
-    col()
+    let side = col()
         .key(s.at("side"))
         .grow(1.0)
         .flex_basis(0.0)
@@ -183,7 +184,15 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
                 point(s, right);
             }
         })
-        .child(sheet)
+        .child(sheet);
+    // Files dropped anywhere on a chat go to its message box, which says so (`drop_hint`).
+    if s.data.denied || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
+        return side;
+    }
+    side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
+        on_side(s, right, |s| stage_files(s, paths));
+    })
+    .on_drop_hover(move |s: &mut State, over, _| s.side(right).files_over = over)
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads.

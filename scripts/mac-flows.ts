@@ -28,6 +28,9 @@ const FLOWS = {
   automations: { scene: "automations", shows: "Automations" },
   routine: { scene: "automations", shows: "Not run yet" },
   context: { scene: "chat", shows: "Context" },
+  "drop-files": { scene: "home", shows: "notes.md" },
+  // Only the open file shows its size.
+  "file-preview": { scene: "thread", shows: "48.2 KB" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },

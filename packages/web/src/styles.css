@@ -7138,8 +7138,8 @@ input.search-input:focus {
   height: auto;
 }
 
-.msg-shared .attach-thumb-wait,
-.msg-agent .attach-thumb-wait {
+.msg-shared .attach-wait,
+.msg-agent .attach-wait {
   width: 360px;
   height: 240px;
 }
@@ -7170,11 +7170,17 @@ input.search-input:focus {
   white-space: pre-wrap;
 }
 
+.attach-item {
+  max-width: 100%;
+}
+
 .attach-thumb {
   display: grid;
   overflow: hidden;
   width: 120px;
   height: 120px;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-card);
   background: var(--sunken);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -7186,6 +7192,13 @@ input.search-input:focus {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.attach-wait {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
 }
 
 .attach-chip {
@@ -7202,12 +7215,11 @@ input.search-input:focus {
   gap: 8px;
 }
 
-button.attach-chip {
-  cursor: pointer;
+.attach-chip {
   transition: background-color var(--duration) var(--easing);
 }
 
-button.attach-chip:hover {
+.attach-chip:hover {
   background: var(--sunken);
 }
 
@@ -7233,7 +7245,7 @@ button.attach-chip:hover {
   position: relative;
 }
 
-.attach-staged-image .attach-thumb {
+.attach-staged .attach-thumb {
   width: 56px;
   height: 56px;
 }
@@ -7278,11 +7290,123 @@ button.attach-chip:hover {
   clip-path: inset(50%);
 }
 
-.composer-over {
-  box-shadow:
-    var(--shadow-composer),
-    0 0 0 2px var(--ink-3);
+/* Files are dragged over the window: the message box says that they go here. */
+.drop-hint {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border: 2px dashed var(--ink-3);
+  border-radius: inherit;
+  background: var(--raised);
+  color: var(--ink-2);
+  font: 500 14px/1 var(--font-sans);
+  gap: 8px;
+  inset: 0;
+  pointer-events: none;
 }
+
+.drop-hint-over {
+  border-style: solid;
+  border-color: var(--ink);
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+/* ---------- A file of a message, over the app ---------- */
+
+.file-preview {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.file-preview[open] {
+  display: grid;
+  place-items: center;
+}
+
+/* The scrim of the app is in its place. */
+.file-preview::backdrop {
+  background: transparent;
+}
+
+.file-preview-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  overflow: hidden;
+  width: min(860px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  flex-direction: column;
+  border-radius: 20px;
+  background: var(--sheet);
+  box-shadow: var(--e2);
+}
+
+/* As wide as its picture, and wide enough for the name. */
+.file-preview-picture {
+  width: auto;
+  min-width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+
+.file-preview-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 10px 12px 10px 20px;
+  gap: 4px;
+}
+
+.file-preview-name {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preview-size {
+  flex: 1;
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.file-preview-body {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 20px 20px;
+}
+
+.file-preview-picture .file-preview-body {
+  display: grid;
+  overflow: hidden;
+  padding: 0 12px 12px;
+  place-items: center;
+}
+
+.file-preview-picture .file-preview-body img {
+  max-width: 100%;
+  max-height: calc(100dvh - 48px - 56px - 12px);
+  border-radius: var(--radius-control);
+  object-fit: contain;
+}
+
+.file-preview-picture .attach-wait {
+  min-height: 200px;
+}
+
 /* Composer menus: / commands and MCP prompts, @ resources */
 
 .slash-menu {
@@ -11147,6 +11271,7 @@ a.game:hover .game-logo-image img {
 }
 
 .auth-sheet,
+.file-preview-sheet,
 .ps-window {
   transition:
     opacity 200ms var(--ease-out),
@@ -11284,6 +11409,7 @@ a.game:hover .game-logo-image img {
     .tools-popover,
     .sheet-scrim,
     .auth-sheet,
+    .file-preview-sheet,
     .ps-window
   ) {
   transition: none;

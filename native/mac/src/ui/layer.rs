@@ -43,7 +43,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
     ),
 ];
 
-fn close(s: &mut State) {
+pub fn close(s: &mut State) {
     s.layer = None;
 }
 
@@ -204,8 +204,8 @@ fn delete(p: &Palette, name: &str) -> El {
         )
 }
 
-/// `height` is the window's.
-pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
+/// `width` and `height` are the window's.
+pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let layer = s.layer.as_ref()?;
     if let Layer::User { leaving } = layer {
         return Some(super::user_menu::view(s, p, leaving.as_ref()).key("layer").modal(true, close));
@@ -217,6 +217,7 @@ pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
         Layer::User { .. } => return None,
+        Layer::File(file) => super::preview::view(s, p, file, width, height),
         Layer::Look(id) => super::look::picker(p, s.data.projects.iter().find(|project| project.id == *id)?),
     };
     let panel = panel.key("layer").modal(true, close);
