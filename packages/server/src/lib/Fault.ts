@@ -84,6 +84,14 @@ export const ended = (error: string): Fault => {
   };
 };
 
+/** Stop in a workspace that runs no command any more. */
+export const HUNG: Fault = {
+  title: "The workspace did not answer, so Farstep restarted it",
+  hint: "Files that were not saved or committed since the last turn can be missing.",
+  detail: null,
+  retry: false,
+};
+
 /** A turn that ended with no text from the model and no error. */
 export const NO_REPLY: Fault = {
   title: "The model did not reply",

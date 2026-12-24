@@ -68,6 +68,7 @@ import {
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Match from "effect/Match";
@@ -156,6 +157,7 @@ import {
   vendorHosts,
 } from "./lib/Props.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
+import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import { type After, MergeResult, type Ticket } from "./lib/MergeQueue.ts";
@@ -604,6 +606,16 @@ const RESTED_KEY = "box:rested";
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
 
+/** The clones, the setup script (`SetupCache.SETUP_MINUTES`) and the save of what it made. */
+const PREPARE_LIMIT = Duration.minutes(SetupCache.SETUP_MINUTES + 15);
+
+/** Longer than the tool or the command that sets a limit of its own in the workspace. */
+const AGENT_LIMIT = Duration.seconds(WorkspaceTools.COMMAND_SECONDS.most + 60);
+const SHELL_LIMIT = Duration.seconds(ShellCommand.LIMIT_SECONDS + 60);
+
+/** How long Stop waits for the agent to end before Farstep looks at the workspace. */
+const STOP_LIMIT = Duration.seconds(15);
+
 /** Shell: what runs after this is the project's setup, which is not a git step of Farstep. */
 const NO_STEP = "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0";
 
@@ -916,12 +928,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.orElseSucceed(() => null),
       );
 
-    const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
+    const shIn = (
+      script: string,
+      env?: Readonly<Record<string, string>>,
+      limit?: Duration.Duration,
+    ) =>
       Box.sh(
         box,
         // The login shell sets its own PATH, which has none of the image's commands.
         `export PATH="/opt/farstep/bin:/root/.local/bin:$PATH"; cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
         env,
+        limit,
       ).pipe(
         Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
         Effect.mapError(
@@ -1519,6 +1536,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 `touch ${READY_FILE}`,
               ].join("\n"),
               env,
+              PREPARE_LIMIT,
             ),
           );
         }
@@ -1554,6 +1572,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `touch ${READY_FILE}`,
             ].join("\n"),
             env,
+            PREPARE_LIMIT,
           ),
         );
       };
@@ -1851,7 +1870,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 Fault.notice(
                   Fault.missing(
                     "The workspace setup failed",
-                    "The agent works without what the setup did not finish.",
+                    `${made.stderr.includes(SetupCache.SETUP_STOPPED) ? `Farstep stopped it after ${SetupCache.SETUP_MINUTES} minutes. ` : ""}The agent works without what the setup did not finish.`,
                     made.stderr,
                   ),
                 ),
@@ -1910,7 +1929,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           code: codeAt,
-          sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
+          sh: (script) =>
+            ensureContainer(provider).pipe(Effect.andThen(shIn(script, undefined, AGENT_LIMIT))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
           mcp: {
             servers: mcpServers,
@@ -3105,7 +3125,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* saveMeta({ ...now, turn: { ...now.turn, attempt: 1 } });
 
-          const { exitCode, output } = yield* shIn(ShellCommand.run(command));
+          const { exitCode, output } = yield* shIn(
+            ShellCommand.run(command),
+            undefined,
+            SHELL_LIMIT,
+          );
 
           // A stopped command says so with the stop.
           if (!(yield* stands(turn))) return;
@@ -3804,6 +3828,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const kick = drive.schedule("turn", { after: 0, payload: null }).pipe(Effect.orDie);
 
+      /**
+       * Stop the agent, also in a workspace that hangs. There its files cannot be read or saved,
+       * so a restart from the last save loses nothing that waiting would keep.
+       */
+      const stopAgent = (stop: AgentSession["stop"]) =>
+        Effect.gen(function* () {
+          const inTime = stop.pipe(Effect.timeoutOption(STOP_LIMIT), Effect.map(Option.isSome));
+
+          if (yield* inTime) return;
+
+          const up = yield* box.running.pipe(Effect.orElseSucceed(() => false));
+
+          if (!up) return;
+
+          // Slow, but alive: a build can take all of its CPU for a while.
+          if ((yield* Box.answers(box)) && (yield* inTime)) return;
+
+          if (yield* Box.answers(box)) return;
+
+          yield* Effect.logWarning("thread: the workspace did not answer Stop, so it restarts");
+          yield* dropBox;
+          yield* append(Fault.notice(Fault.HUNG));
+        });
+
       /** End the running turn for the owner: Stop, or a waiting message sent now. */
       const endTurn = (
         queueOf: (current: Meta) => ReadonlyArray<Queued>,
@@ -3842,10 +3890,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             else if (now.turn === null) yield* setState("Idle");
           });
 
-          yield* Effect.all([settle, running?.stop ?? Effect.void], {
-            concurrency: 2,
-            discard: true,
-          });
+          yield* Effect.all(
+            [settle, running === undefined ? Effect.void : stopAgent(running.stop)],
+            {
+              concurrency: 2,
+              discard: true,
+            },
+          );
         });
 
       /**
