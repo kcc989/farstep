@@ -86,10 +86,9 @@ fn jump(s: &State, p: &Palette) -> El {
     } else {
         el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN, 17.0, p.ink2.c()))
     };
-    let button = elevate(button.radius(tokens::RADIUS_PILL), p.lift)
+    elevate(button.radius(tokens::RADIUS_PILL), p.lift)
         .key("jump-latest")
-        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
-    row().w_full().justify_center().mb(12.0).child(button)
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()))
 }
 
 /// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
@@ -129,19 +128,25 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
-/// `.dock-status`: the task the agent does now, and the pull request.
+/// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
+/// stand side by side in the middle; a task list fills the line, and then the arrow is above.
 fn status(s: &State, p: &Palette) -> Option<El> {
     let (tasks, chip) = (task_list(s, p), pr_chip(s, p));
     if tasks.is_none() && chip.is_none() {
         return None;
     }
+    if tasks.is_none() && s.far_up {
+        let line = row().w_full().mb(8.0).gap(8.0).items_center().justify_center();
+        return Some(line.children(chip).child(jump(s, p)));
+    }
     let tasks = tasks.map(|tasks| tasks.grow(1.0).flex_basis(0.0).min_w(0.0));
-    Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_end().children(tasks).children(chip))
+    Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
-    let jump = s.far_up.then(|| jump(s, p));
+    let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
+    let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(12.0).child(jump(s, p)));
     [
         jump,
         super::goals::card(s, p, room),

@@ -747,7 +747,7 @@ button.side-row {
 }
 
 /* With both lines over the message box, the status line still ends above the fade. */
-.thread-main:has(.composer-almost-full):has(.dock-status > *) .thread-scroll {
+.thread-main:has(.composer-almost-full):has(.pr-chip, .tasks) .thread-scroll {
   padding-bottom: 220px;
 }
 
@@ -9965,13 +9965,15 @@ a.game:hover .game-logo-image img {
 .jump-latest {
   position: absolute;
   z-index: 2;
+  right: 0;
   bottom: calc(100% + 12px);
-  left: 50%;
+  left: 0;
   display: grid;
   width: 34px;
   height: 34px;
   padding: 0;
   border: 0;
+  margin: 0 auto;
   border-radius: var(--pill);
   background: var(--raised);
   box-shadow: var(--shadow-lift);
@@ -9979,7 +9981,7 @@ a.game:hover .game-logo-image img {
   opacity: 0;
   place-items: center;
   pointer-events: none;
-  transform: translate(-50%, 6px);
+  transform: translateY(6px);
   transition:
     opacity var(--duration) var(--easing),
     transform var(--duration) var(--ease-out),
@@ -9990,7 +9992,7 @@ a.game:hover .game-logo-image img {
 .jump-latest[data-shown] {
   opacity: 1;
   pointer-events: auto;
-  transform: translate(-50%, 0);
+  transform: none;
   visibility: visible;
 }
 
@@ -10000,7 +10002,7 @@ a.game:hover .game-logo-image img {
 
 .jump-latest[data-fresh] {
   display: flex;
-  width: auto;
+  width: fit-content;
   align-items: center;
   padding: 0 14px 0 11px;
   background: var(--notice);
@@ -10508,13 +10510,46 @@ a.game:hover .game-logo-image img {
   gap: 8px;
 }
 
-.dock-status > * {
+.dock-status > :not(.jump-latest) {
   margin: 0 0 8px;
 }
 
 .dock-status > .tasks {
   min-width: 0;
   flex: 1;
+}
+
+.pr-chips {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+/* The chip and the arrow stand side by side in the middle. A task list fills the line: then the arrow is above. */
+.dock-status:not(:has(> .tasks)) {
+  justify-content: center;
+}
+
+.dock-status:not(:has(> .tasks)) > .jump-latest {
+  position: relative;
+  bottom: auto;
+  flex: none;
+  margin: 0 0 10px;
+}
+
+/* The arrow takes no room, and the line moves half of its width: so the chip glides to its place. */
+.dock-status:has(> .pr-chips):not(:has(> .tasks)) {
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.dock-status:has(> .pr-chips):not(:has(> .tasks)) > .jump-latest:not([data-fresh]) {
+  margin-right: -42px;
+}
+
+.dock-status:has(> .pr-chips):not(:has(> .tasks)):has(
+    > .jump-latest[data-shown]:not([data-fresh])
+  ) {
+  transform: translateX(-21px);
 }
 
 .pr-chip {

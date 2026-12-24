@@ -2405,6 +2405,16 @@ const changeSheet = (
   );
 
 /** The thread's changes, always in view over the message box. */
+const jumpToLatest = (h: H) =>
+  h.button
+    .key("jump-latest")
+    .class("jump-latest")
+    .attr("type", "button")
+    .attr("aria-label", "Jump to the latest message")
+    .attr("title", "Jump to the latest message")
+    .onMount(JumpToLatest())
+    .children(icon(h, "arrowDown", 17), h.span.class("jump-label").children("New messages"));
+
 const changeChips = (h: H, summary: ThreadSummary) => {
   const changes = changesOf(summary);
 
@@ -4639,16 +4649,8 @@ export const ThreadPageNoDeps = Html.component({
                     .class("composer-dock")
                     .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
                     .children(
-                      h.button
-                        .class("jump-latest")
-                        .attr("type", "button")
-                        .attr("aria-label", "Jump to the latest message")
-                        .attr("title", "Jump to the latest message")
-                        .onMount(JumpToLatest())
-                        .children(
-                          icon(h, "arrowDown", 17),
-                          h.span.class("jump-label").children("New messages"),
-                        ),
+                      // A chat has cards of the full width here, and the arrow stands over them.
+                      orchestrator ? jumpToLatest(h) : null,
                       orchestrator && project !== null
                         ? GoalCard(h, {
                             key: `goal-${project.id}`,
@@ -4681,7 +4683,10 @@ export const ThreadPageNoDeps = Html.component({
                           summary?.state === "Working" && tasks.length > 0
                             ? taskList(h, tasks)
                             : null,
-                          summary === null ? null : changeChips(h, summary),
+                          summary === null || changesOf(summary).length === 0
+                            ? null
+                            : h.div.class("pr-chips").children(changeChips(h, summary)),
+                          orchestrator ? null : jumpToLatest(h),
                         ),
                       orchestrator && (project?.buttons?.length ?? 0) > 0
                         ? h.div
