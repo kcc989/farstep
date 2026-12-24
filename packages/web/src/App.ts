@@ -15,22 +15,26 @@ import {
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
-import { NewProjectDialog } from "./components/NewProject.ts";
-import { ArtifactPage } from "./components/Artifact.ts";
-import { ChecksPage } from "./components/Checks.ts";
-import { PluginsPage } from "./components/Plugins.ts";
-import { RunsPage } from "./components/Runs.ts";
-import { UsagePage } from "./components/Usage.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { KeysSheet } from "./components/Keys.ts";
-import { AccountSettingsWindow } from "./components/AccountSettings.ts";
-import { ProjectSettingsWindow } from "./components/SettingsWindow.ts";
+import {
+  ThreadPage,
+  ArtifactPage,
+  ChecksPage,
+  PluginsPage,
+  RunsPage,
+  SharedPage,
+  UsagePage,
+  WelcomePage,
+  NewProjectDialog,
+  AccountSettingsWindow,
+  ProjectSettingsWindow,
+  untilLoaded,
+  untilOpened,
+} from "./components/Lazy.ts";
 import { Sidebar } from "./components/Sidebar.ts";
-import { SharedPage } from "./components/Shared.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
-import { ThreadPage } from "./components/ThreadPage.ts";
-import { WelcomePage } from "./components/Welcome.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { resizer } from "./ui/Resizer.ts";
 import { icon, mark } from "./ui/Icons.ts";
@@ -317,6 +321,7 @@ export const App = Html.component({
     view: (h, model) => {
       if (AppRoute.guards.Shared(model.route))
         return SharedPage(h, {
+          fallback: untilLoaded(h),
           key: `s-${model.route.params.token}`,
           props: { token: model.route.params.token },
         });
@@ -528,7 +533,9 @@ export const App = Html.component({
       const place = pluginsOf(model.shown);
 
       const plugins = () =>
-        place === null ? null : PluginsPage(h, { key: "plugins", props: place });
+        place === null
+          ? null
+          : PluginsPage(h, { fallback: untilLoaded(h), key: "plugins", props: place });
 
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
@@ -553,7 +560,7 @@ export const App = Html.component({
         Automations: () => null,
         Schedules: () => null,
         SignInOn: () => null,
-        Welcome: () => WelcomePage(h, { key: "welcome" }),
+        Welcome: () => WelcomePage(h, { fallback: untilLoaded(h), key: "welcome" }),
         Settings: () => null,
         General: () => null,
         Tools: () => null,
@@ -566,15 +573,22 @@ export const App = Html.component({
         Controls: () => null,
         Preferences: () => null,
         Models: () => null,
-        Usage: () => UsagePage(h, { key: "usage" }),
-        Runs: () => RunsPage(h, { key: "runs", props: { projectId: null, threadId: null } }),
+        Usage: () => UsagePage(h, { fallback: untilLoaded(h), key: "usage" }),
+        Runs: () =>
+          RunsPage(h, {
+            fallback: untilLoaded(h),
+            key: "runs",
+            props: { projectId: null, threadId: null },
+          }),
         ThreadRuns: ({ params }) =>
           RunsPage(h, {
+            fallback: untilLoaded(h),
             key: `runs-${params.threadId}`,
             props: { projectId: params.projectId, threadId: params.threadId },
           }),
         Checks: ({ params }) =>
           ChecksPage(h, {
+            fallback: untilLoaded(h),
             key: `checks-${params.projectId}-${params.repository}`,
             props: { projectId: params.projectId, repository: params.repository },
           }),
@@ -590,11 +604,13 @@ export const App = Html.component({
           }),
         Thread: ({ params }) =>
           ThreadPage(h, {
+            fallback: untilLoaded(h),
             key: `t-${params.threadId}`,
             props: { projectId: params.projectId, threadId: ThreadId.make(params.threadId) },
           }),
         Artifact: ({ params }) =>
           ArtifactPage(h, {
+            fallback: untilLoaded(h),
             key: `a-${params.projectId}-${params.artifactId}`,
             props: { projectId: params.projectId, artifactId: params.artifactId },
           }),
@@ -669,6 +685,7 @@ export const App = Html.component({
                       .on("click", AppMessage.ClosedBeside())
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
+                      fallback: untilLoaded(h),
                       key: `beside-${model.beside.threadId}`,
                       props: {
                         projectId: model.beside.projectId,
@@ -680,6 +697,7 @@ export const App = Html.component({
           ),
           isNewProject(model.route)
             ? NewProjectDialog(h, {
+                fallback: untilOpened(h),
                 key: "new-project",
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
               })
@@ -687,6 +705,7 @@ export const App = Html.component({
           settings === null
             ? null
             : ProjectSettingsWindow(h, {
+                fallback: untilOpened(h),
                 key: `settings-${settings.projectId}`,
                 props: settings,
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
@@ -694,6 +713,7 @@ export const App = Html.component({
           accountSettings === null
             ? null
             : AccountSettingsWindow(h, {
+                fallback: untilOpened(h),
                 key: "account-settings",
                 props: accountSettings,
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
