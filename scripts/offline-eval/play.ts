@@ -264,7 +264,8 @@ export const play = async (
       );
     }
 
-    if (script.startsWith("ls /var/farstep/turn-"))
+    // Whether the workspace still has the conversation.
+    if (/^(ls \/var\/farstep\/turn-|set -- \/root\/\.claude\/projects)/.test(script))
       return { exitCode: logs.size > 0 ? 0 : 1, output: "" };
 
     if (script.startsWith("test -f"))
@@ -300,6 +301,7 @@ export const play = async (
       Effect.sync(() => {
         costSeen = seen;
       }),
+    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 
@@ -316,6 +318,7 @@ export const play = async (
         systemPrompt: "Synthetic.",
         sessionId,
         generation: 0,
+        from: null,
         controls: DEFAULT_CONTROLS,
         servers: [],
       }),

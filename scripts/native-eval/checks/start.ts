@@ -113,6 +113,7 @@ const start = async (length: number, letter: string, kind: "worker" | "orchestra
     saveOffset: () => Effect.void,
     costSeen: Effect.succeed(undefined),
     saveCostSeen: () => Effect.void,
+    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 
@@ -126,6 +127,7 @@ const start = async (length: number, letter: string, kind: "worker" | "orchestra
       systemPrompt: system,
       sessionId: null,
       generation: 0,
+      from: null,
       controls: DEFAULT_CONTROLS,
       servers: [],
     }),

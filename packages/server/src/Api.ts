@@ -3306,6 +3306,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
         }
 
+        if (UpcallBody.guards.LendSession(body))
+          return HttpServerResponse.text(
+            (yield* threads
+              .getByName(body.threadId)
+              .lendSession(body.sessionId, body.at, body.inThread)) ?? "",
+          );
+
         if (UpcallBody.guards.ReadPage(body))
           return HttpServerResponse.text(
             yield* readPage(props.projectId, body.threadId, body.url, body.question),
@@ -3324,6 +3331,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         yield* UpcallBody.match(body, {
           ReadPage: () => Effect.void,
+          LendSession: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
@@ -5929,7 +5937,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (project.model !== null) yield* target.update({ model: project.model });
 
-              yield* threads.getByName(created.orchestratorId).importFork(entries, null);
+              yield* threads
+                .getByName(created.orchestratorId)
+                .importFork(entries, null, null, yield* stub.forkedSession(upTo));
               yield* owner().addProject({ id, name: created.name, createdAt: created.createdAt });
 
               return { projectId: id, threadId: created.orchestratorId };

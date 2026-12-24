@@ -1,12 +1,20 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
 import {
+  COPY,
   eventsOfLine,
   exitMessage,
+  findTalk,
   isAuthError,
+  packTalk,
   parseTurnRead,
   textAfterRestart,
   turnCost,
+  unpackTalk,
 } from "./Cli.ts";
 
 describe("turn log reads", () => {
@@ -132,6 +140,8 @@ describe("the cost of a turn from a running total", () => {
     // Another conversation, or a count that started again, has no earlier part.
     expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s2", 0.25)).toBe(0.25);
     expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.125)).toBe(0.125);
+    // The total of a copy has what the first one cost.
+    expect(turnCost({ sessionId: COPY, totalUsd: 0.5 }, "s2", 0.75)).toBe(0.25);
   });
 });
 
@@ -162,5 +172,65 @@ describe("a turn whose container restarted", () => {
     expect(textAfterRestart({ text, newContext: true }, "s1")).toContain(text);
     expect(textAfterRestart({ text, newContext: false }, "s1")).not.toContain(text);
     expect(textAfterRestart({ text, newContext: true }, null)).toBe(text);
+  });
+});
+
+/** An assistant line of the main conversation, or of a subagent. */
+const answerLine = (parent: string | null) =>
+  JSON.stringify({
+    type: "assistant",
+    uuid: "u1",
+    session_id: "s1",
+    parent_tool_use_id: parent,
+    message: { role: "assistant", content: [{ type: "text", text: "Hi" }] },
+  });
+
+describe("the place in a conversation of Claude Code", () => {
+  it("is the last message of the main conversation, not one of a subagent", () => {
+    expect(eventsOfLine(answerLine(null)).filter(AgentEvent.guards.Session)).toEqual([
+      AgentEvent.cases.Session.make({ sessionId: "s1", at: "u1" }),
+    ]);
+    expect(eventsOfLine(answerLine("toolu_1")).filter(AgentEvent.guards.Session)).toEqual([]);
+  });
+});
+
+const sh = (script: string, input = "") => {
+  const { status, stdout } = spawnSync("sh", ["-c", script], { encoding: "utf8", input });
+
+  return { ok: status === 0, out: stdout.trim() };
+};
+
+describe("the files of a conversation of Claude Code", () => {
+  const dir = mkdtempSync(join(tmpdir(), "farstep-talk-"));
+  const [here, there] = [join(dir, "here"), join(dir, "there")];
+
+  // Claude Code names the folder after the directory, so it starts with "-".
+  mkdirSync(join(here, "-workspace-app/s1/tool-results"), { recursive: true });
+  writeFileSync(join(here, "-workspace-app/s1/tool-results/a.txt"), "long");
+  writeFileSync(
+    join(here, "-workspace-app/s1.jsonl"),
+    [
+      '{"type":"cost-state","totalCostUSD":0.5}',
+      '{"type":"assistant","uuid":"u1"}',
+      '{"type":"cost-state","totalCostUSD":1.25,"modelUsage":{}}',
+      "",
+    ].join("\n"),
+  );
+
+  it("are found only with the message, and say what it cost", () => {
+    expect(sh(findTalk("s1", "u1", here))).toEqual({ ok: true, out: "1.25" });
+    expect(sh(findTalk("s1", null, here)).ok).toBe(true);
+    expect(sh(findTalk("s1", "u2", here)).ok).toBe(false);
+    expect(sh(findTalk("s2", null, here)).ok).toBe(false);
+    expect(sh(findTalk("s1", null, there)).ok).toBe(false);
+  });
+
+  it("go to another workspace with the long tool results", () => {
+    const packed = sh(packTalk("s1", here));
+
+    expect(sh(unpackTalk(there), packed.out).ok).toBe(true);
+    expect(sh(findTalk("s1", "u1", there)).ok).toBe(true);
+    expect(existsSync(join(there, "-workspace-app/s1/tool-results/a.txt"))).toBe(true);
+    expect(sh(packTalk("s2", here))).toEqual({ ok: true, out: "" });
   });
 });

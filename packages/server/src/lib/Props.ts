@@ -105,6 +105,14 @@ export const vendorHosts = {
 export const UpcallBody = Schema.TaggedUnion({
   /** Read a web page and answer a question about it; the answer is the text for the agent. */
   ReadPage: { threadId: Schema.String, url: Schema.String, question: Schema.String },
+  /** The agent's session of a thread, for a fork of it (`Thread.lendSession`). Empty: it is gone. */
+  LendSession: {
+    threadId: ThreadId,
+    sessionId: Schema.String,
+    at: Schema.String,
+    /** It is a conversation in Pi, and not one of a CLI in the workspace. */
+    inThread: Schema.Boolean,
+  },
   /** Addresses that a search found: the project's agents may read them. */
   Pages: { urls: Schema.Array(Schema.String) },
   Changed: { summary: ThreadSummary },

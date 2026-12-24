@@ -95,6 +95,7 @@ import {
   type SessionContext,
   type TurnInput,
 } from "./Adapter.ts";
+import * as PiFork from "./PiFork.ts";
 
 export type PiConversationId = Conversation["id"];
 
@@ -122,6 +123,10 @@ export interface PiHost {
       id: PiConversationId,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
+  /** The messages of a conversation in another thread (`PiFork.exportAt`), for a fork of it. */
+  readonly borrow: Effect.Effect<string | null, never, RuntimeContext>;
+  /** The conversation before the message `text`, as text for a new conversation in place of a lost one. */
+  readonly earlier: (text: string) => Effect.Effect<string, never, RuntimeContext>;
   /**
    * The last transcript entry a turn's reader took (null: none yet), kept so a reader
    * that starts again after a restart goes on from it and drops nothing.
@@ -1442,10 +1447,26 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         extensions,
       };
 
-      // A rewind or fork starts a new generation: a fresh conversation, so the model
-      // sees only the earlier turns the thread hands it with the next message.
+      // A rewind or fork starts a new generation, with a conversation of its own: a copy of the
+      // earlier one up to that point, or an empty one that gets the earlier turns as text.
       const known =
         context.generation === 0 ? undefined : yield* host.conversations.get(context.generation);
+
+      const { from, sessionId } = context;
+      const borrowed = known === undefined && from?.elsewhere === true ? yield* host.borrow : null;
+
+      const copied = async () => {
+        if (from === null || sessionId === null) return;
+
+        if (from.elsewhere)
+          return borrowed === null
+            ? undefined
+            : PiFork.importInto(harness, borrowed, agent, ctx).catch(() => undefined);
+
+        return PiFork.forkAt(harness, { sessionId, at: from.at }, agent, ctx).catch(
+          () => undefined,
+        );
+      };
 
       const conversation = yield* Effect.tryPromise({
         try: async () => {
@@ -1455,6 +1476,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
           return (
             existing ??
+            (await copied()) ??
             (await harness.createConversation({ ownership: { kind: "ownerless" }, agent }, ctx))
           );
         },
@@ -1702,10 +1724,15 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               return;
             }
 
+            // The copy could not be made, so the conversation is empty: the turns come as text.
+            const lost = from !== null && lastEntryId === undefined;
+            const before = lost ? await host.runPromise(host.earlier(input.text)) : "";
+            const message = `${before}${input.text}`;
+
             const prompt =
               hooked.context === ""
-                ? input.text
-                : `${input.text}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
+                ? message
+                : `${message}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
 
             const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
@@ -1830,6 +1857,14 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
           const events = [
             ...written,
+            ...(entries.length === 0 || lastEntryId === undefined
+              ? []
+              : [
+                  AgentEvent.cases.Session.make({
+                    sessionId: String(conversation.id),
+                    at: String(lastEntryId),
+                  }),
+                ]),
             ...partialEvents(written.some(AgentEvent.guards.Text)),
             ...pageEvents(),
           ];
@@ -1926,3 +1961,17 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       return session;
     }),
 });
+
+/** The messages of a conversation of this thread up to `at`, for a fork in another thread. */
+export const lend = (storage: PiHost["storage"], point: { sessionId: string; at: string }) =>
+  Effect.tryPromise(async () => {
+    const harness = await Harness.open(
+      await openDurableObjectSqliteStorage(storage),
+      { models: createModels(), registry: createRegistry(), readOnly: true },
+      BACKGROUND_CONTEXT,
+    );
+
+    return PiFork.exportAt(harness, point, BACKGROUND_CONTEXT).finally(() =>
+      harness.close(BACKGROUND_CONTEXT),
+    );
+  });

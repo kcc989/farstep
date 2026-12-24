@@ -21,8 +21,8 @@ export const AgentEvent = Schema.TaggedUnion({
   Thinking: { text: Schema.String },
   ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
   ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
-  /** The provider's own session ID, for resume (Mode B). */
-  Session: { sessionId: Schema.String },
+  /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
+  Session: { sessionId: Schema.String, at: Schema.optionalKey(Schema.String) },
   /** Tokens and cost of one model call or one CLI turn. */
   Usage: {
     inputTokens: Schema.Number,
@@ -108,10 +108,15 @@ export interface SessionContext {
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
-  /** Provider session ID saved from an earlier run (Mode B resume). */
+  /** Provider session ID saved from an earlier run. */
   readonly sessionId: string | null;
-  /** Rises on each rewind or fork; a new generation starts a new provider session. */
+  /** Rises on each rewind or fork; a new generation has a provider session of its own. */
   readonly generation: number;
+  /**
+   * After a rewind or a fork: go on in a copy of `sessionId` that ends at the message `at`.
+   * `elsewhere` says that another thread has it. Null once the copy is there.
+   */
+  readonly from: { readonly at: string; readonly elsewhere: boolean } | null;
   /** What this chat may use (Settings, project and chat layers added up). */
   readonly controls: EffectiveControls;
   /** The MCP servers this chat may use, after the controls. */

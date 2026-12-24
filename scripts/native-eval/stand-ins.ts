@@ -587,6 +587,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       Effect.sync(() => {
         costSeen = seen;
       }),
+    borrow: Effect.void,
     earlier: () => Effect.succeed(""),
   };
 
@@ -616,6 +617,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           systemPrompt: Prompt.render(now),
           sessionId: null,
           generation: 0,
+          from: null,
           controls: DEFAULT_CONTROLS,
           servers: SERVERS,
         }),
