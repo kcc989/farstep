@@ -134,9 +134,27 @@ export const ThreadChange = Schema.Struct({
   ...ChangeRequest.fields,
   /** Its pull request on the Git host; null for a repository stored in Farstep. */
   url: Schema.NullOr(Schema.String),
+  /**
+   * Its pull request was closed without a merge. `state` stays "open" then, because installed
+   * apps refuse a state that they do not know: read a change with `changesOf`.
+   */
+  closed: Schema.optionalKey(Schema.Boolean),
 });
 
-export type ThreadChange = typeof ThreadChange.Type;
+type SentChange = typeof ThreadChange.Type;
+
+/** A change as `changesOf` reads it: `closed` is a state of its own. */
+export type ThreadChange = Omit<SentChange, "closed" | "state"> & {
+  readonly state: SentChange["state"] | "closed";
+};
+
+const received = ({ closed, state, ...change }: SentChange): ThreadChange => ({
+  ...change,
+  state: closed === true && state === "open" ? "closed" : state,
+});
+
+const sent = ({ state, ...change }: ThreadChange): SentChange =>
+  state === "closed" ? { ...change, state: "open", closed: true } : { ...change, state };
 
 /** The diff of a change request. `truncated`: the patch was cut to fit. */
 export const ChangeDiff = Schema.Struct({
@@ -256,7 +274,7 @@ export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prU
 
 /** The thread's changes, also of a thread from before it could have several. */
 export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
-  if (summary.changes !== undefined) return summary.changes;
+  if (summary.changes !== undefined) return summary.changes.map(received);
 
   if (summary.change !== undefined) return [{ ...summary.change, url: null }];
 
@@ -287,14 +305,14 @@ export const withChanges = (
   changes: ReadonlyArray<ThreadChange>,
 ): ThreadSummary => {
   const main = mainChangeOf(changes);
-  const summary = { ...rest, changes, prUrl: main?.url ?? null };
+  const summary = { ...rest, changes: changes.map(sent), prUrl: main?.url ?? null };
 
   if (main === undefined) return summary;
 
   if (main.url !== null)
     return main.head === undefined ? summary : { ...summary, prHead: main.head };
 
-  const { url: _url, ...change } = main;
+  const { url: _url, closed: _closed, ...change } = sent(main);
 
   return { ...summary, change };
 };

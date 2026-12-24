@@ -1978,6 +1978,10 @@ const prStatus: Record<ThreadSummary["state"], string> = {
   Resolved: "Merged",
 };
 
+/** Where one change is. The state of its thread says it for an open one. */
+const changeWord = (summary: ThreadSummary, change: ThreadChange) =>
+  ({ merged: "Merged", closed: "Closed", open: prStatus[summary.state] })[change.state];
+
 const checkGlyph: Record<PullRequestCheck["state"], "check" | "close" | "clock" | "forward"> = {
   success: "check",
   failure: "close",
@@ -2048,7 +2052,7 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How the change stands against newer work on its base; null when there is nothing to say. */
-const baseNote = (change: ChangeRequest) => {
+const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
   if (change.baseState === "conflict")
     return `Conflicts with newer work on ${change.base}. Merge asks your agent to fix them first.`;
 
@@ -2123,7 +2127,7 @@ const changeCard = (
                   : `${change.repository} #${prNumber(url)}`,
             ),
           h.span.class("spacer"),
-          h.span.children(open ? prStatus[summary.state] : "Merged"),
+          h.span.children(changeWord(summary, change)),
         ),
       alone ? h.div.class("pr-card-title").children(summary.title) : null,
       h.div
@@ -2322,8 +2326,8 @@ const changeChips = (h: H, summary: ThreadSummary) => {
   return changes.map((change) => {
     const { repository, url } = change;
     const alone = changes.length === 1;
-    const status = change.state === "merged" ? "Merged" : prStatus[summary.state];
-    const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
+    const status = changeWord(summary, change);
+    const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
     const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
 
     const look = (name: string) => [

@@ -83,4 +83,11 @@ GitHub Enterprise Server and GitLab have no App. An admin gives each host an acc
   (clone, push the thread's branch, open and merge its PR) pass (see [merging.md](merging.md)).
 - Webhooks: installation events refresh the installation list. A merged pull
   request starts the `merge` actions of its repository when the project has deploys on
-  (see [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).
+  (see [checks.md](checks.md)). A pull request that
+  someone merges, closes or opens again on GitHub changes its thread: the thread reads the
+  pull request from the host (`lookAtPulls`, `lib/PullNews.ts`). After a merge it is resolved.
+  After a close without a merge its change is "Closed", nothing offers to merge it, and the
+  agent reads that with its next message. New work then gets a new pull request.
+- A deployment without the App, GitLab and GitHub Enterprise send no webhook. So the project
+  also asks the hosts when someone looks at its threads, at most every 2 minutes, and a
+  thread asks when it is opened, at most every minute.
