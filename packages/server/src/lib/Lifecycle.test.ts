@@ -1,7 +1,7 @@
 import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
-import { fresh, MAX_CI_ROUNDS } from "./AutoFix.ts";
-import { deployNotice, type Ended, forThread, ThreadStep } from "./Lifecycle.ts";
+import { Decision, fresh, MAX_CI_ROUNDS } from "./AutoFix.ts";
+import { deployNotice, type Ended, forThread } from "./Lifecycle.ts";
 
 const SHA = "a".repeat(40);
 const seen = fresh(0);
@@ -38,21 +38,30 @@ const ended = (over: Partial<Pipeline>): Ended => ({
 
 describe("the end of a pipeline", () => {
   it("wakes the thread once for each failed commit, and stops after the limit", () => {
-    const { guards } = ThreadStep;
     const failed = forThread(ended({}), { head: SHA, seen });
 
-    expect(guards.Fix(failed)).toBe(true);
+    expect(Decision.$is("Fix")(failed)).toBe(true);
+    expect(failed).toMatchObject({ seen: { failedSha: SHA, rounds: 1 } });
     expect(JSON.stringify(failed)).toContain("expected 1 to be 2");
 
     const again = { ...seen, failedSha: SHA };
     const tired = { ...seen, rounds: MAX_CI_ROUNDS };
 
-    expect(guards.Wait(forThread(ended({}), { head: SHA, seen: again }))).toBe(true);
+    expect(forThread(ended({}), { head: SHA, seen: again })).toEqual(
+      Decision.Wait({ seen: again }),
+    );
     // An older commit: the newer one has its own pipeline.
-    expect(guards.Wait(forThread(ended({}), { head: "b".repeat(40), seen }))).toBe(true);
-    expect(guards.GiveUp(forThread(ended({}), { head: SHA, seen: tired }))).toBe(true);
-    expect(guards.Passed(forThread(ended({ state: "success" }), { head: SHA, seen }))).toBe(true);
-    expect(guards.Wait(forThread(ended({ state: "cancelled" }), { head: SHA, seen }))).toBe(true);
+    expect(forThread(ended({}), { head: "b".repeat(40), seen })).toEqual(Decision.Wait({ seen }));
+    expect(forThread(ended({}), { head: SHA, seen: tired })).toEqual(
+      Decision.GiveUp({ seen: { ...tired, failedSha: SHA } }),
+    );
+    // The count of fixes starts again.
+    expect(forThread(ended({ state: "success" }), { head: SHA, seen: tired })).toEqual(
+      Decision.Wait({ seen }),
+    );
+    expect(forThread(ended({ state: "cancelled" }), { head: SHA, seen: tired })).toEqual(
+      Decision.Wait({ seen: tired }),
+    );
   });
 
   it("shows where a deploy is live, and says nothing of other ends", () => {

@@ -1,6 +1,5 @@
 import { CI_FILE, type Pipeline } from "@farstep/contract/Checks";
-import * as Schema from "effect/Schema";
-import { MAX_CI_ROUNDS, type Seen } from "./AutoFix.ts";
+import { afterChecks, Decision, type Seen } from "./AutoFix.ts";
 
 /**
  * What agents hear when a pipeline ends. A thread hears about its own change and
@@ -61,43 +60,39 @@ export const failureText = ({ pipeline, output }: Ended) => {
 /* ---------- a thread's own change ---------- */
 
 /** What a thread does with the end of its change's pipeline. */
-export const ThreadStep = Schema.TaggedUnion({
-  /** Nothing to do, or not its newest commit. */
-  Wait: {},
-  /** The checks passed: the count of fixes starts again. */
-  Passed: {},
-  /** They failed again after the last fix it may try. */
-  GiveUp: {},
-  Fix: { text: Schema.String, notice: Schema.String },
-});
-
-export type ThreadStep = typeof ThreadStep.Type;
-
 export const forThread = (
   ended: Ended,
   thread: { readonly head: string | undefined; readonly seen: Seen },
-): ThreadStep => {
+): Decision => {
   const { pipeline } = ended;
+  const { sha, state } = pipeline;
 
-  if (thread.head !== undefined && thread.head !== pipeline.sha)
-    return ThreadStep.cases.Wait.make({});
+  // Not its newest commit: that one has a pipeline of its own.
+  if (thread.head !== undefined && thread.head !== sha) return Decision.Wait({ seen: thread.seen });
 
-  if (pipeline.state === "success") return ThreadStep.cases.Passed.make({});
+  const { step, seen } = afterChecks(
+    thread.seen,
+    sha,
+    state === "success" || state === "failure" ? state : "pending",
+  );
 
-  if (pipeline.state !== "failure" || thread.seen.failedSha === pipeline.sha)
-    return ThreadStep.cases.Wait.make({});
+  if (step === "wait") return Decision.Wait({ seen });
 
-  if (thread.seen.rounds >= MAX_CI_ROUNDS) return ThreadStep.cases.GiveUp.make({});
+  if (step === "giveUp") return Decision.GiveUp({ seen });
 
-  return ThreadStep.cases.Fix.make({
-    text: [
-      failedStep(pipeline)?.kind === "preview"
+  const preview = failedStep(pipeline)?.kind === "preview";
+
+  return Decision.Fix({
+    seen,
+    requestId: requestIdOf(ended),
+    prompt: [
+      preview
         ? "The checks of your change passed, but the deploy of its preview failed. The deploy after the merge would likely fail the same way."
         : "The checks of your change failed.",
       failureText(ended),
       "Find the cause and fix it. Never skip, disable or weaken a test to make the checks pass. Your changes are pushed when the turn ends, and the checks then run again. Do not merge.",
     ].join("\n\n"),
-    notice: `${failedStep(pipeline)?.kind === "preview" ? "The preview failed" : "Checks failed"} (${nameOf(pipeline)}). Fixing them.`,
+    notice: `${preview ? "The preview failed" : "Checks failed"} (${nameOf(pipeline)}). Fixing them.`,
   });
 };
 

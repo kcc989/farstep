@@ -1,8 +1,8 @@
 /**
- * Auto-fix for a worker thread's own pull request, as in Claude Code's "auto-fix":
- * while it is on, the thread looks at the PR every few minutes and runs a turn
- * when CI fails on the newest commit or a reviewer leaves a comment. This file
- * holds the pure decision; Thread.ts asks the Git host.
+ * Auto-fix for a worker thread's own changes, as in Claude Code's "auto-fix". While it is on, a
+ * thread runs a turn when the checks of its newest commit fail. It looks at a pull request every
+ * few minutes, also for review comments; the end of a pipeline in Farstep comes by itself
+ * (Lifecycle.ts). This file holds the pure decision for both.
  */
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
@@ -46,7 +46,7 @@ export type Input = {
 };
 
 export type Decision = Data.TaggedEnum<{
-  /** The PR merged or closed: stop looking. */
+  /** The pull request merged or closed: stop looking. */
   Stop: { readonly reason: "merged" | "closed" };
   /** Nothing to do now; keep looking. */
   Wait: { readonly seen: Seen };
@@ -62,6 +62,29 @@ export type Decision = Data.TaggedEnum<{
 }>;
 
 export const Decision = Data.taggedEnum<Decision>();
+
+interface AfterChecks {
+  readonly step: "wait" | "fix" | "giveUp";
+  readonly seen: Seen;
+}
+
+/**
+ * What a thread does about the checks of one commit: one turn for each commit that failed, and
+ * MAX_CI_ROUNDS of them in a row at most.
+ */
+export const afterChecks = (
+  seen: Seen,
+  sha: string,
+  state: "success" | "failure" | "pending",
+): AfterChecks => {
+  if (state === "success") return { step: "wait", seen: { ...seen, rounds: 0, failedSha: null } };
+
+  if (state === "pending" || seen.failedSha === sha) return { step: "wait", seen };
+
+  return seen.rounds >= MAX_CI_ROUNDS
+    ? { step: "giveUp", seen: { ...seen, failedSha: sha } }
+    : { step: "fix", seen: { ...seen, failedSha: sha, rounds: seen.rounds + 1 } };
+};
 
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max)}…` : text.trim();
@@ -86,11 +109,17 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
 
   const sha = input.pull.head;
 
-  const pending = input.checks.some((check) => check.state === "pending");
   const failed = input.checks.filter((check) => check.state === "failure");
-  const green = input.checks.length > 0 && !pending && failed.length === 0;
 
-  let next: Seen = green ? { ...seen, rounds: 0, failedSha: null } : seen;
+  const ci = afterChecks(
+    seen,
+    sha,
+    input.checks.length === 0 || input.checks.some((check) => check.state === "pending")
+      ? "pending"
+      : failed.length > 0
+        ? "failure"
+        : "success",
+  );
 
   const since = Date.parse(seen.since);
 
@@ -105,18 +134,18 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
     )
     .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
-  const newCi = !pending && failed.length > 0 && seen.failedSha !== sha;
+  if (comments.length === 0 && ci.step !== "fix")
+    return ci.step === "giveUp"
+      ? Decision.GiveUp({ seen: ci.seen })
+      : Decision.Wait({ seen: ci.seen });
 
-  if (newCi && seen.rounds >= MAX_CI_ROUNDS && comments.length === 0)
-    return Decision.GiveUp({ seen: { ...next, failedSha: sha } });
+  const fixCi = ci.step === "fix";
 
-  const fixCi = newCi && seen.rounds < MAX_CI_ROUNDS;
-
-  if (!fixCi && comments.length === 0) return Decision.Wait({ seen: next });
-
-  if (comments.length > 0) next = { ...next, since: comments.at(-1)?.at ?? next.since };
-
-  if (fixCi) next = { ...next, failedSha: sha, rounds: next.rounds + 1 };
+  const next: Seen = {
+    // The comments get their turn first. The next look then gives up on the checks.
+    ...(ci.step === "giveUp" ? seen : ci.seen),
+    since: comments.at(-1)?.at ?? seen.since,
+  };
 
   const parts = [`Auto-fix for your pull request ${url}.`];
 
