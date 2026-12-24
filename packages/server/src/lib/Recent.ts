@@ -302,9 +302,8 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
   if (whole.length <= limit) return whole;
 
   const kept = new Map<number, string>();
-  let room = limit;
-
   const share = Math.floor(limit * ENTRY_SHARE);
+  let room = limit;
 
   /** Keep an entry, or say that there is no room for it. */
   const keep = (at: number, item: Item) => {
@@ -320,22 +319,20 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
     return true;
   };
 
-  const keepAll = (places: ReadonlyArray<number>) => {
-    for (const at of places) {
-      const item = items[at];
-
-      if (item !== undefined) keep(at, item);
-    }
-  };
-
   // What matters most comes first, for when the room ends.
-  keepAll([
+  const needed = [
     ...requestsIn(items),
     items.findLastIndex(({ entry }) => Entry.guards.Assistant(entry)),
     items.findIndex(({ entry }) => entry === lastResult),
     originOf(items),
     items.findLastIndex(({ entry }) => Entry.guards.User(entry)),
-  ]);
+  ];
+
+  for (const at of needed) {
+    const item = items[at];
+
+    if (item !== undefined) keep(at, item);
+  }
 
   const newestFirst = [...items.entries()].toReversed();
 
