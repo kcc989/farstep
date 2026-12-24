@@ -192,19 +192,22 @@ fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static s
 /// The menu of a model field in a form, such as Project settings: the owner's list with its end
 /// under "More models".
 pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
+    field_menu(s, own, None)
+}
+
+/// `settings_model_menu` with a first row for no choice, whose id is "default".
+pub fn model_menu_or(s: &State, own: Option<&ModelChoice>, none: &str) -> PopupMenu {
+    field_menu(s, own, Some(PopupItem::new("default", none).checked(own.is_none())))
+}
+
+fn field_menu(s: &State, own: Option<&ModelChoice>, none: Option<PopupItem>) -> PopupMenu {
     let (options, current) = options_with(s, own);
     let item = |offer: &Offer| PopupItem::new(offer.value.clone(), offer_name(offer)).checked(offer.value == current);
-    let mut menu = PopupMenu::new().items(options.iter().take(FRONT).map(item));
+    let mut menu = PopupMenu::new().items(none).items(options.iter().take(FRONT).map(item));
     if options.len() > FRONT {
         menu = menu.separator().submenu("More models", PopupMenu::new().items(options[FRONT..].iter().map(item)));
     }
     menu.separator().item(PopupItem::new("note", "Change the list in Settings > Models.").enabled(false))
-}
-
-/// `settings_model_menu` with a first row for no choice.
-pub fn model_menu_or(s: &State, own: Option<&ModelChoice>, none: &str) -> PopupMenu {
-    let (options, current) = options_with(s, own);
-    model_menu(&options, &current, Some(none.to_owned()), None, "Change the list in Settings > Models.")
 }
 
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
