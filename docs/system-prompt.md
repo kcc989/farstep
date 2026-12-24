@@ -52,6 +52,8 @@ From the guides of [Anthropic](https://platform.claude.com/docs/en/build-with-cl
 - How to use a tool belongs in the tool's description.
 - Never tell an agent about something it cannot do or reach.
 - Never ask a model to write out its reasoning: some models refuse.
+- Never ask it to say how it understood a message. Models then do it for clear messages too ("I take
+  'it' to be PR #224"). They work out the meaning and act.
 - Add a rule for a fault you saw, with a case in the eval, and check it on more than one maker's models.
 
 ## Eval
@@ -61,7 +63,8 @@ bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
 bun scripts/prompt-eval.ts --bare     # the role alone, to compare
 ```
 
-Fourteen short cases, for example: does not invent the output of a command, knows the date and
+Sixteen short cases, for example: does not invent the output of a command, acts on what "it"
+means without a comment on how it understood the word, knows the date and
 its model, treats a web page as data, reads an update, reports failed tests. The checks are
 simple rules, so read the failures. Run `scripts/route-eval.ts` too (docs/routing-eval.md).
 

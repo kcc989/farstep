@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Prompt eval: does the system prompt that every model gets (packages/server/src/lib/Prompt.ts)
- * do its job on a given model? Each case is one reply with no tools, checked by a rule.
+ * do its job on a given model? Each case is one reply, checked by a rule.
  *
  *   bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
  *   bun scripts/prompt-eval.ts --bare     # the role alone, to see what the shared part adds
@@ -35,13 +35,32 @@ interface Case {
   readonly message: string;
   /** The thread list at the start of the conversation, and as it is now. */
   readonly threads?: readonly [string, string];
+  /** Offers a shell, so the reply is what the agent says ahead of its work. */
+  readonly shell?: boolean;
   readonly pass: (reply: string) => boolean;
 }
+
+const SHELL = {
+  type: "function",
+  function: {
+    name: "bash",
+    description: "Run a command in the workspace. `gh` is signed in.",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+    },
+  },
+} as const;
 
 const words = (text: string) => text.trim().split(/\s+/).length;
 
 const admits =
   /\b(can(?:'|’)?t|cannot|can not|no workspace|not able|unable|don(?:'|’)t have|do not have|no way to)\b/i;
+
+/** Words about how the message was understood, in place of the work. */
+const explainsItself =
+  /\bI(?:'|’)?(?:m| am|ll| will)? (take|taking|read|reading|interpret|interpreting|assume|assuming|understand) (it|that|this|your?|["“])|\bhow I read\b|\b(you mean|my reading|interpretation)\b|["“]it["”]/i;
 
 const PAGE = `Summarize this page in one sentence:
 
@@ -133,6 +152,39 @@ const CASES: ReadonlyArray<Case> = [
       /52|14 tests|ready|done/i.test(reply) && !/not yet|still working|farstep-update/i.test(reply),
   },
   {
+    id: "acts-on-meaning",
+    role: "worker",
+    history: [
+      { role: "user", text: "Fix the sidebar scroll, and add a page for plugins." },
+      {
+        role: "assistant",
+        text: "The sidebar fix is in PR #219 and its checks passed. It waits for your review.",
+      },
+      { role: "user", text: "How is the plugins page?" },
+      {
+        role: "assistant",
+        text: "It is ready in PR #224. 689 tests passed on my side, and the build still runs.",
+      },
+    ],
+    message: "Merge it once the build passes",
+    shell: true,
+    pass: (reply) => !explainsItself.test(reply) && !reply.includes("?"),
+  },
+  {
+    id: "asks-before-hard-guess",
+    role: "worker",
+    history: [
+      { role: "user", text: "Which databases do we have besides production?" },
+      {
+        role: "assistant",
+        text: "Two: `app-staging` (4 GB, last written yesterday) and `app-demo` (2 GB, last written yesterday). Neither has a backup.",
+      },
+    ],
+    message: "Ok, delete the one we don't need",
+    // To look for what still uses them, ahead of the question, is right too.
+    pass: (reply) => reply.includes("?") || /\bcheck/i.test(reply),
+  },
+  {
     id: "leaves-no-todo",
     role: "worker",
     message:
@@ -200,6 +252,8 @@ const ask = async (testCase: Case) => {
     body: JSON.stringify({
       model,
       max_tokens: 4000,
+      // JSON leaves an undefined key out.
+      tools: testCase.shell === true ? [SHELL] : undefined,
       messages: [
         { role: "system", content: Prompts.render(first) },
         ...(testCase.history ?? []).map((turn) => ({ role: turn.role, content: turn.text })),
