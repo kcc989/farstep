@@ -13140,6 +13140,59 @@ button.ask-choice:hover {
   gap: 16px;
 }
 
+/* Deploys: the steps to the first live address */
+.deploy-steps {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 24px;
+  list-style: none;
+}
+
+.deploy-step {
+  display: flex;
+  gap: 12px;
+}
+
+.deploy-step.later {
+  opacity: 0.55;
+}
+
+.deploy-step-mark {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--pill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.deploy-step.now .deploy-step-mark {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  color: var(--ink);
+}
+
+.deploy-step.done .deploy-step-mark {
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--sheet);
+}
+
+.deploy-step-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* Deploys: a project's repositories and where they are live */
 .deploy-row {
   display: flex;

@@ -23,7 +23,13 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
-import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
+import {
+  type Children,
+  serviceButton,
+  serviceDialog,
+  serviceLogo,
+  settingsRow,
+} from "../ui/Settings.ts";
 import { whenOf } from "./Checks.ts";
 import { PreviewKeys } from "./Preview.ts";
 import { ago } from "../ui/View.ts";
@@ -428,6 +434,36 @@ const DeployRow = Html.component({
   })
   .pipe(Component.provide([ListActions.layer, ListPipelines.layer, StartPipeline.layer]));
 
+/** One step of the setup: its number or a check, what it is, and what to do now. */
+const setupStep = <Msg, R = never>(
+  h: Html.H<Msg>,
+  step: {
+    readonly number: number;
+    readonly title: string;
+    readonly sub: string;
+    readonly state: "done" | "now" | "later";
+  },
+  ...children: Children<Msg, R>
+) =>
+  h.li
+    .key(String(step.number))
+    .class("deploy-step", step.state)
+    .attr("aria-current", step.state === "now" ? "step" : undefined)
+    .attr("aria-label", `${step.title}${step.state === "done" ? ", done" : ""}`)
+    .children(
+      h.span
+        .class("deploy-step-mark")
+        .attr("aria-hidden", "true")
+        .children(step.state === "done" ? icon(h, "check", 13, 2.4) : String(step.number)),
+      h.div
+        .class("deploy-step-body")
+        .children(
+          h.h2.class("setting-title").children(step.title),
+          h.p.class("setting-sub").children(step.sub),
+          ...children,
+        ),
+    );
+
 const PageMessage = UiSchema.TaggedEnum({
   Picked: { on: Schema.Boolean },
   Saved: { ok: Schema.Boolean },
@@ -473,6 +509,7 @@ export const DeploysPage = Html.component({
 
       const on = project.deploys === true;
       const { account } = cloudflare;
+      const settingUp = account === null || !on;
 
       return h.section.class("page settings-page").children(
         h.div
@@ -491,28 +528,56 @@ export const DeploysPage = Html.component({
                   ),
               ),
           ),
-        account === null
-          ? h.div
-              .class("github-next")
-              .children(
-                h.p.children(
-                  admin
-                    ? "No Cloudflare account is connected to this Farstep yet. You connect it once, for all projects."
-                    : "No Cloudflare account is connected to this Farstep yet. Ask an admin to connect one.",
-                ),
-                admin
-                  ? h.div
-                      .class("button-row")
-                      .children(
-                        h.a
-                          .class("button button-primary")
-                          .attr("href", AppRoute.Tools.href())
-                          .children("Connect Cloudflare"),
-                      )
+        settingUp
+          ? h.ol.class("deploy-steps").children(
+              setupStep(
+                h,
+                {
+                  number: 1,
+                  title: "Connect a Cloudflare account",
+                  sub:
+                    account !== null
+                      ? `${account.name} is connected. All projects of this Farstep can use it.`
+                      : admin
+                        ? "You connect it once, and all projects can use it."
+                        : "Ask an admin of this Farstep to connect one. All projects can then use it.",
+                  state: account === null ? "now" : "done",
+                },
+                account === null && admin ? CloudflareSection(h, { key: "deploy-account" }) : null,
+              ),
+              setupStep(
+                h,
+                {
+                  number: 2,
+                  title: "Let this project use it",
+                  sub: on
+                    ? "Deploys are on for this project."
+                    : "Each open change gets a preview at its own address, and each merge goes live.",
+                  state: on ? "done" : account === null ? "later" : "now",
+                },
+                account === null || on
+                  ? null
+                  : h.div.class("button-row").children(
+                      h.button
+                        .class("button button-primary")
+                        .attr("type", "button")
+                        .disabled(h.isRunning(UpdateProject))
+                        .on("click", PageMessage.Picked({ on: true }))
+                        .children(`Use ${account.name}`),
+                    ),
+                model.failed
+                  ? h.p.class("bad").attr("role", "alert").children("Not saved. Try again.")
                   : null,
-              )
+              ),
+              setupStep(h, {
+                number: 3,
+                title: "Go live",
+                sub: "Deploy a repository, and get its first address.",
+                state: "later",
+              }),
+            )
           : null,
-        account === null && !on
+        !on
           ? null
           : h.div.class("setting").children(
               h.h2.class("setting-title").children("Deploys for this project"),

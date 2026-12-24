@@ -129,7 +129,9 @@ requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 
-Then turn deploys on in Project settings > Deploys. That only says that the project may use
+Then let the project use that account in Project settings > Deploys, in the web app or the Mac
+app. With no account yet, the page has the steps: connect one (an admin, on the same page), then
+**Use** it for this project, then deploy. Turning deploys on only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
 the default branch. For a change it deploys a preview.
 
@@ -239,7 +241,8 @@ give the pipelines and logs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
 - A failed check does not block a person's Merge. It does stop the merge queue.
-- The Mac app has no Checks or Deploys page, and does not show previews.
+- The Mac app has no Checks page, and does not show previews or their test keys. Its Deploys page
+  shows the end of a failed step under **Details**.
 
 ## Change the SDK's version
 

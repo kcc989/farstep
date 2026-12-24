@@ -22,11 +22,11 @@ The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can 
 
 ## Turn on deploys for a project
 
-Open **Project settings > Deploys** and choose **On**. The project can now use the account. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+Open **Project settings > Deploys**, in the browser or the Mac app, and press **Use** with the name of your account. The project can now use the account that is connected already: you do not need a new token. If no account is connected, an admin can connect it on the same page. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
 
 By default, each merge to the default branch runs the checks and then deploys. To choose other events, or to deploy only when you press **Deploy**, write the [actions](/agents/checks/) of the repository.
 
-The page shows the last deploy of each repository and its live address. Press **Logs** to see each step.
+The page shows the last deploy of each repository and its live address. In the browser, press **Logs** to see each step. In the Mac app, press **Details** when a deploy failed.
 
 ## What a deploy runs
 

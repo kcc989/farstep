@@ -5,8 +5,8 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, automations, controls, environment, general, integrations, memory, models, preferences,
-    reviews, shortcuts, sidebar, team, tools, usage,
+    account, app_general, automations, controls, deploys, environment, general, integrations, memory, models,
+    preferences, reviews, shortcuts, sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -19,7 +19,7 @@ use crate::window::close;
 /// A section's name, its icon and its route.
 type Section = (&'static str, &'static Icon, fn(String) -> Route);
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
@@ -27,6 +27,7 @@ const SECTIONS: [Section; 7] = [
     ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
     ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
     ("Review agents", &icons::SEARCH, Route::ReviewAgents),
+    ("Deploys", &icons::ROCKET, Route::Deploys),
     ("Automations", &icons::BOLT, Route::Automations),
 ];
 
@@ -296,6 +297,11 @@ fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
         _ => app_general::view(s, p),
     };
     let window = sheet(p, width, height, "Settings", "", account_nav(s, p), page);
+    with_service(s, p, height, window)
+}
+
+/// A window, and over it the dialog of the service that is being connected.
+fn with_service(s: &State, p: &Palette, height: f32, window: El) -> El {
     match integrations::view(s, p, height) {
         Some(dialog) => col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(window).child(dialog),
         None => window,
@@ -313,12 +319,14 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Route::Environment(_) => environment::view(s, p),
         Route::ProjectControls(_) => controls::view(s, p),
         Route::ReviewAgents(_) => reviews::view(s, p),
+        Route::Deploys(_) => deploys::view(s, p),
         Route::Automations(id) => automations::view(s, p, id),
         _ => general::view(s, p),
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();
     let tabs = SECTIONS.map(|section| project_tab(s, p, id, section));
-    Some(sheet(p, width, height, "Project settings", name, nav(p, tabs), section))
+    let window = sheet(p, width, height, "Project settings", name, nav(p, tabs), section);
+    Some(with_service(s, p, height, window))
 }
 
 #[cfg(test)]

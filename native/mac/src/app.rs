@@ -77,6 +77,8 @@ pub enum Route {
     Automations(String),
     /// `/p/:projectId/review-agents`: the agents that review changes.
     ReviewAgents(String),
+    /// `/p/:projectId/deploys`: where the project goes live, and the steps to get there.
+    Deploys(String),
     /// `/p/:projectId/settings`: the project's name, instructions and defaults.
     ProjectSettings(String),
     /// `/p/:projectId/memory`: what the project's threads know.
@@ -105,6 +107,7 @@ impl Route {
             | Route::Thread(id, _)
             | Route::Automations(id)
             | Route::ReviewAgents(id)
+            | Route::Deploys(id)
             | Route::ProjectSettings(id)
             | Route::ProjectMemory(id)
             | Route::Environment(id)
@@ -137,6 +140,7 @@ impl Route {
                     | Route::ProjectControls(_)
                     | Route::Automations(_)
                     | Route::ReviewAgents(_)
+                    | Route::Deploys(_)
             )
     }
 
@@ -249,6 +253,8 @@ pub struct Data {
     pub linear: Option<Result<LinearStatus, ()>>,
     /// The Cloudflare account that projects deploy to, on Tools.
     pub cloudflare: Option<Result<crate::generated::contract::CloudflareStatus, ()>>,
+    /// The checks and deploys of the project's repositories, for the page Deploys.
+    pub pipelines: crate::deploys::Pipelines,
     /// The person who uses the app.
     pub me: Option<crate::generated::contract::Member>,
     /// Where they are signed in, and their passkeys, on Account.
@@ -521,6 +527,7 @@ pub struct State {
     pub changes_of: Option<String>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
+    pub deploys: crate::deploys::Panel,
     /// The pages that explain a change.
     pub explain: crate::explain::Card,
 }
@@ -753,6 +760,7 @@ impl Default for State {
             review: None,
             changes_of: None,
             review_agents: crate::reviews::Agents::default(),
+            deploys: crate::deploys::Panel::default(),
             explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
             repo_picker: None,
@@ -855,6 +863,7 @@ pub enum Update {
     Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    Deploys(crate::deploys::News),
     /// What a job on the pages that explain a change brought back.
     Explain(crate::explain::News),
     /// What a job of the review pane brought back.
@@ -1083,6 +1092,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
         s.review_agents = crate::reviews::Agents::default();
+        s.deploys = crate::deploys::Panel::default();
         s.explain = crate::explain::Card::default();
         s.automations = crate::automations::Page::default();
         s.renaming = None;
@@ -2059,6 +2069,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
+                crate::deploys::opened(s);
                 crate::review::open_asked(s);
                 if s.form_save == FormSave::Reading {
                     s.form_save = FormSave::Saved;
@@ -2089,6 +2100,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Deploys(news) => crate::deploys::take(s, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
@@ -2647,6 +2659,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     match route {
         Route::Tools => crate::integrations::load(client, &mut data_out),
+        Route::Deploys(_) => crate::deploys::load(client, &mut data_out),
         Route::Account => crate::account::load(client, &mut data_out),
         Route::Team => crate::account::load_team(client, &mut data_out),
         _ => {}

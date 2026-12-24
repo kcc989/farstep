@@ -3628,6 +3628,31 @@ const devStep = (
 
 const DEV_T0 = Date.now() - 40_000;
 
+/** A deploy that a person started goes on by the clock: it is live after a few seconds. */
+const devProgress = (item: Pipeline): Pipeline => {
+  const age = Date.now() - item.createdAt;
+
+  if (item.action !== DEPLOY_ACTION.name || item.state === "cancelled" || age < 2000) return item;
+
+  const at = item.createdAt + 2000;
+  const done = age > 7000;
+
+  const next: Pipeline = {
+    ...item,
+    sha: "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c",
+    state: done ? "success" : "running",
+    startedAt: at,
+    endedAt: done ? at + 5000 : null,
+    steps: [
+      devStep("deploy", "deploy", "npx wrangler deploy", done ? "success" : "running", at, 5),
+    ],
+  };
+
+  return done
+    ? { ...next, addresses: [`https://${item.repository.split("/").at(-1)}.example.workers.dev`] }
+    : next;
+};
+
 const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
   const hour = 3_600_000;
 
@@ -3647,7 +3672,7 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
   const t3 = DEV_T0 - 26 * hour;
 
   return [
-    ...(devStarted.get(repository) ?? []),
+    ...(devStarted.get(repository) ?? []).map(devProgress),
     {
       ...base(t1, "9c1e4b7a2d5f8e3b6a9c1e4b7a2d5f8e3b6a9c1e", "farstep/cart-totals"),
       state: "running",
