@@ -23,6 +23,7 @@ import {
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /**
  * The page that explains a change: `ChangeExplanation` is its line on the change's card and in
@@ -248,22 +249,18 @@ export const ExplainSetting = Html.component({
         ),
         h.label.class("explain-model").children(
           h.span.children("Model"),
-          h.select
-            .attr("aria-label", "Model that explains changes")
-            .on("change", ({ value }) => SettingMessage.PickedModel({ value }))
-            .children(
-              h.option
-                .attr("value", "")
-                .selected(now.model === null)
-                .children("A small model of the threads' account"),
-              options.map((option) =>
-                h.option
-                  .key(option.value)
-                  .attr("value", option.value)
-                  .selected(option.value === current)
-                  .children(optionName(option)),
-              ),
-            ),
+          Dropdown(h, {
+            key: "model",
+            props: {
+              label: "Model that explains changes",
+              options: [
+                { value: "", label: "A small model of the threads' account" },
+                ...options.map((option) => ({ value: option.value, label: optionName(option) })),
+              ],
+              value: current,
+            },
+            onEmit: { Picked: ({ value }) => SettingMessage.PickedModel({ value }) },
+          }),
         ),
         model.failed
           ? h.p.class("save-notice").attr("role", "alert").children("Could not save. Try again.")

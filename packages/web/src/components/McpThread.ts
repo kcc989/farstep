@@ -20,6 +20,7 @@ import { ApiClient } from "../client/ApiClient.ts";
 import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /* ---------- Elicitation form ---------- */
 
@@ -205,18 +206,19 @@ const fieldView = (
   return h.label.class("field").children(
     h.span.class("field-label").children(field.required ? `${label} *` : label),
     field.kind === "select"
-      ? h.select
-          .disabled(disabled)
-          .value(value)
-          .on("change", ({ value: next }) =>
-            InputMessage.ChangedField({ key, field: field.name, value: next }),
-          )
-          .children(
-            h.option.attr("value", "").children("Choose"),
-            ...field.options.map((option) =>
-              h.option.attr("value", option.value).children(option.label),
-            ),
-          )
+      ? Dropdown(h, {
+          key: `${key}-${field.name}`,
+          props: {
+            label: label,
+            options: [{ value: "", label: "Choose" }, ...field.options],
+            value: value,
+            disabled,
+          },
+          onEmit: {
+            Picked: ({ value: next }) =>
+              InputMessage.ChangedField({ key, field: field.name, value: next }),
+          },
+        })
       : h.input
           .attr("type", field.kind === "text" ? "text" : "number")
           .disabled(disabled)

@@ -36,6 +36,7 @@ import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { toggle } from "../ui/Settings.ts";
 import { ago, field } from "../ui/View.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /** The choice of the Starts menu that is not an event. */
 const SCHEDULE = "schedule";
@@ -428,18 +429,18 @@ const scheduleFields = (h: H, draft: Form) => [
     field(
       h,
       "Repeat",
-      h.select
-        .attr("aria-label", "Repeat")
-        .on("change", ({ value }) => Message.PickedRepeat({ value }))
-        .children(
-          Repeat.literals.map((repeat) =>
-            h.option
-              .key(repeat)
-              .attr("value", repeat)
-              .selected(repeat === draft.repeat)
-              .children(repeatLabels[repeat]),
-          ),
-        ),
+      Dropdown(h, {
+        key: "repeat",
+        props: {
+          label: "Repeat",
+          options: Repeat.literals.map((repeat) => ({
+            value: repeat,
+            label: repeatLabels[repeat],
+          })),
+          value: draft.repeat,
+        },
+        onEmit: { Picked: ({ value }) => Message.PickedRepeat({ value }) },
+      }),
     ),
     draft.repeat === "custom"
       ? field(
@@ -466,18 +467,15 @@ const scheduleFields = (h: H, draft: Form) => [
       ? field(
           h,
           "Day",
-          h.select
-            .attr("aria-label", "Day")
-            .on("change", ({ value }) => Message.PickedWeekday({ value }))
-            .children(
-              WEEKDAYS.map((name, index) =>
-                h.option
-                  .key(name)
-                  .attr("value", String(index))
-                  .selected(index === draft.weekday)
-                  .children(name),
-              ),
-            ),
+          Dropdown(h, {
+            key: "day",
+            props: {
+              label: "Day",
+              options: WEEKDAYS.map((name, index) => ({ value: String(index), label: name })),
+              value: String(draft.weekday),
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedWeekday({ value }) },
+          }),
         )
       : null,
     field(
@@ -524,22 +522,18 @@ const form = (
       field(
         h,
         "Starts when",
-        h.select
-          .attr("aria-label", "Starts when")
-          .on("change", ({ value }) => Message.ChangedField({ field: "starts", value }))
-          .children(
-            h.option
-              .attr("value", SCHEDULE)
-              .selected(isSchedule)
-              .children("It is time (a schedule)"),
-            events.map((item) =>
-              h.option
-                .key(item.name)
-                .attr("value", item.name)
-                .selected(item.name === draft.starts)
-                .children(item.label),
-            ),
-          ),
+        Dropdown(h, {
+          key: "starts",
+          props: {
+            label: "Starts when",
+            options: [
+              { value: SCHEDULE, label: "It is time (a schedule)" },
+              ...events.map((item) => ({ value: item.name, label: item.label })),
+            ],
+            value: draft.starts,
+          },
+          onEmit: { Picked: ({ value }) => Message.ChangedField({ field: "starts", value }) },
+        }),
       ),
       isSchedule ? scheduleFields(h, draft) : null,
       kind === undefined ? null : filterFields(h, draft, kind),
@@ -565,20 +559,17 @@ const form = (
         field(
           h,
           "Then",
-          h.select
-            .attr("aria-label", "Then")
-            .on("change", ({ value }) => Message.PickedTarget({ value }))
-            .children(
-              Target.literals
+          Dropdown(h, {
+            key: "then",
+            props: {
+              label: "Then",
+              options: Target.literals
                 .filter((target) => target !== "same" || !isSchedule)
-                .map((target) =>
-                  h.option
-                    .key(target)
-                    .attr("value", target)
-                    .selected(target === draft.target)
-                    .children(TARGET_LABEL[target]),
-                ),
-            ),
+                .map((target) => ({ value: target, label: TARGET_LABEL[target] })),
+              value: draft.target,
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedTarget({ value }) },
+          }),
         ),
         isSchedule
           ? null

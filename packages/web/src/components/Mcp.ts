@@ -14,6 +14,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import * as Session from "../client/Session.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /** auto: open servers, and sign-in in the browser. client and app: an OAuth client the owner made. */
 const Access = Schema.Literals(["auto", "token", "client", "app"]);
@@ -271,17 +272,15 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
       ),
       h.label.class("field").children(
         h.span.class("field-label").children("Access"),
-        h.select
-          .on("change", ({ value }) => Message.ChangedAccess({ value }))
-          .children(
-            ACCESS.map((item) =>
-              h.option
-                .key(item.value)
-                .attr("value", item.value)
-                .selected(item.value === draft.access)
-                .children(item.label),
-            ),
-          ),
+        Dropdown(h, {
+          key: "access",
+          props: {
+            label: "Access",
+            options: ACCESS.map((item) => ({ value: item.value, label: item.label })),
+            value: draft.access,
+          },
+          onEmit: { Picked: ({ value }) => Message.ChangedAccess({ value }) },
+        }),
         h.span
           .class("field-hint")
           .children(ACCESS.find((item) => item.value === draft.access)?.hint ?? ""),

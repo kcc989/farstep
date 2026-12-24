@@ -23,6 +23,7 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /** The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API. */
 const GITHUB = "GITHUB_TOKEN";
@@ -531,22 +532,23 @@ const EnvironmentEditor = Html.component({
         h.div.class("field-pair").children(
           h.label.class("field").children(
             h.span.class("field-label").children("Workspace size"),
-            h.select
-              .attr("aria-label", "Workspace size")
-              .on("change", ({ value }) =>
-                Message.PickedSize({
-                  size: WorkspaceSize.literals.find((size) => size === value) ?? DEFAULT_SIZE,
-                }),
-              )
-              .children(
-                WorkspaceSize.literals.map((size) =>
-                  h.option
-                    .key(size)
-                    .attr("value", size)
-                    .selected(size === model.size)
-                    .children(`${SIZE_LABEL[size]}${size === DEFAULT_SIZE ? " (default)" : ""}`),
-                ),
-              ),
+            Dropdown(h, {
+              key: "size",
+              props: {
+                label: "Workspace size",
+                options: WorkspaceSize.literals.map((size) => ({
+                  value: size,
+                  label: `${SIZE_LABEL[size]}${size === DEFAULT_SIZE ? " (default)" : ""}`,
+                })),
+                value: model.size,
+              },
+              onEmit: {
+                Picked: ({ value }) =>
+                  Message.PickedSize({
+                    size: WorkspaceSize.literals.find((size) => size === value) ?? DEFAULT_SIZE,
+                  }),
+              },
+            }),
             h.span
               .class("setting-sub")
               .children(
