@@ -1,7 +1,7 @@
 //! The person's MCP connections (`Mcp.ts`) on the Plugins page: every sign-in and token is here
 //! once, for all projects. And the events of a server that start threads (`McpEvents.ts`).
 
-use rune::{El, PopupMenu, Tx, col, row};
+use rune::{El, Tx, col, row};
 
 use super::flat::{field, input, share};
 use super::general::select_box;
@@ -14,6 +14,7 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::plugins::{ACCESS, Access, Form, check, close_form, open_form, remove, replace, save_form, start_sign_in};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// "LI" for linear (`monogram`).
@@ -95,12 +96,12 @@ fn edit(s: &mut State) -> &mut Form {
     s.plugins.form.get_or_insert_default()
 }
 
-fn pick_access(_: &mut State, tx: &mut Tx, now: Access) {
+fn pick_access(s: &mut State, tx: &mut Tx, now: Access) {
     let items: Vec<(String, String)> =
         ACCESS.iter().map(|(_, name, _)| ((*name).to_owned(), (*name).to_owned())).collect();
     let chosen = ACCESS.iter().find(|(access, ..)| *access == now).map_or("", |(_, name, _)| *name);
-    tx.popup_menu(PopupMenu::picker(items, chosen), "mcp-access", |s: &mut State, picked, _| {
-        if let Some((access, ..)) = ACCESS.iter().find(|(_, name, _)| Some(*name) == picked) {
+    crate::select::open(s, tx, "mcp-access", Options::new(items, chosen), |s: &mut State, picked| {
+        if let Some((access, ..)) = ACCESS.iter().find(|(_, name, _)| *name == picked) {
             edit(s).access = *access;
         }
     });

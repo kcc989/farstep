@@ -80,7 +80,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
 
 /// The keys that work also while the person types, on the side that has them.
 pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    model_menu::key(s, ev, tx) || on_side(s, keys_side(s), |s| first_here(s, ev, tx))
+    crate::select::key(s, ev, tx) || model_menu::key(s, ev, tx) || on_side(s, keys_side(s), |s| first_here(s, ev, tx))
 }
 
 fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

@@ -24,6 +24,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.layer, &mut other.layer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     std::mem::swap(&mut s.model_menu, &mut other.model_menu);
+    std::mem::swap(&mut s.select, &mut other.select);
     (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
@@ -57,7 +58,13 @@ pub fn point(s: &mut State, right: bool) {
 
 /// Puts the side under the pointer in use, unless something of the other side is open over the app.
 pub fn follow(s: &mut State) {
-    if s.layer.is_none() && s.model_menu.is_none() && s.share.is_none() && !s.tools_open && !s.usage_open {
+    if s.layer.is_none()
+        && s.model_menu.is_none()
+        && s.select.is_none()
+        && s.share.is_none()
+        && !s.tools_open
+        && !s.usage_open
+    {
         turn(s, s.pointer);
     }
 }
@@ -129,6 +136,7 @@ pub fn close(s: &mut State) {
     turn(s, false);
     s.pointer = false;
     s.model_menu = None;
+    s.select = None;
     if let Some(mut other) = s.beside.take() {
         // Its loader and its stream stop at their next event.
         other.live.generation.fetch_add(1, Ordering::SeqCst);

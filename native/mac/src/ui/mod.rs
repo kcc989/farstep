@@ -42,6 +42,7 @@ mod reactions;
 mod repos;
 mod review;
 mod reviews;
+mod select;
 mod share;
 pub(crate) mod sidebar;
 mod skills;
@@ -84,6 +85,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let other = shown.beside.as_deref();
     let (page, second) = if shown.right { (other.unwrap_or(shown), Some(shown)) } else { (shown, other) };
     let window = cx.window_width();
+    let field = s.select.as_ref().and_then(|menu| cx.layout_size(&menu.anchor)).map(|[width, _]| width);
     let room = window >= crate::beside::ROOM;
     let second = second.filter(|_| room);
     let split = second.is_some();
@@ -154,6 +156,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, window, cx.window_height()))
         .children(model_menu::view(s, &p))
+        .children(select::view(s, &p, field))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer

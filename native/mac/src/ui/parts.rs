@@ -1,9 +1,9 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Tx, canvas, col, el, row, text};
+use rune::{Color, Cycle, El, Icon, LineCap, Shape, Tx, canvas, col, el, row, text};
 
-use crate::app::{Route, State, effort_label, entry_at, model_name, navigate, provider_name};
+use crate::app::{FormSave, Route, State, discard_form, effort_label, entry_at, model_name, navigate, provider_name};
 use crate::app::{inherited_model, new_chat_current, new_chat_options};
 use crate::beside::go;
 use crate::files;
@@ -13,7 +13,8 @@ use crate::generated::contract::{ModelChoice, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
-use crate::models::{FRONT, Offer, key_of, offer_for, value_of};
+use crate::models::{Offer, key_of, offer_for, value_of};
+use crate::select::Options;
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
 use crate::ui::controls::chat_effort;
@@ -194,25 +195,20 @@ fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static s
     picker
 }
 
-/// The menu of a model field in a form, such as Project settings: the owner's list with its end
-/// under "More models".
-pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
-    field_menu(s, own, None)
-}
-
-/// `settings_model_menu` with a first row for no choice, whose id is "default".
-pub fn model_menu_or(s: &State, own: Option<&ModelChoice>, none: &str) -> PopupMenu {
-    field_menu(s, own, Some(PopupItem::new("default", none).checked(own.is_none())))
-}
-
-fn field_menu(s: &State, own: Option<&ModelChoice>, none: Option<PopupItem>) -> PopupMenu {
+/// The choices of a model field in a form, such as Project settings.
+pub fn model_field_options(s: &State, own: Option<&ModelChoice>) -> Options {
     let (options, current) = options_with(s, own);
-    let item = |offer: &Offer| PopupItem::new(offer.value.clone(), offer_name(offer)).checked(offer.value == current);
-    let mut menu = PopupMenu::new().items(none).items(options.iter().take(FRONT).map(item));
-    if options.len() > FRONT {
-        menu = menu.separator().submenu("More models", PopupMenu::new().items(options[FRONT..].iter().map(item)));
+    Options::new(options.iter().map(|offer| (offer.value.clone(), offer_name(offer))), current)
+}
+
+/// `model_field_options` with a first row for no choice, whose id is "default".
+pub fn model_options_or(s: &State, own: Option<&ModelChoice>, none: &str) -> Options {
+    let mut options = model_field_options(s, own);
+    options.items.insert(0, ("default".to_owned(), none.to_owned()));
+    if own.is_none() {
+        options.selected = "default".to_owned();
     }
-    menu.separator().item(PopupItem::new("note", "Change the list in Settings > Models.").enabled(false))
+    options
 }
 
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
@@ -345,9 +341,40 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
 }
 
 /// `.ps-body > .page`: a section in the window of project settings, which scrolls.
-pub fn window_page(children: impl IntoIterator<Item = El>) -> El {
-    let page = col().w_full().pt(24.0).px(28.0).pb(40.0).gap(28.0).children(children);
-    col().key("window-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(page)
+pub fn window_page(head: El, children: impl IntoIterator<Item = El>) -> El {
+    let page = col().w_full().pt(16.0).px(28.0).pb(40.0).gap(28.0).children(children);
+    let list = col()
+        .key("window-page")
+        .w_full()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(page);
+    // The title and Save stay in view while the page scrolls.
+    col().w_full().h_full().child(row().w_full().pt(24.0).px(28.0).pb(12.0).child(head)).child(list)
+}
+
+/// Discard and Save of a project settings page, with what the last Save did before them. Save is
+/// dim while there is nothing to save.
+pub fn save_actions(s: &State, p: &Palette, changed: bool, save: fn(&mut State)) -> El {
+    let now = s.form_save;
+    let runs = now.runs();
+    let notice = match now {
+        FormSave::Saved if !changed => Some(("Saved", p.ink3.c())),
+        FormSave::Failed => Some(("Could not save", p.danger.c())),
+        _ => None,
+    };
+    let button_of = |text: &str, primary| button(p, text, primary, 36.0);
+    let press = |element: El, on: bool, act: fn(&mut State)| {
+        if on { element.on_press(act) } else { element.opacity(0.45) }
+    };
+    row()
+        .gap(8.0)
+        .items_center()
+        .children(notice.map(|(text, ink)| label(text, sans(tokens::TYPE_META, 18.75, 400.0), ink).pr(4.0)))
+        .child(press(button_of("Discard", false).key("form-discard"), changed && !runs, discard_form))
+        .child(press(button_of(if runs { "Saving" } else { "Save" }, true).key("form-save"), changed && !runs, save))
 }
 
 /// `page_head` in the window of project settings, with a smaller title.

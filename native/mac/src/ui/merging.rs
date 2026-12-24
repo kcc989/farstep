@@ -1,7 +1,7 @@
 //! Merging (`Merging.ts`): the rule and the grant in Project settings, and the buttons on a change.
 //! The queue shows in the Threads panel (`threads.rs`).
 
-use rune::{El, PopupMenu, Tx, col, el, row, text_input};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::controls::switch;
 use super::flat;
@@ -12,6 +12,7 @@ use crate::generated::contract::{MergeAllowed, MergeGrant, MergeRule, MergeRuleM
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::merging;
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
@@ -59,10 +60,8 @@ fn scope_menu(s: &mut State, tx: &mut Tx) {
     let names = slugs.iter().map(|slug| (slug.clone(), slug.clone()));
     let items = std::iter::once((String::new(), "All repositories".to_owned())).chain(names);
     let selected = s.merging.scope.clone().unwrap_or_default();
-    tx.popup_menu(PopupMenu::picker(items, &selected), "merge-scope", |s: &mut State, picked, _| {
-        if let Some(slug) = picked {
-            merging::pick_scope(s, (!slug.is_empty()).then(|| slug.to_string()));
-        }
+    crate::select::open(s, tx, "merge-scope", Options::new(items, selected), |s: &mut State, picked| {
+        merging::pick_scope(s, (!picked.is_empty()).then(|| picked.to_owned()));
     });
 }
 
