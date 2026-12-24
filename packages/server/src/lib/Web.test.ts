@@ -15,6 +15,14 @@ const serving = (html: string, init: ResponseInit = {}): Proxy => ({
     ),
 });
 
+/** How a page was refused, or null when it was read. */
+const refused = (proxy: Proxy) =>
+  Effect.runPromise(
+    fetchPage(proxy, "https://a.dev/").pipe(
+      Effect.match({ onFailure: (error) => error.refused, onSuccess: () => null }),
+    ),
+  );
+
 describe("web tools", () => {
   it("names the host of each page, also after a redirect", async () => {
     const hosts: Array<string | undefined> = [];
@@ -110,6 +118,12 @@ describe("web tools", () => {
     expect(await read({ status: 403 })).toContain("status 403");
     expect(await read({ headers: { "cf-mitigated": "challenge" } })).toContain("another site");
     expect(renders).toBe(0);
+
+    const words = serving("<title>Just a moment...</title><p>Verify you are human</p>");
+    const article = serving(`<p>How a captcha works. ${"word ".repeat(400)}</p>`);
+
+    expect(await refused(words)).toEqual({ url: "https://a.dev/", robots: true });
+    expect(await refused(article)).toBeNull();
     expect(await read({})).toBe("# Rendered");
   });
 

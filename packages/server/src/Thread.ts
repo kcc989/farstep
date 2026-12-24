@@ -6561,6 +6561,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.succeed({
                 ok: false as const,
                 reason: error instanceof Web.WebError ? error.message : String(error),
+                refused: error instanceof Web.WebError ? (error.refused ?? null) : null,
               }),
             ),
           ),

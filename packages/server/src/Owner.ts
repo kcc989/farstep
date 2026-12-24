@@ -39,6 +39,7 @@ import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
+import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
 import { ShadowRecord } from "@farstep/contract/SystemOne";
@@ -136,6 +137,8 @@ const PersonSpend = Schema.Struct({
   costUsd: Schema.Number,
 });
 
+const RefusalList = Schema.Array(Pages.Refusal);
+
 const KEEP_NOTIFICATIONS = 200;
 
 /**
@@ -153,6 +156,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
       const notifications = yield* PubSub.unbounded<Notification>();
+
+      const refusals = kv
+        .get(RefusalList, "web:refusals")
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<Pages.Refusal> => [])));
 
       const ids = (key: string) =>
         kv.get(Ids, key).pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
@@ -308,6 +315,14 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         /** The zone of the device the person used last. */
         noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** Sites that turned the page reader away (Pages.ts), for the agents of all projects. */
+        refusals: () => refusals,
+
+        noteRefusal: (url: string, robots: boolean) =>
+          Effect.flatMap(refusals, (all) =>
+            kv.put(RefusalList, "web:refusals", Pages.withRefusal(all, url, robots, Date.now())),
+          ),
 
         /** What agents need to know of the person they work for, next to the preferences. */
         person: () =>
