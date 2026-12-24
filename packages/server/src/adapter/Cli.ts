@@ -372,6 +372,10 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
 
       for (const block of blocks) {
         if (block.type === "text" && block.text !== undefined) {
+          // Claude Code writes notes to the model as user messages: the size of an image it
+          // read, the text of a skill. Only an assistant message is the agent's own words.
+          if (line.type === "user") continue;
+
           events.push(AgentEvent.cases.Text.make({ text: block.text }));
         } else if (block.type === "thinking" && block.thinking !== undefined) {
           events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
