@@ -12535,12 +12535,12 @@ button.ask-choice:hover {
     color 200ms var(--easing);
 }
 
-/* What was folded fades in; it folds away at once. */
-:is(.steps, .step, .run, .tasks)::details-content {
+/* What was folded fades in; it folds away at once. A tool call opens at once too. */
+:is(.run, .tasks)::details-content {
   opacity: 0;
 }
 
-:is(.steps, .step, .run, .tasks)[open]::details-content {
+:is(.run, .tasks)[open]::details-content {
   opacity: 1;
   transition: opacity 180ms var(--easing);
 }
