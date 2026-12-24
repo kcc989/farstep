@@ -33,6 +33,7 @@ const FLOWS = {
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   merging: { scene: "general", shows: "Merge finished changes" },
+  "model-menu": { scene: "thread", shows: "Extra high" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },
