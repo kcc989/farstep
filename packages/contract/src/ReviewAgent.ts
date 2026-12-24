@@ -78,21 +78,35 @@ export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
 /** Acceptance checks: Markdown files on the default branch, one scenario for each `##` heading. */
 export const ACCEPTANCE_DIR = ".farstep/acceptance";
 
-/**
- * The verifier. Every project has this one agent, off until the owner turns it on: it can be
- * edited and turned off, not deleted.
- */
+/** Skills with this name say how a project is run and checked, for its people and every agent. */
+export const VERIFY_SKILL = "verify";
+
+/** The verifier. Every project has this one agent, on at first: it can be edited and turned off, not deleted. */
 export const VERIFIER: ReviewAgent = {
   id: "verify",
   kind: "verify",
   name: "Verifier",
   instructions:
-    "Start the app the way the README says, use it like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
-  enabled: false,
+    "Use the app like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
+  enabled: true,
   fix: true,
   paths: [],
   model: null,
 };
+
+/** What a project knows about running one of its repositories. */
+export const RunNotes = Schema.Struct({
+  repository: Schema.String,
+  /** How to build, start and use it; empty: nothing is known yet. */
+  text: Schema.String,
+  /** The owner wrote it, so the verifier does not change it. */
+  byOwner: Schema.Boolean,
+  updatedAt: Schema.Number,
+});
+
+export type RunNotes = typeof RunNotes.Type;
+
+export const RUN_NOTES_LIMIT = 6000;
 
 export const isVerifier = (agent: Pick<ReviewAgent, "kind">) => agent.kind === "verify";
 
@@ -155,7 +169,7 @@ export const Review = Schema.Struct({
   head: Schema.String,
   state: Schema.Literals(["running", "done", "failed", "skipped"]),
   summary: Schema.String,
-  /** Why there is no result, for state "failed". */
+  /** Why there is no result, for the states "failed" and "skipped". */
   problem: Schema.NullOr(Schema.String),
   findings: Schema.Array(Finding),
   /** Only for the verifier: its last result, one entry for each scenario. */
@@ -249,7 +263,7 @@ export const reviewLabel = (review: Review, now: number) => {
 
   if (review.state === "failed") return "Did not finish";
 
-  if (review.state === "skipped") return "Skipped: no matching files";
+  if (review.state === "skipped") return review.problem ?? "Skipped: no matching files";
 
   if (review.proof !== undefined) return proofCount(review.proof);
 

@@ -83,8 +83,8 @@ import {
   ReviewComment,
   ThreadDiff,
 } from "./Review.ts";
+import { Review, ReviewAgent, RunNotes } from "./ReviewAgent.ts";
 import { ExplainSettings, Explanation } from "./Explain.ts";
-import { Review, ReviewAgent } from "./ReviewAgent.ts";
 import {
   Automation,
   AutomationDraft,
@@ -716,6 +716,20 @@ const SaveReviewAgent = Rpc.make("SaveReviewAgent", {
 const DeleteReviewAgent = Rpc.make("DeleteReviewAgent", {
   payload: { projectId: ProjectId, agentId: Schema.String },
   success: Schema.Array(ReviewAgent),
+  error: ApiError,
+});
+
+/** What the verifier knows about running each repository of a project. */
+const ListRunNotes = Rpc.make("ListRunNotes", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(RunNotes),
+  error: ApiError,
+});
+
+/** Say how to run a repository. An empty text lets the verifier find it out again. */
+const SaveRunNotes = Rpc.make("SaveRunNotes", {
+  payload: { projectId: ProjectId, repository: Schema.String, text: Schema.String },
+  success: Schema.Array(RunNotes),
   error: ApiError,
 });
 
@@ -2069,6 +2083,8 @@ export class Api extends RpcGroup.make(
   ListReviewAgents,
   SaveReviewAgent,
   DeleteReviewAgent,
+  ListRunNotes,
+  SaveRunNotes,
   ListExplanations,
   ExplainChange,
   GetExplainSettings,

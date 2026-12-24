@@ -14,6 +14,7 @@ import {
   Review,
   REVIEW_FILE,
   type ReviewAgent,
+  type RunNotes,
   Severity,
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
@@ -177,7 +178,11 @@ export const Submission = Schema.Struct({
 export type Submission = typeof Submission.Type;
 
 /** What a review ends with: findings, or the verifier's proof. */
-export type Result = Submission & { readonly proof?: ReadonlyArray<Proof> };
+export type Result = Submission & {
+  readonly proof?: ReadonlyArray<Proof>;
+  /** What the verifier found out about running the project. */
+  readonly howToRun?: string;
+};
 
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
 export const submissionProblem = (stored: Stored, given: Result): string | null => {
@@ -360,7 +365,20 @@ export const checkout = (target: Target, dir: string, base: string) =>
       ? "true"
       : `git diff ${quote(target.previous)} HEAD > ${REVIEW_DIR}/since-last.diff 2>/dev/null || rm -f ${REVIEW_DIR}/since-last.diff`,
     // Files that the last round left would be part of what runs now.
-    ...(target.runs === true ? ["git clean -fdq", Acceptance.readScript("origin/$B")] : []),
+    ...(target.runs === true
+      ? [
+          "git clean -fdq",
+          "rm -rf /tmp/before && git worktree prune",
+          `git merge-base "origin/$B" HEAD > ${REVIEW_DIR}/before.txt`,
+          Acceptance.readSkills(
+            "origin/$B",
+            [true, false].map((alone) => Acceptance.skillPath(target.repository.slug, alone)),
+            `${REVIEW_DIR}/verify.md`,
+          ),
+          Acceptance.printFacts("origin/$B", `${REVIEW_DIR}/verify.md`),
+          Acceptance.readScript("origin/$B"),
+        ]
+      : []),
   ].join("\n");
 
 /* ---------- What a reviewer is told ---------- */
@@ -416,7 +434,11 @@ interface Round {
 }
 
 /** The message that starts one run of the verifier. */
-export const runRequest = (stored: Stored, round: Round) =>
+export const runRequest = (
+  stored: Stored,
+  round: Round,
+  notes: Pick<RunNotes, "text" | "byOwner"> | null = null,
+) =>
   [
     round.previous === null
       ? `Check the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`
@@ -427,6 +449,7 @@ export const runRequest = (stored: Stored, round: Round) =>
     round.previous === null || round.answer === null
       ? ""
       : `The author's answer:\n${block("author-report", round.answer)}`,
+    Acceptance.notesText(notes),
     stored.proof === undefined ? "" : Acceptance.again(stored.proof),
   ]
     .filter((part) => part !== "")

@@ -16,6 +16,8 @@ import {
   ReviewAgent,
   reviewAgentProblem,
   reviewLabel,
+  RUN_NOTES_LIMIT,
+  RunNotes,
   type Severity,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
@@ -31,7 +33,9 @@ import {
   ListTeamCredentials,
   ListReviewAgents,
   ListReviews,
+  ListRunNotes,
   SaveReviewAgent,
+  SaveRunNotes,
   SendReview,
   SetFinding,
   StartReview,
@@ -283,7 +287,9 @@ const reviewBlock = (
       review.state === "failed" && review.problem !== null
         ? h.p.class("review-agent-note").children(review.problem)
         : null,
-      review.state === "done" && open.length === 0 && review.summary !== ""
+      (review.state === "done" || review.state === "skipped") &&
+        open.length === 0 &&
+        review.summary !== ""
         ? h.p.class("review-agent-note").children(review.summary)
         : null,
       shown.length === 0
@@ -504,6 +510,7 @@ const PageMessage = UiSchema.TaggedEnum({
   ClickedEdit: { id: Schema.String },
   ClosedForm: {},
   Changed: { field: Field, value: Schema.String },
+  ChangedNotes: { repository: Schema.String, value: Schema.String },
   /** `value` is "credentialId|model", or empty for the threads' model. */
   PickedModel: { value: Schema.String },
   ToggledFix: {},
@@ -517,7 +524,13 @@ type PageMsg = typeof PageMessage.Type;
 
 type PageH = Html.H<PageMsg>;
 
-const Form = Schema.Struct({ agent: ReviewAgent, paths: Schema.String, isNew: Schema.Boolean });
+const Form = Schema.Struct({
+  agent: ReviewAgent,
+  paths: Schema.String,
+  isNew: Schema.Boolean,
+  /** Only for the verifier: how to run each repository, by its name, where the person wrote it. */
+  notes: Schema.Record(Schema.String, Schema.String),
+});
 
 type Form = typeof Form.Type;
 
@@ -542,9 +555,41 @@ const switchOf = (h: PageH, on: boolean, label: string, message: PageMsg) =>
     .on("click", message)
     .children(h.span.class("switch-knob"));
 
+/** How to run one repository: what the verifier found out, or what a person wrote. */
+const notesField = (h: PageH, known: RunNotes, alone: boolean, written: string | undefined) => {
+  const label = alone ? "How to run it" : `How to run ${known.repository}`;
+
+  return h.div
+    .key(known.repository)
+    .class("run-notes")
+    .children(
+      field(
+        h,
+        label,
+        h.textarea
+          .attr("rows", "6")
+          .attr("maxlength", String(RUN_NOTES_LIMIT))
+          .attr("placeholder", "The verifier finds this out by itself on its first check.")
+          .attr("aria-label", label)
+          .value(written ?? known.text)
+          .on("input", ({ value }) =>
+            PageMessage.ChangedNotes({ repository: known.repository, value }),
+          ),
+      ),
+      h.p
+        .class("setting-sub")
+        .children(
+          known.byOwner
+            ? "You wrote this, so the verifier follows it and does not change it. Clear it to let the verifier find out again."
+            : "The verifier keeps this up to date. When you change it, your words stay.",
+        ),
+    );
+};
+
 const agentForm = (
   h: PageH,
   form: Form,
+  runNotes: ReadonlyArray<RunNotes>,
   notice: string | null,
   credentials: ReadonlyArray<Credential>,
   modelSettings: ModelSettings,
@@ -568,19 +613,24 @@ const agentForm = (
       ),
       field(
         h,
-        isVerifier(agent) ? "How to run and check it" : "What to look for",
+        isVerifier(agent) ? "How to check it" : "What to look for",
         h.textarea
           .attr("rows", "6")
           .attr(
             "placeholder",
             isVerifier(agent)
-              ? "How to start the app, and which sign-in or data to use."
+              ? "What it must always try, and what it must leave alone."
               : "The faults it must find, and what it must leave alone.",
           )
-          .attr("aria-label", isVerifier(agent) ? "How to run and check it" : "What to look for")
+          .attr("aria-label", isVerifier(agent) ? "How to check it" : "What to look for")
           .value(agent.instructions)
           .on("input", ({ value }) => PageMessage.Changed({ field: "instructions", value })),
       ),
+      isVerifier(agent)
+        ? runNotes.map((known) =>
+            notesField(h, known, runNotes.length === 1, form.notes[known.repository]),
+          )
+        : null,
       field(
         h,
         "Only changes with these files (optional)",
@@ -669,6 +719,10 @@ export const ReviewAgentsPage = Html.component({
       query: ListReviewAgents,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
+    runNotes: {
+      query: ListRunNotes,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
     project: {
       query: GetProject,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
@@ -690,6 +744,7 @@ export const ReviewAgentsPage = Html.component({
           notice: null,
           form: {
             isNew: true,
+            notes: {},
             paths: "",
             agent: {
               id: `agent-${crypto.randomUUID().slice(0, 8)}`,
@@ -712,7 +767,7 @@ export const ReviewAgentsPage = Html.component({
           ? $.model
           : $.evolve({
               notice: null,
-              form: { isNew: false, paths: agent.paths.join(", "), agent },
+              form: { isNew: false, notes: {}, paths: agent.paths.join(", "), agent },
             });
       },
       ClosedForm: ($) => $.evolve({ form: null, notice: null }),
@@ -724,6 +779,11 @@ export const ReviewAgentsPage = Html.component({
               : name === "paths"
                 ? { ...form, paths: value }
                 : { ...form, agent: { ...form.agent, [name]: value } },
+        }),
+      ChangedNotes: ($, { repository, value }) =>
+        $.evolve({
+          form: (form) =>
+            form === null ? null : { ...form, notes: { ...form.notes, [repository]: value } },
         }),
       PickedModel: ($, { value }) => {
         const at = value.indexOf("|");
@@ -766,11 +826,16 @@ export const ReviewAgentsPage = Html.component({
 
         if (problem !== null) return $.evolve({ notice: problem });
 
+        const projectId = ProjectId.make($.props.projectId);
+
         return $.evolve({ notice: null }).run(
           SaveReviewAgent.make({
-            projectId: ProjectId.make($.props.projectId),
+            projectId,
             agent: { ...form.agent, paths: pathsOf(form.paths) },
           }).pipe(saved),
+          ...Object.entries(form.notes).map(([repository, text]) =>
+            SaveRunNotes.make({ projectId, repository, text }).pipe(saved),
+          ),
         );
       },
       ClickedDelete: ($, { id }) =>
@@ -799,7 +864,7 @@ export const ReviewAgentsPage = Html.component({
                 h.p
                   .class("page-sub")
                   .children(
-                    `Agents that check each new commit of a thread's change. The verifier runs it and plays the acceptance checks in ${ACCEPTANCE_DIR}. The others read it and follow ${REVIEW_FILE}. Both come from the default branch, and no agent here can change code.`,
+                    `Agents that check each new commit of a thread's change. The verifier runs it, tries to break it, and plays the acceptance checks in ${ACCEPTANCE_DIR}. The others read it and follow ${REVIEW_FILE}. Both come from the default branch, and no agent here can change code.`,
                   ),
               ),
             h.div
@@ -839,7 +904,9 @@ export const ReviewAgentsPage = Html.component({
                                 .children(
                                   agent.enabled
                                     ? agent.paths.length === 0
-                                      ? `${isVerifier(agent) ? "Runs" : "Reviews"} every change`
+                                      ? isVerifier(agent)
+                                        ? "Runs every change, except to documents and tests"
+                                        : "Reviews every change"
                                       : `${isVerifier(agent) ? "Runs" : "Reviews"} changes in ${agent.paths.join(", ")}`
                                     : "Off",
                                 ),
@@ -861,6 +928,7 @@ export const ReviewAgentsPage = Html.component({
           : agentForm(
               h,
               model.form,
+              AsyncResult.getOrElse(h.queries.runNotes, (): ReadonlyArray<RunNotes> => []),
               model.notice,
               AsyncResult.getOrElse(
                 AsyncResult.getOrElse(h.queries.project, () => null)?.sharing === undefined
@@ -879,7 +947,9 @@ export const ReviewAgentsPage = Html.component({
   .pipe(
     Component.provide([
       ListReviewAgents.layer,
+      ListRunNotes.layer,
       SaveReviewAgent.layer,
+      SaveRunNotes.layer,
       DeleteReviewAgent.layer,
       GetProject.layer,
       ListCredentials.layer,

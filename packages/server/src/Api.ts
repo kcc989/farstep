@@ -91,7 +91,12 @@ import {
 } from "@farstep/contract/GitHosts";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
-import { MAX_REVIEW_AGENTS, type Proof, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
+import {
+  MAX_REVIEW_AGENTS,
+  type Proof,
+  reviewAgentProblem,
+  RUN_NOTES_LIMIT,
+} from "@farstep/contract/ReviewAgent";
 import {
   type Automation,
   type AutomationDraft,
@@ -2459,11 +2464,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   proof.push(Acceptance.proofOf(wanted.scenarios, item, shots));
                 }
 
-                return yield* project.submitReview(threadId, {
-                  summary: given.summary,
+                const refused = yield* project.submitReview(threadId, {
+                  summary: Acceptance.summaryOf(wanted.scenarios, given),
                   findings: [],
                   proof,
+                  howToRun: given.how_to_run ?? "",
                 });
+
+                if (refused === null && wanted.newSkill && info.kind !== "conversation")
+                  yield* offerSkill(info, self, wanted.repository, given.how_to_run ?? "");
+
+                return refused;
               }),
             explain: (given) =>
               Effect.gen(function* () {
@@ -3689,6 +3700,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return { ok: true as const, edit };
       });
+
+    /**
+     * What the verifier found out about running a repository, as a skill that every agent can use.
+     * Its own next check has the notes at once; other agents get them when a person agrees. One
+     * offer for each repository, whatever the answer was.
+     */
+    const offerSkill = (
+      project: ProjectInfo,
+      thread: Pick<ThreadSummary, "id" | "title">,
+      repository: string,
+      notes: string,
+    ) =>
+      Effect.gen(function* () {
+        if (notes.trim() === "") return;
+
+        const target = Acceptance.skillPath(repository, project.repositories.length === 1);
+        const offered = yield* projects.getByName(project.id).agentEdits();
+
+        if (offered.some((edit) => edit.target === target)) return;
+
+        yield* customize(
+          project,
+          { id: thread.id, title: thread.title, worker: true },
+          {
+            target,
+            after: Acceptance.skillText(repository, target, notes.slice(0, RUN_NOTES_LIMIT)),
+            reason: "The verifier found out how to run this project. With this, every agent can.",
+            everywhere: false,
+          },
+        );
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("skill not offered", cause)));
 
     /** A person answers a proposal, or takes a change back. */
     const decideEdit = (scope: string, id: string, action: AgentEditAction) =>
@@ -5497,6 +5539,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap((stub) => stub.deleteReviewAgent(payload.agentId)),
               asApiError,
             ),
+
+          ListRunNotes: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.runNotes()),
+              asApiError,
+            ),
+
+          SaveRunNotes: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
+
+              if (!project.repositories.some(({ slug }) => slug === payload.repository))
+                return yield* new Invalid({ message: "This repository is not in the project." });
+
+              if (payload.text.length > RUN_NOTES_LIMIT)
+                return yield* new Invalid({
+                  message: `Keep the text under ${RUN_NOTES_LIMIT} characters.`,
+                });
+
+              yield* stub.saveRunNotes(payload.repository, payload.text);
+
+              return yield* stub.runNotes();
+            }).pipe(asApiError),
 
           ListExplanations: (payload) =>
             projectOf(payload.projectId).pipe(
