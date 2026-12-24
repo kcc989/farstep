@@ -8,6 +8,7 @@ import {
   commandText,
   editScript,
   globScript,
+  leftOutIn,
   readScript,
 } from "./WorkspaceTools.ts";
 
@@ -62,6 +63,7 @@ describe("a command", () => {
     expect(output.startsWith("1\n2\n")).toBe(true);
     expect(output.endsWith("20000\n")).toBe(true);
     expect(readFileSync(file, "utf8").split("\n")).toHaveLength(20_001);
+    expect(leftOutIn(commandText({ exitCode: 0, output }))?.log).toBe(file);
   });
 });
 

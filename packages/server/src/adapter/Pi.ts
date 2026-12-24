@@ -68,6 +68,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as EffectSchema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Abbreviate from "../lib/Abbreviate.ts";
 import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpModern.ts";
@@ -390,7 +391,11 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
   return compacted !== null ? [compacted] : modelEventsOf(record, window);
 };
 
-const modelEventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
+/** What one stored entry says to the thread. */
+export const modelEventsOf = (
+  record: Pick<EntryRecord, "model">,
+  window: number | null,
+): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
     if (message.role === "assistant") {
       const usage = AgentEvent.cases.Usage.make({
@@ -436,7 +441,7 @@ const modelEventsOf = (record: EntryRecord, window: number | null): ReadonlyArra
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: shownOf(message).slice(0, 20_000),
+          output: Abbreviate.transcriptOf(shownOf(message)),
           isError: message.isError,
         }),
       ];

@@ -243,6 +243,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       setAutomation: () => unused,
       deleteAutomation: () => unused,
       automationRuns: () => unused,
+      mcpEvents: () => unused,
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,

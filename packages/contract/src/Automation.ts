@@ -1,5 +1,7 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AutomationId, ThreadId } from "./Ids.ts";
+import { AutomationId, McpConnectionId, ThreadId } from "./Ids.ts";
+import type { McpEventField } from "./Project.ts";
 import { describeCron, MIN_GAP_MS, scheduleProblem } from "./Schedule.ts";
 
 /**
@@ -48,6 +50,8 @@ const EVENTS = {
   "goal.finished": { label: "A goal is reached", facts: ["title"] },
   "goal.waiting": { label: "A goal stops and waits for you", facts: ["title", "reason"] },
   "production.error": { label: "Production reports an error", facts: ["title", "source"] },
+  // The trigger's own `mcp` says which server and event, and the server filters.
+  "mcp.event": { label: "A connected server reports an event", facts: [] },
 } as const;
 
 export const EventName = Schema.Literals([
@@ -71,7 +75,11 @@ export const EventName = Schema.Literals([
   "goal.finished",
   "goal.waiting",
   "production.error",
+  "mcp.event",
 ]);
+
+/** The event that a trigger's `mcp` describes. */
+export const MCP_EVENT = "mcp.event";
 
 export type EventName = typeof EventName.Type;
 
@@ -107,6 +115,8 @@ export const EventDraft = Schema.Struct({
   /** The thread that it is about, when there is one. */
   threadId: Schema.NullOr(ThreadId),
   facts: Schema.Record(Schema.String, Schema.String),
+  /** Only for MCP_EVENT: the subscription that it came on (`mcpKey`). */
+  source: Schema.optionalKey(Schema.String),
 });
 
 export type EventDraft = typeof EventDraft.Type;
@@ -123,6 +133,7 @@ export const ProjectEvent = Schema.Struct({
   at: Schema.Number,
   /** The automations that led to it, the first one first. Empty: people did. */
   chain: Schema.Array(Schema.String),
+  source: Schema.optionalKey(Schema.String),
 });
 
 export type ProjectEvent = typeof ProjectEvent.Type;
@@ -132,17 +143,44 @@ export const Filter = Schema.Struct({ fact: Schema.String, like: Schema.String }
 
 export type Filter = typeof Filter.Type;
 
+/** An event of a connected MCP server (the MCP Events extension), with the arguments it takes. */
+export const McpSource = Schema.Struct({
+  connectionId: McpConnectionId,
+  /** The connection's name, for people. */
+  server: Schema.String,
+  event: Schema.String,
+  /** The subscription's arguments as a JSON object, by the event's inputSchema. */
+  argumentsJson: Schema.String,
+});
+
+export type McpSource = typeof McpSource.Type;
+
+/** Two automations with the same source share one subscription. */
+export const mcpKey = ({ connectionId, event, argumentsJson }: McpSource) =>
+  JSON.stringify([connectionId, event, argumentsJson]);
+
 export const Trigger = Schema.TaggedUnion({
   Schedule: {
     /** Five fields, minute first, read in `timeZone`. */
     cron: Schema.String,
     timeZone: Schema.String,
   },
-  /** `event` is an EventName. */
-  Event: { event: Schema.String, where: Schema.Array(Filter) },
+  /** `event` is an EventName. `mcp` belongs to MCP_EVENT, and only to it. */
+  Event: {
+    event: Schema.String,
+    where: Schema.Array(Filter),
+    mcp: Schema.optionalKey(McpSource),
+  },
 });
 
 export type Trigger = typeof Trigger.Type;
+
+/** The MCP event that a trigger waits for, or null. */
+export const mcpSourceOf = (on: Trigger): McpSource | null =>
+  Trigger.match(on, {
+    Schedule: () => null,
+    Event: ({ event, mcp }) => (event === MCP_EVENT ? (mcp ?? null) : null),
+  });
 
 /** Who gets the prompt: a new thread, the project chat, or the thread that the event is about. */
 export const Target = Schema.Literals(["thread", "chat", "same"]);
@@ -173,6 +211,8 @@ export const Automation = Schema.Struct({
   lastThreadId: Schema.NullOr(ThreadId),
   /** Why the last run could not start, if it could not. */
   lastError: Schema.NullOr(Schema.String),
+  /** Why the event that it waits for may not come, such as a connection that needs sign-in. */
+  problem: Schema.optionalKey(Schema.String),
 });
 
 export type Automation = typeof Automation.Type;
@@ -198,6 +238,10 @@ export const AutomationList = Schema.Struct({
   events: Schema.Array(EventKind),
   /** Automations to start from, for apps from before routines. */
   ideas: Schema.Array(AutomationDraft),
+  /** The connected MCP servers that MCP_EVENT can listen to. */
+  servers: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ connectionId: McpConnectionId, name: Schema.String })),
+  ),
 });
 
 export type AutomationList = typeof AutomationList.Type;
@@ -217,6 +261,42 @@ export const Routine = Schema.Struct({
 });
 
 export type Routine = typeof Routine.Type;
+
+/* ---------- the arguments of an MCP event ---------- */
+
+const jsonObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject));
+
+const json = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** Saved arguments as the texts of a form. */
+export const mcpArgumentTexts = (argumentsJson: string): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(Option.getOrElse(jsonObject(argumentsJson), () => ({}))).map(([name, value]) => [
+      name,
+      Schema.is(Schema.String)(value) ? value : JSON.stringify(value),
+    ]),
+  );
+
+/**
+ * The arguments that the texts of a form stand for, on top of the saved ones: an argument that
+ * has no field stays. A text that is not of its kind stays text, and the server refuses it.
+ */
+export const mcpArguments = (
+  fields: ReadonlyArray<McpEventField>,
+  texts: Readonly<Record<string, string>>,
+  saved: string,
+) => {
+  const all = new Map(Object.entries(Option.getOrElse(jsonObject(saved), () => ({}))));
+
+  for (const { name, kind } of fields) {
+    const text = (texts[name] ?? "").trim();
+
+    if (text === "") all.delete(name);
+    else all.set(name, kind === "text" ? text : Option.getOrElse(json(text), () => text));
+  }
+
+  return JSON.stringify(Object.fromEntries(all));
+};
 
 /* ---------- limits ---------- */
 
@@ -248,6 +328,18 @@ export const OUTSIDE = "outside";
 
 /* ---------- words and checks ---------- */
 
+const mcpProblem = (mcp: McpSource | undefined, target: Target) => {
+  if (mcp === undefined || mcp.event === "")
+    return "Choose a connected server and one of its events.";
+
+  if (target === "same")
+    return "An event of a server is about no thread. Start a new thread, or tell the project chat.";
+
+  return Option.isSome(jsonObject(mcp.argumentsJson))
+    ? null
+    : "The arguments must be a JSON object.";
+};
+
 /** Why an automation cannot be saved, or null when it can. */
 export const automationProblem = (
   draft: AutomationDraft,
@@ -265,7 +357,7 @@ export const automationProblem = (
       draft.target === "same"
         ? "A schedule is about no thread. Start a new thread, or tell the project chat."
         : scheduleProblem(cron, timeZone, now, gapMs),
-    Event: ({ event, where }) => {
+    Event: ({ event, where, mcp }) => {
       const kind = EVENT_KINDS.find((item) => item.name === event);
 
       if (kind === undefined) return `There is no event ${event}.`;
@@ -273,7 +365,9 @@ export const automationProblem = (
       const wrong = where.find((filter) => !kind.facts.includes(filter.fact));
 
       if (wrong !== undefined)
-        return `${event} has no fact ${wrong.fact}. It has: ${kind.facts.join(", ")}.`;
+        return `${event} has no fact ${wrong.fact}. It has: ${kind.facts.join(", ") || "none"}.`;
+
+      if (event === MCP_EVENT) return mcpProblem(mcp, draft.target);
 
       return where.some((filter) => filter.like.trim() === "")
         ? "A filter needs a text. Leave the filter out to match everything."
@@ -286,8 +380,11 @@ export const automationProblem = (
 export const describeTrigger = (on: Trigger) =>
   Trigger.match(on, {
     Schedule: ({ cron, timeZone }) => `${describeCron(cron)} · ${timeZone.replaceAll("_", " ")}`,
-    Event: ({ event, where }) =>
-      [eventLabel(event), ...where.map((filter) => `${filter.fact}: ${filter.like}`)].join(" · "),
+    Event: ({ event, where, mcp }) =>
+      [
+        mcp === undefined ? eventLabel(event) : `${mcp.server} reports ${mcp.event}`,
+        ...where.map((filter) => `${filter.fact}: ${filter.like}`),
+      ].join(" · "),
   });
 
 export const TARGET_LABEL: Record<Target, string> = {

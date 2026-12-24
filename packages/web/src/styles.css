@@ -3590,12 +3590,17 @@ input.chip-input {
   font-size: var(--text-meta);
 }
 
+.auto-problem {
+  font-size: var(--text-meta);
+}
+
 .auto-status {
   color: var(--ink-2);
   font-size: 13px;
 }
 
 .auto-last.failed,
+.auto-problem,
 .schedule-preview.failed {
   color: var(--danger);
 }
@@ -7718,35 +7723,6 @@ input.search-input:focus {
   border-radius: 0;
   margin: 0;
   box-shadow: none;
-}
-
-/* ---------- MCP event subscriptions ---------- */
-
-.mcp-events {
-  display: flex;
-  flex-direction: column;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  margin-top: 4px;
-  gap: 8px;
-}
-
-.mcp-event {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.mcp-event-main {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mcp-events-none {
-  display: none;
 }
 
 /* ---------- Attachments: on messages and in the composer ---------- */

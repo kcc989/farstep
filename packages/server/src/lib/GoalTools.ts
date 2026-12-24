@@ -91,9 +91,6 @@ export const PLANNER_TOOLS = [
   ),
 ];
 
-/** For other threads: what their work is part of. */
-export const WORKER_TOOLS = [READ];
-
 export const CHECK_TOOL = {
   name: "goal_check",
   description: "Give your result for each criterion of the goal, in one call.",

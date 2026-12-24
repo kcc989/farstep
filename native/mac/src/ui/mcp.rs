@@ -1,5 +1,5 @@
 //! The person's MCP connections (`Mcp.ts`) on the Plugins page: every sign-in and token is here
-//! once, for all projects. And the events of a server that start threads (`McpEvents.ts`).
+//! once, for all projects.
 
 use rune::{El, Tx, col, row};
 
@@ -7,10 +7,8 @@ use super::flat::{field, input, share};
 use super::general::select_box;
 use super::parts::{button, elevate, icon, label, list_box, quiet_button};
 use super::plugins::{connection_line, failure, part_head};
-use crate::app::{State, ago};
-use crate::generated::contract::{
-    McpConnection, McpConnectionAuth, McpConnectionStatus, McpEventSubscription, McpEventSubscriptionDelivery,
-};
+use crate::app::State;
+use crate::generated::contract::{McpConnection, McpConnectionAuth, McpConnectionStatus};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::plugins::{ACCESS, Access, Form, check, close_form, open_form, remove, replace, save_form, start_sign_in};
@@ -258,48 +256,4 @@ fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
     let body = col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0);
     let body = if needs_you { body.fill(p.sunken.c()) } else { body };
     body.child(main).children(details)
-}
-
-/// `.mcp-events`: what the server reports that starts a thread in this project.
-pub fn events(s: &State, p: &Palette, connection_id: &str) -> Option<El> {
-    let subscriptions: Vec<&McpEventSubscription> =
-        s.data.mcp_subscriptions.iter().filter(|item| item.connection_id == connection_id).collect();
-    if subscriptions.is_empty() {
-        return None;
-    }
-    let hint = sans(tokens::TYPE_META, 18.75, 400.0);
-    let rows = subscriptions.into_iter().map(|subscription| {
-        let delivery = match subscription.delivery {
-            McpEventSubscriptionDelivery::Webhook => "Pushed by the server",
-            McpEventSubscriptionDelivery::Poll => "Checked every few minutes",
-        };
-        let last = match &subscription.last_event_at {
-            None => "no events yet".to_owned(),
-            Some(at) => format!("last event {}", ago(at.0, s.now)),
-        };
-        let main = col()
-            .grow(1.0)
-            .flex_basis(0.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(label(&subscription.event, mono(13.0, 19.5, 400.0), p.ink.c()))
-            .child(label(&subscription.instructions, hint, p.ink3.c()).wrap())
-            .child(label(format!("{delivery} · {last}"), hint, p.ink3.c()))
-            .children(subscription.error.as_ref().map(|error| label(error, hint, p.danger.c()).wrap()));
-        let id = subscription.id.clone();
-        let stop = quiet_button(p, "Stop")
-            .key(format!("event-stop-{id}"))
-            .on_press(move |s: &mut State| crate::plugins::stop_event(s, id.clone()));
-        row().key(subscription.id.clone()).w_full().gap(12.0).items_center().child(main).child(stop)
-    });
-    Some(
-        col()
-            .w_full()
-            .pt(10.0)
-            .gap(8.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-            .border_layout()
-            .child(label("Events", sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c()))
-            .children(rows),
-    )
 }
