@@ -36,7 +36,7 @@ const machine = () => {
       [
         "-c",
         script
-          .replaceAll("/workspace/", `${root}/workspace/`)
+          .replaceAll("/workspace", `${root}/workspace`)
           .replaceAll("/var/farstep", `${root}/state`)
           .replaceAll("/root/", `${root}/`),
       ],
