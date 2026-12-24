@@ -25,6 +25,8 @@ it("saves a whole page, and tells an agent whose call was cut off to write a sho
 
         return { ok: true, text: "Saved." };
       }),
+    writeDocument: () => unused,
+    reply: () => unused,
     edit: () => unused,
     open: () => unused,
     use: () => unused,

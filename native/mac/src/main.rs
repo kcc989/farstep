@@ -21,6 +21,8 @@ mod context;
 mod cron;
 mod customize;
 mod deployments;
+mod doc_text;
+mod document;
 mod drafts;
 mod edits;
 mod explain;
@@ -232,6 +234,15 @@ const SCENES: &[Scene] = &[
     ("page-fault", |s| {
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
+    }),
+    // A document beside the thread that wrote it: its text, and the field that edits it.
+    ("document", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
+    ("document-tab", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
     }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));

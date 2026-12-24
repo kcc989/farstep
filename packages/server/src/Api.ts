@@ -163,7 +163,14 @@ import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
-import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
+import {
+  ARTIFACT_HTML_LIMIT,
+  ArtifactId,
+  commentsMessage,
+  isArtifactId,
+  type PageChecks,
+  waitingComments,
+} from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
@@ -752,7 +759,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- artifacts for workspaces ---------- */
 
-    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page. */
+    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page or a document. */
     const artifactRead = (props: Extract<InterceptProps, { _tag: "Egress" }>, url: URL) =>
       Effect.gen(function* () {
         if (props.projectId === null) return denied("no artifacts here");
@@ -773,8 +780,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return view === null
           ? HttpServerResponse.text(`no artifact ${id}\n`, { status: 404 })
-          : HttpServerResponse.text(view.current.html, {
-              headers: { "content-type": "text/html; charset=utf-8" },
+          : HttpServerResponse.text(view.current.markdown ?? view.current.html, {
+              headers: {
+                "content-type": `text/${view.current.markdown === undefined ? "html" : "markdown"}; charset=utf-8`,
+              },
             });
       });
 
@@ -2182,6 +2191,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               threadId === undefined
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
                 : projects.getByName(projectId).editArtifact(threadId, id, change),
+            writeDocument: (block, read) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can save a document." })
+                : projects.getByName(projectId).writeDocument(threadId, block, read),
+            reply: (id, words) => projects.getByName(projectId).replyToComment(id, words),
             open: (id) => projects.getByName(projectId).openArtifact(id),
             use: (id, wanted) => projects.getByName(projectId).useArtifact(id, wanted),
             run: (id, data) => projects.getByName(projectId).artifactData(id, data),
@@ -4471,6 +4485,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly requestId: string;
         readonly attachments: ReadonlyArray<Attachment>;
         readonly source: "person" | "app";
+        /** The person pressed a button that is for the agent, so nobody has to judge the text. */
+        readonly forAgent?: true;
       },
     ) =>
       Effect.gen(function* () {
@@ -4488,7 +4504,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const who = yield* currentCaller;
           const author = { userId: who.userId, name: who.name };
 
-          if (yield* isForFarstep(summary, sharing, text, author))
+          if (message.forAgent === true || (yield* isForFarstep(summary, sharing, text, author)))
             yield* project.send(
               summary.id,
               text,
@@ -4503,6 +4519,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // The reply does not wait for the title.
         if (summary.kind === "orchestrator")
           yield* exec.waitUntil(writeChatTitle(summary.projectId));
+      });
+
+    const documentOf = (ref: { readonly projectId: ProjectId; readonly artifactId: ArtifactId }) =>
+      Effect.gen(function* () {
+        const all = yield* (yield* projectOf(ref.projectId)).artifacts();
+
+        const found = all.find((item) => item.id === ref.artifactId && item.format === "markdown");
+
+        return found ?? (yield* notFound("document", ref.artifactId));
       });
 
     /** The person a request came from, as Me. */
@@ -5995,6 +6020,67 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
+
+          SaveDocument: (payload) =>
+            Effect.gen(function* () {
+              if (payload.markdown.length > ARTIFACT_HTML_LIMIT)
+                return yield* new Invalid({
+                  message: `A document has at most ${ARTIFACT_HTML_LIMIT} characters.`,
+                });
+
+              const project = yield* projectOf(payload.projectId);
+
+              const done = yield* project.editDocument(
+                payload.artifactId,
+                payload.markdown,
+                payload.base,
+                yield* teamAuthor,
+              );
+
+              return done ?? (yield* notFound("document", payload.artifactId));
+            }).pipe(asApiError),
+
+          ListDocumentComments: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) => project.documentComments(payload.artifactId)),
+            ),
+
+          ChangeDocumentComment: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              yield* documentOf(payload);
+
+              const changed = yield* project.changeComment(
+                payload.artifactId,
+                payload.change,
+                yield* teamAuthor,
+              );
+
+              if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+              return changed.comments;
+            }).pipe(asApiError),
+
+          SendDocumentComments: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const document = yield* documentOf(payload);
+              const waiting = waitingComments(yield* project.documentComments(payload.artifactId));
+
+              if (waiting.length === 0)
+                return yield* new Invalid({ message: "There are no comments to send." });
+
+              yield* deliver(yield* threadOf(document.threadId), {
+                text: commentsMessage(document, waiting),
+                requestId: payload.requestId,
+                attachments: [],
+                source: "person",
+                forAgent: true,
+              });
+
+              return yield* project.commentsSent(payload.artifactId, waiting);
+            }).pipe(asApiError),
 
           CallArtifactTool: (payload) =>
             Effect.gen(function* () {

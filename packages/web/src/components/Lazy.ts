@@ -16,6 +16,11 @@ export const ArtifactPage = Component.lazy("ArtifactPage", () =>
   import("./Artifact.ts").then((module) => module.ArtifactPage),
 );
 
+/** Only a document needs the editor, which is large. */
+export const DocumentBody = Component.lazy("DocumentBody", () =>
+  import("./Document.ts").then((module) => module.DocumentBody),
+);
+
 export const ChecksPage = Component.lazy("ChecksPage", () =>
   import("./Checks.ts").then((module) => module.ChecksPage),
 );
@@ -63,6 +68,7 @@ const REST = [
   RunsPage,
   ChecksPage,
   ArtifactPage,
+  DocumentBody,
   WelcomePage,
 ];
 

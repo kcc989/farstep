@@ -504,6 +504,41 @@ versions, opens in a panel beside the chat, and has its own link
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
 - **Shared links** show an artifact's title only: no page, no data, no tools.
 
+### Documents
+
+A document is an artifact with `format: "markdown"`, for text that people read, correct and
+comment on: a plan, a report, a spec. It has the versions, link, tab and card of a page. Its
+version holds the text in `markdown`. `html` then holds a plain page with the same text, for an
+app from before documents. An artifact never changes its format.
+
+- **Writing one.** `document_write` of the `artifacts` MCP server saves a whole document, and
+  `page_read` and `page_edit` read and change it as they do a page. No browser checks it.
+- **A person's edit** (`SaveDocument`) is a new version with `edited`. It names the version that
+  the person started from. When that is not the newest one, nothing is saved: the app says that
+  there is a newer version, and the person takes it or saves theirs over it. The other way round,
+  an agent that did not read a person's edit cannot write over it: the tool tells it to read first.
+  Text that is not saved stays on the device.
+- **The web editor** (`components/DocumentEditor.ts`, ProseMirror) edits the text as it looks.
+  `client/DocumentText.ts` turns Markdown into its tree and back. A block that the person did not
+  change keeps its Markdown letter for letter, so an edit makes a small difference. Markdown that
+  the editor has no form for stays as text. The commands of its bar are in
+  `components/DocumentCommands.ts`. No app shows the Markdown.
+- **Comments** (`contract/Document.ts`, `lib/Documents.ts`) are records of their own,
+  `artm:<document>:<comment>`. A comment holds the passage as it reads, and which one it is when the
+  same words are there more than once. It is not in the text, so a comment never changes the
+  document. When the passage goes away, the comment stays and says so.
+- **Sending them.** A comment waits until the person presses Send. `SendDocumentComments` then
+  gives all that wait to the thread that wrote the document, as one message. The agent changes the
+  text, answers each comment with `comment_reply`, and can resolve it. A new answer of the person
+  opens the comment again and waits for the next send.
+- **The Mac app** has an editor of its own with the same bar, not a web view (`src/document.rs`,
+  `src/ui/document.rs`). The document is one rich text field of Rune, and `src/doc_text.rs` turns
+  Markdown into it and back by the same rule: a block that did not change keeps its source. A table
+  is a line of its own with a grid of fields under it. What the field has no form for, such as a
+  block of HTML or a quote with a list in it, shows as it reads and keeps its source.
+- **One reading of the text.** `flatText` (web) and `Doc::flat` (Mac) must give the same words, or a
+  comment made in one app loses its passage in the other.
+
 ## Cards
 
 A card is a fixed visual block above an answer: a forecast, a scoreboard, a

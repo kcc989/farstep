@@ -810,6 +810,8 @@ pub enum Update {
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
+    /// What a job of the document on show brought back, by its id.
+    Document(String, crate::document::News),
     Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
@@ -1003,6 +1005,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
+        crate::document::keep(s);
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
@@ -1966,6 +1969,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
             }
             Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),

@@ -575,7 +575,7 @@ const pagesSection = (
   pages.length === 0
     ? null
     : h.section.class("ctx-section").children(
-        h.h3.class("ctx-label").children("Pages"),
+        h.h3.class("ctx-label").children("Documents and pages"),
         h.ul.class("ctx-list ctx-pages").children(
           pages
             .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -591,7 +591,9 @@ const pagesSection = (
                       AppRoute.Artifact.href({ params: { projectId, artifactId: page.id } }),
                     )
                     .children(
-                      h.span.class("ctx-row-icon").children(icon(h, "artifact", 16)),
+                      h.span
+                        .class("ctx-row-icon")
+                        .children(icon(h, page.format === "markdown" ? "file" : "artifact", 16)),
                       h.span
                         .class("ctx-row-text")
                         .children(h.span.class("ctx-row-name").children(page.title)),

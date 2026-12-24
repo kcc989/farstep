@@ -611,6 +611,8 @@ export const Entry = Schema.TaggedUnion({
     artifactId: Schema.String,
     title: Schema.String,
     version: Schema.Number,
+    /** Missing: a page. */
+    format: Schema.optionalKey(Schema.Literals(["html", "markdown"])),
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },

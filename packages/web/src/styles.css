@@ -6092,8 +6092,11 @@ input.search-input:focus {
 }
 
 .artifact-sub {
+  overflow: hidden;
   color: var(--ink-3);
   font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .artifact-versions {
@@ -6223,6 +6226,475 @@ input.search-input:focus {
   flex: 1;
   color: var(--ink-3);
   place-items: center;
+}
+
+/* ---------- documents ---------- */
+
+.doc {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  container: document / inline-size;
+}
+
+.doc-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 8px 10px 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  gap: 6px;
+}
+
+.doc-bar-text {
+  flex: 1 1 200px;
+  color: var(--ink-2);
+  font-size: var(--text-control);
+}
+
+.doc-bar .button,
+.doc-side .button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+.doc-error {
+  flex: none;
+  padding: 8px 16px;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-control);
+}
+
+.doc-parts {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.doc-page {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 28px 24px 64px;
+}
+
+.doc-title,
+.doc-text {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.doc-title {
+  margin-bottom: 20px;
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.doc-text {
+  position: relative;
+}
+
+.doc-text .ProseMirror {
+  min-height: 200px;
+  outline: none;
+  white-space: pre-wrap;
+}
+
+.doc-text .ProseMirror > :first-child {
+  margin-top: 0;
+}
+
+.doc-text h1 {
+  font-size: var(--text-title);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.doc-text h2 {
+  margin-top: 1.6em;
+  font-size: var(--text-card-title);
+}
+
+.doc-text h3 {
+  font-size: var(--text-heading);
+}
+
+.doc-text li > p {
+  margin: 0;
+}
+
+.doc-text li > p + *,
+.doc-text li > * + p {
+  margin-top: 0.4em;
+}
+
+.doc-text hr {
+  height: 1px;
+  margin: 24px 0;
+  border: 0;
+  background: var(--line);
+}
+
+.doc-text img {
+  max-width: 100%;
+  border-radius: var(--radius-control);
+}
+
+.doc-table {
+  overflow-x: auto;
+  margin-bottom: 0.75em;
+}
+
+.doc-table table {
+  width: 100%;
+  margin: 0;
+}
+
+.doc-table th {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.doc-table th,
+.doc-table td {
+  min-width: 72px;
+  vertical-align: top;
+}
+
+.doc-text .doc-task {
+  position: relative;
+  list-style: none;
+}
+
+.doc-task::before,
+.doc-task::after {
+  position: absolute;
+  top: 4px;
+  left: -21px;
+  width: 15px;
+  height: 15px;
+  content: "";
+}
+
+.doc-task::before {
+  border-radius: 4px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+}
+
+.doc-task[data-checked="true"]::before {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.doc-task[data-checked="true"]::after {
+  width: 4px;
+  height: 8px;
+  border: solid var(--on-ink);
+  border-width: 0 1.8px 1.8px 0;
+  margin: 2px 0 0 5px;
+  transform: rotate(45deg);
+}
+
+.doc-mark {
+  border-radius: 2px;
+  background: var(--track);
+  cursor: pointer;
+}
+
+.doc-mark.picked {
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
+}
+
+.doc-bubble {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  padding: 3px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--e2);
+}
+
+.doc-bubble[hidden] {
+  display: none;
+}
+
+.doc-bubble button,
+.doc-tool-group button {
+  display: inline-flex;
+  min-width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--text-control) var(--font-sans);
+  white-space: nowrap;
+}
+
+.doc-bubble button:hover,
+.doc-tool-group button:hover:not(:disabled),
+.doc-bubble button[aria-pressed="true"],
+.doc-tool-group button[aria-pressed="true"] {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.doc-tool-group button:disabled {
+  opacity: 0.4;
+}
+
+.doc-bubble .bold,
+.doc-tool-group .bold {
+  font-weight: 700;
+}
+
+.doc-edit {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.doc-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  row-gap: 2px;
+}
+
+.doc-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.doc-tool-group:not([hidden]) ~ .doc-tool-group::before {
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: var(--line);
+  content: "";
+}
+
+.doc-tools[hidden],
+.doc-tool-group[hidden],
+.doc-title[hidden],
+.doc-link[hidden] {
+  display: none;
+}
+
+.doc-link {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-link input {
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--text-ui) var(--font-sans);
+  outline: none;
+}
+
+.doc-link .button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+/* A phone: one row of tools that moves sideways. */
+@media (pointer: coarse) {
+  .doc-tools {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .doc-tools:has(.doc-link:not([hidden])) {
+    flex-wrap: wrap;
+  }
+
+  .doc-tool-group {
+    flex: none;
+  }
+
+  .doc-tool-group button {
+    min-width: 36px;
+    height: 36px;
+  }
+}
+
+/* A narrow panel: the comments are at the foot, and only the one that the person picked shows. */
+.doc-side {
+  display: flex;
+  max-height: 50%;
+  flex: none;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+.doc-cards {
+  overflow: auto;
+  min-height: 0;
+}
+
+.doc-side:not(.open) .doc-card:not(.picked),
+.doc-side:not(.open) .doc-resolved {
+  display: none;
+}
+
+.doc-side-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.doc-count {
+  gap: 6px;
+}
+
+.doc-card,
+.doc-cards > .doc-composer {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-ui);
+}
+
+.doc-card.resolved {
+  color: var(--ink-3);
+}
+
+.doc-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.doc-card .doc-quote,
+.doc-composer > .doc-quote {
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  margin: 0 0 4px;
+  background: none;
+  color: var(--ink-3);
+  font: var(--text-meta) / 1.5 var(--font-sans);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-card.picked .doc-quote {
+  color: var(--ink);
+}
+
+.doc-by {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.doc-reply {
+  margin-top: 10px;
+}
+
+.doc-card-foot {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  margin: 4px -8px -4px 0;
+}
+
+.doc-card-foot .button {
+  color: var(--ink-3);
+}
+
+.doc-card-foot .button:hover {
+  color: var(--ink);
+}
+
+.doc-card-foot .icon-button {
+  width: 30px;
+  height: 30px;
+  color: var(--ink-3);
+}
+
+.doc-card .doc-composer {
+  margin-top: 10px;
+}
+
+.doc-composer .ctx-textarea {
+  font-size: var(--text-ui);
+  resize: none;
+}
+
+.doc-composer .ctx-actions {
+  margin-top: 8px;
+}
+
+.doc-resolved {
+  margin: 8px;
+  color: var(--ink-3);
+  gap: 4px;
+}
+
+/* A wide one: the comments stand beside the text, in its order. */
+@container document (min-width: 900px) {
+  .doc-parts {
+    flex-direction: row;
+  }
+
+  .doc-side,
+  .doc-side:not(.open) {
+    width: 320px;
+    max-height: none;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .doc-cards {
+    flex: 1;
+  }
+
+  .doc-side:not(.open) .doc-card:not(.picked) {
+    display: block;
+  }
+
+  .doc-side:not(.open) .doc-resolved {
+    display: inline-flex;
+  }
+
+  .doc-side-foot {
+    border-top: 1px solid var(--line);
+  }
 }
 
 /* ---------- workspace browser panel ---------- */
