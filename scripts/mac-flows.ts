@@ -51,7 +51,7 @@ const FLOWS = {
   search: { scene: "home", shows: "Farstep · Waiting on you" },
   threads: { scene: "chat", shows: "Merged lately" },
   // Picks an effort at the foot of the page, and saves from the head that stays in view.
-  select: { scene: "general", shows: "\"Saved\"" },
+  select: { scene: "general", shows: '"Saved"' },
   settings: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;
 
