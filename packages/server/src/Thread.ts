@@ -538,6 +538,17 @@ const forkable = (entry: Entry) =>
 const READ_PAGE = 200;
 const READ_PAGES = 10;
 
+/** Who can give a thread work that has nothing to do with the repair of its change. */
+const OTHER_WORK: ReadonlySet<MessageSource> = new Set([
+  "person",
+  "route",
+  "thread",
+  "schedule",
+  "event",
+  "issue",
+  "linear",
+]);
+
 /** The earlier conversation as text for a new provider session, such as after a rewind or a fork. */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
@@ -6728,14 +6739,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           approvals.approve(tool, input, true, about),
 
         /**
-         * The words with which a person asked in this chat for the merge that `input` names, or
-         * null. Their open cards about it are answered then.
+         * What was said here about the merge that `input` names. Null: a person wrote something
+         * that no agent read yet.
          */
-        mergeWords: (tool: string, input: string, thread: string, task: string) =>
+        heardOfMerge: (tool: string, input: string) =>
           Effect.gen(function* () {
             const current = yield* meta;
-
-            if (Approvals.refusal(controlsOf(current), tool) !== null) return null;
 
             // A newer message that the agent has not read can say something else.
             if (current.queue.some((item) => sourceOf(item) === "person")) return null;
@@ -6749,9 +6758,54 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               end = start;
             }
 
+            return MergeWords.heardIn(entries, tool, input);
+          }),
+
+        /** Whether anybody but Farstep itself gave this thread work since this time. */
+        otherWork: (since: number) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.queue.some((item) => OTHER_WORK.has(sourceOf(item)))) return true;
+
+            for (let page = 0, end = current.seq; page < READ_PAGES && end > 0; page += 1) {
+              const start = Math.max(0, end - READ_PAGE);
+              const entries = yield* entriesAfter(start, end - start);
+
+              const found = entries.some(
+                (entry) =>
+                  entry.at > since &&
+                  (Entry.guards.User(entry) ||
+                    (Entry.guards.Message(entry) && entry.direction === "in")),
+              );
+
+              if (found) return true;
+
+              if ((entries[0]?.at ?? 0) <= since) return false;
+
+              end = start;
+            }
+
+            return current.seq > READ_PAGE * READ_PAGES;
+          }),
+
+        /**
+         * The words with which a person asked for the merge that `input` names, or null. This
+         * chat's open cards about it are answered then.
+         */
+        mergeWords: (
+          tool: string,
+          input: string,
+          thread: string,
+          task: string,
+          lines: ReadonlyArray<MergeWords.Line>,
+        ) =>
+          Effect.gen(function* () {
+            if (Approvals.refusal(controlsOf(yield* meta), tool) !== null) return null;
+
             const words = yield* MergeWords.wordsFor(
               yield* checkModel,
-              MergeWords.linesOf(entries, tool, input),
+              lines,
               { input, thread, task },
               Date.now(),
             );

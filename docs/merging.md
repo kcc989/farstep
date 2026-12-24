@@ -46,10 +46,11 @@ size limit and of proof, but a scenario that failed still stops it. The paths th
 ## Words and cards
 
 With the rule `ask`, an agent calls `change_merge` as soon as the owner wants the merge, also while
-checks and reviews run: the queue waits for them. One of two things allows it:
+checks run: the queue waits for them. One of two things allows it:
 
-- **The owner's words in that chat.** `lib/MergeWords.ts` gives a second model the last messages of
-  the chat and the change. It must answer with the exact words of the owner that ask for this merge,
+- **The owner's words**, in the project chat, in the thread that made the change, or in the chat
+  that asks. `lib/MergeWords.ts` puts the last messages of these chats in one order of time, so a
+  "wait" in one of them ends a "merge it" in another. It gives them and the change to a second model. It must answer with the exact words of the owner that ask for this merge,
   and the server looks for them in a message that a person wrote. What an agent, an automation or a
   file says does not count. Open cards about the change are closed then.
 - **A yes on a card**, when the words do not settle it.
@@ -59,11 +60,14 @@ It is always a card when:
 - the change touches a path that always asks, or its files cannot all be read,
 - a person took this commit out of the merge queue, or no thread of the project made the change,
 - the owner said no on a card about it and nothing newer asks for the merge,
-- the owner wrote a message that the agent did not read yet,
+- the owner wrote a message in one of these chats that its agent did not read yet,
 - no model answers.
 
-Both hold for the commit that is at the tip then. Later work needs `change_merge` again, which reads
-the words again.
+Both hold until the change is merged, through what its agent repairs for the merge (see
+[A yes lasts](#a-yes-lasts)). Other work needs `change_merge` again, which reads the words again.
+
+When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
+change out of the queue. New words put it back.
 
 ## The queue
 
@@ -72,12 +76,28 @@ change's thread does the merge (`lib/MergeTicket.ts`):
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
-3. Ask the project once more (`MayMerge`). A grant that ended stops the merge here.
+3. Ask the project once more (`MayMerge`). A grant that ended, or a new serious finding, stops the merge here.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
 
 A conflict or a failed check goes to the change's own thread. After its repair the change goes on,
-up to three times; then a person looks at it. An approval of an agent's `change_merge` holds only
-for the work that the person saw, so a repair asks again.
+up to three times; then a person looks at it.
+
+### A yes lasts
+
+A person's yes to a merge (words, a card or a button) means "merge it", not "merge this commit":
+
+- **It lasts through a repair** of a conflict, of failed checks or of what a review found. The queue
+  asks again only when the result is more than the repair: somebody gave the thread other work since
+  then (`otherWork`), or the repair changes a file that always asks and that the change did not touch
+  before. A new commit with no repair asks again too.
+- **It does not wait for a review that still runs.** Reviews take minutes, start again after each
+  repair, and the base moves on meanwhile. The checks must pass. A serious finding in this commit
+  that is there before the merge stops it, also in the last question (`MayMerge`). The agent repairs
+  it and the yes goes on; when it does not, the change is left to the person.
+- **It never stops in silence.** When the queue leaves such a change to the person, the project chat
+  hears why at once (`stopped` in [project-news.md](project-news.md)).
+
+A rule or a grant looks at no single change, so these merges still wait for their reviews.
 
 There is no other way to merge a thread's change: the buttons, `/land`, an agent's `change_merge`, the
 rule and a grant all put it in the queue. Only a change that no thread made merges by itself

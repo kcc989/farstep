@@ -185,6 +185,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
 
         return null;
       }),
+    stopMerge: (id) => Effect.sync(() => (landed.includes(`${id} acme/app ${SHA}`) ? 1 : 0)),
     mergePull: () => unused,
     reviews: () => Effect.succeed([]),
     checks: () => unused,
@@ -535,6 +536,12 @@ it("merges with no card when the owner asked for it in words", async () => {
   expect(said.text).toContain("merge it when it passes");
   expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
   expect(approvals).toEqual([]);
+
+  // "Wait after all" takes it out and asks nothing.
+  const stopped = await call("change_merge", { change: "acme/app#9", stop: true });
+
+  expect(stopped.text).toContain("out of the merge queue");
+  expect(landed).toHaveLength(1);
 });
 
 it("asks which change is meant when a thread has several", async () => {
