@@ -4914,6 +4914,46 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return { diff, problem: null };
         });
 
+      /** Do what auto-fix decided about one change, and remember it. "stop": `ended` says why. */
+      const autoFixStep = <E>(
+        repository: string,
+        decision: AutoFix.Decision,
+        ended: Effect.Effect<void, E, RuntimeContext>,
+      ) => {
+        const keep = (seen: AutoFix.Seen) =>
+          meta.pipe(
+            Effect.tap((latest) => saveMeta(withSeen(latest, repository, seen))),
+            Effect.map((latest) => changesOf(latest.summary).length > 1),
+          );
+
+        return Match.valueTags(decision, {
+          Stop: () => ended.pipe(Effect.as("stop" as const)),
+          Wait: ({ seen }) => keep(seen).pipe(Effect.as("again" as const)),
+          GiveUp: ({ seen }) =>
+            Effect.gen(function* () {
+              const several = yield* keep(seen);
+              const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail${several ? ` in ${repository}` : ""}.`;
+
+              yield* noted(text);
+              yield* setState("WaitingOnYou", text);
+
+              return "again" as const;
+            }),
+          Fix: ({ seen, requestId, prompt, notice }) =>
+            Effect.gen(function* () {
+              yield* keep(seen);
+              yield* enqueue(
+                "auto-fix",
+                requestId,
+                prompt,
+                Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+              );
+
+              return "again" as const;
+            }),
+        });
+      };
+
       /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
       const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
         Effect.gen(function* () {
@@ -4942,36 +4982,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           )
             return "again" as const;
 
-          const keep = (next: AutoFix.Seen) =>
-            meta.pipe(Effect.flatMap((latest) => saveMeta(withSeen(latest, repository, next))));
-
-          const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails${changesOf(now.summary).length > 1 ? ` in ${repository}` : ""}.`;
-
-          return yield* Match.valueTags(decision, {
-            // Someone merged or closed it on the host.
-            Stop: () => followPull(change, pull, host.noun).pipe(Effect.as("stop" as const)),
-            Wait: (wait) => keep(wait.seen).pipe(Effect.as("again" as const)),
-            GiveUp: (giveUp) =>
-              Effect.gen(function* () {
-                yield* keep(giveUp.seen);
-                yield* noted(gaveUp);
-                yield* setState("WaitingOnYou", gaveUp);
-
-                return "again" as const;
-              }),
-            Fix: (fix) =>
-              Effect.gen(function* () {
-                yield* keep(fix.seen);
-                yield* enqueue(
-                  "auto-fix",
-                  fix.requestId,
-                  fix.prompt,
-                  Entry.cases.Notice.make({ id: "", at: 0, text: fix.notice }),
-                );
-
-                return "again" as const;
-              }),
-          });
+          // Stop: someone merged or closed it on the host.
+          return yield* autoFixStep(repository, decision, followPull(change, pull, host.noun));
         }).pipe(Effect.catch(() => Effect.succeed("again" as const)));
 
       /** One look at the pull requests for auto-fix; queues a turn when CI failed or a review came in. */
@@ -5674,7 +5686,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const { summary } = current;
 
-            const { repository, sha } = ended.pipeline;
+            const { repository } = ended.pipeline;
             const change = changeIn(current, repository);
 
             // The merge queue can wait for these checks.
@@ -5690,40 +5702,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             )
               return;
 
-            const seen = seenOf(current, repository);
+            const decision = Lifecycle.forThread(ended, {
+              head: change.head,
+              seen: seenOf(current, repository),
+            });
 
-            yield* Lifecycle.ThreadStep.match(
-              Lifecycle.forThread(ended, { head: change.head, seen }),
-              {
-                Wait: () => Effect.void,
-                Passed: () =>
-                  saveMeta(withSeen(current, repository, { ...seen, rounds: 0, failedSha: null })),
-                GiveUp: () =>
-                  Effect.gen(function* () {
-                    const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail.`;
-
-                    yield* saveMeta(withSeen(current, repository, { ...seen, failedSha: sha }));
-                    yield* append(Entry.cases.Notice.make({ id: "", at: 0, text }));
-                    yield* setState("WaitingOnYou", text);
-                  }),
-                Fix: ({ text, notice }) =>
-                  Effect.gen(function* () {
-                    yield* saveMeta(
-                      withSeen(current, repository, {
-                        ...seen,
-                        failedSha: sha,
-                        rounds: seen.rounds + 1,
-                      }),
-                    );
-                    yield* enqueue(
-                      "auto-fix",
-                      Lifecycle.requestIdOf(ended),
-                      text,
-                      Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
-                    );
-                  }),
-              },
-            );
+            yield* autoFixStep(repository, decision, Effect.void);
           }),
 
         note: (draft: EntryDraft, noteId?: string) =>
