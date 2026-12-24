@@ -321,8 +321,8 @@ export const ProjectPeoplePage = Html.component({
                       .class("setting-sub")
                       .children(
                         admin
-                          ? "There is nobody to add yet. Invite people in Settings > Team."
-                          : "There is nobody to add yet. Ask an admin to invite people in Settings > Team.",
+                          ? "There is nobody else to add. Invite people in Settings > Team."
+                          : "There is nobody else to add. Ask an admin to invite people in Settings > Team.",
                       ),
                     admin
                       ? h.div.children(
