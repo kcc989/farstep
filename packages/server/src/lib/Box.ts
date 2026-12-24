@@ -69,6 +69,13 @@ const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
   ["standard-4", 20],
 ];
 
+/**
+ * What the platform starts for a size. Cloudflare's own "standard-1" has 1/2 vCPU. It bills CPU
+ * by use and memory by the hour, so more CPU makes the same work faster at about the same cost.
+ */
+export const instanceFor = (size: WorkspaceSize) =>
+  size === "standard-1" ? { vcpu: 4, memoryMib: 4096, diskMb: 8000 } : size;
+
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
 
@@ -151,7 +158,7 @@ export const startTimed = (
     const started = !(yield* box.running);
     const t1 = Date.now();
 
-    const plain = { enableInternet: false, instance: size };
+    const plain = { enableInternet: false, instance: instanceFor(size) };
     let restored = false;
 
     if (started && snapshotId === undefined) yield* box.start(plain);
