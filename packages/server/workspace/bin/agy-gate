@@ -1,0 +1,13 @@
+#!/bin/sh
+# The Antigravity CLI's PreToolUse hook: ask the thread if a tool call may run.
+# Usage: agy-gate <permit-url>, with the hook's JSON on stdin. Prints {"decision": ...}.
+# Any other exit code than 0 means that there is no answer; the hook's command then denies.
+set -u
+body="$(jq -ce '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "permit",
+  arguments: {tool_name: ("agy:" + (.toolCall.name | strings)), input: (.toolCall.args // {})}}}')" || exit 1
+reply="$(printf %s "$body" | curl -fsS --max-time 60 -H 'content-type: application/json' \
+  --data-binary @- "$1")" || exit 1
+printf %s "$reply" | jq -ce '.result.content[0].text | fromjson
+  | if .behavior == "allow" then {decision: "allow"}
+    elif .behavior == "deny" then {decision: "deny", reason: .message}
+    else error("no decision") end' || exit 1

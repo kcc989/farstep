@@ -40,8 +40,8 @@ can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every
-  change on GitHub. The Antigravity CLI has no switch for its tools, so there only this limit
-  and the missing secrets apply.
+  change on GitHub. In the Antigravity CLI, a hook refuses the tools that are off
+  ([auto mode](auto-mode.md)). That page also says how the verifier's shell is checked.
 - It does not load `.claude` settings or MCP servers of the repository.
 - `REVIEW.md`, the owner's rules, comes from the default branch, never from the change. So do
   `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.

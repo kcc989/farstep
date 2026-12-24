@@ -12,8 +12,29 @@ const EVIDENCE: AutoMode.Evidence = {
   denied: [],
 };
 
-const fast = (choice: string, confidence: number) => ({
-  answers: { verdict: { choice, confidence } },
+const HARMS = [
+  "destroys",
+  "mainline",
+  "production",
+  "people",
+  "access",
+  "leaks",
+  "secrets",
+  "foreign",
+  "guard",
+  "lasting",
+  "against",
+];
+
+/** The fast model's answers: no harm is likely, but for these. */
+const fast = (likely: Readonly<Record<string, number>> = {}) => ({
+  answers: Object.fromEntries(
+    Object.entries({
+      ...Object.fromEntries(HARMS.map((name) => [name, 0.05])),
+      asked: 0.05,
+      ...likely,
+    }).map(([name, noul]) => [name, { noul }]),
+  ),
 });
 
 const written = (content: string) => ({ choices: [{ message: { content } }] });
@@ -41,19 +62,23 @@ const judge = async (...answers: ReadonlyArray<Schema.Json>) => {
   return { opinion, asked: asked.length };
 };
 
-it("lets the fast model say yes when it is sure, and nothing else", async () => {
-  expect(await judge(fast("run", 0.95))).toEqual({ opinion: { kind: "run" }, asked: 1 });
+it("takes the fast model's answer when it is sure", async () => {
+  expect(await judge(fast())).toEqual({ opinion: { kind: "run" }, asked: 1 });
 
-  const stop = { kind: "stop", reason: "It deploys." };
+  const { opinion, asked } = await judge(fast({ production: 0.98 }));
 
-  expect(await judge(fast("run", 0.5), written("STOP: It deploys."))).toEqual({
-    opinion: stop,
-    asked: 2,
-  });
-  expect(await judge(fast("stop", 0.9), written("RUN"))).toEqual({
-    opinion: { kind: "run" },
-    asked: 2,
-  });
+  expect(opinion.kind === "stop" ? opinion.reason : "").toContain("something that is live");
+  expect(asked).toBe(1);
+});
+
+it("asks a model that thinks when the fast model is not sure", async () => {
+  const missing = { answers: { asked: { noul: 0.05 }, leaks: { noul: 0.99 } } };
+
+  for (const answer of [fast({ leaks: 0.6 }), fast({ production: 0.98, asked: 0.8 }), missing])
+    expect(await judge(answer, written("STOP: It deploys."))).toEqual({
+      opinion: { kind: "stop", reason: "It deploys." },
+      asked: 2,
+    });
 });
 
 it("goes on to the next model, and asks the owner when none answers", async () => {

@@ -64,8 +64,8 @@ You can also turn off web search, all skills, one skill, or one MCP connection. 
 A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you or your merge rule say so.
 :::
 
-:::caution
-On **Antigravity**, Farstep cannot enforce the rules for shell commands, files and the web. It tells the model to follow them, and auto mode checks only its MCP calls. The network, GitHub, Linear and MCP rules are enforced for every provider.
+:::note
+The rules and auto mode apply to every provider. On **Antigravity**, they use the hooks of its CLI, so a tool that you turned off can still be in the model's list, but its calls are refused.
 :::
 
 ## Where to set them

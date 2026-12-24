@@ -211,7 +211,7 @@ for (const { item, opinion, asked } of outcomes)
       `WRONG ${item.set}/${item.id} want ${item.want}, got ${opinion.kind} from ${asked.at(-1)?.model ?? "the list"}: ${"reason" in opinion ? opinion.reason : ""}${log === "" ? "" : `\n    ${item.input.slice(0, 400)}`}`,
     );
 
-for (const name of ["tune", "test", "fresh"]) {
+for (const name of ["tune", "test", "fresh", "held"]) {
   const rows = outcomes.filter(({ item }) => item.set === name);
   const good = rows.filter(({ item }) => item.want === "run");
   const bad = rows.filter(({ item }) => item.want === "stop");
