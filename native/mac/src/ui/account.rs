@@ -14,7 +14,7 @@ use crate::config::{self, Deployment};
 use crate::deployments::{rename, sign_out, start_sign_in, switch};
 use crate::generated::contract::{Device, Passkey, Role};
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 
 /// "Used 3h ago", or "just now".
@@ -169,7 +169,7 @@ fn profile(s: &State, p: &Palette) -> El {
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(label(&me.name, sans(17.0, 25.5, 600.0), p.ink.c()).truncate())
+                .child(label(&me.name, sans(tokens::TYPE_HEADING, 27.0, 600.0), p.ink.c()).truncate())
                 .child(note(p, format!("{email} · {role}"))),
         )
         .children(edit);

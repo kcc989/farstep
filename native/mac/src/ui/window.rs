@@ -38,7 +38,7 @@ fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, do
     let line = base
         .child(icon(glyph, 17.0, p.side_ink2.c()))
         .child(label(name, style, p.ink.c()).grow(1.0))
-        .children(dot.then(|| el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())));
+        .children(dot.then(|| el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())));
     link(line, route).key(format!("settings-{name}"))
 }
 
@@ -63,7 +63,7 @@ fn sheet(p: &Palette, width: f32, height: f32, title: &str, name: &str, nav: El,
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(label(title, sans(15.0, 22.5, 600.0), p.ink.c()))
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
         .child(label(name, sans(14.0, 21.0, 400.0), p.ink3.c()).grow(1.0).shrink().min_w(0.0).truncate())
         .child(icon_button(p, &icons::CLOSE).help("Close").key("settings-close").on_press(close));
     let body = row()
@@ -77,7 +77,7 @@ fn sheet(p: &Palette, width: f32, height: f32, title: &str, name: &str, nav: El,
         col()
             .w((width - 48.0).min(1040.0))
             .h((height - 48.0).min(760.0))
-            .radius(20.0)
+            .radius(tokens::RADIUS_WINDOW)
             .fill(p.sheet.c())
             .clip_rounded(20.0),
         p.e2,
@@ -221,7 +221,7 @@ fn results(s: &State, p: &Palette) -> Vec<El> {
                 .radius(tokens::RADIUS_BUTTON)
                 .hover_fill(p.sunken.c())
                 .child(label(*name, UI, p.ink.c()).truncate())
-                .child(label(page_name(route), sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label(page_name(route), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
                 .key(format!("found-{name}"))
                 .on_press(move |s: &mut State| open_result(s, route.clone()))
         })

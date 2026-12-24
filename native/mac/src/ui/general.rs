@@ -18,7 +18,14 @@ use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
 pub fn field_box(p: &Palette, height: f32) -> El {
-    row().w_full().min_h(height).py(8.0).px(12.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c())
+    row()
+        .w_full()
+        .min_h(height)
+        .py(8.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
 }
 
 /// `select`: the field box with the up-down chevron at the right.

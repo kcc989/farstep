@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-24T13:58:10.776Z",
+  "generatedAt": "2026-12-24T15:01:39.052Z",
   "title": "Design System: Farstep",
   "extensions": {
     "colorMeta": {
@@ -516,6 +516,102 @@
           "oklch(95% 0.0004 106.6)"
         ]
       },
+      "code-keyword": {
+        "role": "tertiary",
+        "displayName": "Code keyword",
+        "purpose": "Keywords in code.",
+        "canonical": "#7A3E9D",
+        "tonalRamp": [
+          "oklch(15% 0.0773 311.1)",
+          "oklch(27% 0.1236 311.1)",
+          "oklch(38% 0.1545 311.1)",
+          "oklch(50% 0.1545 311.1)",
+          "oklch(61% 0.1545 311.1)",
+          "oklch(73% 0.1236 311.1)",
+          "oklch(84% 0.0773 311.1)",
+          "oklch(95% 0.0309 311.1)"
+        ]
+      },
+      "code-keyword-dark": {
+        "role": "tertiary",
+        "displayName": "Code keyword (dark)",
+        "purpose": "Keywords in code.",
+        "canonical": "#C9A3E6",
+        "tonalRamp": [
+          "oklch(15% 0.0509 309.9)",
+          "oklch(27% 0.0814 309.9)",
+          "oklch(38% 0.1018 309.9)",
+          "oklch(50% 0.1018 309.9)",
+          "oklch(61% 0.1018 309.9)",
+          "oklch(73% 0.0814 309.9)",
+          "oklch(84% 0.0509 309.9)",
+          "oklch(95% 0.0204 309.9)"
+        ]
+      },
+      "code-string": {
+        "role": "tertiary",
+        "displayName": "Code string",
+        "purpose": "Text in code.",
+        "canonical": "#3D6B3A",
+        "tonalRamp": [
+          "oklch(15% 0.0457 142.7)",
+          "oklch(27% 0.0732 142.7)",
+          "oklch(38% 0.0915 142.7)",
+          "oklch(50% 0.0915 142.7)",
+          "oklch(61% 0.0915 142.7)",
+          "oklch(73% 0.0732 142.7)",
+          "oklch(84% 0.0457 142.7)",
+          "oklch(95% 0.0183 142.7)"
+        ]
+      },
+      "code-string-dark": {
+        "role": "tertiary",
+        "displayName": "Code string (dark)",
+        "purpose": "Text in code.",
+        "canonical": "#A3C99B",
+        "tonalRamp": [
+          "oklch(15% 0.0378 140.2)",
+          "oklch(27% 0.0604 140.2)",
+          "oklch(38% 0.0755 140.2)",
+          "oklch(50% 0.0755 140.2)",
+          "oklch(61% 0.0755 140.2)",
+          "oklch(73% 0.0604 140.2)",
+          "oklch(84% 0.0378 140.2)",
+          "oklch(95% 0.0151 140.2)"
+        ]
+      },
+      "code-number": {
+        "role": "tertiary",
+        "displayName": "Code number",
+        "purpose": "Numbers in code.",
+        "canonical": "#8A5A00",
+        "tonalRamp": [
+          "oklch(15% 0.0540 73.3)",
+          "oklch(27% 0.0864 73.3)",
+          "oklch(38% 0.1080 73.3)",
+          "oklch(50% 0.1080 73.3)",
+          "oklch(61% 0.1080 73.3)",
+          "oklch(73% 0.0864 73.3)",
+          "oklch(84% 0.0540 73.3)",
+          "oklch(95% 0.0216 73.3)"
+        ]
+      },
+      "code-number-dark": {
+        "role": "tertiary",
+        "displayName": "Code number (dark)",
+        "purpose": "Numbers in code.",
+        "canonical": "#DCB878",
+        "tonalRamp": [
+          "oklch(15% 0.0459 81.2)",
+          "oklch(27% 0.0735 81.2)",
+          "oklch(38% 0.0918 81.2)",
+          "oklch(50% 0.0918 81.2)",
+          "oklch(61% 0.0918 81.2)",
+          "oklch(73% 0.0735 81.2)",
+          "oklch(84% 0.0459 81.2)",
+          "oklch(95% 0.0184 81.2)"
+        ]
+      },
       "hue-gray": {
         "role": "tertiary",
         "displayName": "Project gray",
@@ -746,9 +842,13 @@
         "displayName": "Title",
         "purpose": "The one title of a page."
       },
+      "card-title": {
+        "displayName": "Card title",
+        "purpose": "The name of a settings page, a large number on a card."
+      },
       "heading": {
         "displayName": "Heading",
-        "purpose": "A section, or a heading in the text of an agent."
+        "purpose": "A section of a page."
       },
       "prose": {
         "displayName": "Prose",
@@ -769,6 +869,10 @@
       "code": {
         "displayName": "Code",
         "purpose": "Code, commands, branches, files."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Counts, badges, letters in a small tile."
       }
     },
     "shadows": [
@@ -896,7 +1000,7 @@
       "refersTo": "composer",
       "description": "Where all work starts.",
       "html": "<label class=\"ds-composer\"><input class=\"ds-composer-text\" aria-label=\"Message\" placeholder=\"Reply to this thread\"></label>",
-      "css": ".ds-composer { display: flex; width: 420px; max-width: 100%; box-sizing: border-box; padding: 16px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.04), 0 4px 14px -6px rgba(23,23,22,.08); } .ds-composer-text { width: 100%; border: 0; background: transparent; color: #171716; font: 15px/1.4 Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; outline: none; } .ds-composer-text::placeholder { color: #73736E; }"
+      "css": ".ds-composer { display: flex; width: 420px; max-width: 100%; box-sizing: border-box; padding: 16px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.04), 0 4px 14px -6px rgba(23,23,22,.08); } .ds-composer-text { width: 100%; border: 0; background: transparent; color: #171716; font: 15.5px/1.4 Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; outline: none; } .ds-composer-text::placeholder { color: #73736E; }"
     },
     {
       "name": "Field",
@@ -904,7 +1008,7 @@
       "refersTo": "input",
       "description": "A line of text in a form.",
       "html": "<input class=\"ds-field\" aria-label=\"Search\" placeholder=\"Search threads\">",
-      "css": ".ds-field { min-height: 38px; box-sizing: border-box; padding: 8px 12px; border: 0; border-radius: 10px; background: #F7FAF8; box-shadow: inset 0 0 0 1px #E6E8E7; color: #171716; font: 14px Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; } .ds-field:focus { box-shadow: inset 0 0 0 1px #73736E, 0 0 0 3px color-mix(in srgb, #2350E6 18%, transparent); outline: none; }"
+      "css": ".ds-field { min-height: 38px; box-sizing: border-box; padding: 8px 12px; border: 0; border-radius: 9px; background: #F7FAF8; box-shadow: inset 0 0 0 1px #E6E8E7; color: #171716; font: 14px Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; } .ds-field:focus { box-shadow: inset 0 0 0 1px #73736E, 0 0 0 3px color-mix(in srgb, #2350E6 18%, transparent); outline: none; }"
     },
     {
       "name": "Sidebar row",
@@ -920,7 +1024,7 @@
       "refersTo": "pill",
       "description": "Names a state beside a title.",
       "html": "<span class=\"ds-pill\">Working</span>",
-      "css": ".ds-pill { display: inline-flex; height: 24px; align-items: center; padding: 0 9px; border-radius: 999px; background: #F7FAF8; box-shadow: inset 0 0 0 1px #E6E8E7; color: #55554F; font: 500 12px Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; }"
+      "css": ".ds-pill { display: inline-flex; height: 24px; align-items: center; padding: 0 9px; border-radius: 999px; background: #F7FAF8; box-shadow: inset 0 0 0 1px #E6E8E7; color: #55554F; font: 500 12.5px Figtree, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif; }"
     },
     {
       "name": "Card",
@@ -967,6 +1071,11 @@
         "section": "typography"
       },
       {
+        "name": "The Small Set Rule",
+        "body": "A text size or a corner is one of the tokens. Do not write a number of pixels between two of them.",
+        "section": "typography"
+      },
+      {
         "name": "The Hairline Rule",
         "body": "If a surface needs a border, it is one pixel, on all sides, in the line color. A colored edge on one side is never an accent.",
         "section": "elevation"
@@ -996,6 +1105,6 @@
   "designMdFingerprint": {
     "algorithm": "sha256",
     "normalization": "lf-v1",
-    "digest": "97e58bf44b072bfb67e65cbabaf0e50e3e72bec9854248a8d3c87d0923770206"
+    "digest": "dc97ba711739b13cf95601aaeae46515811793aec9587eab2b38baea750c890c"
   }
 }

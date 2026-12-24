@@ -110,7 +110,7 @@ fn line(p: &Palette, selected: bool) -> El {
 fn repo_row(p: &Palette, repo: &GitHubRepository, selected: bool, added: bool, sub: Option<&str>, now: f64) -> El {
     let (owner, name) = repo.slug.rsplit_once('/').unwrap_or(("", &repo.slug));
     let style = sans(14.0, 21.0, 400.0);
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let title = row()
         .w_full()
         .child(label(format!("{owner}/"), style, p.ink3.c()))
@@ -190,7 +190,8 @@ pub fn repo_picker(p: &Palette, picker: &Picker, taken: &[Repository], now: f64)
         _ => None,
     };
 
-    let mut body = col().w_full().radius(12.0).fill(p.sheet.c()).border(1.0, p.line.c()).child(search(p, picker));
+    let mut body =
+        col().w_full().radius(tokens::RADIUS_CARD).fill(p.sheet.c()).border(1.0, p.line.c()).child(search(p, picker));
     match (&picker.github, status) {
         (None, _) => body = body.child(note("Loading", p.ink2.c())),
         (_, None) => body = body.child(note("The GitHub connection could not be read.", p.ink2.c())),

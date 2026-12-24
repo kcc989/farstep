@@ -135,14 +135,14 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
     if let Some(badge) = &plan.plan {
         let mut chars = badge.chars();
         let shown = chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default();
-        head = head.child(row().px(6.0).py(1.0).radius(999.0).fill(p.sunken.c()).child(label(
+        head = head.child(row().px(6.0).py(1.0).radius(tokens::RADIUS_PILL).fill(p.sunken.c()).child(label(
             shown,
-            sans(11.0, 16.5, 400.0),
+            sans(tokens::TYPE_MICRO, 16.5, 400.0),
             p.ink2.c(),
         )));
     }
     if !plan.label.is_empty() && plan.label != name {
-        head = head.child(label(&plan.label, sans(12.0, 18.0, 400.0), p.ink3.c()).truncate());
+        head = head.child(label(&plan.label, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
     }
 
     let mut body = card(p).gap(12.0).grow(1.0).flex_basis(0.0).min_w(0.0).child(head);
@@ -154,10 +154,10 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
         let meter = row()
             .w_full()
             .h(6.0)
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.track.c())
             .clip_rounded(999.0)
-            .child(el().h(6.0).grow(share).flex_basis(0.0).radius(999.0).fill(fill))
+            .child(el().h(6.0).grow(share).flex_basis(0.0).radius(tokens::RADIUS_PILL).fill(fill))
             .child(el().h(6.0).grow(1.0 - share).flex_basis(0.0));
         body = body.child(
             col()
@@ -178,7 +178,7 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
     let amount = |value: String, rest: String| {
         row()
             .items_end()
-            .child(label(value, sans(22.0, 33.0, 600.0), p.ink.c()))
+            .child(label(value, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0), p.ink.c()))
             .child(label(rest, sans(13.0, 19.5, 400.0), p.ink3.c()).pb(5.0))
     };
     if let Some(balance) = &plan.balance {
@@ -194,7 +194,7 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
-    body.child(label(note, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap())
+    body.child(label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap())
 }
 
 fn plans_section(s: &State, p: &Palette) -> El {
@@ -204,7 +204,7 @@ fn plans_section(s: &State, p: &Palette) -> El {
         let text = if s.usage_refreshing { "Checking…" } else { "Check now" };
         head = head.child(quiet_button(p, text).key("usage-check").on_press(refresh_plan_usage));
     }
-    let note = |text: &str| label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap();
+    let note = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap();
     let body = match plans {
         None if s.data.loaded => note("Your plans could not be read."),
         None => note("Checking your plans…"),
@@ -233,8 +233,8 @@ fn tiles(p: &Palette, all: &Total) -> El {
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
-            .child(label(name, sans(12.0, 18.0, 400.0), p.ink3.c()))
-            .child(label(value, sans(22.0, 33.0, 600.0), p.ink.c()))
+            .child(label(name, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+            .child(label(value, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0), p.ink.c()))
     }))
 }
 
@@ -273,9 +273,9 @@ fn cost_per_day(s: &State, p: &Palette) -> El {
     let axis = row()
         .w_full()
         .mt(6.0)
-        .child(label(days.first().cloned().unwrap_or_default(), sans(12.0, 18.0, 400.0), p.ink3.c()))
+        .child(label(days.first().cloned().unwrap_or_default(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         .child(el().grow(1.0))
-        .child(label("Today", sans(12.0, 18.0, 400.0), p.ink3.c()));
+        .child(label("Today", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     col().w_full().gap(12.0).child(section_title(p, "Cost per day")).child(bars).child(axis)
 }
 

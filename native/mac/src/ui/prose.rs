@@ -95,8 +95,13 @@ impl Inline {
         self.push(content, p, true);
         self.pad();
         let end = self.text.len();
-        self.boxes
-            .push(TextHighlight::new(start..end, p.sunken.c()).ring(p.line.c(), 1.0).radius(5.0).pad(0.0).vpad(2.0));
+        self.boxes.push(
+            TextHighlight::new(start..end, p.sunken.c())
+                .ring(p.line.c(), 1.0)
+                .radius(tokens::RADIUS_SMALL)
+                .pad(0.0)
+                .vpad(2.0),
+        );
     }
 
     fn pad(&mut self) {
@@ -201,7 +206,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
     let Look { p, size, .. } = look;
     let gap = size * 0.75;
     let body = sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0);
-    let heading = sans(15.0, 21.0, 600.0);
+    let heading = sans(tokens::TYPE_PROSE, 21.0, 600.0);
     let mut blocks: Vec<Block> = Vec::new();
     let mut inline = Inline::default();
     let mut ends_with_list = false;
@@ -278,7 +283,7 @@ fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, lo
                 let number = format!("{}.", first + index as u64);
                 place.child(label(number, sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0), p.prose.c()))
             }
-            None => place.pl(7.0).child(el().size(5.0, 5.0).radius(999.0).fill(p.prose.c())),
+            None => place.pl(7.0).child(el().size(5.0, 5.0).radius(tokens::RADIUS_PILL).fill(p.prose.c())),
         }
     };
     let rows = items
@@ -301,7 +306,7 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
             Event::End(TagEnd::TableCell) => {
                 let head = rows.len() == 1;
                 let length = inline.text.chars().count();
-                let font = sans(13.5, 22.275, if head { 600.0 } else { 400.0 });
+                let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
                 let cell = inline.flush(look, font, if head { p.ink } else { p.prose }).unwrap_or_else(el);
                 if let Some(row) = rows.last_mut() {
                     row.push((cell, length));
@@ -335,13 +340,11 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
 
 /// `.code-comment` and the others, for the light and the dark sheet.
 pub fn color_of(kind: Kind, p: &Palette) -> rune::Color {
-    let dark = p.sheet.rgb & 0xff < 0x80;
-    let pick = |light: u32, night: u32| rune::Color::srgb(if dark { night } else { light });
     match kind {
         Kind::Comment => p.ink3.c(),
-        Kind::Keyword => pick(0x7a3e9d, 0xc9a3e6),
-        Kind::String => pick(0x3d6b3a, 0xa3c99b),
-        Kind::Number => pick(0x8a5a00, 0xdcb878),
+        Kind::Keyword => p.code_keyword.c(),
+        Kind::String => p.code_string.c(),
+        Kind::Number => p.code_number.c(),
     }
 }
 
@@ -353,10 +356,11 @@ fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
         .into_iter()
         .map(|(range, kind)| Span::new(range.start, range.end).color(color_of(kind, p)))
         .collect();
-    let text = rich(source.to_owned(), spans).font(mono(12.5, 21.25, 400.0)).color(p.prose.c());
+    let text = rich(source.to_owned(), spans).font(mono(tokens::TYPE_CODE, 21.25, 400.0)).color(p.prose.c());
     let text = if look.live { text } else { text.selectable(true) };
     let pane = row().w_full().scroll_x().child(text.py(12.0).px(14.0));
-    let block = col().w_full().hover_group().radius(12.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(pane);
+    let block =
+        col().w_full().hover_group().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c()).child(pane);
     let Some(copied) = look.copied else { return block };
     let done = copied == Some(source);
     let glyph = icon(if done { &icons::CHECK } else { &icons::COPY }, 14.0, p.ink3.c());
@@ -365,7 +369,7 @@ fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
     let button = el()
         .size(28.0, 28.0)
         .center()
-        .radius(6.0)
+        .radius(tokens::RADIUS_SMALL)
         .fill(p.sunken.c())
         .group_opacity(rest, 1.0)
         .child(glyph.group_opacity(rest, 1.0))

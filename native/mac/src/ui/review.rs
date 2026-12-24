@@ -39,9 +39,9 @@ fn counts(p: &Palette, additions: f64, deletions: f64) -> El {
     ))
 }
 
-/// The bar at the left of the line under the pointer.
-fn bar(color: rune::Color) -> El {
-    el().w(2.0).fill(color).pin(Some(0.0), Some(0.0), None, Some(0.0))
+/// The gray over the line under the pointer. The color of an added or removed line stays under it.
+fn shade(p: &Palette) -> El {
+    el().fill(p.ink.c().alpha(0.06)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
 /// `.review-comment` and `.review-compose`: a raised card.
@@ -64,7 +64,7 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(el().min_w(48.0).child(label(word, sans(11.5, 17.25, 600.0), ink)))
+                .child(el().min_w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 16.5, 600.0), ink)))
                 .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().shrink().min_w(0.0))
                 .child(el().grow(1.0))
                 .child(hint(agent, p)),
@@ -169,8 +169,11 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         .map(|(agent, finding)| found_card(p, agent, finding))
         .collect();
     let comment = review::comment_on(path, anchor, &item.text);
-    let mark =
-        row().size(18.0, 18.0).center().radius(6.0).fill(p.ink.c()).child(icon(&icons::PLUS_W24, 12.0, p.on_ink.c()));
+    let mark = row().size(18.0, 18.0).center().radius(tokens::RADIUS_SMALL).fill(p.ink.c()).child(icon(
+        &icons::PLUS_W24,
+        12.0,
+        p.on_ink.c(),
+    ));
     let line = row()
         .key(format!("review-line-{}-{index}", look.id))
         .label("Comment on this line")
@@ -179,13 +182,13 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         .pr(6.0)
         .items_center()
         .hover_group()
+        .child(shade(p).group_opacity(0.0, 1.0))
         .child(number(item.old))
         .child(number(item.new))
         .child(row().w(22.0).justify_center().child(label(sign, CODE, p.ink3.c())))
         .child(code(p, &item.text, &look.language, ink))
         .child(el().grow(1.0).min_w(8.0))
         .child(mark.group_opacity(0.0, 1.0).sticky_right(6.0))
-        .child(bar(p.ink3.c()).group_opacity(0.0, 1.0))
         .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, comment.clone()));
     let mut lines = vec![match fill {
         Some(fill) => line.fill(fill),
@@ -235,7 +238,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         .border(1.0, p.line.c())
         .sticky_top(0.0)
         .child(icon(if closed { &icons::CHEVRON_RIGHT_W22 } else { &icons::CHEVRON_DOWN_W22 }, 14.0, p.ink3.c()))
-        .child(label(name, mono(12.5, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
+        .child(label(name, mono(tokens::TYPE_CODE, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
         .children(status.map(|text| hint(text, p)))
         .children(noted.map(|text| label(text, META, p.signal.c())))
         .child(el().grow(1.0))

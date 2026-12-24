@@ -49,8 +49,8 @@ pub fn close(s: &mut State) {
 
 /// `.auth-sheet`: a card in the middle, with a title.
 pub fn sheet(p: &Palette, width: f32, title: &str) -> El {
-    elevate(col().w(width).max_h(640.0).padding(24.0).gap(12.0).radius(20.0).fill(p.sheet.c()), p.e2)
-        .child(label(title, sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+    elevate(col().w(width).max_h(640.0).padding(24.0).gap(12.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2)
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
 }
 
 fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
@@ -73,7 +73,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
 
 fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
     let hint = "Search threads, pages and projects";
-    let input = text_input(query, sans(15.0, 22.5, 400.0))
+    let input = text_input(query, sans(tokens::TYPE_PROSE, 23.25, 400.0))
         .key("search")
         .label("Search")
         .placeholder(hint, p.ink3.c())
@@ -93,11 +93,12 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             moves
         })
         .on_submit(pick);
-    let esc = el().py(2.0).px(6.0).radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
-        "esc",
-        mono(11.0, 14.0, 400.0),
-        p.ink3.c(),
-    ));
+    let esc =
+        el().py(2.0).px(6.0).radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
+            "esc",
+            mono(tokens::TYPE_MICRO, 14.0, 400.0),
+            p.ink3.c(),
+        ));
     let field = row()
         .w_full()
         .h(54.0)
@@ -125,7 +126,7 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(rows)
     };
-    elevate(col().w(600.0).radius(16.0).fill(p.sheet.c()), p.e2).child(field).child(list)
+    elevate(col().w(600.0).radius(tokens::RADIUS_COMPOSER).fill(p.sheet.c()), p.e2).child(field).child(list)
 }
 
 fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
@@ -137,7 +138,7 @@ fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
         .w_full()
         .py(8.0)
         .px(12.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .on_edit(|s: &mut State| match &mut s.layer {

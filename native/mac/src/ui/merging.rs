@@ -254,7 +254,7 @@ fn item(s: &State, p: &Palette, key: String, room: bool, glyph: El, thread: (&st
                 .key(format!("{key}-open"))
                 .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone())),
         )
-        .child(label(note, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap());
+        .child(label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap());
     (row().key(key).w_full().gap(9.0).items_start().child(el().size(15.0, 20.0).center().child(glyph)), text)
 }
 
@@ -318,7 +318,7 @@ pub fn panel(s: &State, p: &Palette, room: bool) -> Option<El> {
         let title =
             s.data.threads.iter().find(|thread| thread.id == held.thread_id).map_or(&held.repository, |t| &t.title);
         let key = format!("held-{}-{}", held.thread_id, held.repository);
-        let dot = el().size(8.0, 8.0).radius(999.0).fill(p.signal.c());
+        let dot = el().size(8.0, 8.0).radius(tokens::RADIUS_PILL).fill(p.signal.c());
         let (line, text) = item(s, p, key.clone(), room, dot, (&held.thread_id, title), &held.reason);
         line.child(text).child(queued("Merge", &key, &held.thread_id, true))
     });
@@ -335,7 +335,7 @@ pub fn panel(s: &State, p: &Palette, room: bool) -> Option<El> {
         row()
             .gap(6.0)
             .items_center()
-            .child(label(format!("{count} merged lately"), sans(12.0, 18.0, 500.0), p.ink3.c()))
+            .child(label(format!("{count} merged lately"), sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c()))
             .child(icon(glyph, 12.0, p.ink3.c()))
             .key("merge-records")
             .on_press(|s: &mut State| s.merging.records = !s.merging.records)
@@ -352,7 +352,7 @@ pub fn panel(s: &State, p: &Palette, room: bool) -> Option<El> {
             let glyph = icon(&icons::CHECK_W2, 15.0, p.ink2.c());
             let key = format!("merged-{}", record.id);
             let (line, text) = item(s, p, key, room, glyph, (&record.thread_id, &record.title), &note);
-            line.child(text).child(label(ago(record.at.0, s.now), sans(12.0, 18.0, 400.0), p.ink3.c()))
+            line.child(text).child(label(ago(record.at.0, s.now), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         }))
     });
     Some(

@@ -89,7 +89,7 @@ pub fn look_button(p: &Palette, project: &Project) -> El {
     let hue = color(p, hue_of(project));
     el().size(38.0, 38.0)
         .center()
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(theme::mix(hue, p.sheet, 0.15))
         .hover_fill(theme::mix(hue, p.sheet, 0.25))
         .child(project_icon(p, project, 18.0))

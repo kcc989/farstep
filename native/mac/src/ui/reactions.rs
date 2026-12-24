@@ -9,7 +9,7 @@ use super::parts::{label, tool_button};
 use crate::app::{State, entry_id, report, thread_on_show};
 use crate::generated::contract::{Entry, React, ReactPayload, Reaction, ReactionBy};
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 
 /// The emoji to pick from (`QUICK_REACTIONS`).
@@ -79,7 +79,8 @@ pub fn chips(s: &State, p: &Palette, id: &str, reactions: &[Reaction]) -> Option
                 _ => "You",
             })
             .collect();
-        let count = (all.len() > 1).then(|| label(all.len().to_string(), sans(12.0, 18.0, 400.0), p.ink2.c()));
+        let count =
+            (all.len() > 1).then(|| label(all.len().to_string(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()));
         let (id, picked) = (id.to_owned(), emoji.to_owned());
         row()
             .key(format!("reacted-{id}-{emoji}"))
@@ -87,7 +88,7 @@ pub fn chips(s: &State, p: &Palette, id: &str, reactions: &[Reaction]) -> Option
             .px(8.0)
             .gap(5.0)
             .items_center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.sunken.c())
             .border(1.0, if mine { p.ink3.c() } else { p.line.c() })
             .child(label(emoji, sans(14.0, 21.0, 400.0), p.ink.c()))

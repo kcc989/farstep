@@ -61,13 +61,17 @@ fn tile(p: &Palette, text: &str) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(label(text, mono(11.0, 14.0, 600.0).tracking(0.44), p.ink.c()))
+        .child(label(text, mono(tokens::TYPE_MICRO, 14.0, 600.0).tracking(0.44), p.ink.c()))
 }
 
 /// `.mcp-row`: tile, name and sub line, status, actions.
 fn item_row(p: &Palette, tile_text: &str, title: El, sub: &str, status: Option<&str>, action: El) -> El {
     let mut line = row().w_full().py(14.0).px(16.0).gap(14.0).items_center().child(tile(p, tile_text)).child(
-        col().grow(1.0).min_w(0.0).child(title).child(label(sub, sans(12.0, 18.0, 400.0), p.ink3.c()).truncate()),
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .child(title)
+            .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate()),
     );
     if let Some(status) = status {
         line = line.child(label(status, sans(13.0, 19.5, 400.0), p.ink2.c()).w(140.0));
@@ -182,7 +186,7 @@ fn line_input(
 
 /// `.ctx-textarea`: white, a hairline, 8px radius.
 fn area(p: &Palette, edit: &rune::TextEdit, key: &'static str, name: &'static str, height: f32, code: bool) -> El {
-    let style = if code { mono(12.5, 20.0, 400.0) } else { sans(14.0, 21.0, 400.0) };
+    let style = if code { mono(tokens::TYPE_CODE, 20.0, 400.0) } else { sans(14.0, 21.0, 400.0) };
     let field: fn(&mut State) -> &mut rune::TextEdit = match key {
         "settings-text" => |s| &mut s.settings_text,
         _ => |s| &mut s.skill_body,
@@ -192,7 +196,7 @@ fn area(p: &Palette, edit: &rune::TextEdit, key: &'static str, name: &'static st
         .min_h(height)
         .py(10.0)
         .px(12.0)
-        .radius(8.0)
+        .radius(tokens::RADIUS_CONTROL)
         .fill(p.raised.c())
         .border(1.0, p.line.c())
         .child(text_input(edit, style).key(key).label(name).color(p.ink.c()).on_edit(field).grow(1.0))

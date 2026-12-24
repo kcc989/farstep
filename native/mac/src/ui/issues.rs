@@ -108,7 +108,7 @@ fn section_label(p: &Palette, text: &str) -> El {
 
 /// `.issues-none`.
 fn none(p: &Palette, text: &str) -> El {
-    label(text, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().py(6.0).px(INSET)
+    label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().py(6.0).px(INSET)
 }
 
 /// `.issue-row`: the row of an issue. It reaches 10px past the text on each side.
@@ -117,13 +117,13 @@ fn line() -> El {
 }
 
 fn meta(p: &Palette, text: impl Into<String>, signal: bool) -> El {
-    label(text, sans(12.0, 18.0, 400.0), if signal { p.signal.c() } else { p.ink3.c() })
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), if signal { p.signal.c() } else { p.ink3.c() })
 }
 
 fn status_glyph(p: &Palette, status: Status, thread: Option<&ThreadSummary>) -> El {
     match (status, thread) {
         (Status::Closed, _) => icon(&icons::CHECK_W2, 15.0, p.ink2.c()),
-        (Status::Open, _) | (_, None) => el().size(9.0, 9.0).radius(999.0).border(1.5, p.ink3.c()),
+        (Status::Open, _) | (_, None) => el().size(9.0, 9.0).radius(tokens::RADIUS_PILL).border(1.5, p.ink3.c()),
         (_, Some(thread)) => state_glyph(thread.state, false, p, p.ink2.c()),
     }
 }
@@ -136,9 +136,9 @@ fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummar
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(7.0)
-        .child(label(format!("#{}", issue.number.0), sans(13.5, 20.25, 400.0), p.ink3.c()))
+        .child(label(format!("#{}", issue.number.0), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()))
         .child(
-            label(&issue.title, sans(13.5, 20.25, 400.0), if closed { p.ink3.c() } else { p.ink.c() })
+            label(&issue.title, sans(tokens::TYPE_UI, 21.0, 400.0), if closed { p.ink3.c() } else { p.ink.c() })
                 .grow(1.0)
                 .flex_basis(0.0)
                 .min_w(0.0)
@@ -172,12 +172,12 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
     let busy = s.issues.busy;
     let active = thread.is_some_and(|thread| thread.state != ThreadState::Resolved);
     let body = if issue.body.is_empty() {
-        label("No description.", sans(13.5, 20.25, 400.0), p.ink3.c())
+        label("No description.", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c())
     } else {
-        label(&issue.body, sans(13.5, 20.25, 400.0), p.ink.c()).wrap()
+        label(&issue.body, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap()
     };
     let criteria = issue.criteria.iter().flatten().find(|items| !items.is_empty()).map(|items| {
-        let line = |text: &str, ink| label(text, sans(13.5, 20.25, 400.0), ink).wrap();
+        let line = |text: &str, ink| label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wrap();
         let rows = items.iter().map(|item| line(&format!("•  {}", item.text), p.ink.c()));
         col().w_full().gap(4.0).child(line("Done when", p.ink3.c())).children(rows)
     });
@@ -188,8 +188,9 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
         })
         .map(|number| format!("#{}", number.0))
         .collect();
-    let waits_for = (!waits_for.is_empty())
-        .then(|| label(format!("Waits for {}.", waits_for.join(", ")), sans(13.5, 20.25, 400.0), p.ink3.c()).wrap());
+    let waits_for = (!waits_for.is_empty()).then(|| {
+        label(format!("Waits for {}.", waits_for.join(", ")), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap()
+    });
     let link = thread.map(|thread| {
         let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
         row()
@@ -238,7 +239,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
 
 /// A field of the form, under its name (`field`).
 fn field(p: &Palette, text: &TextEdit, key: &'static str, name: &str, hint: &str, height: f32) -> El {
-    let input = text_input(text, sans(13.5, 20.25, 400.0))
+    let input = text_input(text, sans(tokens::TYPE_UI, 21.0, 400.0))
         .key(key)
         .label(name)
         .w_full()

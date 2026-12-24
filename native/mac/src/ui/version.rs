@@ -81,7 +81,7 @@ fn running(s: &State, p: &Palette, run: &UpdateRun, busy: bool) -> Vec<El> {
             ];
             let detail = run.detail.as_ref().map(|detail| {
                 fold(s, p, DETAIL, "Details", || {
-                    let text = label(detail, mono(12.0, 18.0, 400.0), p.ink2.c()).wrap();
+                    let text = label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wrap();
                     col().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_BUTTON).fill(p.bubble.c()).child(text)
                 })
             });

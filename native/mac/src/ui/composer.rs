@@ -52,7 +52,7 @@ fn context_of(s: &State) -> Option<&ContextUsage> {
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
 fn send_button(p: &Palette, enabled: bool) -> El {
     let (fill, ink) = if enabled { (p.primary.c(), p.on_primary.c()) } else { (p.track.c(), p.ink3.c()) };
-    el().size(32.0, 32.0).radius(999.0).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
+    el().size(32.0, 32.0).radius(tokens::RADIUS_PILL).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
 }
 
 /// Whether the open thread has a workspace, where `!` runs a command.
@@ -182,9 +182,9 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let meter = el()
         .w_full()
         .h(6.0)
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .fill(p.track.c())
-        .child(el().w((248.0 * share) as f32).h(6.0).radius(999.0).fill(p.ink3.c()));
+        .child(el().w((248.0 * share) as f32).h(6.0).radius(tokens::RADIUS_PILL).fill(p.ink3.c()));
     let mut compact = button(p, "Compact", false, 32.0).w_full().mt(4.0).key("usage-compact");
     compact = if context.is_some() {
         compact.on_press(|s: &mut State| {
@@ -233,12 +233,14 @@ pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
 fn foot(s: &State, p: &Palette) -> El {
     let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
     if let Some(reason) = &s.send_error {
-        foot = foot.child(label(reason.as_str(), sans(12.5, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate());
+        foot = foot.child(
+            label(reason.as_str(), sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate(),
+        );
     }
     let typed = s.draft.text.trim_start();
     if s.send_error.is_none() && has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![") {
         let hint = "Runs in the workspace. The agent sees the output.";
-        foot = foot.child(label(hint, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
+        foot = foot.child(label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
     }
     foot = foot.child(el().grow(1.0));
     if s.route == Route::Home {
@@ -254,7 +256,7 @@ fn foot(s: &State, p: &Palette) -> El {
 fn mic(p: &Palette) -> El {
     el().size(32.0, 32.0)
         .center()
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .hover_fill(p.sunken.c())
         .child(icon(&icons::MIC, 16.0, p.ink3.c()))
         .key("voice-mic")
@@ -303,7 +305,7 @@ fn voice_bar(s: &State, p: &Palette) -> El {
         el().size(32.0, 32.0).center().child(spinner(16.0, p, p.ink3.c()))
     } else {
         el().size(32.0, 32.0)
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.ink.c())
             .center()
             .child(icon(&icons::CHECK_W24, 16.0, p.sheet.c()))
@@ -348,7 +350,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let suggestion = crate::layer::suggested(s);
     let placeholder = suggestion.unwrap_or(placeholder);
     let right = s.right;
-    let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
+    let input = text_input(&s.draft, sans(tokens::TYPE_PROSE, 23.25, 400.0))
         .key(s.at("composer"))
         .label(placeholder)
         .grow(1.0)
@@ -369,7 +371,13 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let act = if working && empty {
         let square = el().size(11.0, 11.0).radius(2.5).fill(p.sheet.c());
-        el().size(32.0, 32.0).radius(999.0).fill(p.ink.c()).center().child(square).key("stop").on_press(stop_thread)
+        el().size(32.0, 32.0)
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.ink.c())
+            .center()
+            .child(square)
+            .key("stop")
+            .on_press(stop_thread)
     } else {
         send_button(p, !empty).key("send").on_press(|s: &mut State| send(s))
     };
@@ -378,9 +386,9 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .px(7.0)
             .mb(4.0)
             .center()
-            .radius(6.0)
+            .radius(tokens::RADIUS_SMALL)
             .fill(p.sunken.c())
-            .child(label("Tab", sans(11.5, 14.0, 500.0), p.ink3.c()))
+            .child(label("Tab", sans(tokens::TYPE_MICRO, 14.0, 500.0), p.ink3.c()))
             .key("suggested")
             .on_press(|s: &mut State, tx: &mut Tx| {
                 crate::layer::take_suggestion(s, tx);
