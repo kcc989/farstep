@@ -65,7 +65,7 @@ const FOR_PROJECT_CHAT = new Map([
           model: {
             type: "string",
             description:
-              'The model\'s name, such as "opus" or "sonnet 5.6". Omit it for the project\'s thread model.',
+              'The model\'s name as the owner said it, such as "opus" or "sonnet 5.6". When it does not fit one model, no thread starts. Omit it for the project\'s thread model.',
           },
           effort: {
             type: "string",
@@ -177,6 +177,8 @@ export type Started =
       readonly title: string;
       /** Why its result does not come back to a worker that asked to wait for it. */
       readonly noWait?: string | undefined;
+      /** The model that the project chat named for it. */
+      readonly model?: string | undefined;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -614,7 +616,9 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
           : "Its result comes to you as your next message. Do what does not depend on it, then end your turn with no report. Do not poll it.";
 
     return started.ok
-      ? ok(`Started the thread "${started.title}" (id ${started.id}). ${next}`)
+      ? ok(
+          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}. ${next}`,
+        )
       : fail(`No thread was started: ${started.reason}`);
   });
 
