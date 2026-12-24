@@ -48,6 +48,7 @@ export const isPartOf = (prefix: string, stage: string, name: string) =>
 const Check = Schema.Struct({
   name: Schema.Literals([
     "smoke",
+    "mcp",
     "probe",
     "pipeline",
     "vault",
