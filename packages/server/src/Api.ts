@@ -163,6 +163,7 @@ import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Principles from "./lib/Principles.ts";
 import * as Routines from "./lib/Routines.ts";
 import * as Memory from "./lib/Memory.ts";
@@ -4150,6 +4151,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
       value.role === "admin" ? Effect.succeed(value) : Effect.fail(onlyAdmin),
     );
 
+    /**
+     * The tools that the notice about Auto is for (contract AutoNotice.ts). Those of Settings only
+     * for a person who can change them there, and only where the project has no other rule.
+     */
+    const earlyAllow = (projectId: ProjectId) =>
+      Effect.gen(function* () {
+        const stub = yield* projectOf(projectId);
+        const project = yield* stub.earlyAllow();
+        const shared = (yield* Spaces.space) === Spaces.TEAM_SPACE;
+
+        if (shared && (yield* currentCaller).role !== "admin")
+          return { stub, project, general: [] };
+
+        const { rules = {} } = yield* stub.controls(null);
+
+        const general = (yield* owner().earlyAllow()).filter(
+          (key) => (rules[key] ?? "allow") === "allow",
+        );
+
+        return { stub, project, general };
+      });
+
     /** Calls that change what the whole deployment shares. */
     const ADMIN_ONLY = new Set<string>([
       "StartGitHubApp",
@@ -5680,6 +5703,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
               }
 
               return yield* controlsView(payload.projectId, payload.threadId);
+            }),
+
+          GetAutoNotice: (payload) =>
+            Effect.map(earlyAllow(payload.projectId), ({ project, general }) => ({
+              tools: EarlyAllow.named([...new Set([...project, ...general])]),
+              everywhere: general.length > 0,
+            })),
+
+          AnswerAutoNotice: (payload) =>
+            Effect.gen(function* () {
+              const { stub, project, general } = yield* earlyAllow(payload.projectId);
+
+              if (project.length > 0) {
+                if (payload.answer === "auto") yield* stub.setControls(EarlyAllow.toAuto(project));
+
+                yield* stub.closeEarlyAllow();
+              }
+
+              if (general.length > 0) {
+                if (payload.answer === "auto")
+                  yield* owner().setControls(EarlyAllow.toAuto(general));
+
+                yield* owner().closeEarlyAllow();
+              }
+
+              return { tools: [], everywhere: false };
             }),
 
           AnswerApproval: (payload) =>

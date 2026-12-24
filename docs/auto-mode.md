@@ -24,6 +24,13 @@ A stopped call gives the agent the reason and tells it to go on with other work.
 a card: allow once (exactly this call), allow calls like this in this chat, or deny. The model
 reads the last two for later calls.
 
+### Allow from before the check
+
+Before the check there was no Auto, so a person who wanted no questions picked Allow, and Allow
+still means no check. Each layer of the controls (Settings, project) notes once which tools were on
+Allow then (`lib/EarlyAllow.ts`). The project chat names them once, with a button that switches them
+to Auto. An Allow that a person sets later is never questioned.
+
 ## What the models read
 
 - The messages of the chat, each with its source. Only a person's own words permit something. A

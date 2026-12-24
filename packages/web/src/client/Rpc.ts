@@ -1146,6 +1146,20 @@ export class SetControls extends UiRpc.CommandService<SetControls>()("farstep/Se
   invalidates: () => [ControlsTag],
 }) {}
 
+/** The one notice about tools on Allow since before auto mode checked calls. */
+export class GetAutoNotice extends UiRpc.QueryService<GetAutoNotice>()("farstep/GetAutoNotice", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetAutoNotice",
+  tags: [ControlsTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerAutoNotice extends UiRpc.CommandService<AnswerAutoNotice>()(
+  "farstep/AnswerAutoNotice",
+  { group: Api, client: ApiClient, tag: "AnswerAutoNotice", invalidates: () => [ControlsTag] },
+) {}
+
 export class AnswerApproval extends UiRpc.CommandService<AnswerApproval>()(
   "farstep/AnswerApproval",
   { group: Api, client: ApiClient, tag: "AnswerApproval", invalidates: () => [ThreadsTag] },

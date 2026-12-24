@@ -24509,6 +24509,119 @@
       }
     },
     {
+      "name": "GetAutoNotice",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "everywhere": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tools",
+            "everywhere"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "AnswerAutoNotice",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "answer",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "keep"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "everywhere": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tools",
+            "everywhere"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "keep"
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "answer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "AnswerApproval",
       "paramStructure": "by-name",
       "params": [

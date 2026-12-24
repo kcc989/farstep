@@ -7,6 +7,7 @@
 mod account;
 mod app;
 mod audio;
+mod auto_notice;
 mod automations;
 mod beside;
 mod browser;

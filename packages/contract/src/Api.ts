@@ -22,6 +22,7 @@ import {
   ProviderModels,
 } from "./Credential.ts";
 import { ProjectCustomization } from "./Customization.ts";
+import { AutoNotice, AutoNoticeAnswer } from "./AutoNotice.ts";
 import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
@@ -922,6 +923,20 @@ const SetControls = Rpc.make("SetControls", {
     patch: ControlsPatch,
   },
   success: ControlsView,
+  error: ApiError,
+});
+
+/** Tools on Allow since before auto mode checked calls: said once in the project chat. */
+const GetAutoNotice = Rpc.make("GetAutoNotice", {
+  payload: { projectId: ProjectId },
+  success: AutoNotice,
+  error: ApiError,
+});
+
+/** "auto": these tools go to Auto. "keep": they stay on Allow. The notice does not come back. */
+const AnswerAutoNotice = Rpc.make("AnswerAutoNotice", {
+  payload: { projectId: ProjectId, answer: AutoNoticeAnswer },
+  success: AutoNotice,
   error: ApiError,
 });
 
@@ -2082,6 +2097,8 @@ export class Api extends RpcGroup.make(
   RewindThread,
   GetControls,
   SetControls,
+  GetAutoNotice,
+  AnswerAutoNotice,
   AnswerApproval,
   ListMemory,
   WriteMemory,

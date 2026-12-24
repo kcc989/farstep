@@ -138,6 +138,7 @@ import {
   type ProjectEvent,
   Trigger,
 } from "@farstep/contract/Automation";
+import type { AutoNotice } from "@farstep/contract/AutoNotice";
 import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
@@ -866,6 +867,13 @@ const projectEvents: ReadonlyArray<ProjectEvent> = [
   at: now - Number(ago) * MINUTE,
   chain: [],
 }));
+
+const NO_NOTICE: AutoNotice = { tools: [], everywhere: false };
+
+let autoNotice: AutoNotice =
+  process.env["FARSTEP_DEV_AUTO_NOTICE"] === "show"
+    ? { tools: ["Run shell commands", "linear: create_issue"], everywhere: true }
+    : NO_NOTICE;
 
 let principles: Principles = {
   offer: process.env["FARSTEP_DEV_PRINCIPLES"] === "offer",
@@ -4556,6 +4564,14 @@ const handlers = Api.toLayer({
       ]);
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
+  // `FARSTEP_DEV_AUTO_NOTICE=show` shows the notice about Auto in the project chat.
+  GetAutoNotice: () => Effect.sync(() => autoNotice),
+  AnswerAutoNotice: () =>
+    Effect.sync(() => {
+      autoNotice = NO_NOTICE;
+
+      return autoNotice;
     }),
   // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
   GetPrinciples: () => Effect.sync(() => principles),

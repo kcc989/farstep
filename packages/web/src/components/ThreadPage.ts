@@ -111,6 +111,7 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { GoalCard } from "./Goal.ts";
+import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
@@ -4723,6 +4724,12 @@ export const ThreadPageNoDeps = Html.component({
                               Opened: ({ threadId }) =>
                                 ThreadPageMessage.OpenedThread({ threadId }),
                             },
+                          })
+                        : null,
+                      orchestrator && project !== null
+                        ? AutoNoticeCard(h, {
+                            key: `auto-notice-${project.id}`,
+                            props: { projectId: project.id },
                           })
                         : null,
                       orchestrator && project !== null
