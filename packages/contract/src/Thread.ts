@@ -239,6 +239,8 @@ export const ThreadAsk = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   /** All that the person must read is here. False: they answer in the thread. */
   whole: Schema.Boolean,
+  /** The words of the button that opens the thread, when the answer is not here. */
+  opens: Schema.optionalKey(Schema.String),
   /** An approval in plain words. Its `code` is cut like `detail`. */
   card: Schema.optionalKey(AskCard),
   /** `options` with what each one leads to. */

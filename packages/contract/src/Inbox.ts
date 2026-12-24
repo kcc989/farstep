@@ -11,7 +11,7 @@ import { changesOf, isAside, ThreadAsk, type ThreadSummary } from "./Thread.ts";
 export const InboxGroup = Schema.Literals([
   /** Work stands still until the person answers. */
   "waiting",
-  /** A finished change or report to look at. */
+  /** A finished change to merge or to look at. */
   "review",
   /** An agent proposes a change to how agents work. Nothing waits for it. */
   "suggested",
@@ -66,6 +66,12 @@ export const InboxItem = Schema.Struct({
   title: Schema.String,
   /** Why it is here, in one line. */
   text: Schema.NullOr(Schema.String),
+  /** What the person decides or does here. It says all that `change.status` does. */
+  asks: Schema.optionalKey(Schema.String),
+  /** The words of the button that opens it, by what the person finds there. */
+  opens: Schema.optionalKey(Schema.String),
+  /** The words of the button that merges `change`. */
+  merges: Schema.optionalKey(Schema.String),
   /** What a yes changes, for a suggestion that asks. It shows in full beside the button. */
   note: Schema.NullOr(Schema.String),
   ask: Schema.NullOr(ThreadAsk),

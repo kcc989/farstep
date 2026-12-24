@@ -121,6 +121,15 @@ pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: Str
     }
 }
 
+/// `open_thread`, with the thread's changes open beside its chat.
+pub fn open_changes(s: &mut State, room: bool, project_id: String, thread_id: String) {
+    open_thread(s, room, project_id, thread_id.clone());
+    on_side(s, room, |s| {
+        s.changes_of = Some(thread_id);
+        crate::review::open_asked(s);
+    });
+}
+
 /// Shows the thread on the right side as the whole page.
 pub fn expand(s: &mut State) {
     let route = s.side(true).route.clone();

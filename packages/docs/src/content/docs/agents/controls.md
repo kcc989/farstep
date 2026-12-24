@@ -85,7 +85,7 @@ The setting nearest to the chat wins. A control that gets its value from another
 
 ## Answer a request
 
-When a tool needs approval, the chat shows a card with a question, such as **Merge "Add dark mode" into main?** The card says what you need to know, such as the result of the checks and reviews. A command shows word for word, and **Exact input** shows all that the agent sends.
+When a tool needs approval, the chat shows a card with a question, such as **Merge "Add dark mode" into main?** The card says what you need to know, such as the result of the checks and reviews. When an agent wants to change the environment, the card says why, and what the change does. A command or a script shows word for word, and **Exact input** shows all that the agent sends.
 
 Press an answer, or its number. Each one says what happens next. To say no and give another instruction, write it in the last row. Your answer then shows in the chat as your message.
 

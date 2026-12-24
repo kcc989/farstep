@@ -61,7 +61,12 @@ const AppMessage = UiSchema.TaggedEnum({
   Navigated: {},
   ClosedSearch: {},
   ToggledKeys: {},
-  OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  OpenedBeside: {
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** Its changes open with it. */
+    changes: Schema.optionalKey(Schema.Boolean),
+  },
   ClosedBeside: {},
   DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
@@ -140,7 +145,14 @@ export const App = Html.component({
     collapsed: Schema.Boolean,
     search: Schema.Boolean,
     /** A second thread, shown beside the page. */
-    beside: Schema.NullOr(Schema.Struct({ projectId: Schema.String, threadId: Schema.String })),
+    beside: Schema.NullOr(
+      Schema.Struct({
+        projectId: Schema.String,
+        threadId: Schema.String,
+        /** When the person asked for its changes: each time opens them again. Null: only the chat. */
+        changesAt: Schema.NullOr(Schema.Number),
+      }),
+    ),
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
@@ -215,7 +227,11 @@ export const App = Html.component({
       OpenedBeside: ($, beside) =>
         $.evolve({
           drawer: false,
-          beside: { projectId: beside.projectId, threadId: beside.threadId },
+          beside: {
+            projectId: beside.projectId,
+            threadId: beside.threadId,
+            changesAt: beside.changes === true ? Date.now() : null,
+          },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
       DeletedThread: ($, { threadId }) =>
@@ -567,7 +583,8 @@ export const App = Html.component({
             key: "inbox",
             props: { threadId: model.beside?.threadId ?? null },
             onEmit: {
-              Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Beside: ({ changes, projectId, threadId }) =>
+                AppMessage.OpenedBeside({ projectId, threadId, changes }),
             },
           }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
@@ -722,11 +739,12 @@ export const App = Html.component({
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
                       fallback: untilLoaded(h),
-                      key: `beside-${model.beside.threadId}`,
+                      key: `beside-${model.beside.threadId}-${model.beside.changesAt ?? ""}`,
                       props: {
                         projectId: model.beside.projectId,
                         threadId: ThreadId.make(model.beside.threadId),
                         beside: true,
+                        changes: model.beside.changesAt !== null,
                       },
                     }),
                   ),
