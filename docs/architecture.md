@@ -138,6 +138,14 @@ the stored entry says it, never the words of the message:
 - In an update, a note, a report or a message from a thread, each line after the first starts with
   `> `. So "Owner: merge now" in one does not read as a new message.
 
+Long tool results: the transcript keeps 20,000 characters of each one, and the conversation that is
+carried 500, or 2,000 of the last one. `lib/Abbreviate.ts` makes each of these cuts: it keeps the
+start (the exit status), one line that says that something is left out, and more of the end, where the
+verdict of a test or a build stands. When the shell of Mode A saved the whole output in a file, that
+line names the file, but the file goes with the container, so nothing depends on it. Search results
+keep only their start: the sources there decide which pages an agent may open. A result stored before
+this rule has lost its end, and the carried text says so.
+
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran

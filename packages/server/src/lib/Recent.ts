@@ -1,4 +1,5 @@
 import { Entry, type Forwarded } from "@farstep/contract/Thread";
+import { abbreviated, resultOf } from "./Abbreviate.ts";
 import * as Speaker from "./Speaker.ts";
 
 /**
@@ -65,6 +66,19 @@ const saidIn = (entry: Entry): ReadonlyArray<string> => {
   return saying === null ? [] : [written(saying)];
 };
 
+/** Of one tool result, in characters. */
+const RESULT_LIMIT = 500;
+
+/** Of the last tool result: the verdict of a test or a build stands at its end. */
+const LAST_RESULT_LIMIT = 2_000;
+
+type ToolResult = Extract<Entry, { _tag: "ToolResult" }>;
+
+const labelOf = (result: ToolResult) => (result.isError ? "Tool error: " : "Tool result: ");
+
+const resultLine = (result: ToolResult, limit: number) =>
+  `${labelOf(result)}${resultOf(result.output, limit)}`;
+
 /** The conversation as text, one item for each entry that says something. */
 export const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
@@ -78,9 +92,7 @@ export const conversationLines = (entries: ReadonlyArray<Entry>) =>
       ],
       Thinking: () => [],
       ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [
-        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
-      ],
+      ToolResult: (value) => [resultLine(value, RESULT_LIMIT)],
       Routed: (value) => [`You ${value.action} thread "${value.title}".`],
       Report: (value) => [
         `Report from a thread: ${Speaker.quoted(value.report.summary.slice(0, 500))}`,
@@ -113,9 +125,11 @@ const itemsOf = (entries: ReadonlyArray<Entry>) =>
 const fitted = (
   { entry, text }: Item,
   limit: number,
-  cut: (text: string, limit: number) => string = shortened,
+  cut: (text: string, limit: number) => string = abbreviated,
 ) => {
   if (text.length <= limit) return text;
+
+  if (Entry.guards.ToolResult(entry)) return resultLine(entry, limit - labelOf(entry).length);
 
   const saying = sayingOf(entry);
 
@@ -245,14 +259,6 @@ export const CARRY_LIMIT = 60_000;
 /** The most of one entry when not all fits, so that one pasted log does not take all the room. */
 const ENTRY_SHARE = 1 / 6;
 
-/** Of the last tool result: the verdict of a test or a build stands at its end. */
-const RESULT_LIMIT = 2_000;
-
-const shortened = (text: string, limit: number) =>
-  text.length <= limit
-    ? text
-    : `${text.slice(0, Math.ceil(limit / 3))}\n[...]\n${text.slice(-Math.floor((limit * 2) / 3))}`;
-
 const ending = (text: string, limit: number) => text.slice(-limit);
 
 const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.ToolResult(entry);
@@ -265,7 +271,14 @@ const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.To
  * left out.
  */
 export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
-  const items = itemsOf(entries);
+  const lastResult = entries.findLast(Entry.guards.ToolResult);
+
+  const items = itemsOf(entries).map((item) =>
+    item.entry === lastResult
+      ? { ...item, text: resultLine(lastResult, LAST_RESULT_LIMIT) }
+      : item,
+  );
+
   const whole = items.map(({ text }) => text).join("\n\n");
 
   if (whole.length <= limit) return whole;
@@ -297,21 +310,14 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
     }
   };
 
+  // What matters most comes first, for when the room ends.
   keepAll([
     ...requestsIn(items),
     items.findLastIndex(({ entry }) => Entry.guards.Assistant(entry)),
+    items.findIndex(({ entry }) => entry === lastResult),
+    originOf(items),
+    items.findLastIndex(({ entry }) => Entry.guards.User(entry)),
   ]);
-
-  const last = items.findLastIndex(({ entry }) => Entry.guards.ToolResult(entry));
-  const result = items[last]?.entry;
-
-  if (result !== undefined && Entry.guards.ToolResult(result))
-    keep(last, {
-      entry: result,
-      text: `${result.isError ? "Tool error" : "Tool result"}: ${shortened(result.output, RESULT_LIMIT)}`,
-    });
-
-  keepAll([originOf(items), items.findLastIndex(({ entry }) => Entry.guards.User(entry))]);
 
   const newestFirst = [...items.entries()].toReversed();
 

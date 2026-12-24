@@ -1,6 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
+import * as Abbreviate from "../lib/Abbreviate.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -250,6 +251,39 @@ const stringOf = (value: Schema.Json | undefined): string =>
         Option.getOrElse(() => JSON.stringify(value)),
       );
 
+const decodeBlocks = Schema.decodeUnknownOption(Schema.Array(Schema.Json));
+
+const decodeBlock = Schema.decodeUnknownOption(
+  Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+);
+
+/**
+ * A tool's result for the transcript. A long list of blocks gives its text: as JSON, the data of a
+ * picture at its end would take the place of the last words.
+ */
+const resultTextOf = (value: Schema.Json | undefined) => {
+  const text = stringOf(value);
+
+  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return text;
+
+  return Abbreviate.transcriptOf(
+    Option.match(decodeBlocks(value), {
+      onNone: () => text,
+      onSome: (blocks) =>
+        blocks
+          .map((block) => {
+            const { type, text: said } = Option.getOrElse(decodeBlock(block), () => ({
+              type: "",
+              text: undefined,
+            }));
+
+            return type === "image" ? "[The model got the picture.]" : (said ?? stringOf(block));
+          })
+          .join("\n"),
+    }),
+  );
+};
+
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
 /** A CLI's help text names `login` too; a refused argument is no fault of the credential. */
@@ -397,7 +431,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
           events.push(
             AgentEvent.cases.ToolResult.make({
               callId: block.tool_use_id ?? "",
-              output: stringOf(block.content).slice(0, 20_000),
+              output: resultTextOf(block.content),
               isError: block.is_error ?? false,
             }),
           );
@@ -428,7 +462,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.ToolResult.make({
             callId: line.tool_id ?? "",
-            output: stringOf(line.output ?? line.error).slice(0, 20_000),
+            output: resultTextOf(line.output ?? line.error),
             isError: line.status === "error",
           }),
         );
