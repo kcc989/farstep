@@ -10,6 +10,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
+use crate::version::Older;
 
 const ROW_H: f32 = 34.0;
 const RECENT_LIMIT: usize = 30;
@@ -38,6 +39,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(lists(app, s, p)),
         )
+        .children(version_row(app, p))
         .child(account(app, s, p))
 }
 
@@ -209,6 +211,18 @@ fn navigation(s: &State, p: &Palette) -> Vec<El> {
 fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     let rows = |projects: Vec<&Project>| projects.into_iter().map(|project| project_row(app, s, p, project)).collect();
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
+}
+
+/// The deployment and this app do not fit. The words that go with it are in General.
+fn version_row(app: &State, p: &Palette) -> Option<El> {
+    let text = match crate::version::here().older? {
+        Older::Deployment => "The deployment is older",
+        Older::App if crate::update::ready(app).is_none() => "This app is older",
+        // The button beside the name updates it.
+        Older::App => return None,
+    };
+    let line = nav_row(p, &icons::DOWNLOAD, text, false, None).key("version");
+    Some(el().w_full().pt(8.0).px(12.0).child(link(line, Route::General)))
 }
 
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.

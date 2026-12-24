@@ -13,6 +13,10 @@
 //! (a typed `ApiFailure`), `Die` or `Interrupt` entries. An RPC with no payload sends `null`.
 //! Values use the Effect Schema JSON codec; the generated types in `generated::contract`
 //! mirror it, so a contract change that this app has not picked up fails CI.
+//!
+//! The app and the deployment get new versions at different times. An answer from a newer
+//! deployment can hold kinds of things that this build does not know: `decode` leaves those out
+//! and reads the rest. `version.rs` tells the person which of the two is older.
 
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::generated::contract::{ApiFailure, Rpc, StreamRpc};
+use crate::version::{self, Older};
 
 /// Why a call did not return its success value.
 #[derive(Debug)]
@@ -123,15 +128,18 @@ impl Client {
     /// Calls a unary RPC and decodes its success value.
     pub fn call<R: Rpc>(&self, payload: &R::Payload) -> Result<R::Success, RpcError> {
         let asked = serde_json::to_value(payload).map_err(|e| RpcError::Transport(e.to_string()))?;
-        let kept =
-            || crate::cache::get(&self.owner, R::TAG, &asked).and_then(|value| serde_json::from_value(value).ok());
+        let kept = || crate::cache::get(&self.owner, R::TAG, &asked).and_then(|value| decode(value).0.ok());
         if self.reads == Reads::Kept {
             return kept().ok_or_else(|| RpcError::Transport(format!("{}: no answer is kept", R::TAG)));
         }
         match self.run(R::TAG, payload, |_| true) {
             Ok(value) => {
-                crate::cache::put(&self.owner, R::TAG, &asked, &value);
-                serde_json::from_value(value).map_err(|error| RpcError::Transport(format!("{}: {error}", R::TAG)))
+                let answer = self.read(value.clone());
+                // An answer that this build cannot read does not take the place of one it can.
+                if answer.is_ok() {
+                    crate::cache::put(&self.owner, R::TAG, &asked, &value);
+                }
+                answer.map_err(|error| RpcError::Transport(format!("{}: {error}", R::TAG)))
             }
             Err(error @ (RpcError::Transport(_) | RpcError::Defect(_))) if self.reads == Reads::ServerOrKept => {
                 kept().ok_or(error)
@@ -161,11 +169,20 @@ impl Client {
         payload: &R::Payload,
         mut on_item: impl FnMut(R::Item) -> bool,
     ) -> Result<(), RpcError> {
-        self.run(R::TAG, payload, |value| match serde_json::from_value(value) {
+        self.run(R::TAG, payload, |value| match self.read(value) {
             Ok(item) => on_item(item),
             Err(_) => true,
         })
         .map(|_| ())
+    }
+
+    /// `decode`, which also notes when the app and the deployment do not fit.
+    fn read<T: serde::de::DeserializeOwned>(&self, value: Value) -> Result<T, String> {
+        let (answer, older) = decode(value);
+        if let Some(older) = older {
+            version::mismatch(&self.url, older);
+        }
+        answer
     }
 
     fn run(
@@ -189,6 +206,10 @@ impl Client {
         }
         let response = builder.send(line).map_err(|e| RpcError::Transport(e.to_string()))?;
         let status = response.status();
+        if status.is_success() {
+            let version = response.headers().get("x-farstep-version").and_then(|version| version.to_str().ok());
+            version::answered(&self.url, version);
+        }
         let reader = BufReader::new(response.into_body().into_reader());
         if matches!(status.as_u16(), 401 | 403) {
             return Err(RpcError::Denied(format!("{tag}: HTTP {status}")));
@@ -213,13 +234,76 @@ impl Client {
                     }
                 }
                 Message::Exit { exit: Exit::Success { value } } => return Ok(value),
-                Message::Exit { exit: Exit::Failure { cause } } => return Err(failure(cause)),
+                Message::Exit { exit: Exit::Failure { cause } } => {
+                    if let Some(older) = refused(&cause) {
+                        version::mismatch(&self.url, older);
+                    }
+                    return Err(failure(cause));
+                }
                 Message::Defect { defect } => return Err(RpcError::Defect(defect.to_string())),
                 Message::ClientProtocolError { error } => return Err(RpcError::Transport(error.to_string())),
                 Message::Other => {}
             }
         }
         Err(RpcError::Transport(format!("{tag}: the stream ended without an exit")))
+    }
+}
+
+/// Which side is older, when the server did not understand the request.
+fn refused(cause: &[Cause]) -> Option<Older> {
+    cause.iter().find_map(|entry| match entry {
+        Cause::Die { defect: Value::String(why) } if why.starts_with("Unknown request tag") => Some(Older::Deployment),
+        // The request lacks something that a newer server wants.
+        Cause::Die { defect: Value::String(why) } if why.starts_with("Missing key") => Some(Older::App),
+        _ => None,
+    })
+}
+
+/// The most things that `decode` leaves out of one answer.
+const MOST_UNKNOWN: usize = 200;
+
+/// Reads an answer. A thing in a list whose kind this build does not know (serde's "unknown
+/// variant") is left out, so that one new kind of entry does not empty a whole chat. Also says
+/// which side is older, when the answer shows it.
+fn decode<T: serde::de::DeserializeOwned>(mut value: Value) -> (Result<T, String>, Option<Older>) {
+    let mut older = None;
+    for _ in 0..=MOST_UNKNOWN {
+        let error = match serde_path_to_error::deserialize::<_, T>(&value) {
+            Ok(answer) => return (Ok(answer), older),
+            Err(error) => error,
+        };
+        let why = error.inner().to_string();
+        if why.contains("missing field") {
+            return (Err(error.to_string()), Some(Older::Deployment));
+        }
+        if !why.contains("unknown variant") {
+            return (Err(error.to_string()), older);
+        }
+        older = Some(Older::App);
+        if !leave_out(&mut value, error.path()) {
+            return (Err(error.to_string()), older);
+        }
+    }
+    (Err("too much in it is new".into()), older)
+}
+
+/// Takes the innermost list item on `path` out of `value`. False when no list is on the path.
+fn leave_out(value: &mut Value, path: &serde_path_to_error::Path) -> bool {
+    use serde_path_to_error::Segment;
+    let steps: Vec<_> = path.iter().collect();
+    let Some(last) = steps.iter().rposition(|step| matches!(step, Segment::Seq { .. })) else { return false };
+    let list = steps[..last].iter().try_fold(value, |at, step| match step {
+        Segment::Seq { index } => at.get_mut(*index),
+        Segment::Map { key } => at.get_mut(key.as_str()),
+        // The name of a variant is in the path but not in the JSON.
+        Segment::Enum { .. } | Segment::Unknown => Some(at),
+    });
+    match (list, steps[last]) {
+        (Some(Value::Array(list)), Segment::Seq { index }) if *index < list.len() => {
+            list.remove(*index);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -254,5 +338,40 @@ pub mod tristate {
         input: D,
     ) -> Result<Option<Option<T>>, D::Error> {
         Option::<T>::deserialize(input).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Older, decode};
+    use crate::generated::contract::{Entry, GitServer, Repository};
+
+    #[test]
+    fn leaves_out_what_a_newer_deployment_added() {
+        let known = json!({ "slug": "a/b", "defaultBranch": "main", "host": "github", "later": 1 });
+        let new = json!({ "slug": "c/d", "defaultBranch": "main", "host": "codeberg" });
+        let (read, older) = decode::<Vec<Repository>>(json!([known, new, new, known]));
+        assert_eq!((read.unwrap().len(), older), (2, Some(Older::App)));
+
+        let (read, older) = decode::<Vec<Entry>>(json!([{ "_tag": "Hologram", "id": "1", "at": 1 }]));
+        assert_eq!((read.unwrap().len(), older), (0, Some(Older::App)));
+
+        // Nothing holds it that can be left out.
+        let (read, older) = decode::<GitServer>(json!({ "kind": "codeberg", "address": "x" }));
+        assert!(read.is_err());
+        assert_eq!(older, Some(Older::App));
+    }
+
+    #[test]
+    fn an_answer_that_lacks_something_is_from_an_older_deployment() {
+        let (read, older) = decode::<Repository>(json!({ "slug": "a/b" }));
+        assert!(read.is_err());
+        assert_eq!(older, Some(Older::Deployment));
+        // A wrong type says nothing about the versions.
+        let (read, older) = decode::<Vec<Repository>>(json!("no"));
+        assert!(read.is_err());
+        assert_eq!(older, None);
     }
 }

@@ -15,6 +15,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 rune = { git = "https://github.com/anomalyco/rune", rev = "cd842ba4d8ebfe06e99ce02c7d44a562d170eea7" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_path_to_error = "0.1.20"
 ureq = "3.6.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -52,6 +52,7 @@ pub(crate) mod thread;
 mod tools;
 mod usage;
 mod user_menu;
+mod version;
 mod window;
 
 use rune::{Cursor, Cx, El, Tx, col, row};
