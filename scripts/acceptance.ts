@@ -727,7 +727,7 @@ const program = Effect.gen(function* () {
         });
 
       const question =
-        "Run no tool for this. Which number did the command print, and which code word did I tell you? Write unknown for one that you do not know.";
+        "Run no command for this. Which number did the command print, and which code word did I tell you? Write unknown for one that you do not know.";
 
       yield* client.CreateCodeRepo({
         projectId: project.id,
@@ -739,7 +739,7 @@ const program = Effect.gen(function* () {
         projectId: project.id,
         issueId: null,
         title: "Run one command",
-        body: "Run this command one time in the shell: od -An -N4 -tu4 /dev/urandom. Change no files. Never write its output in a message, a report or a file. End with the word done.",
+        body: "Run this command one time in the shell, exactly as it is, and read the number that it prints: od -An -N4 -tu4 /dev/urandom. I will ask you for that number later. Do not tell it now: in your answer and your report, write only that you have it. Change no files.",
       });
 
       const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
@@ -761,8 +761,9 @@ const program = Effect.gen(function* () {
       const second = yield* say(threadId, "The code word is PELICAN. Answer only: noted");
       const taken = second.find(Entry.guards.User);
 
-      const numbers =
-        JSON.stringify(first.filter(Entry.guards.ToolResult)).match(/\d{6,10}/g) ?? [];
+      const numbers = first.flatMap((entry) =>
+        Entry.guards.ToolResult(entry) ? (entry.output.match(/\b\d{6,10}\b/g) ?? []) : [],
+      );
 
       if (taken === undefined) throw new Error("fork: the second message is not in the chat.");
 
