@@ -17,7 +17,7 @@ export class WebError extends Schema.TaggedError<WebError>()("WebError", {
 }) {}
 
 const SEARCH_INSTRUCTIONS =
-  "Search the web for the user's query. Reply with the facts you found in a few short paragraphs. Keep each fact next to its source.";
+  "Search the web for the user's query. Reply with the facts you found, short but complete: when the answer is a list or a table (standings, prices, results, a schedule), give every row with its numbers. Say what date or time the facts are from. Keep each fact next to its source.";
 
 const MAX_SOURCES = 10;
 
@@ -37,7 +37,13 @@ const CodexItem = Schema.Struct({
     Schema.Struct({
       query: Schema.optional(Schema.String),
       sources: Schema.optional(
-        Schema.Array(Schema.Struct({ url: Schema.optional(Schema.String) })),
+        Schema.Array(
+          Schema.Struct({
+            url: Schema.optional(Schema.String),
+            /** OpenAI's own live data has a name (`oai-sports`) and no address. */
+            name: Schema.optional(Schema.String),
+          }),
+        ),
       ),
     }),
   ),
@@ -101,7 +107,8 @@ const codexSearch = (token: string, accountId: string | null, model: string, que
             input: [
               { type: "message", role: "user", content: [{ type: "input_text", text: query }] },
             ],
-            tools: [{ type: "web_search" }],
+            // Codex can also search a stored copy of the web, which is of no use for today's facts.
+            tools: [{ type: "web_search", external_web_access: true }],
             tool_choice: "auto",
             include: ["web_search_call.action.sources"],
           }),
@@ -142,7 +149,19 @@ const codexSearch = (token: string, accountId: string | null, model: string, que
       .map((part) => part.text ?? "")
       .join("");
 
-    return { sources: [...cited, ...found], summary };
+    const feeds = output.flatMap((item) =>
+      (item.action?.sources ?? []).flatMap((source) =>
+        source.url === undefined && source.name !== undefined ? [source.name] : [],
+      ),
+    );
+
+    return {
+      sources: [...cited, ...found],
+      summary:
+        feeds.length === 0
+          ? summary
+          : `From the search provider's live data (${[...new Set(feeds)].join(", ")}), which has no page to open.\n\n${summary}`,
+    };
   });
 
 /* ---------- OpenRouter: web plugin ---------- */
@@ -213,6 +232,16 @@ const openRouterSearch = (key: string, model: string, query: string) =>
     return { sources, summary: message?.content ?? "" };
   });
 
+/**
+ * OpenAI adds this mark to the addresses it cites. An agent leaves it out when it opens the
+ * page, and the page would then not be one that the search found (`Pages.ts`).
+ */
+export const withoutMark = (text: string) =>
+  text.replaceAll(
+    /([?&])utm_source=openai(&|(?![\w%.-]))/g,
+    (_whole, before: string, after: string) => (after === "&" ? before : ""),
+  );
+
 /** Search the web with the provider of the thread's credential. Returns tool output text. */
 export const search = (grant: AccessGrant, model: string, query: string) =>
   Effect.gen(function* () {
@@ -226,14 +255,16 @@ export const search = (grant: AccessGrant, model: string, query: string) =>
 
     const seen = new Set<string>();
 
-    const sources: Array<Source> = result.sources.filter((source) => {
-      if (seen.has(source.url)) return false;
-      seen.add(source.url);
+    const sources: Array<Source> = result.sources.flatMap((source) => {
+      const url = withoutMark(source.url);
 
-      return true;
+      if (seen.has(url)) return [];
+      seen.add(url);
+
+      return [{ title: withoutMark(source.title), url }];
     });
 
-    return formatSearch(query, sources.slice(0, MAX_SOURCES), result.summary);
+    return formatSearch(query, sources.slice(0, MAX_SOURCES), withoutMark(result.summary));
   });
 
 /* ---------- Fetch through Egress ---------- */
@@ -369,16 +400,33 @@ const linkTo = (href: string, base: string | undefined) => {
   return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
 };
 
+/** A table cell that holds only text and links, so its row can stay on one line. */
+const PLAIN_CELL = /<(t[dh])\b[^>]*>((?:(?!<(?:t[dhr]|table|pre|li|h[1-6])\b)[\s\S])*?)<\/\1>/gi;
+
+/** Each table row on a line of its own with `|` between the cells: without it, 22 and 8 read as 228. */
+const rowsToLines = (html: string) =>
+  html
+    .replaceAll(
+      PLAIN_CELL,
+      (_whole, tag: string, inner: string) =>
+        `<${tag}>${inner.replaceAll(/<\/?(?:p|div|section|article|br|hr)\b[^>]*>|\s+/gi, " ")}</${tag}>`,
+    )
+    .replaceAll(/<\/t[dhr]>/gi, "")
+    .replaceAll(/(?<!\s)\s*<t[dh]\b[^>]*>\s*/gi, " | ")
+    .replaceAll(/(?<!\s)\s*<tr\b[^>]*>/gi, "\n");
+
 /**
- * HTML as readable text: drops scripts and styles, keeps headings, list items and links.
+ * HTML as readable text: drops scripts and styles, keeps headings, list items, table rows and links.
  * `base` is the page's own address, for its relative links.
  */
 export const htmlToText = (html: string, base?: string) => {
   const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
 
-  const body = html
+  const shown = html
     .replaceAll(/<(script|style|noscript|svg|template|head)\b[\s\S]*?<\/\1>/gi, "")
-    .replaceAll(/<!--[\s\S]*?-->/g, "")
+    .replaceAll(/<!--[\s\S]*?-->/g, "");
+
+  const body = rowsToLines(shown)
     .replaceAll(/<h([1-6])[^>]*>/gi, (_whole, level: string) => `\n\n${"#".repeat(Number(level))} `)
     .replaceAll(/<li[^>]*>/gi, "\n- ")
     .replaceAll(
@@ -391,7 +439,7 @@ export const htmlToText = (html: string, base?: string) => {
       },
     )
     .replaceAll(/<(br|hr)\s*\/?>/gi, "\n")
-    .replaceAll(/<\/(p|div|section|article|tr|h[1-6]|ul|ol|table|blockquote|pre)>/gi, "\n\n")
+    .replaceAll(/<\/(p|div|section|article|h[1-6]|ul|ol|table|blockquote|pre)>/gi, "\n\n")
     .replaceAll(/<[^>]+>/g, "");
 
   const text = decodeEntities(body)

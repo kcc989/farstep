@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe, expect, it } from "vitest";
 import { named } from "./Box.ts";
-import { fetchPage, htmlToText, type Proxy } from "./Web.ts";
+import { fetchPage, htmlToText, type Proxy, withoutMark } from "./Web.ts";
 
 const serving = (html: string): Proxy => ({
   fetch: (request) =>
@@ -61,6 +61,32 @@ describe("web tools", () => {
     );
 
     expect(text).toBe("[Docs](https://a.dev/docs?a=1&b=2) Top Mail");
+  });
+
+  it("keeps the cells of a table apart, one row a line", () => {
+    const text = htmlToText(
+      `<table>
+        <tr><th>Team</th><th>W</th><th>L</th></tr>
+        <tr>
+          <td><div><a href="https://a.dev/bos">Boston</a></div>
+          <div>Celtics</div></td>
+          <td>22</td><td><p>8</p></td>
+        </tr>
+      </table><p>After</p>`,
+    );
+
+    expect(text).toBe("| Team | W | L\n| [Boston](https://a.dev/bos) Celtics | 22 | 8\n\nAfter");
+  });
+
+  it("takes OpenAI's mark off the addresses it cites, and nothing else", () => {
+    expect(withoutMark("([a](https://a.dev/x?utm_source=openai))")).toBe("([a](https://a.dev/x))");
+    expect(withoutMark("https://a.dev/x?utm_source=openai&b=1")).toBe("https://a.dev/x?b=1");
+    expect(withoutMark("https://a.dev/x?b=1&utm_source=openai#top")).toBe(
+      "https://a.dev/x?b=1#top",
+    );
+    expect(withoutMark("https://a.dev/x?utm_source=openai-blog")).toBe(
+      "https://a.dev/x?utm_source=openai-blog",
+    );
   });
 
   it("renders a near-empty JavaScript shell, and leaves a full page alone", async () => {

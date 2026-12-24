@@ -258,7 +258,9 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
 - Search runs at the provider and is not an egress request. Mode B: Claude Code `WebSearch` and
   Antigravity search run at the vendor. Mode A: `web_search` (`lib/Web.ts`) calls the provider's own
   search on the thread's credential: OpenAI `web_search` on the Codex backend, the OpenRouter `web`
-  plugin for API keys. It writes Claude Code's `WebSearch` output format.
+  plugin for API keys. It writes Claude Code's `WebSearch` output format. OpenAI marks the addresses
+  it cites with `utm_source=openai`; the mark is removed, so the page an agent opens is the one that
+  the search found. The Codex search asks for the live web (`external_web_access`), not a stored copy.
 - Page reads have a tier of their own. Commands and the browser follow the environment's allowed
   hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
   command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own

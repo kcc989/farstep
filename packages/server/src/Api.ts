@@ -1859,7 +1859,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           if (props.page !== undefined)
             return denied(
               policy.webPages
-                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts. Search for the page, or ask the owner for its link. Do not guess what it holds`
+                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts. Open an address exactly as a search gave it, or search for this page by its site and subject. Do not guess what it holds`
                 : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only. Tell the owner which host you need. Do not guess what the page holds`,
             );
 
