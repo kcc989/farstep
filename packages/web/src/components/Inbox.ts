@@ -227,7 +227,9 @@ const row = (
             .children(item.title),
           h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
         ),
-        item.text === null ? null : h.p.class("inbox-reason").children(item.text),
+        item.text === null
+          ? null
+          : h.p.class("inbox-reason", item.ask?.whole === true && "inbox-note").children(item.text),
         item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
         item.ask?.detail == null
           ? null

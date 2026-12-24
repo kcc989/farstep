@@ -33,6 +33,7 @@ const FLOWS = {
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
+  inbox: { scene: "home", shows: "Later · 1" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
@@ -48,6 +49,7 @@ const FLOWS = {
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
+  threads: { scene: "chat", shows: "Merged lately" },
   settings: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;
 

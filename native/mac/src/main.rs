@@ -28,6 +28,7 @@ mod export;
 mod files;
 mod generated;
 mod goals;
+mod inbox;
 mod integrations;
 mod issues;
 mod keys;
@@ -115,6 +116,8 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         s.sidebar_hidden = true;
     }),
+    // What needs the person, of all projects; and the same with a thread beside it.
+    ("inbox", |s| open(s, Route::Inbox)),
     ("projects", |s| open(s, Route::Projects)),
     ("new-project", |s| {
         open(s, Route::Projects);

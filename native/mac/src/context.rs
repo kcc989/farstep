@@ -259,10 +259,17 @@ fn project(s: &State) -> Option<String> {
     s.route.project_id().map(str::to_owned)
 }
 
-fn pages(client: &Client, project_id: &str) -> Option<Vec<ArtifactSummary>> {
+pub fn pages(client: &Client, project_id: &str) -> Option<Vec<ArtifactSummary>> {
     let mut pages = client.call::<ListArtifacts>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()?;
     pages.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
     Some(pages)
+}
+
+/// `load_pages` for a headless scene, which draws once.
+pub fn read_pages_now(s: &mut State, client: &Client) {
+    if let Route::Project(id) = &s.route {
+        s.context.pages = pages(client, id).unwrap_or_default();
+    }
 }
 
 /// Reads the list of pages. The last one stays when the Api can't be reached.
