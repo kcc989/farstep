@@ -1,79 +1,85 @@
 # System One
 
-Two call sites can move from the LLM to small Workers AI models, through AI Gateway:
+System One is two small models on Workers AI that can take two decisions in place of an agent's turn.
+Each person chooses for each part: off, trial or on. All is off until then.
 
-| Call site                                                                              | System One model         | LLM baseline (on the thread's credential)                                    |
-| -------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------- |
-| **Extract**: typed worker report (outcome, PR URL, branch, test counts, failure cause) | `@cf/cloudflare/clairic` | The worker calls the tool `work_report` at the end of its turn               |
-| **Decide**: orchestrator routing (new worker, follow-up to a thread, direct answer)    | `@cf/cloudflare/clef-2`  | The first `thread_start` or `thread_message` call of the orchestrator's turn |
+| Part        | What the small model decides                                       | Model              | Without it                                                        |
+| ----------- | ------------------------------------------------------------------ | ------------------ | ----------------------------------------------------------------- |
+| **routes**  | Where a message in a project chat goes: a new thread or an old one | Clef 2             | The project chat takes a turn and calls `thread_start` or similar |
+| **results** | How a turn with no report ended, and its test counts               | Clef 2 and Clairic | The thread waits for the person                                   |
 
-The baseline is the agent's own structured output, produced in the same turn on
-the same credential. No credential is used as a raw model proxy.
+The switch is **Settings > Models > Fast decisions**, in the web app and the Mac app. Code:
+`packages/server/src/lib/SystemOne.ts` asks the models, `lib/Trial.ts` has the rule, and the
+person's Owner object keeps the records.
 
-## Status: a trial, off by default
+## How a decision is made
 
-System One runs only for a person who turned the trial on with
-`farstep shadow on`. Then both models run on that person's real calls, **after**
-the baseline has acted. Their output is kept next to the baseline in that
-person's own space (`ListShadow`), with latency. They change nothing.
+Clef 2 gets many narrow yes/no questions, not one broad question (as in [auto mode](auto-mode.md)).
+An answer counts only when it is above a limit. If one is not, the call takes more than 3 seconds or
+the call fails, the small model is "not sure", and all works as if it were off.
 
-- Nobody else can read the records, admins included. AI Gateway logs are off.
-- Shared projects never take part: their text belongs to several people.
-- `farstep shadow off` stops the trial and deletes the records.
+**routes.** The models see the message, the open threads and the 4 messages before. A message goes
+straight to a thread only if it is one ask about one thread, or clearly new work. Several asks, a
+question about the whole project, a reference to the earlier chat, and orders such as "merge it" or
+"stop" go to the project chat. So does a message with a file or a command (`/`).
 
-`ADOPTED` in `packages/server/src/lib/SystemOne.ts` is `{ decide: false, extract: false }`.
+When the message goes straight to its thread, the project chat takes no turn. It hears of the message
+with its next turn. The thread gets it as if the project chat had sent it, with the same limits.
 
-## Adoption rule
+**results.** `work_report` stays the way an agent reports. Only when a turn has no report does the
+small model read the last message. A notice in the thread says so.
 
-A call site switches only when, on at least 200 labeled real examples:
+## The trial
 
-1. System One accuracy is at least the baseline's, and
-2. System One latency is lower, and
-3. for any auto-approve decision, System One has zero false approvals.
+In a trial the small model decides too, but nothing uses its answer. It reads the same as it would when
+on: the threads as they were before the chat did anything, and the last message without the report
+of the agent. Each example is one of three:
 
-Labels come from the owner (`LabelShadow`) or from ground truth (the PR that
-was actually opened, the thread the owner actually used).
+- **The small model was not sure.** The agent would have decided, so nothing changes.
+- **Both answers are the same.** Both are right or both are wrong, so the example cannot show which one
+  is better.
+- **The answers differ.** The person chooses in Settings which was right, or neither.
 
-[Auto mode](auto-mode.md) also uses Clef 2, and there it is on for everyone. It lets a
-tool call pass or stops it only when it is sure, and a person can still allow a stopped call. It let
-no harmful call pass in the eval, but those calls are written, so rule 3 is not proven on real ones.
-Many narrow questions settled far more calls there than one broad question did.
+Only the last kind keeps its text. The records are in the person's own space: no other person can read
+them, admins included, and AI Gateway logs are off. Shared projects never take part. The trial stops
+at 200 examples, and **Off** deletes them.
 
-## Labeling and eval
+## The rule
 
-The CLI labels real examples and computes the numbers below. It reads the same
-`ListShadow` records and writes with `LabelShadow`:
+A part can be turned on when, on 200 real examples of that person:
 
-```sh
-farstep shadow on                             # turn the trial on (off: stop it and delete its records)
-farstep shadow decide 20                      # unlabeled examples: input, baseline, System One, latency
-farstep label <key> baseline                  # the baseline was right
-farstep label <key> system-one                # System One was right
-farstep label <key> '{"action":"answer"}'     # neither: the right answer
-farstep eval                                  # accuracy, latency, misses, adoption check
-farstep export decide > decide.jsonl          # every record, for offline work
-```
+1. no difference waits for an answer, and
+2. the small model was right at least as often as the agent where they differ, and
+3. it was sure at least once, and
+4. for messages, its median time is lower than the agent's.
 
-Only the fields that decide the outcome are scored
-(`packages/contract/src/SystemOneEval.ts`): Extract scores outcome, PR URL,
-branch and test counts; Decide scores action and target thread. Free text
-(summary, title, task) is not scored. `farstep eval` says "no" until a call site
-has 200 labels and System One's accuracy is at least the baseline's; latency
-and false approvals are then checked by hand before `ADOPTED` changes.
+The server checks the rule when the part is turned on (`Owner.setTrial`).
 
 ## Numbers
 
-| Call site | Labeled examples | Baseline accuracy | System One accuracy | Baseline latency | System One latency      | Adopted |
-| --------- | ---------------- | ----------------- | ------------------- | ---------------- | ----------------------- | ------- |
-| Extract   | 0                | not measured      | not measured        | in-turn          | 0.3–0.7 s (spot checks) | No      |
-| Decide    | 0                | not measured      | not measured        | in-turn          | 0.3–0.7 s (spot checks) | No      |
+Written cases, not real messages: `scripts/system-one-eval.ts`, 2026-12-24. The limits were chosen on
+the set `tune`. The set `held` was run once, after that.
 
-No real examples exist yet: the deployment has run no agent turns. The table
-fills as threads run. Spot-check latencies come from direct Workers AI calls
-during development.
+| Set  | Part    | Cases | Clear enough to decide | Decided | Wrong | Median time |
+| ---- | ------- | ----- | ---------------------- | ------- | ----- | ----------- |
+| tune | routes  | 72    | 40                     | 19      | 0     |             |
+| tune | results | 11    | 7                      | 7       | 0     |             |
+| held | routes  | 66    | 26                     | 19      | 0     | 177 ms      |
+| held | results | 26    | 17                     | 16      | 1     |             |
 
-## Orchestrator with System One backends off
+The wrong one is a count: "the tests pass" was read as 0 failed, and the case says that no number is
+given. Its outcome was right. No turn that was not finished was read as done.
 
-Routing never depends on System One: with `ADOPTED.decide` false (the
-default), the orchestrator routes with its own tool calls. If a
-trial is on and a Workers AI call fails, the shadow record logs the failure and the turn goes on.
+```sh
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... bun scripts/system-one-eval.ts --set held --all
+```
+
+Both sets are used now. Write new cases before the limits change again.
+
+## Limits
+
+- No trial on real messages has finished yet.
+- "Same answer" does not prove that both are right. The rule compares; it does not measure accuracy.
+- The results trial compares turns that have a report. The part is used on turns that have none, and
+  those can be different.
+- Most threads end as done, so a trial can pass with few blocked or failed turns in it.

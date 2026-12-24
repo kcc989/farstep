@@ -1024,6 +1024,32 @@ export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
   },
 ) {}
 
+export const TrialsTag = Query.Tag("trials");
+
+export class ListTrials extends UiRpc.QueryService<ListTrials>()("farstep/ListTrials", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListTrials",
+  tags: [TrialsTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class SetTrial extends UiRpc.CommandService<SetTrial>()("farstep/SetTrial", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetTrial",
+  mode: "queue",
+  invalidates: () => [TrialsTag],
+}) {}
+
+export class JudgeTrial extends UiRpc.CommandService<JudgeTrial>()("farstep/JudgeTrial", {
+  group: Api,
+  client: ApiClient,
+  tag: "JudgeTrial",
+  mode: "queue",
+  invalidates: () => [TrialsTag],
+}) {}
+
 export const ProviderModelsTag = Query.Tag("provider-models");
 
 /** The server keeps each provider's list, so the page reads it without asking the provider. */

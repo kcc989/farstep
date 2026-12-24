@@ -13344,6 +13344,41 @@ button.ask-choice:hover {
   color: var(--danger);
 }
 
+/* ---------- A case of a trial that the person judges ---------- */
+
+.trial-case {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  border-radius: var(--radius-button);
+  margin-bottom: 12px;
+  background: var(--sunken);
+  gap: 10px;
+}
+
+.trial-text {
+  overflow: auto;
+  max-height: 180px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.trial-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trial-answers .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+  text-align: left;
+  white-space: normal;
+}
+
 /* ---------- An update of the deployment ---------- */
 
 .update-none {

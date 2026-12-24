@@ -101,6 +101,7 @@ import type { PageContent } from "../packages/server/src/lib/Explain.ts";
 import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
+import * as Trial from "../packages/server/src/lib/Trial.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
@@ -150,7 +151,7 @@ import {
 import type { AutoNotice } from "@farstep/contract/AutoNotice";
 import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
-import type { ShadowEntry } from "@farstep/contract/SystemOne";
+import { type TrialMode, TrialPart } from "@farstep/contract/SystemOne";
 import {
   type Attachment,
   Entry,
@@ -1177,41 +1178,56 @@ const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> 
 /** Read-only links, by thread id. */
 const shares = new Map<string, ThreadShare>();
 
-/** Sample System One shadow records for the CLI's shadow, label and eval commands. */
-const sampleRoutes = [
-  { message: "Add a CHANGELOG.md", action: "new", guess: "new", threadId: null, ms: 410 },
-  {
-    message: "For the Safari task: also check iOS",
-    action: "followup",
-    guess: "followup",
-    threadId: "thr_safari",
-    ms: 380,
-  },
-  {
-    message: "What is the default branch?",
-    action: "answer",
-    guess: "new",
-    threadId: null,
-    ms: 520,
-  },
+/** Sample trials of System One: one that waits for the person, and one that passed. */
+const trialModes: Record<TrialPart, TrialMode> = { routes: "trial", results: "trial" };
+
+const sampleTried = (part: TrialPart, index: number, tried: Partial<Trial.Tried>) =>
+  [
+    `tried:${part}:${index}`,
+    {
+      ...Trial.example({
+        part,
+        at: Date.now() - (300 - index) * 600_000,
+        text: "",
+        now: "Done",
+        small: index % 3 === 0 ? null : "Done",
+        smallMs: 180 + index,
+        nowMs: part === "routes" ? 9000 + index * 20 : null,
+        ...tried,
+      }),
+      right: tried.right ?? null,
+    },
+  ] as const;
+
+let tried: ReadonlyArray<readonly [string, Trial.Tried]> = [
+  ...Array.from({ length: 61 }, (_, index) => sampleTried("routes", index, {})),
+  sampleTried("routes", 61, {
+    text: "The export also has to work on iPad, people use it in meetings.",
+    now: "Start a new thread",
+    small: "Send to “Fix Safari export button”",
+  }),
+  sampleTried("routes", 62, {
+    text: "Which browsers did you try?",
+    now: "Answer in the project chat",
+    small: "Ask “Fix Safari export button”",
+  }),
+  ...Array.from({ length: 199 }, (_, index) => sampleTried("results", index, {})),
+  sampleTried("results", 199, {
+    text: "The page is ready. The last test still fails on Windows.",
+    now: "Failed",
+    small: "Waits for you",
+    right: "small",
+  }),
 ];
 
-let trial = true;
-
-let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
-  key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
-  record: {
-    kind: "decide",
-    at: Date.now() - (sampleRoutes.length - index) * 60_000,
-    input: JSON.stringify({ message: sample.message, threads: [] }),
-    baseline: { action: sample.action, threadId: sample.threadId, title: null, task: null },
-    systemOne: { action: sample.guess, threadId: sample.threadId, confidence: 0.8 },
-    systemOneError: null,
-    systemOneMs: sample.ms,
-    adopted: false,
-    label: null,
-  },
-}));
+const trialsNow = () =>
+  TrialPart.literals.map((part) =>
+    Trial.trialOf(
+      part,
+      trialModes[part],
+      tried.filter(([, record]) => record.part === part),
+    ),
+  );
 
 /** Sample run history: newest first, a few runs per sample thread. */
 const sampleRuns: Array<Run> = [];
@@ -5715,20 +5731,20 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
-  GetShadow: () => Effect.sync(() => trial),
-  SetShadow: ({ on }) =>
+  ListTrials: () => Effect.sync(trialsNow),
+  SetTrial: ({ part, mode }) =>
     Effect.sync(() => {
-      trial = on;
+      trialModes[part] = mode;
 
-      if (!on) shadow = [];
+      if (mode === "off") tried = tried.filter(([, record]) => record.part !== part);
+
+      return trialsNow();
     }),
-  ListShadow: ({ kind, limit }) =>
-    Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
-  LabelShadow: ({ key, label }) =>
+  JudgeTrial: ({ key, right }) =>
     Effect.sync(() => {
-      shadow = shadow.map((entry) =>
-        entry.key === key ? { ...entry, record: { ...entry.record, label } } : entry,
-      );
+      tried = tried.map((item) => (item[0] === key ? [key, { ...item[1], right }] : item));
+
+      return trialsNow();
     }),
 
   GetMe: (_, { headers }) =>

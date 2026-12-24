@@ -29,11 +29,11 @@ export const plainName = (name: string) =>
 export const withAuthor = (text: string, author: Author | undefined) =>
   author === undefined || text.startsWith("/") ? text : `[${plainName(author.name)}]: ${text}`;
 
-/** What people wrote to each other since the agent's last turn, ahead of the next message. */
+/** What was written here since the agent's last turn and did not go to it, ahead of the next message. */
 export const heardBlock = (lines: ReadonlyArray<string>) =>
   lines.length === 0
     ? ""
-    : `<messages-between-people>\nPeople wrote these to each other since your last turn. You did not answer them. Use them as context only.\n\n${lines.join("\n\n")}\n</messages-between-people>\n\n`;
+    : `<messages-between-people>\nPeople wrote these since your last turn, to each other or to a thread. They did not go to you, and they need nothing from you. Use them as context only.\n\n${lines.join("\n\n")}\n</messages-between-people>\n\n`;
 
 /** The part of the system prompt that every shared project adds. No names: they would break the prompt cache. */
 export const TEAM_GUIDE = `# This is a shared project
