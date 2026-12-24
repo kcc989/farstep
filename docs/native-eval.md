@@ -30,6 +30,8 @@ EVAL_UPSTREAM=https://openrouter.ai/api/v1 EVAL_KEY=… EVAL_MODEL=anthropic/cla
 - Each thread has its own copy of the code. Its changes are merged at the end, before the checks.
 - Threads that Farstep runs at the same time run one after the other here, so the time of a message
   is the project chat's time plus the longest thread's.
+- Two saved folders can be compared, with checks and cost per success
+  ([offline-eval.md](offline-eval.md)). The same page has checks that need no model.
 - It needs Linux, root, and `claude` of the version in `packages/server/workspace/image/Dockerfile`.
 
 The checks are hidden from the agent (`tasks.ts`, `checks/`): tests for code, and facts to find in

@@ -473,6 +473,8 @@ export interface Merge {
   readonly commit: string;
   readonly checks: CiState;
   readonly reviews: ReadonlyArray<Review>;
+  /** A review agent is on. With none, a missing review is nothing to tell. */
+  readonly reviewable: boolean;
   /** The merge queue does it, which waits for checks. */
   readonly queued: boolean;
   /** What is substantially different since the owner said yes to it before. */
@@ -542,7 +544,9 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     facts: [
       ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       CHECKS[checks],
-      ...(reviews.length === 0 ? [fact(null, "No review ran")] : reviews.slice(0, FACTS_LIMIT)),
+      ...(reviews.length === 0 && merge.reviewable
+        ? [fact(null, "No review ran")]
+        : reviews.slice(0, FACTS_LIMIT)),
     ],
     code: null,
     covered: true,

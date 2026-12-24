@@ -82,6 +82,11 @@ export interface Host {
   ) => Answer<ReadonlyArray<Remark>>;
   /** Comment on the whole change. The answer is the comment's address. */
   readonly remark: (slug: string, number: number, text: string) => Answer<string>;
+  /** The same, for a comment that changes later: the answer is its id. */
+  readonly addComment: (slug: string, number: number, text: string) => Answer<number>;
+  readonly editComment: (slug: string, number: number, id: number, text: string) => Answer<unknown>;
+  /** Whether everybody can read the repository. */
+  readonly isPublic: (slug: string) => Answer<boolean>;
   readonly pullDiff: (slug: string, number: number) => Answer<BranchDiff>;
   /** A pushed branch against the default branch of its repository. */
   readonly branchDiff: (slug: string, base: string, branch: string) => Answer<BranchDiff>;

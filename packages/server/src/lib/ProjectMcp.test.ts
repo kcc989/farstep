@@ -2,12 +2,14 @@ import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { MergeAllowed } from "@farstep/contract/Merge";
+import { type Review, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
 import { sumUp } from "./GitHubCi.ts";
+import { NO_PROOF } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
@@ -111,7 +113,31 @@ const ENVIRONMENT: Environment = {
   ],
 };
 
-const setup = (caller: Caller, off = false, words: string | null = null) => {
+/** The verifier at work on the change of `thr_pr`. */
+const RUNNING: Review = {
+  id: "thr_pr:verify:acme/app",
+  agentId: VERIFIER.id,
+  agentName: VERIFIER.name,
+  threadId: ThreadId.make("thr_pr"),
+  reviewerId: ThreadId.make("thr_reviewer"),
+  repository: "acme/app",
+  head: SHA,
+  state: "running",
+  summary: "",
+  problem: null,
+  findings: [],
+  rounds: 0,
+  startedAt: Date.now(),
+  endedAt: null,
+};
+
+const setup = (
+  caller: Caller,
+  off = false,
+  words: string | null = null,
+  problem = "The merge rule asks each time.",
+) => {
+  const ran: Array<Review> = [];
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -177,7 +203,7 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
     asked: () => Effect.succeed(words),
-    mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     queueMerge: (id, repository, allowed) =>
@@ -190,7 +216,14 @@ const setup = (caller: Caller, off = false, words: string | null = null) => {
       }),
     stopMerge: (id) => Effect.sync(() => (landed.includes(`${id} acme/app ${SHA}`) ? 1 : 0)),
     mergePull: () => unused,
-    reviews: () => Effect.succeed([]),
+    reviews: () => Effect.sync(() => ran),
+    reviewAgents: Effect.succeed(caller.reviews === true ? [VERIFIER] : []),
+    requestReview: () =>
+      Effect.sync(() => {
+        ran.push(RUNNING);
+
+        return { starts: "now" };
+      }),
     checks: () => unused,
     pipeline: () => unused,
     pipelineLog: () => unused,
@@ -540,6 +573,32 @@ it("merges only after the owner approved exactly the commit that has green check
   // The change is in the queue now: the owner gets no second card about it.
   expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
   expect([approvals.length, landed.length]).toEqual([2, 1]);
+});
+
+it("has a tool for a review only when a review agent is on", async () => {
+  for (const kind of ["worker", "orchestrator"] as const) {
+    const none = setup({ threadId: "thr_a", kind });
+    const some = setup({ threadId: "thr_a", kind, reviews: true });
+
+    expect((await none.call("change_review", { change: "thr_pr" })).text).toContain("No tool");
+    expect((await some.call("change_review", { change: "thr_pr" })).text).toContain(
+      "still running",
+    );
+    expect(some.approvals).toEqual([]);
+  }
+});
+
+it("gets missing proof from the verifier, and asks the owner only when there is none", async () => {
+  const caller: Caller = { threadId: "thr_a", kind: "worker" };
+  const on = setup({ ...caller, reviews: true }, false, null, NO_PROOF);
+
+  expect((await on.call("change_merge", { change: "thr_pr" })).text).toContain("needs proof");
+  expect(on.approvals).toEqual([]);
+
+  const none = setup(caller, false, null, NO_PROOF);
+
+  await none.call("change_merge", { change: "thr_pr" });
+  expect(none.approvals).toHaveLength(1);
 });
 
 it("merges with no card when the owner asked for it in words", async () => {

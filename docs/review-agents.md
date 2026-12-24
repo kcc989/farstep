@@ -7,10 +7,33 @@ change is good.
 One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
-A project also starts with three that read, all off: **Code review**, **Slop** and **Security**. The
-owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none of them on,
-**Run a review** on a change's card runs the first one once. Each has instructions, optional
-path patterns, a model, and a switch that says whether open high findings go back for a fix.
+A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
+The owner turns them on, edits them and adds more in Project settings, up to 8 in all. Each has
+instructions, optional path patterns, a model, and a switch that says whether open high findings go
+back for a fix.
+
+An agent that is off does nothing: it starts no review, also not for a fix that it asked for before,
+and nobody can ask it for one. The change's card shows **Run a review** and **Check that it works**
+only when an agent for it is on.
+
+While a review runs, a chip over the thread's message box says which agent works on the change. It
+opens the reviewer's thread, and its gear opens the setting.
+
+## What the thread's agent knows and can do
+
+The prompt of the project chat and of each thread says which review agents are on
+(`ReviewAgents.guide`). With none, it says that no review runs, and that the agent must not wait
+for one or ask the owner for one. The merge card then does not mention a missing review.
+
+With one on, the agent has the tool `change_review` and starts a review itself, with no question to
+the owner. Reviews start by themselves, so this is for one that crashed or was left out:
+
+- A commit that has a result is not reviewed again, and the 3 rounds are not counted anew.
+- While the thread works, the request waits until its turn ends.
+- The path patterns of an agent still count.
+
+When a merge rule needs proof and nothing else is missing, `change_merge` starts the verifier. The
+owner gets a card only when the verifier is off, or ran and did not pass.
 
 ## The loop
 
@@ -151,10 +174,25 @@ owner's Merge button always works; the card says what is open. The merge queue w
 that runs, and leaves a change with a failed scenario or an open high finding to the owner. A merge
 rule can also need proof ([merging.md](merging.md)).
 
+## The result on the pull request
+
+When a review ends, its result goes on the pull request (merge request) as one comment for each
+agent, and later rounds change that comment (`lib/ReviewComment.ts`). A review that crashed writes
+none.
+
+- The comment has the count, and each scenario with its result. It never has output, screenshots or
+  addresses. On a public repository it also leaves out notes, summary, findings and the names of
+  failed scenarios (it says how many), because they can tell of a weakness that is still open. They are on the change's card in Farstep.
+- It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
+- It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
+
+A change can merge before its review ends, because a person's yes does not wait for it. If that
+review then finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
+
 ## Limits
 
 - Only changes of Farstep threads. Pull requests that other people open are not reviewed.
-- Findings are not posted on GitHub, and there is no GitHub check.
+- There is no GitHub check, and findings are not on their lines in the pull request.
 - A review that has no result after an hour counts as lost and holds nothing up.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.

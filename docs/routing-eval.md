@@ -15,6 +15,8 @@ bun scripts/route-eval.ts --backend openrouter --model anthropic/claude-haiku-5.
 bun scripts/route-eval.ts --only split,from-thread --out eval.json
 ```
 
+To compare two files of `--out`, see [offline-eval.md](offline-eval.md).
+
 In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
