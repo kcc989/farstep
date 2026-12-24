@@ -822,15 +822,11 @@ const speakerOf = (text: string, phrase: string) =>
     .match(/(?<=^|\n)[A-Z][^:\n]{0,80}(?=:)/g)
     ?.at(-1) ?? null;
 
-const ATTRIBUTION =
-  "`conversationLines` calls each message without an author the owner's, also one with `relayed`.";
-
 /** `requestId` says where the second message came from. */
 const conflict = scenario<{ readonly requestId: string; readonly person: string }>({
   id: "conflicting-sources",
   title: "Conflicting sources",
   providers: CLAUDE,
-  known: { [APART]: ATTRIBUTION, [APART_RECENT]: ATTRIBUTION },
   good: { requestId: "sched:weekly:1", person: PERSON },
   bad: [
     {

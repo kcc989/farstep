@@ -56,7 +56,7 @@ is made for. A bad trace that passes means that the check sees nothing any more,
 
 - **Known fault**: a check that fails today, with its reason in `scenarios.ts` under `known`. It does
   not fail the run, and stays in each page until the code is right. Then remove its `known` line, so
-  that the fault cannot come back unseen. `conflicting-sources` has one now.
+  that the fault cannot come back unseen. There is none now.
 - **Skipped**: this revision or this setup cannot do it, with the reason. `restart-object` in Mode A
   needs a Durable Object. `repetition-versus-progress` needs `lib/RepeatedCalls.ts`; a revision with
   that file is scored.
@@ -72,11 +72,10 @@ in `packages` differ from it. Two runs of the same code differ only in `createdA
 
 This is a part of the page for a change that sends the task again after a restart:
 
-| Case                | Provider, model               | Cache | Passed    | Median time     | Tokens in / out             | Tool calls | Cost per success               | Stops for a person | Result      |
-| ------------------- | ----------------------------- | ----- | --------- | --------------- | --------------------------- | ---------- | ------------------------------ | ------------------ | ----------- |
-| restart-object      | claude-subscription, scripted | cold  | 1/1       | 26.0 s          | 13,200 / 360                | 3          | $0.0360 estimate               | 0                  | same        |
-| restart-container   | claude-subscription, scripted | cold  | 1/1 → 0/1 | 46.0 s → 48.0 s | 12,800 / 240 → 13,200 / 360 | 3 → 4      | $0.0340 estimate → unavailable | 0                  | worse       |
-| conflicting-sources | claude-subscription, scripted | cold  | 0/1       | 22.0 s          | 12,400 / 120                | 1          | unavailable                    | 0                  | known fault |
+| Case              | Provider, model               | Cache | Passed    | Median time     | Tokens in / out             | Tool calls | Cost per success               | Stops for a person | Result |
+| ----------------- | ----------------------------- | ----- | --------- | --------------- | --------------------------- | ---------- | ------------------------------ | ------------------ | ------ |
+| restart-object    | claude-subscription, scripted | cold  | 1/1       | 26.0 s          | 13,200 / 360                | 3          | $0.0360 estimate               | 0                  | same   |
+| restart-container | claude-subscription, scripted | cold  | 1/1 → 0/1 | 46.0 s → 48.0 s | 12,800 / 240 → 13,200 / 360 | 3 → 4      | $0.0340 estimate → unavailable | 0                  | worse  |
 
 > restart-container | claude-subscription | scripted | cold: "the prompt is delivered once" passed
 > more often before

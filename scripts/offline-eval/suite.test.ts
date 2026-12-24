@@ -59,25 +59,6 @@ describe("the offline suite on this code", () => {
   }, 60_000);
 });
 
-const label = (text: string) => text.replace(/\S[^\n]*(?=Merge the open)/, "Schedule: ");
-
-/* It is gone when the code is right, whether or not this code is right yet. */
-describe("the checks that the known fault fails", () => {
-  it("pass when scheduled text has a label of its own", async () => {
-    const Thread: Server["Thread"] = {
-      ...server.Thread,
-      carryOf: (entries, why) => label(server.Thread.carryOf(entries, why)),
-    };
-
-    const Recent: Server["Recent"] = {
-      ...server.Recent,
-      recentOf: (entries) => label(server.Recent.recentOf(entries)),
-    };
-
-    expect(await failing("conflicting-sources", { Recent, Thread })).toEqual([]);
-  });
-});
-
 /** Counts of a detector that is not in this checkout, or one that is wrong. */
 const detector =
   (episodes: number): Server["repeatsIn"] =>
