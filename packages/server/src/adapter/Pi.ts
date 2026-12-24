@@ -967,6 +967,7 @@ const mcpTools = (
                           tool: tool.name,
                           last: args["last"] === true,
                           spoke: spoken.has(api.callId),
+                          asks: args["question"] === true,
                         }),
                     },
                   };

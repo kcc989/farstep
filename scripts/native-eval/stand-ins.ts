@@ -406,7 +406,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       handedOff = (Date.now() - askedAt) / 1000;
 
     const args = Schema.decodeUnknownSync(Args)(params.arguments ?? {});
-    const forwarded = Routing.forwardedText(chat.asked, args.note ?? "");
+    const forwarded = Routing.forwardedText(chat.asked, { note: args.note ?? "" });
 
     if (server === "farstep" && name === "permit") {
       counts.permits += 1;
