@@ -1,0 +1,24 @@
+---
+/** The controls of the walkthrough. The app itself has nothing to play. */
+interface Props {
+  name: "play" | "pause" | "again";
+}
+
+const { name } = Astro.props;
+---
+
+<svg
+  width="16"
+  height="16"
+  viewBox="0 0 24 24"
+  fill={name === "again" ? "none" : "currentColor"}
+  stroke="currentColor"
+  stroke-width={name === "again" ? 2 : 1.5}
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  {name === "play" && <path d="M7 5v14l12-7z" />}
+  {name === "pause" && <path d="M7 5h3v14H7zM14 5h3v14h-3z" />}
+  {name === "again" && <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />}
+</svg>

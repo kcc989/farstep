@@ -1,0 +1,244 @@
+/** The walkthrough of the sample project: a person works with Farstep, one short step at a time. */
+
+/** What a step says under the app: what happens, and why it helps. */
+export const steps = [
+  {
+    title: "Say what you want",
+    why: "Put several tasks in one message. You do not have to split the work or write tickets.",
+    still: "write",
+  },
+  {
+    title: "Use any model",
+    why: "Claude, ChatGPT, Gemini or any model on OpenRouter. Each thread can have its own.",
+    still: "models",
+  },
+  {
+    title: "The project chat directs the work",
+    why: "It starts a thread for each task. Each has its own container and branch, so all work at once.",
+    still: "split",
+  },
+  {
+    title: "Threads ask when they need you",
+    why: "Answer its question, and it goes on. The other threads do not wait.",
+    still: "question",
+  },
+  {
+    title: "Follow up in one place",
+    why: "The project chat knows its threads, and sends your message to the right one.",
+    still: "routed",
+  },
+  {
+    title: "Get a page, not only an answer",
+    why: "Agents make trackers, reports and prototypes. This page is now a tab in the project.",
+    still: "board",
+  },
+  {
+    title: "Review on the line",
+    why: "Comment on the code, and the agent makes the change. Nobody copies text between tools.",
+    still: "commented",
+  },
+  {
+    title: "It learns how you work",
+    why: "Correct the same thing twice, and an agent can save a rule. You see it, with Undo.",
+    still: "learned",
+  },
+  {
+    title: "Merge when you are happy",
+    why: "The checks passed and you read the change. The merge is yours.",
+    still: "home",
+  },
+  {
+    title: "Now use it on your code",
+    why: "Copy the prompt into your coding agent. It puts Farstep in your Cloudflare account.",
+    still: "end",
+  },
+] as const;
+
+export type BeatName =
+  | "empty"
+  | "write"
+  | "models"
+  | "chosen"
+  | "asked"
+  | "split"
+  | "waiting"
+  | "question"
+  | "answered"
+  | "follow"
+  | "followed"
+  | "routed"
+  | "page"
+  | "paged"
+  | "board"
+  | "ready"
+  | "change"
+  | "review"
+  | "comment"
+  | "commented"
+  | "sent"
+  | "revised"
+  | "learned"
+  | "merged"
+  | "home"
+  | "end";
+
+/** One moment of the walkthrough. */
+export interface Beat {
+  readonly name: BeatName;
+  /** The step it belongs to, from 0. */
+  readonly step: number;
+  /** The page of the app that is open. */
+  readonly view: "storefront" | "safari" | "search";
+  readonly ms: number;
+  /** What the pointer goes to and presses at the end. The first one that shows counts. */
+  readonly press?: string;
+  /** Words that the person types. */
+  readonly type?: { readonly into: "dock" | "comment"; readonly text: string };
+  /** The model menu is open. */
+  readonly menu?: boolean;
+  /** The side panel shows the page that the agent made. */
+  readonly page?: boolean;
+}
+
+const send = "[data-tour-send]";
+const back = ".crumb, .thread-back";
+
+export const COMMENT = "Wait 200 ms.";
+
+export const beats: ReadonlyArray<Beat> = [
+  { name: "empty", step: 0, view: "storefront", ms: 1000 },
+  {
+    name: "write",
+    step: 0,
+    view: "storefront",
+    ms: 5200,
+    type: {
+      into: "dock",
+      text: "Search takes four seconds to load. Some people can't sign in on Safari. And our dependencies are a year old.",
+    },
+    press: ".model-picker",
+  },
+  {
+    name: "models",
+    step: 1,
+    view: "storefront",
+    ms: 3400,
+    menu: true,
+    press: '[data-choose="2"]',
+  },
+  { name: "chosen", step: 1, view: "storefront", ms: 2200, press: send },
+  { name: "asked", step: 2, view: "storefront", ms: 1100 },
+  { name: "split", step: 2, view: "storefront", ms: 6000 },
+  {
+    name: "waiting",
+    step: 3,
+    view: "storefront",
+    ms: 2600,
+    press: '.transcript [href="#safari"]',
+  },
+  { name: "question", step: 3, view: "safari", ms: 3400, press: '[data-answer="30 days"]' },
+  { name: "answered", step: 3, view: "safari", ms: 2200, press: back },
+  {
+    name: "follow",
+    step: 4,
+    view: "storefront",
+    ms: 3200,
+    type: { into: "dock", text: "For search, also wait for a pause in typing." },
+    press: send,
+  },
+  { name: "followed", step: 4, view: "storefront", ms: 900 },
+  { name: "routed", step: 4, view: "storefront", ms: 3000 },
+  {
+    name: "page",
+    step: 5,
+    view: "storefront",
+    ms: 3400,
+    type: { into: "dock", text: "Show what is left for the release, in the side panel." },
+    press: send,
+  },
+  { name: "paged", step: 5, view: "storefront", ms: 900 },
+  { name: "board", step: 5, view: "storefront", ms: 4600, page: true },
+  { name: "ready", step: 6, view: "storefront", ms: 2600, press: ".from-thread-head" },
+  {
+    name: "change",
+    step: 6,
+    view: "search",
+    ms: 2600,
+    press: '.pr-card [data-set="review"]',
+  },
+  { name: "review", step: 6, view: "search", ms: 2000, press: '[data-line$=":22"]' },
+  {
+    name: "comment",
+    step: 6,
+    view: "search",
+    ms: 2200,
+    type: { into: "comment", text: COMMENT },
+    press: "[data-tour-add]",
+  },
+  { name: "commented", step: 6, view: "search", ms: 1600, press: "[data-send-review]" },
+  { name: "sent", step: 7, view: "search", ms: 1400 },
+  { name: "revised", step: 7, view: "search", ms: 1600 },
+  {
+    name: "learned",
+    step: 7,
+    view: "search",
+    ms: 5000,
+    press: '.pr-card [data-set="merged"]',
+  },
+  { name: "merged", step: 8, view: "search", ms: 2800, press: back },
+  { name: "home", step: 8, view: "storefront", ms: 4200, page: true },
+  { name: "end", step: 9, view: "storefront", ms: 1000 },
+];
+
+/** From which moment, and until which, a part of the page shows during the walkthrough. */
+const spans: ReadonlyArray<{ flag: string; from: BeatName; until?: BeatName }> = [
+  { flag: "asked", from: "asked" },
+  { flag: "split", from: "split" },
+  { flag: "waiting", from: "waiting", until: "answered" },
+  { flag: "answered", from: "answered" },
+  { flag: "followed", from: "followed" },
+  { flag: "routed", from: "routed" },
+  { flag: "paged", from: "paged" },
+  { flag: "board", from: "board" },
+  { flag: "ready", from: "ready" },
+  { flag: "review", from: "review", until: "sent" },
+  { flag: "composing", from: "comment", until: "commented" },
+  { flag: "commented", from: "commented", until: "sent" },
+  { flag: "sent", from: "sent" },
+  { flag: "revised", from: "revised" },
+  { flag: "learned", from: "learned" },
+  { flag: "merged", from: "merged" },
+];
+
+/** What shows to a reader who looks around alone: the project in the middle of its work. */
+export const settled = [
+  "asked",
+  "split",
+  "waiting",
+  "followed",
+  "routed",
+  "paged",
+  "board",
+  "ready",
+] as const;
+
+export const indexOf = (name: BeatName) => beats.findIndex((beat) => beat.name === name);
+
+/** The parts that show at one moment, and the ones that do not. */
+export const flagsAt = (index: number) => {
+  const shows = ({ from, until }: (typeof spans)[number]) =>
+    index >= indexOf(from) && (until === undefined || index < indexOf(until));
+
+  return {
+    on: spans.flatMap((span) => (shows(span) ? [span.flag] : [])),
+    off: spans.flatMap((span) => (shows(span) ? [] : [span.flag])),
+  };
+};
+
+/** What the walkthrough asks of the page. The page owns its own state. */
+export interface TourState {
+  readonly on: ReadonlyArray<string>;
+  readonly off: ReadonlyArray<string>;
+  readonly beat?: Beat;
+  readonly model?: number;
+}

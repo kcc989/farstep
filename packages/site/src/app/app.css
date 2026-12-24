@@ -382,3 +382,237 @@
     filter: invert(1);
   }
 }
+
+/* ---------- The walkthrough ---------- */
+
+.arrives {
+  animation: rise-in 280ms var(--ease-out) backwards;
+}
+
+.arrives .thread-row {
+  animation: rise-in 280ms var(--ease-out) backwards;
+}
+
+.arrives .thread-row:nth-child(1) {
+  animation-delay: 350ms;
+}
+
+.arrives .thread-row:nth-child(2) {
+  animation-delay: 700ms;
+}
+
+.arrives .thread-row:nth-child(3) {
+  animation-delay: 1050ms;
+}
+
+.transcript > * {
+  scroll-margin-bottom: 150px;
+}
+
+.tour-start {
+  align-self: flex-start;
+  margin-block: 4px 16px;
+}
+
+.tour {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+.tour-steps {
+  display: flex;
+  padding: 0 20px;
+  gap: 4px;
+}
+
+.tour-steps button {
+  flex: 1;
+  padding: 12px 0 8px;
+  border: 0;
+  background: none;
+}
+
+.tour-steps button > span {
+  display: block;
+  overflow: hidden;
+  height: 4px;
+  border-radius: var(--pill);
+  background: var(--track);
+}
+
+.tour-steps button:hover > span {
+  background: var(--ink-3);
+}
+
+.tour-steps button > span > span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform: scaleX(var(--played, 0));
+  transform-origin: left;
+}
+
+.tour-row {
+  display: flex;
+  align-items: center;
+  padding: 2px 12px 12px 20px;
+  gap: 20px;
+}
+
+.tour-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  gap: 2px;
+}
+
+.tour-text strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tour-text span {
+  color: var(--ink-2);
+}
+
+.tour-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.tour-play,
+.tour-play:hover {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--pill);
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+.tour-controls .tour-play > span {
+  display: none;
+}
+
+.tour:not([data-state="playing"], [data-state="ended"]) .tour-when-stopped.tour-when-stopped,
+.tour[data-state="playing"] .tour-when-playing.tour-when-playing,
+.tour[data-state="ended"] .tour-when-ended.tour-when-ended {
+  display: grid;
+}
+
+/* While the story runs, the message box is the person's own. */
+.tour-say,
+.tour-send,
+.touring :is(.install-message, .install-copy, .install-hint) {
+  display: none;
+}
+
+.touring .tour-say {
+  display: block;
+  color: var(--ink);
+}
+
+.touring .tour-send {
+  display: grid;
+}
+
+.touring .composer:has(.tour-say:empty) .tour-send {
+  background: var(--track);
+  color: var(--ink-3);
+}
+
+.tour-say:empty::before {
+  color: var(--ink-3);
+  content: attr(data-placeholder);
+}
+
+[data-say="comment"] {
+  min-height: 42px;
+}
+
+.tour-pointer {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  left: 0;
+  fill: var(--ink);
+  filter: drop-shadow(0 2px 4px rgb(0 0 0 / 30%));
+  opacity: 0;
+  pointer-events: none;
+  stroke: var(--sheet);
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  transform: translate(60vw, 70vh);
+  transition:
+    transform 700ms var(--ease-in-out),
+    opacity 200ms var(--easing);
+}
+
+.tour-pointer.shows {
+  opacity: 1;
+}
+
+.tour-pointer path {
+  transform-origin: 5px 3px;
+  transition: transform 120ms var(--ease-out);
+}
+
+.tour-pointer.presses path {
+  transform: scale(0.8);
+}
+
+.rail-page {
+  padding: 0;
+}
+
+@media (width <= 760px) {
+  .tour-steps {
+    padding-inline: 16px;
+  }
+
+  .tour-row {
+    align-items: flex-end;
+    padding: 0 8px max(8px, env(safe-area-inset-bottom)) 16px;
+    gap: 8px;
+  }
+
+  /* Three lines for each step, so that the page does not jump. */
+  .tour-text {
+    min-height: 82px;
+    align-content: start;
+  }
+
+  .tour-text strong {
+    font-size: 15px;
+  }
+
+  .tour-text span {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrives,
+  .arrives .thread-row {
+    animation: none;
+  }
+
+  .tour-play {
+    display: none;
+  }
+}
+
+.view .rail-tab {
+  padding-inline: 8px;
+}
+
+.msg .artifact-card-tab,
+.block [data-if="learned"] {
+  margin-top: 12px;
+}

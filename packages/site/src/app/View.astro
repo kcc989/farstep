@@ -102,12 +102,27 @@ const tabs = [
                 <Icon name={tab.icon} size={15} />
                 <span class="rail-tab-name">{tab.name}</span>
                 {project === "Storefront" && index === 0 && (
-                  <span class="rail-tab-count" aria-label="1 needs you" data-unless="answered">
+                  <span class="rail-tab-count" aria-label="1 needs you" data-if="waiting">
                     1
                   </span>
                 )}
               </button>
             ))}
+            {project === "Storefront" && (
+              <button
+                class="rail-tab"
+                type="button"
+                role="tab"
+                aria-label="Release"
+                title="Release"
+                aria-selected="false"
+                data-tab="page"
+                data-if="board"
+              >
+                <Icon name="rocket" size={15} />
+                <span class="rail-tab-name">Release</span>
+              </button>
+            )}
           </div>
           <span class="spacer" />
           <button
@@ -180,7 +195,7 @@ const tabs = [
         <div class="dock-status">
           <slot name="dock" />
         </div>
-        <Dock />
+        <Dock placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`} />
       </div>
     </div>
     <slot name="rail" />
