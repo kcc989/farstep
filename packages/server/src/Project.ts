@@ -1215,6 +1215,7 @@ This project is shared, so it has no general memory: use only the project scope,
             layers,
             model,
             person,
+            refusals,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -1235,11 +1236,13 @@ This project is shared, so it has no general memory: use only the project scope,
                 project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
               ),
               personOf(author),
+              owner.refusals(),
             ],
             { concurrency: "unbounded" },
           );
 
           const prefs = preferencesPrompt(preferences);
+          const refusing = { key: "refusing", text: Pages.refusalGuide(refusals, Date.now()) };
 
           const environmentContext = {
             timeZone: person?.timeZone ?? null,
@@ -1347,6 +1350,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 { key: "customize", text: AgentEdits.GUIDE },
                 { key: "mcp", text: mcpPrompt },
                 pageTools,
+                refusing,
                 ...art.list,
               ],
               model,
@@ -1392,6 +1396,7 @@ This project is shared, so it has no general memory: use only the project scope,
             { key: "customize", text: AgentEdits.GUIDE },
             { key: "mcp", text: mcpPrompt },
             pageTools,
+            refusing,
             ...fileContext,
             ...art.list,
             {

@@ -14,6 +14,8 @@ import { AccessGrant } from "./Secrets.ts";
 
 export class WebError extends Schema.TaggedError<WebError>()("WebError", {
   message: Schema.String,
+  /** The site turned the reader away. `robots`: it was a check for robots, so all its pages do. */
+  refused: Schema.optionalKey(Schema.Struct({ url: Schema.String, robots: Schema.Boolean })),
 }) {}
 
 const SEARCH_INSTRUCTIONS =
@@ -302,20 +304,28 @@ export const Page = Schema.Struct({
 
 export type Page = typeof Page.Type;
 
-/** Answers that refuse the reader, whatever their body holds. */
+/** Pages with these answers refuse the reader. */
 const REFUSED = new Set([401, 403, 429, 451, 503]);
+
+/** What checks for robots say. Only looked for in a short page: an article can say it too. */
+const CHECK_WORDS =
+  /just a moment|verify (?:that )?you are (?:a )?human|are you (?:a robot|human)|not a robot|unusual traffic|enable javascript and cookies|press (?:and|&) hold|captcha|pardon our interruption/i;
+
+const CHECK_LENGTH = 1500;
 
 /**
  * Whether a site sent a check for robots in place of its page: AWS and Cloudflare say so in a
- * header, others answer 202 with a script only. There is nothing in it to read or to render.
+ * header, some answer 202 with a script only, and others say it in a few words. No model looks
+ * at it: that would slow down every page, and these signs cost nothing.
  */
 const isRobotCheck = (
   { status, headers }: Pick<HttpClientResponse.HttpClientResponse, "status" | "headers">,
-  thin: boolean,
+  text: string,
 ) =>
   headers["x-amzn-waf-action"] !== undefined ||
   headers["cf-mitigated"] !== undefined ||
-  (status === 202 && thin);
+  (status === 202 && text.length < THIN_TEXT) ||
+  (text.length < CHECK_LENGTH && CHECK_WORDS.test(text));
 
 /** Fetch one page as text. Each redirect goes back through Egress, so each host is checked. */
 export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Render<R>) =>
@@ -363,19 +373,24 @@ export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Rend
       const html = /html/i.test(type);
       const plain = html ? htmlToText(body, url.href) : body;
 
-      if (
-        REFUSED.has(response.status) ||
-        (html && isRobotCheck(response, plain.length < THIN_TEXT))
-      )
-        return yield* new WebError({
+      const turnedAway = (robots: boolean) =>
+        new WebError({
           message: `${url.hostname} does not let automated readers in (status ${response.status}). Use another site that the search found`,
+          refused: { url: url.href, robots },
         });
+
+      if (html && isRobotCheck(response, plain)) return yield* turnedAway(true);
+
+      // Only a page: an API's refusal says why, which the agent needs.
+      if (html && REFUSED.has(response.status)) return yield* turnedAway(false);
 
       // A JavaScript app sends a near-empty shell: render it to read what a person sees.
       const rendered =
         html && response.status < 400 && render !== undefined && plain.length < THIN_TEXT
           ? yield* render(url.href)
           : null;
+
+      if (rendered !== null && isRobotCheck(response, rendered)) return yield* turnedAway(true);
 
       const text = rendered ?? plain;
 
