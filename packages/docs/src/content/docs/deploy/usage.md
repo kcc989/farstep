@@ -5,7 +5,7 @@ description: See what is left on each plan, what each thread cost, and what Clou
 
 ## Usage
 
-**Usage**, in the menu under your name, shows two things:
+**Settings > Usage**, also in the menu under your name, shows two things:
 
 - **What is left on each plan**, such as Claude's 5-hour and weekly limits, or the balance of an API key.
 - **Tokens and cost for the last 30 days**, by day, model, project and thread.

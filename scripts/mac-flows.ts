@@ -55,6 +55,7 @@ const FLOWS = {
   search: { scene: "home", shows: "Farstep · Waiting on you" },
   threads: { scene: "chat", shows: "Merged lately" },
   settings: { scene: "chat", shows: "half a thought" },
+  shortcuts: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;
 
 const waitFor = async (address: string) => {

@@ -69,6 +69,8 @@ pub enum Route {
     Memory,
     /// `/settings/usage`: plan limits, then tokens and cost by day, project and model.
     Usage,
+    /// `/settings/shortcuts`: what the keys do.
+    Shortcuts,
     /// `/settings/preferences`: what every agent should know about the owner.
     Preferences,
     /// `/p/:projectId/automations`: work that starts at a time or on an event.
@@ -116,6 +118,7 @@ impl Route {
             | Route::Plugins(None, _)
             | Route::Models
             | Route::Usage
+            | Route::Shortcuts
             | Route::Tools
             | Route::Account
             | Route::Team
@@ -146,7 +149,9 @@ impl Route {
                 | Route::Memory
                 | Route::Models
                 | Route::Tools
+                | Route::Shortcuts
                 | Route::Account
+                | Route::Usage
                 | Route::Team
         )
     }
