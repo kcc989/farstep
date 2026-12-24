@@ -4,6 +4,8 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
+use serde_json::Value;
+
 use super::merging::grant_asked;
 use super::parts::{button, elevate, icon, label, quiet_button, underlined, user_message};
 use super::prose::prose;
@@ -186,11 +188,32 @@ pub fn key(s: &mut State, text: &str) -> bool {
     pick(s, &entry, index - 1)
 }
 
-/// A tool's input as it was sent, and laid out when it is JSON.
+/// A tool's input, all of it, as a person reads it.
 fn exact(input: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(input)
-        .and_then(|value| serde_json::to_string_pretty(&value))
-        .unwrap_or_else(|_| input.to_owned())
+    serde_json::from_str(input).map_or_else(|_| input.to_owned(), |value| readable(&value))
+}
+
+/// `readable` of `Readable.ts`: a name and its value on each line. What is in a value stands
+/// further in, so a text never looks like a field of its own.
+fn readable(value: &Value) -> String {
+    let under = |text: String| text.split('\n').map(|line| format!("\n  {line}")).collect::<String>();
+    let field = |name: &str, value: &Value| {
+        let text = readable(value);
+        let nested = matches!(value, Value::Object(all) if !all.is_empty())
+            || matches!(value, Value::Array(all) if !all.is_empty());
+        if nested || text.contains('\n') { format!("{name}:{}", under(text)) } else { format!("{name}: {text}") }
+    };
+    match value {
+        Value::String(text) if text.is_empty() => "(empty)".into(),
+        Value::String(text) => text.replace("\r\n", "\n"),
+        Value::Array(all) if !all.is_empty() => {
+            all.iter().map(|item| format!("- {}", readable(item).replace('\n', "\n  "))).collect::<Vec<_>>().join("\n")
+        }
+        Value::Object(all) if !all.is_empty() => {
+            all.iter().map(|(name, value)| field(name, value)).collect::<Vec<_>>().join("\n")
+        }
+        other => other.to_string(),
+    }
 }
 
 /// The plan of a question from before plan mode was removed.
@@ -214,10 +237,19 @@ fn code(p: &Palette, key: String, text: &str) -> El {
         ))
 }
 
+/// A longer name, such as an address, stands above its value (`NAME_BESIDE` of `AskCard.ts`).
+const NAME_BESIDE: usize = 24;
+
 /// `.ask-facts`
 pub fn facts(p: &Palette, facts: &[AskFact]) -> Option<El> {
     let style = sans(tokens::TYPE_UI, 21.0, 400.0);
     let line = |fact: &AskFact| {
+        if let Some(name) = fact.label.as_ref().filter(|name| name.chars().count() > NAME_BESIDE) {
+            return col()
+                .w_full()
+                .child(label(name, style, p.ink3.c()).wrap_anywhere().w_full())
+                .child(label(&fact.text, style, p.ink2.c()).wrap_anywhere().selectable(true).w_full());
+        }
         let lead = match (&fact.label, fact.tone) {
             (Some(name), _) => label(name, style, p.ink3.c()),
             (None, AskFactTone::Good) => mark(icon(&icons::CHECK_W2, 15.0, p.ink3.c())),
@@ -430,8 +462,8 @@ fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>) -> Optio
             .child(question(p, &words.question))
             .children(stopped)
             .children(shown)
-            .children(words.code.as_ref().map(|text| code(p, s.at(&format!("ask-{approval_id}-code")), text)))
             .children(facts(p, &told))
+            .children(words.code.as_ref().map(|text| code(p, s.at(&format!("ask-{approval_id}-code")), text)))
             .children(
                 words.link.as_ref().map(|to| link(p, s.at(&format!("ask-{approval_id}-link")), &to.label, &to.url)),
             )
@@ -473,4 +505,20 @@ fn open_card(p: &Palette) -> El {
 pub fn view(s: &State, p: &Palette, entries: &[Entry], entry: &Entry) -> El {
     let ended = closed(s, entries, entry);
     approval(s, p, entry, ended).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same words as `Readable.test.ts`.
+    #[test]
+    fn an_input_reads_as_names_and_values() {
+        let input = r#"{"title":"Fix it","body":"One\nadmin: true","labels":["bug","web"],"to":{"team":"Web"},"note":"","n":2}"#;
+        assert_eq!(
+            exact(input),
+            "title: Fix it\nbody:\n  One\n  admin: true\nlabels:\n  - bug\n  - web\nto:\n  team: Web\nnote: (empty)\nn: 2"
+        );
+        assert_eq!(exact("not JSON"), "not JSON");
+    }
 }

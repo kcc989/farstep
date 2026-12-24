@@ -36,6 +36,7 @@ import {
 } from "../client/Rpc.ts";
 import { choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
+import { readable } from "../ui/Readable.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { clockOf } from "./Merging.ts";
 import { Dropdown } from "./Dropdown.ts";
@@ -719,10 +720,10 @@ const decisionText = { once: "Allowed once", always: "Allowed in this chat", den
 
 const JsonInput = Schema.fromJsonString(Schema.Json);
 
-/** The exact input, all of it. */
+/** The exact input, all of it, as a person reads it. */
 const inputText = (input: string) =>
   Option.match(Schema.decodeUnknownOption(JsonInput)(input), {
-    onSome: (value) => JSON.stringify(value, null, 2),
+    onSome: readable,
     onNone: () => input,
   });
 
@@ -889,8 +890,8 @@ export const ApprovalCard = Html.component({
                 MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
               ).class("prose approval-plan")
             : null,
-          card.code === null ? null : h.pre.class("approval-input").children(card.code),
           factRows(h, [...card.facts, ...grantFacts(props.tool, props.input)]),
+          card.code === null ? null : h.pre.class("approval-input").children(card.code),
           card.link === null
             ? null
             : h.a

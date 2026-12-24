@@ -9,6 +9,7 @@ import { GRANT_TOOL } from "@farstep/contract/Merge";
 import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { AGENT_SAYS } from "./ApprovalCards.ts";
 
 /**
  * The question that a thread waits with, short enough for its summary. The inbox answers it there
@@ -56,6 +57,26 @@ const Command = Schema.fromJsonString(Schema.Struct({ command: Schema.String }))
 /** Questions whose card says more than the input does. */
 const IN_THREAD: ReadonlyArray<string> = [PLAN_KEY, `mcp__project__${GRANT_TOOL}`];
 
+/**
+ * A card, short enough for a list. The start of a long script tells nobody what it does, so it
+ * stays out when the agent says that in words. Never the raw input: the thread has it.
+ */
+const listed = (card: AskCard): AskCard => {
+  const { code, facts } = card;
+  const long = code !== null && code.length > DETAIL_LIMIT;
+  const said = facts.some(({ label }) => label === AGENT_SAYS);
+
+  return {
+    ...card,
+    code: long ? (said ? null : code.slice(0, DETAIL_LIMIT)) : code,
+    facts: facts.map((fact) =>
+      fact.text.length > DETAIL_LIMIT
+        ? { ...fact, text: `${fact.text.slice(0, DETAIL_LIMIT)}…` }
+        : fact,
+    ),
+  };
+};
+
 export const ofApproval = (pending: {
   readonly approvalId: string;
   readonly tool: string;
@@ -72,20 +93,24 @@ export const ofApproval = (pending: {
   });
 
   const elsewhere = IN_THREAD.includes(tool);
+  const shown = card === undefined ? undefined : listed(card);
+  const start = shown === undefined ? detail.slice(0, DETAIL_LIMIT) : shown.code;
 
   const ask: ThreadAsk = {
     kind: "approval",
     id: approvalId,
     text: card?.question ?? callText(tool),
     options: [],
-    detail: elsewhere ? null : detail.slice(0, DETAIL_LIMIT),
+    detail: elsewhere ? null : start,
     reason: reason === null ? null : reason.slice(0, TEXT_LIMIT),
-    whole: !elsewhere && detail.length <= DETAIL_LIMIT && (reason ?? "").length <= TEXT_LIMIT,
+    whole:
+      !elsewhere &&
+      card?.covered !== false &&
+      detail.length <= DETAIL_LIMIT &&
+      (reason ?? "").length <= TEXT_LIMIT,
   };
 
-  return card === undefined
-    ? ask
-    : { ...ask, card: { ...card, code: card.code?.slice(0, DETAIL_LIMIT) ?? null } };
+  return shown === undefined ? ask : { ...ask, card: shown };
 };
 
 export const ofQuestion = (question: {

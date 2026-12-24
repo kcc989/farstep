@@ -10589,6 +10589,15 @@ a.game:hover .game-logo-image img {
   line-height: 1.5;
 }
 
+.ask-above {
+  flex-direction: column;
+  gap: 0;
+}
+
+.ask-above .ask-name {
+  overflow-wrap: anywhere;
+}
+
 .ask-fact > svg {
   flex: none;
   margin-top: 3px;

@@ -131,9 +131,11 @@ const openButton = (h: H, item: InboxItem, label: string) =>
 /** The answers to a call from a server that did not write them. */
 const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };
 
-/** What runs, word for word, when the card does not say all of it. */
-const detailOf = ({ card, detail }: ThreadAsk) =>
-  card === undefined ? detail : (card.code ?? (card.covered ? null : detail));
+/** What runs, word for word. The raw input of a call with a card is only in the thread. */
+const detailOf = ({ card, detail }: ThreadAsk) => (card === undefined ? detail : card.code);
+
+/** All that the person says yes to is here. Older servers also say so of a card that is not all. */
+const isWhole = ({ card, whole }: ThreadAsk) => whole && card?.covered !== false;
 
 /** What each choice of a question leads to. */
 const choiceLines = (h: H, choices: ReadonlyArray<AskChoice>) =>
@@ -149,7 +151,7 @@ const choiceLines = (h: H, choices: ReadonlyArray<AskChoice>) =>
 
 const askBody = (h: H, ask: ThreadAsk) => {
   const detail = detailOf(ask);
-  const { card, choices = [], reason, whole } = ask;
+  const { card, choices = [], reason } = ask;
 
   return [
     reason === null
@@ -158,13 +160,13 @@ const askBody = (h: H, ask: ThreadAsk) => {
           .key("reason")
           .class("inbox-reason danger")
           .children(card === undefined ? reason : `Auto mode stopped this. ${reason}`),
+    card === undefined ? null : factRows(h, card.facts),
     detail === null
       ? null
       : h.pre
           .key("detail")
           .class("inbox-detail")
-          .children(whole ? detail : `${detail}…`),
-    card === undefined ? null : factRows(h, card.facts),
+          .children(isWhole(ask) ? detail : `${detail}…`),
     card === undefined || card.link === null
       ? null
       : h.a
@@ -184,7 +186,7 @@ const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, neve
   if (ask === null || threadId === null) return [];
 
   // A yes is only for what the person can read here.
-  if (!ask.whole) return [openButton(h, item, ask.kind === "approval" ? "Read it" : "Answer")];
+  if (!isWhole(ask)) return [openButton(h, item, ask.kind === "approval" ? "Read it" : "Answer")];
 
   if (ask.kind === "question")
     return ask.options.map((answer) =>

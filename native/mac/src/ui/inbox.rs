@@ -58,9 +58,14 @@ fn act(
         .on_press(move |s: &mut State, tx: &mut Tx| press(s, tx, &of))
 }
 
+/// All that the person says yes to is here. Older servers also say so of a card that is not all.
+fn is_whole(ask: &ThreadAsk) -> bool {
+    ask.whole && ask.card.as_ref().is_none_or(|card| card.covered)
+}
+
 fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Vec<El> {
     // A yes is only for what the person can read here.
-    if !ask.whole {
+    if !is_whole(ask) {
         let text = if ask.kind == ThreadAskKind::Approval { "Read it" } else { "Answer" };
         return vec![act(p, item, ("open", text, false), move |s, tx, item| open(s, tx, item, room))];
     }
@@ -170,13 +175,12 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
     // All of a question shows when it can be answered here.
     let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
     let card = ask.and_then(|ask| ask.card.as_ref());
-    // What runs, word for word, when the card does not say all of it.
+    // What runs, word for word. The raw input of a call with a card is only in the thread.
     let detail = match card {
-        Some(card) if card.code.is_some() => card.code.as_ref(),
-        Some(card) if card.covered => None,
-        _ => ask.and_then(|ask| ask.detail.as_ref()),
+        Some(card) => card.code.as_ref(),
+        None => ask.and_then(|ask| ask.detail.as_ref()),
     };
-    let detail = detail.zip(ask).map(|(detail, ask)| (detail, ask.whole)).map(|(detail, whole)| {
+    let detail = detail.zip(ask).map(|(detail, ask)| (detail, is_whole(ask))).map(|(detail, whole)| {
         let shown = if whole { detail.clone() } else { format!("{detail}…") };
         col()
             .w_full()
@@ -201,8 +205,8 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
             let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
             text(&words, p.danger.c())
         }))
-        .children(detail)
         .children(card.and_then(|card| ask::facts(p, &card.facts)))
+        .children(detail)
         .children(
             card.and_then(|card| card.link.as_ref())
                 .map(|to| ask::link(p, format!("inbox-{}-link", item.id), &to.label, &to.url)),

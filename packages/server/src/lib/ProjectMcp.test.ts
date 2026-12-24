@@ -591,6 +591,16 @@ it("asks once for all blocked hosts, and opens them only after a yes", async () 
   expect(acts).toHaveLength(3);
 });
 
+it("asks for a change of the environment only with a reason", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await call("settings_update", { setupScript: "ls" })).text).toContain("Give a reason");
+  expect(acts).toEqual([]);
+
+  await call("settings_update", { setupScript: "ls", reason: "Threads start sooner." });
+  expect(acts).toEqual(['ask {"environment":"Default","setupScript":"ls"}']);
+});
+
 it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {
   const limited = setup({ threadId: "thr_a", kind: "worker" }, true);
 
