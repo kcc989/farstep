@@ -1,5 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
+import type { CheckSummary } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { briefOf } from "@farstep/contract/ReviewAgent";
 import { EMPTY_MERGES } from "@farstep/contract/Merge";
@@ -163,6 +165,7 @@ import {
   ListTeamCredentials,
   GetMe,
   GetMerges,
+  ListChecks,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -2150,14 +2153,16 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-const mergeButton = (h: H, summary: ThreadSummary) =>
+const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
   MergeButton(h, {
-    key: `merge-${summary.id}`,
+    // The button is on the page more than once, and a key is used once.
+    key: `merge-${summary.id}-${place}`,
     props: {
       projectId: summary.projectId,
       threadId: summary.id,
       state: summary.state,
       ...mergeWords(changesOf(summary)),
+      chip: place === "chip",
     },
   });
 
@@ -2176,6 +2181,7 @@ const changeCard = (
   const open = change.state === "open";
   const note = open ? baseNote(change) : null;
   const { url } = change;
+  const own = checks.filter(({ repository }) => alone || repository === change.repository);
 
   return h.section
     .key(change.repository)
@@ -2189,7 +2195,7 @@ const changeCard = (
             .class("pr-card-name")
             .children(
               url === null
-                ? `Change to ${change.repository}`
+                ? `Change ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}`
                 : alone
                   ? `Pull request #${prNumber(url)}`
                   : `${change.repository} #${prNumber(url)}`,
@@ -2217,12 +2223,7 @@ const changeCard = (
         : h.div
             .class("change-base", change.baseState === "conflict" && "change-base-conflict")
             .children(note),
-      url === null
-        ? null
-        : checkList(
-            h,
-            checks.filter(({ repository }) => alone || repository === change.repository),
-          ),
+      checkList(h, own),
       open && summary.state !== "Resolved"
         ? ChangePreview(h, {
             key: `preview-${summary.id}-${change.repository}`,
@@ -2252,7 +2253,7 @@ const changeCard = (
         },
       }),
       h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary) : null,
+        alone && open ? mergeButton(h, summary, "rail") : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2265,7 +2266,17 @@ const changeCard = (
           .children("Review changes"),
       ),
       url === null
-        ? null
+        ? own.length === 0
+          ? null
+          : h.a
+              .class("pr-card-link")
+              .attr(
+                "href",
+                AppRoute.Checks.href({
+                  params: { projectId: summary.projectId, repository: change.repository },
+                }),
+              )
+              .children("View the logs of the checks")
         : h.a
             .class("pr-card-link")
             .attr("href", url)
@@ -2289,7 +2300,7 @@ const changeCards = (h: H, summary: ThreadSummary, checks: ReadonlyArray<PullReq
       .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary)),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, "rail")),
       ),
   ];
 };
@@ -2388,7 +2399,7 @@ const jumpToLatest = (h: H) =>
     .onMount(JumpToLatest())
     .children(icon(h, "arrowDown", 17), h.span.class("jump-label").children("New messages"));
 
-const changeChips = (h: H, summary: ThreadSummary) => {
+const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSummary>) => {
   const changes = changesOf(summary);
 
   return changes.map((change) => {
@@ -2398,21 +2409,46 @@ const changeChips = (h: H, summary: ThreadSummary) => {
     const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
     const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
 
+    const found = checks.find((item) => item.repository === repository && item.sha === change.head);
+
+    // A pull request has its checks on its host, one press away.
+    const word = status === "Open" ? checksWord(found?.state) : status;
+
+    const failed = (found?.checks ?? [])
+      .filter(({ state }) => state === "failure")
+      .map(({ name }) => name);
+
     const look = (name: string) => [
       icon(h, "pullRequest", 15, 2),
       h.span.children(`${place}${name}`),
-      status === "Open" ? null : h.span.class("pr-chip-status").children(status),
+      word === null
+        ? null
+        : h.span
+            .class("pr-chip-status", word === "Checks failed" && "pr-chip-failed")
+            .children(word),
     ];
+
+    const { number } = change;
 
     return url === null
       ? h.button
           .key(`chip-${repository}`)
           .class(tone)
           .attr("type", "button")
-          .attr("title", "Review changes")
-          .attr("aria-label", `Change to ${repository}, ${status.toLowerCase()}`)
+          .attr(
+            "title",
+            failed.length === 0 ? "Review changes" : `Failed: ${failed.join(", ")}. Review changes`,
+          )
+          .attr(
+            "aria-label",
+            `Change ${number === undefined ? "" : `#${number} `}to ${repository}, ${(word ?? status).toLowerCase()}`,
+          )
           .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
-          .children(look(`+${change.insertions} −${change.deletions}`))
+          .children(
+            look(
+              number === undefined ? `+${change.insertions} −${change.deletions}` : `#${number}`,
+            ),
+          )
       : h.a
           .key(`chip-${repository}`)
           .class(tone)
@@ -3720,6 +3756,18 @@ export const ThreadPageNoDeps = Html.component({
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
     },
+    // Those of changes stored in Farstep, which have no host to show them.
+    storedChecks: {
+      query: ListChecks,
+      args: ({ props, queries }) => {
+        const summary = viewOf(queries.feed)?.summary ?? null;
+        const commits = summary === null ? [] : storedCommits(summary);
+
+        return commits.length === 0
+          ? undefined
+          : { projectId: ProjectId.make(props.projectId), commits };
+      },
+    },
     // For the number on the Threads tab.
     merges: {
       query: GetMerges,
@@ -4504,6 +4552,18 @@ export const ThreadPageNoDeps = Html.component({
                   : null,
             );
 
+        const storedChecks = AsyncResult.getOrElse(
+          h.queries.storedChecks,
+          (): ReadonlyArray<CheckSummary> => [],
+        );
+
+        const checks: ReadonlyArray<PullRequestCheck> = [
+          ...AsyncResult.getOrElse(h.queries.checks, () => []),
+          ...storedChecks.flatMap((item) =>
+            item.checks.map((check) => ({ ...check, repository: item.repository })),
+          ),
+        ];
+
         const tasks = tasksOf(value.entries);
 
         // A message such as `!ls`: a command for the workspace.
@@ -4712,7 +4772,11 @@ export const ThreadPageNoDeps = Html.component({
                         summary === null || changesOf(summary).length === 0
                           ? null
                           : h.div.class("pr-chips").children(
-                              changeChips(h, summary),
+                              changeChips(h, summary, storedChecks),
+                              // It shows only while the panel with the change's card does not.
+                              storedCommits(summary).length > 0
+                                ? mergeButton(h, summary, "chip")
+                                : null,
                               hasOpenChange(summary)
                                 ? ReviewChips(h, {
                                     key: `reviews-${summary.id}`,
@@ -4996,14 +5060,7 @@ export const ThreadPageNoDeps = Html.component({
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
                                   : threadsRail(h, h.props.projectId, model.railPicked, now)
-                          : workerRail(
-                              h,
-                              summary,
-                              project,
-                              credentials,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              now,
-                            ),
+                          : workerRail(h, summary, project, credentials, checks, now),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
@@ -5123,6 +5180,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListTeamCredentials.layer,
     GetModelSettings.layer,
     GetMe.layer,
+    ListChecks.layer,
     ListPullRequestChecks.layer,
     GetMerges.layer,
     GetChangeDiff.layer,

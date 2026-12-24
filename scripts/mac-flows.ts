@@ -60,6 +60,8 @@ const FLOWS = {
     shows: "said-appr_merge",
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
+  // A change stored in Farstep merges from the thread beside the chat.
+  "merge-beside": { scene: "chat", shows: "Take out of the queue", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },

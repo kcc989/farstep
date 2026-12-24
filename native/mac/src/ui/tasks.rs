@@ -8,7 +8,7 @@ use super::thread::set_details;
 use crate::app::{Route, State};
 use crate::beside::on_side;
 use crate::changes;
-use crate::generated::contract::{Review, ThreadState};
+use crate::generated::contract::{CheckState, Review, ThreadState, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews;
@@ -99,9 +99,24 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
     let change = changes::main_of(thread)?;
     let status = changes::word(thread, &change);
-    let name = match &change.url {
-        Some(url) => format!("#{}", changes::number(url)),
-        None => format!("+{} −{}", change.insertions.0, change.deletions.0),
+    let name = match (&change.url, change.number) {
+        (Some(url), _) => format!("#{}", changes::number(url)),
+        (None, Some(number)) => format!("#{}", number.0),
+        (None, None) => format!("+{} −{}", change.insertions.0, change.deletions.0),
+    };
+    // A pull request has its checks on its host, one press away.
+    let checks = changes::checks_of(&s.data.change_checks, &change).filter(|_| change.url.is_none());
+    let word = if status == "Open" { checks.and_then(|found| changes::checks_word(found.state)) } else { Some(status) };
+    let failed: Vec<&str> = checks
+        .iter()
+        .flat_map(|found| &found.checks)
+        .filter(|check| check.state == CheckState::Failure)
+        .map(|check| check.name.as_str())
+        .collect();
+    let help = if failed.is_empty() {
+        "Review changes".to_owned()
+    } else {
+        format!("Failed: {}. Review changes", failed.join(", "))
     };
     let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
@@ -114,7 +129,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
         .fill(p.raised.c())
         .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
         .child(label(name, style, p.ink.c()))
-        .children((status != "Open").then(|| label(status, style, p.ink3.c())));
+        .children(word.map(|word| label(word, style, if word == "Checks failed" { p.danger.c() } else { p.ink3.c() })));
     let chip = elevate(chip, p.lift).key(s.at("pr-chip"));
     Some(match change.url {
         Some(url) => {
@@ -125,7 +140,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
         None => {
             let first = crate::review::repositories(thread).into_iter().next();
             chip.hover_fill(p.sunken.c())
-                .help("Review changes")
+                .help(&help)
                 .on_press(move |s: &mut State| crate::review::open(s, first.clone()))
         }
     })
@@ -206,17 +221,23 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
 }
 
 /// `.pr-chips`: they wrap where the thread is narrow.
-fn chips(s: &State, p: &Palette, results: bool) -> Option<El> {
+fn chips(s: &State, p: &Palette, card_away: bool) -> Option<El> {
     let chip = pr_chip(s, p)?;
     let line = row().min_w(0.0).shrink().flex_wrap().gap(8.0).justify_center();
-    let result = results.then(|| result_chip(s, p)).flatten();
-    Some(line.child(chip).children(result).children(review_chips(s, p)))
+    // The review pane has a Merge of its own.
+    let stored = |thread: &&ThreadSummary| {
+        s.review.is_none() && changes::of(thread).iter().any(|change| change.url.is_none() && changes::is_open(change))
+    };
+    let merge = || super::merging::merge_chip(s, p, s.data.thread.as_ref().filter(stored)?);
+    let merge = card_away.then(merge).flatten();
+    let result = card_away.then(|| result_chip(s, p)).flatten();
+    Some(line.child(chip).children(merge).children(result).children(review_chips(s, p)))
 }
 
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
 /// stand side by side in the middle; a task list fills the line, and then the arrow is above.
-fn status(s: &State, p: &Palette, results: bool) -> Option<El> {
-    let (tasks, chip) = (task_list(s, p), chips(s, p, results));
+fn status(s: &State, p: &Palette, card_away: bool) -> Option<El> {
+    let (tasks, chip) = (task_list(s, p), chips(s, p, card_away));
     if tasks.is_none() && chip.is_none() {
         return None;
     }
@@ -228,8 +249,9 @@ fn status(s: &State, p: &Palette, results: bool) -> Option<El> {
     Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
-/// `room`: a thread can open beside the chat. `results`: a chip says how the reviews ended.
-pub fn over_composer(s: &State, p: &Palette, room: bool, results: bool) -> Vec<El> {
+/// `room`: a thread can open beside the chat. `card_away`: the panel with the change's card is not on
+/// show, so chips have its Merge and say how the reviews ended.
+pub fn over_composer(s: &State, p: &Palette, room: bool, card_away: bool) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
@@ -237,7 +259,7 @@ pub fn over_composer(s: &State, p: &Palette, room: bool, results: bool) -> Vec<E
         super::goals::card(s, p, room),
         super::auto_notice::card(s, p),
         super::principles::offer(s, p, room),
-        status(s, p, results),
+        status(s, p, card_away),
     ]
     .into_iter()
     .flatten()

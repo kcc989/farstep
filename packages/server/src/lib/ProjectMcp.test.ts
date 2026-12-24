@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
+import { noChecks } from "./Checks.ts";
 import { sumUp } from "./GitHubCi.ts";
 import { NO_PROOF } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
@@ -169,7 +170,7 @@ const setup = (
     { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
     withChanges(thread("thr_two", "worker"), [
-      { ...STORED, repository: "notes", url: null },
+      { ...STORED, repository: "notes", url: null, number: 12 },
       { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
     ]),
   ]);
@@ -225,7 +226,7 @@ const setup = (
 
         return { starts: "now" };
       }),
-    checks: () => unused,
+    checks: (repository, sha) => Effect.succeed(noChecks(repository, sha)),
     pipeline: () => unused,
     pipelineLog: () => unused,
     startPipeline: () => unused,
@@ -627,7 +628,16 @@ it("asks which change is meant when a thread has several", async () => {
 
   expect(vague.isError).toBe(true);
   expect(vague.text).toContain("thr_two:notes, acme/app#10");
-  expect((await call("change_list", {})).text).toContain("thr_two:notes");
+  expect((await call("change_list", {})).text).toContain("thr_two:notes #12");
+});
+
+it("finds a change stored in Farstep by its number", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  for (const change of ["#12", "notes#12"])
+    expect((await call("change_read", { change })).text).toContain("(change request #12, open)");
+
+  expect(await call("change_read", { change: "#7" })).toMatchObject({ isError: true });
 });
 
 it("reads one state from many checks", () => {

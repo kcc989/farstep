@@ -578,7 +578,7 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
         ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
         ...changesOf(thread).map((change) =>
           change.url === null
-            ? `Change request to ${change.repository}: ${change.state}`
+            ? `Change request ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}: ${change.state}`
             : `Pull request: ${change.url} (${change.state})`,
         ),
         thread.report === null

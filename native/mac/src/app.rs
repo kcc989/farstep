@@ -2472,7 +2472,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             let threads = client
                 .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
                 .unwrap_or_default();
-            let change_checks = chat.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
+            let shows_changes = chat.or(thread.map(|(id, _)| id.as_str()));
+            let change_checks =
+                shows_changes.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
             let change_reviews = chat.map(|id| crate::reviews::of_project(client, id, &threads)).unwrap_or_default();
             let checks = thread
                 .filter(|(_, id)| threads.iter().any(|known| known.id == **id && known.pr_url.is_some()))

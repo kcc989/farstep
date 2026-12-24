@@ -359,6 +359,8 @@ export const MergeButton = Html.component({
     state: ThreadState,
     label: Schema.String,
     title: Schema.String,
+    /** Over the message box, beside the chip of the change. */
+    chip: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
   message: MergeMessage,
@@ -400,7 +402,7 @@ export const MergeButton = Html.component({
 
       if (item === undefined && !isReady) return h.span.class("merge-none");
 
-      return h.span.class("merge-ready").children(
+      return h.span.class(h.props.chip === true ? "merge-chip" : "merge-ready").children(
         item === undefined
           ? null
           : h.span.class("change-base").attr("role", "status").children(item.note),

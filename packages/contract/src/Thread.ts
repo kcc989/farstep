@@ -123,6 +123,11 @@ export const ChangeRequest = Schema.Struct({
    * takes in newer work of the base keeps it, so its review still holds.
    */
   patch: Schema.optionalKey(Schema.String),
+  /**
+   * Its number in the project, for a repository stored in Farstep. Issues and changes count
+   * together, so "#12" names one thing. Missing on older changes until their thread opens.
+   */
+  number: Schema.optionalKey(Schema.Number),
 });
 
 export type ChangeRequest = typeof ChangeRequest.Type;

@@ -27,8 +27,8 @@ use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactFormat, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
-    ThreadChange, ThreadKind, ThreadState, ThreadSummary,
+    ArtifactFormat, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, ThreadChange, ThreadKind,
+    ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -956,16 +956,40 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
         .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
 
-fn check_note(check: &PullRequestCheck) -> String {
-    match check.state {
+fn check_note(state: CheckState, seconds: Option<f64>) -> String {
+    match state {
         CheckState::Pending => "Running".into(),
         CheckState::Failure => "Failed".into(),
-        _ => match check.seconds.map(|n| n.0) {
+        _ => match seconds {
             None => String::new(),
             Some(seconds) if seconds < 60.0 => format!("{seconds}s"),
             Some(seconds) => format!("{}m", (seconds / 60.0).round()),
         },
     }
+}
+
+/// `.pr-checks`: the checks of a change by name, and how each one stands.
+pub fn check_list<'a>(
+    p: &Palette,
+    checks: impl ExactSizeIterator<Item = (&'a str, CheckState, Option<f64>)>,
+) -> Option<El> {
+    if checks.len() == 0 {
+        return None;
+    }
+    Some(col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds)| {
+        let (glyph, color) = match state {
+            CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
+            CheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
+            CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
+            _ => (&icons::FORWARD_W2, p.ink2.c()),
+        };
+        row()
+            .gap(8.0)
+            .items_center()
+            .child(icon(glyph, 13.0, color))
+            .child(label(name, sans(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).truncate())
+            .child(label(check_note(state, seconds), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+    })))
 }
 
 /// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -1028,22 +1052,8 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
             )
             .truncate(),
         );
-    if !s.data.checks.is_empty() {
-        card = card.child(col().mt(2.0).gap(6.0).children(s.data.checks.iter().map(|check| {
-            let (glyph, color) = match check.state {
-                CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
-                CheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
-                CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
-                _ => (&icons::FORWARD_W2, p.ink2.c()),
-            };
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(icon(glyph, 13.0, color))
-                .child(label(&check.name, small, p.ink.c()).grow(1.0).truncate())
-                .child(label(check_note(check), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-        })));
-    }
+    let checks = s.data.checks.iter().map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0)));
+    card = card.children(check_list(p, checks));
     card = card
         .children(changes::has_open(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
         .children(super::explain::on_card(s, p, thread))
