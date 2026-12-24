@@ -553,8 +553,6 @@ export interface Site {
   readonly prefix: string;
 }
 
-export const authBase = (site: Site) => `${site.origin}${site.prefix}/auth`;
-
 /**
  * A better-auth instance for one request. Made per request: it is cheap, and
  * the magic-link outbox and the site stay this request's own.

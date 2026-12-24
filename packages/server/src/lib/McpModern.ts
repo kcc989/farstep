@@ -682,9 +682,6 @@ export const getTask = (server: Server, taskId: string) =>
 export const updateTask = (server: Server, taskId: string, inputResponses: JsonObject) =>
   request(server, "tasks/update", { taskId, inputResponses }).pipe(Effect.asVoid);
 
-export const cancelTask = (server: Server, taskId: string) =>
-  request(server, "tasks/cancel", { taskId }).pipe(Effect.asVoid);
-
 /** The skills that a server lists. Entries that break the format are left out. */
 export const listSkills = (server: Server) =>
   listAll(server, "skills/list", "skills", Json).pipe(
