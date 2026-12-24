@@ -507,5 +507,5 @@ pub fn openers(p: &Palette, thread: &crate::generated::contract::ThreadSummary) 
         return vec![opener("Review changes", "review-open".into(), None)];
     }
     let many = many.into_iter();
-    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.to_owned()))).collect()
+    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.clone()))).collect()
 }

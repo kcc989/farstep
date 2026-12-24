@@ -15,7 +15,6 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::issues::has_open_change;
 use crate::merging;
 use crate::theme::{mono, sans};
 
@@ -206,7 +205,7 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
 /// "Merge when ready" on the change of a thread at rest, or the way out of the queue.
 pub fn when_ready(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let waiting = s.data.merges.as_ref()?.queue.iter().find(|entry| entry.thread_id == thread.id);
-    let ready = thread.state == ThreadState::ReadyForReview && has_open_change(thread);
+    let ready = thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
     if waiting.is_none() && !ready {
         return None;
     }

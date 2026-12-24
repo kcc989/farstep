@@ -10,13 +10,13 @@ use super::parts::{
     spinner, window_head, window_page,
 };
 use crate::app::{Route, State, model_name};
+use crate::changes;
 use crate::generated::contract::{
-    ChangeRequestState, Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent,
-    ReviewAgentKind, ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadSummary,
+    Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
+    ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadChange, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::issues::has_open_change;
 use crate::reviews::{self, Form, MAX_ROUNDS, VERIFIER};
 use crate::theme::{mono, sans};
 
@@ -109,11 +109,8 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
 }
 
 /// The newest commit of the thread's change to this repository, when it is known.
-fn head_of<'a>(thread: &'a ThreadSummary, repository: &str) -> Option<&'a str> {
-    if let Some(changes) = &thread.changes {
-        return changes.iter().find(|change| change.repository == repository)?.head.as_deref();
-    }
-    thread.change.as_ref().map_or(thread.pr_head.as_deref(), |change| change.head.as_deref())
+fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
+    changes::of(thread).iter().find(|change| change.repository == repository)?.head.clone()
 }
 
 /// What the verifier did and saw for one scenario.
@@ -188,7 +185,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
     let old = !proof.is_empty()
-        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(head));
+        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(&head));
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
@@ -229,7 +226,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
         note(&format!("This is for the older commit {commit}. It says nothing about the newest one."), false, p)
     });
     let played = (!proof.is_empty()).then(|| {
-        let can_keep = has_open_change(thread);
+        let can_keep = changes::has_open(thread);
         let list = col().w_full().gap(2.0).children(proof.iter().map(|item| proof_row(s, p, can_keep, review, item)));
         if old { list.opacity(0.6) } else { list }
     });
@@ -246,7 +243,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
 /// `.review-agents`: the part of a change's card with what its review agents found.
 pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let all = &s.data.reviews;
-    let open = has_open_change(thread);
+    let open = changes::has_open(thread);
     if all.is_empty() && !open {
         return None;
     }
@@ -305,13 +302,9 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
 }
 
 /// `.change-card`: a change request in a repository that Farstep stores.
-pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let change = thread.change.as_ref()?;
+pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> El {
     let small = sans(13.0, 19.5, 400.0);
-    let status = match change.state {
-        ChangeRequestState::Open => "Open",
-        ChangeRequestState::Merged => "Merged",
-    };
+    let status = changes::word(thread, change);
     let count = |count: f64, one: &str| format!("{count} {one}{}", if count == 1.0 { "" } else { "s" });
     let card = col()
         .w_full()
@@ -348,7 +341,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El>
         .children(findings(s, p, thread))
         .children(super::merging::when_ready(s, p, thread))
         .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
-    Some(elevate(card, p.e1))
+    elevate(card, p.e1)
 }
 
 /* ---------- The agents, in the project's settings ---------- */

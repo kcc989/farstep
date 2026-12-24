@@ -13,6 +13,7 @@ mod beside;
 mod browser;
 mod cache;
 mod card;
+mod changes;
 mod code;
 mod config;
 mod connect;

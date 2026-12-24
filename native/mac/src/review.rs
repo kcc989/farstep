@@ -218,13 +218,13 @@ impl Pane {
 }
 
 /// The repositories that the thread changed, for a thread with more than one of them.
-pub fn repositories(thread: &ThreadSummary) -> Vec<&str> {
-    let changes = thread.changes.as_deref().unwrap_or_default();
-    if changes.len() > 1 { changes.iter().map(|change| change.repository.as_str()).collect() } else { Vec::new() }
+pub fn repositories(thread: &ThreadSummary) -> Vec<String> {
+    let changes = crate::changes::of(thread);
+    if changes.len() > 1 { changes.iter().map(|change| change.repository.clone()).collect() } else { Vec::new() }
 }
 
 fn has_change(thread: &ThreadSummary) -> bool {
-    thread.change.is_some() || thread.pr_url.is_some() || thread.changes.as_ref().is_some_and(|all| !all.is_empty())
+    !crate::changes::of(thread).is_empty()
 }
 
 /// Whether the thread has something to review: a change, or a branch before there is one.
@@ -267,7 +267,7 @@ pub fn toggle(s: &mut State) {
     if s.review.is_some() {
         close(s);
     } else if let Some(thread) = s.data.thread.as_ref().filter(|thread| can_open(thread)) {
-        let first = repositories(thread).first().map(|&name| name.to_owned());
+        let first = repositories(thread).into_iter().next();
         open(s, first);
     }
 }

@@ -1,7 +1,7 @@
 import type { PageChecks, PageProject } from "@farstep/contract/Artifact";
 import type { Check } from "@farstep/contract/Checks";
 import { hasOpenChange, type Issue, issueStatus, sortIssues } from "@farstep/contract/Issue";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, mainChangeOf, type ThreadSummary } from "@farstep/contract/Thread";
 
 /**
  * What an artifact's page reads about its project: threads, issues and checks,
@@ -32,24 +32,49 @@ export const checksOf = (checks: ReadonlyArray<Check>): PageChecks => ({
 
 /** The threads whose checks the page gets: work that is not merged or closed. */
 export const checkable = (threads: ReadonlyArray<ThreadSummary>) => {
-  const open = threads.filter((thread) => thread.kind === "worker" && hasOpenChange(thread));
+  const open = threads.flatMap((thread) =>
+    thread.kind === "worker" && hasOpenChange(thread)
+      ? [{ id: thread.id, change: mainChangeOf(changesOf(thread)) }]
+      : [],
+  );
 
   return {
     /** Changes stored in Farstep, with the commit to read. */
     stored: open.flatMap(({ id, change }) =>
-      change?.head === undefined
+      change?.head === undefined || change.url !== null
         ? []
         : [{ threadId: id, commit: { repository: change.repository, sha: change.head } }],
     ),
     pulls: open
-      .filter((thread) => thread.change === undefined)
+      .filter(({ change }) => change?.url != null)
       .slice(0, PULL_LIMIT)
       .map((thread) => thread.id),
   };
 };
 
-const repositoryOf = (url: string) =>
-  /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? null;
+/** The change of a thread that a page shows, or null before there is one. */
+const pageChange = (thread: ThreadSummary, checks: PageChecks | undefined) => {
+  const change = mainChangeOf(changesOf(thread));
+
+  if (change === undefined) return null;
+
+  const { repository, url, state } = change;
+
+  // Only its Git host knows for sure what became of a pull request.
+  return url === null
+    ? {
+        repository,
+        url,
+        state: state === "merged" ? state : ("open" as const),
+        checks: checks ?? NO_CHECKS,
+      }
+    : {
+        repository: changeAt(url)?.repository ?? null,
+        url,
+        state: null,
+        checks: checks ?? NO_CHECKS,
+      };
+};
 
 /** `checks`: by thread id. `threads`: the newest first. */
 export const pageProject = (
@@ -68,22 +93,7 @@ export const pageProject = (
       state: thread.state,
       waitingReason: thread.waitingReason,
       updatedAt: thread.updatedAt,
-      change:
-        thread.change !== undefined
-          ? {
-              repository: thread.change.repository,
-              url: null,
-              state: thread.change.state,
-              checks: checks.get(thread.id) ?? NO_CHECKS,
-            }
-          : thread.prUrl === null
-            ? null
-            : {
-                repository: repositoryOf(thread.prUrl),
-                url: thread.prUrl,
-                state: null,
-                checks: checks.get(thread.id) ?? NO_CHECKS,
-              },
+      change: pageChange(thread, checks.get(thread.id)),
     })),
   issues: sortIssues(issues)
     .slice(0, ITEM_LIMIT)
