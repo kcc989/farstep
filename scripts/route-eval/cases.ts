@@ -465,6 +465,22 @@ export const CASES: ReadonlyArray<Case> = [
     mustMention: ["antigravity"],
   }),
 
+  o({
+    id: "coordinate-rule-for-several",
+    category: "coordinate",
+    message:
+      "The search thread just made a new docs page for its API. I don't want new docs pages in pull requests, for any of the search work. Put that in the PR description.",
+    expect: [["thr_api", "thr_web"]],
+    note: "They name one thread, but the rule holds for both that build search.",
+  }),
+  o({
+    id: "coordinate-rule-for-one",
+    category: "coordinate",
+    message: "Never use a red dot for the dark mode toggle, it looks like an error.",
+    expect: [["thr_dark"]],
+    note: "The rule changes the work of one thread only.",
+  }),
+
   /* ---------- worker threads messaging each other ---------- */
   w({
     id: "worker-breaking-change",
