@@ -19,8 +19,9 @@
 //! and reads the rest. `version.rs` tells the person which of the two is older.
 
 use std::io::{BufRead, BufReader, Read};
-use std::sync::LazyLock;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,7 +57,8 @@ impl std::fmt::Display for RpcError {
 pub struct Client {
     url: String,
     token: Option<String>,
-    agent: ureq::Agent,
+    /// Its own connections; `None` for those of the whole app.
+    agent: Option<ureq::Agent>,
     /// What the kept answers of this server and token go by (`cache.rs`).
     owner: String,
     reads: Reads,
@@ -110,18 +112,30 @@ enum Cause {
 
 /// How many open connections wait for the next request: a screen asks for about this many things.
 const IDLE: usize = 16;
+/// For how long an open connection waits.
+const IDLE_FOR: Duration = Duration::from_secs(15);
+
+/// The connections of the whole app, so that a request uses one that is open already. After a
+/// pause it starts with none, by the clock on the wall: while the Mac sleeps its connections die,
+/// and the clock of `ureq` stands still.
+fn shared_agent() -> ureq::Agent {
+    static SHARED: Mutex<Option<(ureq::Agent, SystemTime)>> = Mutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(|broken| broken.into_inner());
+    let now = SystemTime::now();
+    let known = shared.take().filter(|(_, used)| now.duration_since(*used).is_ok_and(|idle| idle < IDLE_FOR));
+    let agent = known.map(|(agent, _)| agent).unwrap_or_else(|| {
+        let config = ureq::Agent::config_builder().http_status_as_error(false).max_idle_age(IDLE_FOR);
+        config.max_idle_connections(IDLE).max_idle_connections_per_host(IDLE).build().into()
+    });
+    *shared = Some((agent.clone(), now));
+    agent
+}
 
 impl Client {
     pub fn new(url: impl Into<String>, token: Option<String>) -> Self {
-        // One for the whole app, so that a request uses a connection that is open already.
-        static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-            let config = ureq::Agent::config_builder().http_status_as_error(false);
-            config.max_idle_connections(IDLE).max_idle_connections_per_host(IDLE).build().into()
-        });
-        let agent = AGENT.clone();
         let url = url.into().trim_end_matches('/').to_owned();
         let owner = crate::cache::owner_of(&url, token.as_deref());
-        Self { url, token, agent, owner, reads: Reads::Server }
+        Self { url, token, agent: None, owner, reads: Reads::Server }
     }
 
     /// Whether it has a sign-in to send.
@@ -164,10 +178,10 @@ impl Client {
 
     /// Reads a streaming RPC for at most `wait`, then stops: the items it has sent by then.
     /// A live stream (such as `WatchThread`) sends what it has at once, then waits for news.
-    pub fn snapshot<R: StreamRpc>(&self, payload: &R::Payload, wait: std::time::Duration) -> Vec<R::Item> {
+    pub fn snapshot<R: StreamRpc>(&self, payload: &R::Payload, wait: Duration) -> Vec<R::Item> {
         let mut quick = self.clone();
         quick.agent =
-            ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(wait)).build().into();
+            Some(ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(wait)).build().into());
         let mut items = Vec::new();
         let _ended = quick.stream::<R>(payload, |item| {
             items.push(item);
@@ -211,7 +225,8 @@ impl Client {
         let mut line = request.to_string();
         line.push('\n');
 
-        let mut builder = self.agent.post(format!("{}/rpc", self.url)).header("content-type", "application/ndjson");
+        let agent = self.agent.clone().unwrap_or_else(shared_agent);
+        let mut builder = agent.post(format!("{}/rpc", self.url)).header("content-type", "application/ndjson");
         if let Some(token) = &self.token {
             builder = builder.header("authorization", format!("Bearer {token}"));
         }

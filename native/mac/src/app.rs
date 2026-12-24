@@ -1038,6 +1038,7 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
+    let current_screen = current.clone();
     let send = move |update: Update| {
         let live = current.load(Ordering::SeqCst) == generation;
         if live
@@ -1048,16 +1049,29 @@ pub fn navigate(s: &mut State, route: Route) {
         }
         live
     };
-    follow_rows(&route, send.clone());
+    // Each connection that follows the messages takes the place of the one before.
+    let connection = Arc::new(AtomicU64::new(0));
+    let follow = {
+        let send = send.clone();
+        move |thread_id: String| {
+            let (connection, send) = (connection.clone(), send.clone());
+            let mine = connection.fetch_add(1, Ordering::SeqCst) + 1;
+            let current = current_screen.clone();
+            let on_show =
+                move || connection.load(Ordering::SeqCst) == mine && current.load(Ordering::SeqCst) == generation;
+            crate::config::spawn(move || {
+                follow_thread(&client(), &thread_id, &on_show, |event| on_show() && send(event));
+            });
+        }
+    };
+    follow_rows(&route, send.clone(), follow.clone());
     // The messages do not wait for the rest of the screen.
     let known = thread_on_show(s);
     if let Some(thread_id) = known.clone() {
-        let send = send.clone();
-        crate::config::spawn(move || follow_thread(&client(), thread_id, send));
+        follow(thread_id);
     }
     crate::config::spawn(move || {
-        let client = client();
-        let data = load(&client.clone().or_kept(), &route, false);
+        let data = load(&client().or_kept(), &route, false);
         crate::cache::save();
         let found = match &route {
             Route::Project(_) => data.project.as_ref().map(|project| project.orchestrator_id.clone()),
@@ -1067,15 +1081,30 @@ pub fn navigate(s: &mut State, route: Route) {
             && known.is_none()
             && let Some(thread_id) = found
         {
-            follow_thread(&client, thread_id, send);
+            follow(thread_id);
         }
     });
 }
 
-/// Sends what the thread holds, then its news, until another screen is on show.
-fn follow_thread(client: &Client, thread_id: String, send: impl Fn(Update) -> bool) {
-    let _ended =
-        client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
+/// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
+/// deploy restarts the server) is made again, and the server then sends the thread once more.
+fn follow_thread(client: &Client, thread_id: &str, on_show: impl Fn() -> bool, send: impl Fn(Update) -> bool) {
+    const SOONEST: Duration = Duration::from_millis(500);
+    const LATEST: Duration = Duration::from_secs(10);
+    let mut wait = SOONEST;
+    while on_show() {
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned() };
+        let ended = client.stream::<WatchThread>(&payload, |event| {
+            wait = SOONEST;
+            send(Update::Event(Box::new(event)))
+        });
+        // The server says no: to ask again gives the same.
+        if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
+            return;
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(LATEST);
+    }
 }
 
 /// Puts the last answers where there is nothing on show, until the Api answers.
@@ -1099,8 +1128,14 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.usage = data.usage.take().or(kept.usage);
 }
 
-/// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
-fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
+/// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
+/// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
+/// connection that never ends by itself.
+fn follow_rows(
+    route: &Route,
+    send: impl Fn(Update) -> bool + Send + 'static,
+    follow: impl Fn(String) + Send + 'static,
+) {
     let project_id = route.project_id().map(str::to_owned);
     let chat = matches!(route, Route::Project(_)).then(|| project_id.clone()).flatten();
     let shown = match route {
@@ -1109,10 +1144,21 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
     };
     crate::config::spawn(move || {
         let client = client();
+        let mut cut = false;
         loop {
+            let before = now_ms();
             std::thread::sleep(ROWS_EVERY);
+            // Much more time went by than the pause: the Mac slept.
+            cut |= now_ms() - before > 2.0 * ROWS_EVERY.as_secs_f64() * 1000.0;
             // An Api that can't be reached leaves the rows as they are.
-            let Ok(projects) = client.call::<ListProjects>(&()) else { continue };
+            let Ok(projects) = client.call::<ListProjects>(&()) else {
+                cut = true;
+                continue;
+            };
+            let thread_id = shown.as_ref().map(|(_, thread_id)| thread_id.clone()).or_else(|| {
+                let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
+                Some(chat.orchestrator_id.clone())
+            });
             let threads = project_id.as_ref().and_then(|project_id| {
                 let threads =
                     client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
@@ -1122,6 +1168,11 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
+            }
+            if std::mem::take(&mut cut)
+                && let Some(thread_id) = thread_id
+            {
+                follow(thread_id);
             }
             if let Some(project_id) = &project_id
                 && let Some(now) = crate::merging::list(&client, project_id)
@@ -2919,7 +2970,54 @@ pub fn edit_settings(s: &mut State) {
 
 #[cfg(test)]
 mod tests {
-    use super::model_name;
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use super::{Update, follow_thread, model_name};
+    use crate::generated::contract::ThreadEvent;
+
+    /// A deploy cuts the connection; what the agent wrote since then still comes.
+    #[test]
+    fn a_chat_connects_again_when_its_connection_ends() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = crate::rpc::Client::new(format!("http://{}", server.local_addr().unwrap()), Some("t".into()));
+        std::thread::spawn(move || {
+            for from in ["1", "2"] {
+                let (mut socket, _) = server.accept().unwrap();
+                let mut request = BufReader::new(socket.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    request.read_line(&mut line).unwrap();
+                    if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                request.read_exact(&mut vec![0; length]).unwrap();
+                let event = format!(r#"{{"_tag":"Rewound","from":"{from}"}}"#);
+                let chunk = format!(r#"{{"_tag":"Chunk","requestId":"1","values":[{event}]}}"#);
+                write!(socket, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{chunk}\n").unwrap();
+            }
+        });
+        let came = RefCell::new(Vec::new());
+        follow_thread(
+            &client,
+            "t",
+            || came.borrow().len() < 2,
+            |update| {
+                if let Update::Event(event) = update
+                    && let ThreadEvent::Rewound { from } = *event
+                {
+                    came.borrow_mut().push(from);
+                }
+                came.borrow().len() < 2
+            },
+        );
+        assert_eq!(*came.borrow(), ["1", "2"]);
+    }
 
     #[test]
     fn model_names_read_like_the_web_app() {
