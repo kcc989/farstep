@@ -43,6 +43,23 @@ const board: Scoreboard = {
   ],
 };
 
+const row = (team: string, playoffseed: string, total: string) => ({
+  team: { displayName: team },
+  stats: Object.entries({ playoffseed, total }).map(([type, displayValue]) => ({
+    type,
+    displayValue,
+  })),
+});
+
+const group = (name: string, size: number) => ({
+  name,
+  standings: {
+    entries: Array.from({ length: size }, (_, index) =>
+      row(`${name} ${size - index}`, String(size - index), `${index}-0`),
+    ),
+  },
+});
+
 describe("cards", () => {
   it("puts a card the clients can read in a tool's output", () => {
     const output = weatherCard("Boston, MA", "F", {
@@ -135,23 +152,6 @@ describe("cards", () => {
   });
 
   it("puts standings in order, and asks for a group when a league is too large", () => {
-    const row = (team: string, playoffseed: string, total: string) => ({
-      team: { displayName: team },
-      stats: Object.entries({ playoffseed, total }).map(([type, displayValue]) => ({
-        type,
-        displayValue,
-      })),
-    });
-
-    const group = (name: string, size: number) => ({
-      name,
-      standings: {
-        entries: Array.from({ length: size }, (_, index) =>
-          row(`${name} ${size - index}`, String(size - index), `${index}-0`),
-        ),
-      },
-    });
-
     const small = { name: "League", children: [group("East", 2), group("West", 2)] };
 
     expect(standingsText("x", small, "west 1")).toBe(
