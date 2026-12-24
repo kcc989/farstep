@@ -1439,6 +1439,10 @@ This project is shared, so it has no general memory: use only the project scope,
                   ? ""
                   : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
+            {
+              key: "reviews",
+              text: repos === "" ? "" : ReviewAgents.guide(yield* reviews.agents),
+            },
             ...(models === null ? [] : [{ key: "models", text: ThreadSetup.modelGuide(models) }]),
             ...art.guide,
             ...mem,
@@ -3532,6 +3536,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** The change that this thread runs to prove it, or null. */
         changeRunBy: (threadId: string) => reviews.runBy(threadId),
+
+        /** An agent asks for a review of a thread's change. */
+        requestReview: (threadId: ThreadId) => reviews.request(threadId),
 
         startReview: (threadId: ThreadId, agentId: string | null) =>
           reviews.startNow(threadId, agentId),

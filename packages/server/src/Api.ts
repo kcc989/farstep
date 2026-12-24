@@ -2328,6 +2328,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ];
         });
 
+        const reviewAgents = project
+          .reviewAgents()
+          .pipe(Effect.map((list) => list.filter((agent) => agent.enabled)));
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
@@ -2377,6 +2381,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
+          reviewAgents,
+          requestReview: (id) => project.requestReview(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
               Effect.flatMap((found) => found.stub.checks(repository, [sha])),
@@ -2625,6 +2631,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
             cli: props.threadId !== undefined,
+            reviews:
+              (self.kind === "worker" || self.kind === "orchestrator") &&
+              (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
             explains: self.kind === "reviewer" && (yield* project.explains(threadId)),

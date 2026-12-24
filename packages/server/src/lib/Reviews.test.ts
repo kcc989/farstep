@@ -146,7 +146,11 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     files = paths;
   };
 
-  return { reviews, stored, push, answer, list, sent, asked, waits, touch };
+  const be = (state: ThreadSummary["state"]) => {
+    thread = { ...thread, state };
+  };
+
+  return { reviews, stored, push, answer, list, sent, asked, waits, touch, be };
 };
 
 it("sends high findings back and closes them when the fix holds", async () => {
@@ -242,6 +246,42 @@ it("starts nothing with an agent that is off, also when it waits for a fix", asy
     expect(await run(reviews.startNow(author, agent))).toContain("is off");
 
   expect(sent).toHaveLength(1);
+});
+
+it("lets an agent start a missing review, but not one that is off or has a result", async () => {
+  const { reviews, sent, push, answer, touch, list } = await project(VERIFIER);
+
+  // A change to documents alone was left out: an agent can still ask for it.
+  touch(["README.md"]);
+  await push("a1", "p1");
+  expect(sent).toHaveLength(0);
+  expect(await run(reviews.request(author))).toEqual({ starts: "now" });
+  expect(await list()).toMatchObject([{ state: "running" }]);
+  expect(sent).toHaveLength(1);
+
+  // It runs already, and later it has a result for this commit.
+  await run(reviews.request(author));
+  await answer({ summary: "Works.", findings: [], proof: [played()] });
+  await run(reviews.request(author));
+  expect(sent).toHaveLength(1);
+
+  await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
+  expect(await run(reviews.request(author))).toMatchObject({ starts: "no" });
+});
+
+it("keeps an agent's request until the turn of the thread ends", async () => {
+  const flow = await project(VERIFIER);
+
+  flow.touch(["README.md"]);
+  await flow.push("a1", "p1");
+  flow.be("Working");
+  expect(await run(flow.reviews.request(author))).toEqual({ starts: "later" });
+  await run(flow.reviews.advance(author));
+  expect(flow.sent).toHaveLength(0);
+
+  flow.be("Idle");
+  await run(flow.reviews.advance(author));
+  expect(flow.sent).toHaveLength(1);
 });
 
 it("ties proof to one commit and sends failed scenarios back", async () => {

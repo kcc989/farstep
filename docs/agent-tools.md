@@ -12,6 +12,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                 |
 | `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                 |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                            |
+| `change_review`                                                                | Start a review, only when a review agent is on ([review-agents.md](review-agents.md)). Never asks the owner.   |
 | `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                              |
 | `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.                                   |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |

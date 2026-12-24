@@ -19,6 +19,22 @@ only when an agent for it is on.
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread, and its gear opens the setting.
 
+## What the thread's agent knows and can do
+
+The prompt of the project chat and of each thread says which review agents are on
+(`ReviewAgents.guide`). With none, it says that no review runs, and that the agent must not wait
+for one or ask the owner for one. The merge card then does not mention a missing review.
+
+With one on, the agent has the tool `change_review` and starts a review itself, with no question to
+the owner. Reviews start by themselves, so this is for one that crashed or was left out:
+
+- A commit that has a result is not reviewed again, and the 3 rounds are not counted anew.
+- While the thread works, the request waits until its turn ends.
+- The path patterns of an agent still count.
+
+When a merge rule needs proof and nothing else is missing, `change_merge` starts the verifier. The
+owner gets a card only when the verifier is off, or ran and did not pass.
+
 ## The loop
 
 1. A thread ends a turn with a change: a change request on a stored repository, or its own

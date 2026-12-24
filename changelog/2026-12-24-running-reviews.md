@@ -5,3 +5,7 @@ watch the review. The gear beside it opens the setting that turns review agents 
 
 With no review agent on, nothing asks for a review: "Run a review" and "Check that it works" show only
 when an agent for them is on. An agent that you turn off starts no more reviews.
+
+Your agent now starts a missing review itself and does not ask you to do it. When the merge rule needs
+proof that a change works, the agent gets it from the Verifier before it asks you anything. With no
+review agent on, the agent does not talk about reviews or ask you to start one.

@@ -98,6 +98,7 @@ const merge = (over: Partial<Merge>) =>
       commit: SHA,
       checks: "success",
       reviews: [review({})],
+      reviewable: true,
       queued: true,
       ...over,
     },
@@ -116,6 +117,11 @@ it("recommends a merge only when a review found nothing in this commit", () => {
     { checks: "pending" as const },
   ])
     expect(merge(over).once.recommended).toBeUndefined();
+});
+
+it("tells of a missing review only when the project has a review agent on", () => {
+  expect(merge({ reviews: [] }).facts[1]?.text).toBe("No review ran");
+  expect(merge({ reviews: [], reviewable: false }).facts).toHaveLength(1);
 });
 
 it("says that a review crashed, and that a merge waits for its checks", () => {

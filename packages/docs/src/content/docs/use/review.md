@@ -23,6 +23,8 @@ A review agent reads each new commit of a thread's change and lists what is wron
 
 While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
 
+Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
+
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
 Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, turn off **Fix high findings** in the agent's settings.

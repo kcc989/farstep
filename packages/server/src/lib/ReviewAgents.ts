@@ -148,6 +148,38 @@ export const next = (
   return state === "WaitingOnYou" ? "wait" : "ask";
 };
 
+/**
+ * `next` for a review that an agent asked for: one that crashed or was left out runs again. A
+ * result for this commit stands, so asking twice costs nothing and starts no loop.
+ */
+export const nextAsked = (
+  agent: Parameters<typeof next>[0],
+  stored: Stored | null,
+  change: Parameters<typeof next>[2],
+  state: ThreadSummary["state"],
+  now: number,
+): Step => {
+  const step = next(agent, stored, change, state, now);
+
+  const noResult =
+    stored !== null &&
+    stored.head === change.head &&
+    !isRunning(stored, now) &&
+    // A record that says "running" for too long is a lost review.
+    stored.state !== "done";
+
+  return step === "wait" && agent.enabled && !BUSY.includes(state) && noResult ? "start" : step;
+};
+
+/** What agents know about reviews, so that they start one themselves and never ask for one. */
+export const guide = (agents: ReadonlyArray<ReviewAgent>) => {
+  const on = agents.filter((agent) => agent.enabled);
+
+  return on.length === 0
+    ? "# Reviews\nThis project has no review agent on, so no review of a change runs. Do not wait for one, do not say that one runs or is missing, and never ask the owner to start one or to turn one on. The checks and your own tests show that a change works."
+    : `# Reviews\nThese review agents look at each change by themselves when its thread ends a turn: ${on.map((agent) => agent.name).join(", ")}. Serious findings go back to that thread. When a review is missing or did not finish, start it yourself with \`change_review\`. Never ask the owner to start a review.`;
+};
+
 /* ---------- The result ---------- */
 
 /** Findings that one review may hold. */
