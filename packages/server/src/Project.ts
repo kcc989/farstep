@@ -67,7 +67,7 @@ import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
-import type { MergeAllowed, MergeGrant, MergeRule } from "@farstep/contract/Merge";
+import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
@@ -1950,6 +1950,40 @@ This project is shared, so it has no general memory: use only the project scope,
 
       mergeRunner.run = merges.advance;
 
+      /**
+       * A person said yes to a merge: every chat with an open card about it has its answer.
+       * `asker` is the chat whose card they pressed. With `now`, the change's own thread merges
+       * already: a turn there would keep it open after the merge.
+       */
+      const answerCards = (
+        threadId: ThreadId,
+        repository: string | null,
+        { asker, now = false }: { readonly asker?: ThreadId; readonly now?: boolean } = {},
+      ) =>
+        Effect.gen(function* () {
+          const waiting = (yield* summaries)
+            .filter((thread) => thread.state === "WaitingOnYou")
+            .map((thread) => thread.id);
+
+          const chats = new Set([(yield* info).orchestratorId, threadId, ...waiting]);
+
+          if (asker !== undefined) chats.add(asker);
+
+          yield* Effect.forEach(
+            chats,
+            (chat) =>
+              threads
+                .getByName(chat)
+                .mergeAnswered(threadId, repository, !now || chat !== threadId)
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("project: a merge card stays open", cause),
+                  ),
+                ),
+            { concurrency: "unbounded", discard: true },
+          );
+        });
+
       /* ---------- events and automations ---------- */
 
       // The callbacks are made before the automations that they run, so they read them here.
@@ -3383,7 +3417,31 @@ This project is shared, so it has no general memory: use only the project scope,
         grantMerges: (grant: MergeGrant | null) => merges.giveGrant(grant),
 
         queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
-          merges.queue(threadId, repository, allowed),
+          Effect.gen(function* () {
+            const problem = yield* merges.queue(threadId, repository, allowed);
+
+            // A rule can still leave the change to the person.
+            if (problem === null && !MergeAllowed.guards.Rule(allowed))
+              yield* answerCards(threadId, repository);
+
+            return problem;
+          }),
+
+        /** A yes on the card of the chat `asker`. A string is why the queue does not take it. */
+        approveMerge: (asked: MergeQueue.MergeAsked, asker: ThreadId) =>
+          Effect.gen(function* () {
+            const problem = yield* merges.approve(asked);
+
+            if (problem === null) yield* answerCards(asked.threadId, asked.repository, { asker });
+
+            return problem;
+          }),
+
+        mergeAllowed: (threadId: ThreadId, repository: string) =>
+          merges.allowed(threadId, repository),
+
+        /** The thread merges now, not in the queue: the cards about it are answered. */
+        mergeStarted: (threadId: ThreadId) => answerCards(threadId, null, { now: true }),
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),

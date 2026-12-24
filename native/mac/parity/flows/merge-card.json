@@ -1,0 +1,6 @@
+[
+  { "t": 0.4, "type": "tap", "x": 100, "y": 295 },
+  { "t": 2.4, "type": "tap", "key": "ask-appr_merge-0" },
+  { "t": 3.4, "type": "scroll", "x": 1060, "y": 600, "dy": -2000 },
+  { "t": 4.4, "type": "mark", "name": "end" }
+]

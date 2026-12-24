@@ -2466,6 +2466,42 @@ addThread(both, [
   }),
 ]);
 
+/** `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change. */
+const MERGE_CARD = {
+  approvalId: "appr_merge",
+  threadId: ThreadId.make("thr_two"),
+  tool: "mcp__project__change_merge",
+  input: JSON.stringify({ change: "kcc989/farstep#18", title: "Rename the notes endpoint" }),
+  card: ApprovalCards.mergeCard(
+    {
+      title: "Rename the notes endpoint",
+      link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      base: "main",
+      commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+      checks: "success",
+      reviews: [],
+      queued: true,
+    },
+    now,
+  ),
+};
+
+const chatAsks = threads.get(orchestratorId);
+
+if (process.env["FARSTEP_DEV_MERGE"] === "asked" && chatAsks !== undefined) {
+  const { approvalId, card, input, tool } = MERGE_CARD;
+
+  chatAsks.entries.push(
+    Entry.cases.Approval.make({ id: "merge1", at: now - MINUTE, approvalId, tool, input, card }),
+  );
+  chatAsks.summary = {
+    ...chatAsks.summary,
+    state: "WaitingOnYou",
+    waitingReason: card.question,
+    ask: Asks.ofApproval({ approvalId, tool, input, card }),
+  };
+}
+
 /** One whose pull request someone closed on the host without a merge. */
 const closedThere = withChanges(
   summary("thr_closed", "Show the route in the chat", "Idle", 5, {
@@ -2890,6 +2926,62 @@ const threadOf = (threadId: string) => {
 
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
+
+/** Put a thread's change in the merge queue, or take it out. */
+const queueMerge = (threadId: ThreadId, on: boolean) =>
+  Effect.gen(function* () {
+    const { summary: thread } = yield* threadOf(threadId);
+    const all = mergesOf(thread.projectId);
+    const repository = thread.change?.repository ?? "kcc989/farstep";
+    const others = all.queue.filter((item) => item.threadId !== threadId);
+
+    return keepMerges(thread.projectId, {
+      ...all,
+      held: all.held.filter((item) => item.threadId !== threadId),
+      queue: on
+        ? [
+            ...others,
+            {
+              id: `${threadId}:${repository}`,
+              threadId,
+              title: thread.title,
+              repository,
+              state: "waiting",
+              note: "Waits for its place",
+              allowed: MergeAllowed.cases.Person.make({ by: null }),
+              at: Date.now(),
+            },
+          ]
+        : others,
+    });
+  });
+
+/** Answers the open merge card of the project chat, from the card or from a Merge button. */
+const answerMergeCard = (decision: "once" | "always" | "deny", reason?: string) =>
+  Effect.gen(function* () {
+    const { approvalId, card } = MERGE_CARD;
+    const entries = threads.get(orchestratorId)?.entries ?? [];
+
+    const about = entries.filter(
+      (entry) => "approvalId" in entry && entry.approvalId === approvalId,
+    );
+
+    if (about.length !== 1) return;
+
+    if (decision !== "deny") yield* queueMerge(MERGE_CARD.threadId, true);
+
+    yield* append(
+      orchestratorId,
+      Entry.cases.ApprovalDone.make({
+        id: id("e"),
+        at: Date.now(),
+        approvalId,
+        decision,
+        said: reason?.trim() || (card[decision]?.label ?? decision),
+      }),
+    );
+    yield* setState(orchestratorId, "Working");
+  });
 
 /** The person's MCP connections: every project uses all of them, or has a gateway. */
 let connections: ReadonlyArray<McpConnection> = [
@@ -4132,30 +4224,11 @@ const handlers = Api.toLayer({
     ),
   QueueMerge: ({ threadId, on }) =>
     Effect.gen(function* () {
-      const { summary: thread } = yield* threadOf(threadId);
-      const all = mergesOf(thread.projectId);
-      const repository = thread.change?.repository ?? "kcc989/farstep";
-      const others = all.queue.filter((item) => item.threadId !== threadId);
+      const next = yield* queueMerge(threadId, on);
 
-      return keepMerges(thread.projectId, {
-        ...all,
-        held: all.held.filter((item) => item.threadId !== threadId),
-        queue: on
-          ? [
-              ...others,
-              {
-                id: `${threadId}:${repository}`,
-                threadId,
-                title: thread.title,
-                repository,
-                state: "waiting",
-                note: "Waits for its place",
-                allowed: MergeAllowed.cases.Person.make({ by: null }),
-                at: Date.now(),
-              },
-            ]
-          : others,
-      });
+      if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
+      return next;
     }),
   AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
     Effect.sync(() => {
@@ -4493,6 +4566,8 @@ const handlers = Api.toLayer({
     }),
   AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      if (approvalId === MERGE_CARD.approvalId) return yield* answerMergeCard(decision, reason);
+
       const asked = threads
         .get(threadId)
         ?.entries.find((entry) => Entry.guards.Approval(entry) && entry.approvalId === approvalId);

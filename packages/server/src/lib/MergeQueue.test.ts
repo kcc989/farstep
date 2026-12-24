@@ -270,6 +270,20 @@ it("holds an approval to what the person saw", async () => {
   expect((await flow.state()).held[0]?.head).toBe("h2");
 });
 
+it("puts a yes on a card in the queue at once, for the commit on the card", async () => {
+  const flow = project();
+  const threadId = ThreadId.make("a");
+  const card = { threadId, repository: "notes", head: "h1", patch: null };
+  const allowed = () => run(flow.queue.allowed(threadId, "notes"));
+
+  await flow.finish("a", "h1");
+  expect(await run(flow.queue.approve({ ...card, head: "h0" }))).toContain("changed");
+  expect([(await flow.state()).queue.length, await allowed()]).toEqual([0, false]);
+
+  expect(await run(flow.queue.approve(card))).toBeNull();
+  expect([(await flow.state()).queue[0]?.threadId, await allowed()]).toEqual(["a", true]);
+});
+
 it("sends a conflict to the thread, lets others go on, and stops after three repairs", async () => {
   const flow = project();
   const conflict = MergeResult.cases.Conflict.make({ base: "main" });

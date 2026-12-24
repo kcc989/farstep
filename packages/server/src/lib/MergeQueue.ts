@@ -1,4 +1,4 @@
-import type { ThreadId } from "@farstep/contract/Ids";
+import { ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULES,
   grantHolds,
@@ -38,6 +38,16 @@ export interface OpenChange {
   /** Added and removed lines; null when not known. */
   readonly lines: number | null;
 }
+
+/** The change that a card asks to merge, at the commit that the person sees. */
+export const MergeAsked = Schema.Struct({
+  threadId: ThreadId,
+  repository: Schema.String,
+  head: Schema.String,
+  patch: Schema.NullOr(Schema.String),
+});
+
+export type MergeAsked = typeof MergeAsked.Type;
 
 /** What a thread needs to merge one change. */
 export const Ticket = Schema.Struct({
@@ -179,6 +189,10 @@ const WATCH_MS = 60 * 60_000;
 
 const byItself = (allowed: MergeAllowed) =>
   MergeAllowed.guards.Rule(allowed) || MergeAllowed.guards.Grant(allowed);
+
+/** Whether a yes to one commit holds for the change as it is now. */
+const covers = (yes: { readonly head: string; readonly patch: string | null }, now: OpenChange) =>
+  yes.head === now.head || (yes.patch !== null && yes.patch === now.patch);
 
 const isDone = (thread: ThreadSummary) =>
   thread.state === "ReadyForReview" &&
@@ -333,11 +347,7 @@ export const make = (deps: Deps) => {
 
       if (!rests) return yield* note("Waits for its thread");
 
-      if (
-        approved !== null &&
-        approved.head !== change.head &&
-        (approved.patch === null || approved.patch !== change.patch)
-      ) {
+      if (approved !== null && !covers(approved, change)) {
         yield* hold(item, change.head, "It changed after you approved it. Look at it again.");
 
         return false;
@@ -643,6 +653,41 @@ export const make = (deps: Deps) => {
         yield* deps.later(0);
 
         return null;
+      }),
+
+    /**
+     * A person said yes on a card to one commit: put it in the queue. A string is why not, such
+     * as newer work that they did not see.
+     */
+    approve: ({ threadId, repository, head, patch }: MergeAsked) =>
+      Effect.gen(function* () {
+        const thread = yield* deps.thread(threadId);
+        const change = changeOf(thread, repository);
+
+        if (thread === null || change === undefined) return "That thread has nothing to merge.";
+
+        if (!covers({ head, patch }, change)) return "It changed after the card.";
+
+        yield* add(thread, change, MergeAllowed.cases.Approval.make({ head, patch }));
+        yield* deps.later(0);
+
+        return null;
+      }),
+
+    /** Whether a person's yes put this change in the queue already, as it is now. */
+    allowed: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const item = yield* itemAt(idOf(threadId, repository));
+        const change = changeOf(yield* deps.thread(threadId), repository);
+
+        if (item === null || change === undefined || byItself(item.allowed)) return false;
+
+        // While it merges, newer work of the base moves its commit.
+        return (
+          item.state === "merging" ||
+          !MergeAllowed.guards.Approval(item.allowed) ||
+          covers(item.allowed, change)
+        );
       }),
 
     /** A person takes a thread out of the queue: a rule does not put these commits back. */

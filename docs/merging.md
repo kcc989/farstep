@@ -65,6 +65,15 @@ It is always a card when:
 Both hold for the commit that is at the tip then. Later work needs `change_merge` again, which reads
 the words again.
 
+A yes and the queue are one thing, wherever the person says it:
+
+- A yes on a card puts the change in the queue at once (`AnswerApproval` calls `approveMerge`). The
+  agent hears that it need not call `change_merge` again. When the change is not as the card said, the
+  agent calls again, and that asks anew.
+- **Merge** in the Threads panel, in the inbox or on the thread answers the open cards about the change,
+  in every chat of the project that waits for the person (`answerCards`).
+- `change_merge` for a change that a person put in the queue already asks nothing.
+
 ## The queue
 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives the change at the front a ticket, and the
