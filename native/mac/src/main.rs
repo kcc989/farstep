@@ -29,6 +29,7 @@ mod edits;
 mod explain;
 mod export;
 mod files;
+mod first;
 mod generated;
 mod goals;
 mod inbox;
