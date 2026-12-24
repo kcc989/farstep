@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProjectId, ThreadId } from "./Ids.ts";
+import { hasOpenChange } from "./Issue.ts";
 import {
   changesOf,
   compactCommand,
@@ -135,5 +136,15 @@ describe("the changes of a thread", () => {
     expect(then).toMatchObject({ prUrl: pull.url, prHead: pull.head });
     expect(then).not.toHaveProperty("change");
     expect(changesOf(then)).toHaveLength(2);
+  });
+
+  it("have a closed one as open for installed apps, which refuse a state they do not know", () => {
+    const closed = { ...pull, state: "closed" as const };
+    const then = withChanges(thread, [closed]);
+
+    expect(then.changes).toEqual([{ ...pull, closed: true }]);
+    expect(changesOf(then)).toEqual([closed]);
+    expect(hasOpenChange({ ...then, state: "Idle" })).toBe(false);
+    expect(withChanges(then, [pull]).changes).toEqual([pull]);
   });
 });

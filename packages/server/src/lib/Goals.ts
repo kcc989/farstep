@@ -192,6 +192,10 @@ const threadPhase = (thread: ThreadSummary): "running" | "waiting" | "stuck" | "
   return thread.report.outcome === "done" ? "finished" : "stuck";
 };
 
+/** Whether someone closed one of its pull requests without a merge. */
+const isClosed = (thread: ThreadSummary) =>
+  changesOf(thread).some((change) => change.state === "closed");
+
 /** GitHub tells of a merge with a webhook, which can come after the thread closed. */
 const MERGE_NEWS_MS = 2 * 60_000;
 
@@ -219,7 +223,12 @@ const phaseOf = (
 
   const phase = threadPhase(thread);
 
-  return phase === "finished" && hasOpenChange(thread) ? "review" : phase;
+  if (phase !== "finished") return phase;
+
+  if (hasOpenChange(thread)) return "review";
+
+  // Someone closed the pull request without a merge: the work is not in.
+  return isClosed(thread) ? "stuck" : phase;
 };
 
 interface Placed {
@@ -320,6 +329,9 @@ const failureText = ({ issue, thread }: Placed) => {
 
   if (thread === undefined || thread.state === "Resolved")
     return `- ${name}: its thread was closed without a merge.`;
+
+  if (thread.report?.outcome === "done" && isClosed(thread))
+    return `- ${name} (thread ${thread.id}): its pull request was closed without a merge.`;
 
   const said = thread.report?.failureCause ?? thread.report?.summary ?? "";
 

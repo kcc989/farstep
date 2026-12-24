@@ -107,6 +107,7 @@ import * as Box from "./lib/Box.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
+import * as AgyHook from "./lib/AgyHook.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
@@ -117,7 +118,7 @@ import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
-import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
@@ -166,6 +167,7 @@ import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import { beforeMessage, conversationLines, RECENT_ENTRIES, recentOf } from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
+import * as PullNews from "./lib/PullNews.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
 import { isSearchTool } from "@farstep/contract/Web";
@@ -383,6 +385,8 @@ const Meta = Schema.Struct({
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Commands that people ran with `!` since the last turn, with their output, for the next one. */
   ran: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** What happened to its pull requests on their host since the last turn, for the next one. */
+  pullNews: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
@@ -654,6 +658,12 @@ const passedOn = (forwarded: Forwarded | undefined) =>
 const relayedFrom = (source: MessageSource, forwarded: Forwarded | undefined) =>
   source === "person" || forwarded !== undefined ? {} : { relayed: source };
 
+/** What auto mode has to know of a call that the page of an MCP App makes. */
+const pageOf = (server: string): AutoMode.Said => ({
+  from: "app",
+  text: `The page that ${server} shows in this chat makes this call, and not the agent. The person may have pressed a button on it.`,
+});
+
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
   if (item.forwarded !== undefined)
@@ -676,6 +686,9 @@ const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
 
 /** The commands with `!` that a thread keeps for its next turn. */
 const RAN_LIMIT = 10;
+
+/** The news of pull requests that a thread keeps for its next turn. */
+const PULL_NEWS_LIMIT = 10;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -1614,7 +1627,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Variables are read again on each call, so an edit reaches the next command.
           // Antigravity reads the same servers from its own file, with its own key for the
           // URL. It has no permission tool, so it gets no `farstep` server: the gateway
-          // applies the controls to its calls.
+          // applies the controls to its MCP calls, and a hook to the others (lib/AgyHook.ts).
           const agyServers = Object.fromEntries(
             serversOf(current).map((name) => [
               name,
@@ -2316,6 +2329,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       interface Draft {
         readonly title: string;
         readonly body: string;
+        /** The agent asks for it by name: work of a closed pull request then gets a new one. */
+        readonly again?: boolean;
         readonly still: Effect.Effect<boolean, never, RuntimeContext>;
       }
 
@@ -2343,7 +2358,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (other !== null && sameRepo(other.slug, repo.slug)) {
             const pull = yield* host.pull(other.slug, other.number);
 
-            if (pull.head === change.head) return pull.url;
+            if (pull.head === change.head && pull.state !== "closed") return pull.url;
           }
 
           if (draft === null || !(yield* draft.still)) return null;
@@ -2404,6 +2419,37 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           };
         });
 
+      /** Keep what happened to a pull request on its host for the agent's next turn. */
+      const keepPullNews = (text: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          yield* saveMeta({
+            ...current,
+            pullNews: [...(current.pullNews ?? []), text].slice(-PULL_NEWS_LIMIT),
+          });
+        });
+
+      /** A change that the thread has as open, as its host has it now. */
+      const asOnHost = (repo: Repository, known: ThreadChange | undefined) =>
+        Effect.gen(function* () {
+          if (known === undefined || known.state !== "open") return known;
+
+          const found = pullAt([hostOf("system", repo)], known.url);
+
+          if (found === null) return known;
+
+          const pull = yield* found.host.pull(found.slug, found.number);
+          const news = PullNews.newsOf(known, pull, found.host.noun);
+
+          if (news === null) return known;
+
+          yield* noted(news.text);
+          yield* keepPullNews(news.text);
+
+          return { ...known, state: news.state };
+        }).pipe(Effect.catchTag("HostRefused", () => Effect.succeed(known)));
+
       /** Commit, push and propose the work in one repository. */
       const shipOne = (
         current: Meta,
@@ -2415,30 +2461,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           const { repo } = place;
 
-          const known = changesOf(current.summary).find((item) =>
+          const last = changesOf(current.summary).find((item) =>
             sameRepo(item.repository, repo.slug),
           );
 
-          const before: Shipped = { change: known ?? null, problem: null };
+          const unchanged: Shipped = { change: last ?? null, problem: null };
           const kept = yield* shIn(WorkTree.commit(place, branch, current.summary.title));
 
-          if (!/^work$/m.test(kept.output)) return before;
+          if (!/^work$/m.test(kept.output)) return unchanged;
 
           // The owner reads, and the checks test, the work on top of the newest base.
           yield* followBase(current, place);
 
           const work = yield* pushWork(place, branch);
 
-          if (work === null) return before;
+          if (work === null) return unchanged;
 
           if (work.problem !== null)
-            return { ...before, problem: `The push to ${repo.slug} failed: ${work.problem}` };
+            return { ...unchanged, problem: `The push to ${repo.slug} failed: ${work.problem}` };
 
           const { change, patch } = work;
 
-          // A branch keeps its commits after a merge: they are no new change.
-          if (known?.state === "merged" && (known.head === change.head || change.files === 0))
-            return before;
+          const known = isStored(repo) ? last : yield* asOnHost(repo, last);
+          const before: Shipped = { change: known ?? null, problem: null };
+          const again = known?.state === "closed" && draft?.again === true;
+
+          // A branch keeps its commits after a merge or a close: they are no new change.
+          if (!again && PullNews.isOldWork(known, change)) return before;
 
           if (isStored(repo)) {
             yield* kv.put(StoredDiff, diffKey(repo.slug), {
@@ -2451,7 +2500,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return yield* pullFor(repo, change, known, named, draft).pipe(
             Effect.map((url): Shipped => ({
-              change: url === null ? null : { ...change, url },
+              change: url !== null ? { ...change, url } : known?.state === "closed" ? known : null,
               problem: null,
             })),
             Effect.catchTag("HostRefused", (refused) =>
@@ -3375,7 +3424,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears)
               turn = {
                 ...turn,
-                prefix: `${turn.prefix ?? ""}${ShellCommand.block(now.ran ?? [])}`,
+                prefix: `${turn.prefix ?? ""}${PullNews.block(now.pullNews ?? [])}${ShellCommand.block(now.ran ?? [])}`,
               };
 
             const news = hears ? (now.reacted ?? []) : [];
@@ -3398,6 +3447,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
               ran: hears ? [] : (now.ran ?? []),
+              pullNews: hears ? [] : (now.pullNews ?? []),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
@@ -3686,7 +3736,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
-        judge: (tool, input, answers) =>
+        unattended: meta.pipe(Effect.map(({ summary }) => summary.kind === "reviewer")),
+        judge: (tool, input, answers, app) =>
           Effect.gen(function* () {
             const binding = yield* ai.raw;
             const id = yield* ai.id;
@@ -3721,7 +3772,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 repositories: (current.context?.repositories ?? []).map(
                   (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
                 ),
-                said: [...chatRecord.said, ...woken],
+                said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
                 actions: chatRecord.actions,
                 ...answers,
               },
@@ -4149,16 +4200,84 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* markMerged(change);
         });
 
-      /** One change is in. The others of the thread may still wait. */
-      const markMerged = (change: ThreadChange) =>
+      /** One change is in, with the commit that its host names. The others may still wait. */
+      const markMerged = (change: ThreadChange, head = change.head) =>
         Effect.gen(function* () {
-          const summary = yield* editChange(change.repository, { state: "merged" });
+          const merged = { state: "merged" as const };
+
+          const summary = yield* editChange(
+            change.repository,
+            head === undefined ? merged : { ...merged, head },
+          );
 
           yield* noted(
             changesOf(summary).length > 1
               ? `Merged the change to ${change.repository}.`
               : "Merged.",
           );
+        });
+
+      /** Someone merged, closed or opened a pull request again on its host: follow that. */
+      const followPull = (asked: ThreadChange, pull: Pull, noun: string) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          // The host took its time: the thread can have another change by now.
+          const change = changesOf(summary).find((item) => item.url === asked.url);
+          const news = change === undefined ? null : PullNews.newsOf(change, pull, noun);
+
+          // A merge that Farstep does itself says how it ends.
+          if (change === undefined || news === null || summary.state === "Landing") return;
+
+          if (news.state === "merged") yield* markMerged(change, pull.head);
+          else {
+            yield* editChange(change.repository, { state: news.state, head: pull.head });
+            yield* noted(news.text);
+          }
+
+          yield* keepPullNews(news.text);
+
+          const now = yield* meta;
+
+          const next = PullNews.nextOf(
+            news,
+            now.summary,
+            now.turn !== null || now.queue.length > 0,
+          );
+
+          if (next === "land") yield* closeLanded;
+
+          if (next === "ReadyForReview" || next === "Idle") yield* setState(next);
+
+          if (news.state === "open" && autoFixes(now.summary)) yield* autoFixArm.run;
+        });
+
+      let askedHostsAt = 0;
+
+      /**
+       * Read from their hosts what became of the thread's pull requests. `told`: a webhook says
+       * that something changed. Without one, a look a moment ago is enough.
+       */
+      const lookAtPulls = (told: boolean) =>
+        Effect.gen(function* () {
+          if (!told && Date.now() - askedHostsAt < PullNews.LOOK_MS) return;
+
+          askedHostsAt = Date.now();
+
+          const current = yield* meta;
+          const hosts = hostsFor("system", current);
+
+          for (const change of changesOf(current.summary)) {
+            const found = change.state === "merged" ? null : pullAt(hosts, change.url);
+
+            if (found !== null)
+              yield* found.host.pull(found.slug, found.number).pipe(
+                Effect.flatMap((pull) => followPull(change, pull, found.host.noun)),
+                Effect.catchTag("HostRefused", (refused) =>
+                  Effect.logWarning(`thread: ${found.slug} not read`, refused.message),
+                ),
+              );
+          }
         });
 
       /** What became of one change: "waiting" is for its host, "stopped" ends the merge. */
@@ -4741,11 +4860,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails${changesOf(now.summary).length > 1 ? ` in ${repository}` : ""}.`;
 
           return yield* Match.valueTags(decision, {
-            // Someone merged it on the host.
-            Stop: ({ reason }) =>
-              (reason === "merged" ? markMerged(change) : Effect.void).pipe(
-                Effect.as("stop" as const),
-              ),
+            // Someone merged or closed it on the host.
+            Stop: () => followPull(change, pull, host.noun).pipe(Effect.as("stop" as const)),
             Wait: (wait) => keep(wait.seen).pipe(Effect.as("again" as const)),
             GiveUp: (giveUp) =>
               Effect.gen(function* () {
@@ -5304,9 +5420,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
           approvals.answer(approvalId, decision, reason),
 
-        /** Claude Code's permission prompt tool: may this call run? */
+        /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
-          approvals.gate(Approvals.claudeKey(toolName), input),
+          Effect.gen(function* () {
+            if (!toolName.startsWith(AgyHook.PREFIX))
+              return yield* approvals.gate(Approvals.claudeKey(toolName), input);
+
+            const call = AgyHook.callOf(toolName.slice(AgyHook.PREFIX.length), input);
+
+            // `mcpBridge` gates the calls to these servers.
+            const bridged = call.server !== null && serversOf(yield* meta).includes(call.server);
+
+            return call.tool === null || bridged
+              ? ({ ok: true } as const)
+              : yield* approvals.gate(call.tool, call.input);
+          }),
 
         /** The connected servers that Claude Code's programs can call; none when code mode is off. */
         programServers: () =>
@@ -5382,7 +5510,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const info =
               choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
 
-            // Claude Code asks `permit` before each call. Antigravity has no such step, so
+            // Claude Code asks `permit` before each call. Antigravity's hook leaves these out, so
             // the controls are applied here: a tool that is off is not listed, and each call
             // passes the gate.
             const gated = info?.provider === "antigravity-subscription";
@@ -5804,6 +5932,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             });
           }),
 
+        lookAtPulls,
+
         /** Another change went into the repository: this one is behind until its next turn or its merge. */
         baseMoved: (repository: string) =>
           Effect.gen(function* () {
@@ -5855,12 +5985,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `git push -q base HEAD:${quote(storedPrimary(current)?.defaultBranch ?? "main")} 2>&1 && echo pushed-default || true`,
             );
 
-            yield* setChanges(changes);
+            const probed = yield* setChanges(changes);
+
             yield* setState("ReadyForReview");
 
             return {
               threadId: current.summary.id,
-              change: changes.find((change) => change.url === null) ?? null,
+              change: probed.change ?? null,
               files: seen.output.split("\n").filter((line) => line !== ""),
               defaultBranchOpen: direct.output.includes("pushed-default"),
               readyMs,
@@ -5976,7 +6107,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const known = changesOf(current.summary);
 
             const shipped = yield* Effect.forEach(allowed, (place) =>
-              shipOne(current, branch, place, null, { title, body, still: Effect.succeed(true) }),
+              shipOne(current, branch, place, null, {
+                title,
+                body,
+                again: true,
+                still: Effect.succeed(true),
+              }),
             );
 
             const opened = shipped.flatMap(({ change }) => (change === null ? [] : [change]));

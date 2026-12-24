@@ -339,6 +339,10 @@ export type ProjectPatch = {
   ]?: ProjectInfo[K];
 };
 
+/** How often a look at the threads asks the Git hosts about their pull requests, and how many. */
+const PULLS_LOOK_MS = 2 * 60_000;
+const PULLS_LOOK_LIMIT = 50;
+
 /** How far each of a thread's changes is, to see that one moved. */
 const standOf = (summary: ThreadSummary) =>
   changesOf(summary)
@@ -1971,6 +1975,8 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* noteGithub([], githubOf((yield* info).repositories));
       });
 
+      let pullsLookedAt = 0;
+
       /** Something happened in this project: what Farstep itself does then, and the automations. */
       const emit = (
         draft: EventDraft,
@@ -2996,6 +3002,45 @@ This project is shared, so it has no general memory: use only the project scope,
               threadId: thread.id,
               facts: { ...draft.facts, from: "team" },
             });
+
+            // Merged, closed or opened again there: the thread reads it for itself.
+            if (draft.name !== "change.updated")
+              yield* threads.getByName(thread.id).lookAtPulls(true);
+          }),
+
+        /**
+         * Someone looks at the threads: let those with an open pull request ask its host what
+         * became of it. Not every host has a webhook, and a delivery can get lost.
+         */
+        lookAtPulls: () =>
+          Effect.gen(function* () {
+            if (Date.now() - pullsLookedAt < PULLS_LOOK_MS) return;
+
+            pullsLookedAt = Date.now();
+
+            const open = (yield* summaries)
+              .filter(
+                (item) =>
+                  item.kind === "worker" &&
+                  item.state !== "Resolved" &&
+                  changesOf(item).some((change) => change.state === "open" && change.url !== null),
+              )
+              .toSorted((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, PULLS_LOOK_LIMIT);
+
+            yield* Effect.forEach(
+              open,
+              (item) =>
+                threads
+                  .getByName(item.id)
+                  .lookAtPulls(false)
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("pull requests not read", cause),
+                    ),
+                  ),
+              { concurrency: 4, discard: true },
+            );
           }),
 
         previewKeys: () => previewKeyList,

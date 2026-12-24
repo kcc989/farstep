@@ -7,7 +7,7 @@ use crate::app::{Route, State, Voice, answer_approval, cancel_voice, flip_detail
 use crate::beside::{go, keys_side, on_side};
 use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ThreadState};
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
-use crate::ui::parts::pick_thread_model;
+use crate::model_menu::{self, Place};
 use crate::ui::thread::{start_deny, start_edit};
 
 /// The oldest question in the thread on show that has no answer yet.
@@ -80,7 +80,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
 
 /// The keys that work also while the person types, on the side that has them.
 pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    on_side(s, keys_side(s), |s| first_here(s, ev, tx))
+    model_menu::key(s, ev, tx) || on_side(s, keys_side(s), |s| first_here(s, ev, tx))
 }
 
 fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -107,7 +107,7 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         },
         Key::Command('\'') if chat => flip_detail(s),
         Key::Command('\\') if chat => crate::review::toggle(s),
-        Key::Command('.') if chat && !ev.mods.shift => pick_thread_model(s, tx),
+        Key::Command('.') if chat && !ev.mods.shift => model_menu::toggle(s, Place::Chat),
         Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
             let by = if ev.key == Key::Up { -1 } else { 1 };
             if let Some(route) = on_side(s, false, |s| neighbor(s, by)) {

@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
 import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
+import * as AgyHook from "../lib/AgyHook.ts";
 import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as ShellText from "../lib/ShellText.ts";
@@ -581,8 +582,7 @@ const antigravity: CliSpec = {
   joinsPieces: true,
   chat: null,
   runningCost: false,
-  // No agy flag for tool rules is confirmed yet, so its limits reach it only through
-  // the system prompt's Controls section (asked of the model, not enforced).
+  // It has no flag for tool rules: its hook asks the thread before each call (lib/AgyHook.ts).
   command: ({ prompt, model, systemPrompt, sessionId }) => [
     "agy",
     "-p",
@@ -600,7 +600,7 @@ const antigravity: CliSpec = {
       ? host
           .sh(
             // The servers go in after the sign-in files, which may hold a config of their own.
-            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL}`,
+            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL} && ${AgyHook.INSTALL}`,
           )
           .pipe(Effect.as({}))
       : Effect.fail(new AdapterError({ message: "wrong grant for Antigravity", retryable: false })),
