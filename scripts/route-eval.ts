@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
+import { revisionOf, suiteOf } from "./offline-eval/revision.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Reply, type Verdict } from "./route-eval/score.ts";
 import { answer, type Caller, type Handoff, isLast, toolsOf } from "./route-eval/tools.ts";
@@ -426,4 +427,9 @@ report.push(
 
 console.log(report.join("\n"));
 
-if (out !== "") writeFileSync(out, JSON.stringify({ backend, model, repeat, runs }, null, 2));
+if (out !== "") {
+  // Names what was tested, for a comparison of saved results (docs/offline-eval.md).
+  const tested = { revision: revisionOf(join(import.meta.dirname, "..")), suite: suiteOf("route") };
+
+  writeFileSync(out, JSON.stringify({ backend, model, repeat, ...tested, runs }, null, 2));
+}
