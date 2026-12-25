@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Left, leftAfter, mayTell } from "./BackgroundWork.ts";
+import { type Left, leftAfter, mayTell, staysFor } from "./BackgroundWork.ts";
 
 const after = (requestId: string, before: Left | null = null, outcome: string | null = null) =>
   leftAfter({ requestId, before, waits: true, outcome });
@@ -31,5 +31,22 @@ describe("leftAfter", () => {
     expect(after("bg:1", before)).toEqual(before);
     // The work was reported as done before: a server is all that is left.
     expect(after("bg:1", null)).toBeNull();
+  });
+});
+
+const hours = (busy: boolean, waits: boolean, awaited: boolean) =>
+  staysFor({ busy, waits, awaited }) / 3_600_000;
+
+describe("staysFor", () => {
+  it("keeps the workspace for what the agent waits for, busy or not", () => {
+    expect(hours(false, true, true)).toBe(6);
+    expect(hours(true, true, true)).toBe(6);
+  });
+
+  it("stops sooner when nobody waits for what runs", () => {
+    expect(hours(true, true, false)).toBe(2);
+    expect(hours(true, false, false)).toBe(2);
+    expect(hours(false, true, false)).toBe(0.5);
+    expect(hours(false, false, false)).toBe(0);
   });
 });

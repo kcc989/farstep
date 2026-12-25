@@ -91,7 +91,7 @@ when each task ends; whether the answers are good is for a reader. It runs only 
 
 The check `background` runs the real Claude Code in a workspace, with `scripts/stand-in-model.cjs` as
 its model. It needs no key and costs no model use. It shows what happens between two turns: a command
-in the background that ends, a message at that time, and a workspace that stops. It takes about 12
+in the background that ends, a message at that time, and a workspace that stops. It takes about 16
 minutes and runs only when it is named: `{"checks":[{"name":"background"}]}`.
 
 ## The test guard

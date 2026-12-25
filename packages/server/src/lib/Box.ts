@@ -141,6 +141,19 @@ export const IDLE_MS = 5 * 60 * 1000;
 const PLATFORM_IDLE_MS = 15 * 60 * 1000;
 
 /**
+ * Give a running container its idle time. The platform forgets it when the Durable Object restarts
+ * (a deploy, or some quiet minutes), and then stops the container seconds after the next call. So
+ * an object that starts must do this, also when it does nothing else with the container.
+ */
+export const keepUp = (box: ContainerClient) =>
+  Effect.gen(function* () {
+    if (yield* box.running) yield* box.setInactivityTimeout(PLATFORM_IDLE_MS);
+  }).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.catchCause((cause) => Effect.logWarning("workspace idle timeout not set", cause)),
+  );
+
+/**
  * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
  * round. It is long enough for the save after the turn.
  */
@@ -235,10 +248,7 @@ export const startTimed = (
       );
     }
 
-    // Set on every call: a restarted Durable Object starts without a timeout.
-    yield* box
-      .setInactivityTimeout(PLATFORM_IDLE_MS)
-      .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
+    yield* keepUp(box);
 
     const t2 = Date.now();
 
