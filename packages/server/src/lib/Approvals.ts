@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
 import * as ApprovalCards from "./ApprovalCards.ts";
-import type { Answered, Opinion } from "./AutoMode.ts";
+import { CALL_LIMIT, type Answered, type Opinion } from "./AutoMode.ts";
 import type * as Kv from "./Kv.ts";
 import { MergeAsked } from "./MergeQueue.ts";
 import { isSafe } from "./SafeCalls.ts";
@@ -81,7 +81,13 @@ export type Verdict = { readonly ok: true } | { readonly ok: false; readonly mes
 
 export type Decision = "once" | "always" | "deny";
 
-/** How much of a call's input is kept for the question: the person reads what they say yes to. */
+/**
+ * How much of a call's input is kept for the question. The person must be able to read all that
+ * they say yes to, so it is no less than what auto mode checks.
+ */
+const SHOWN_LIMIT = CALL_LIMIT;
+
+/** The longest input that an approval is for word for word, and the longest plan. */
 const INPUT_LIMIT = 40_000;
 
 /** Questions of one chat that may wait for the owner before `approve` adds no more. */
@@ -254,9 +260,9 @@ const grantFor = (tool: string, input: string) =>
 
 /** The part of an input that the owner sees, which says so when there is more. */
 const shownOf = (input: string) =>
-  input.length <= INPUT_LIMIT
+  input.length <= SHOWN_LIMIT
     ? input
-    : `${input.slice(0, INPUT_LIMIT)}\n… ${input.length - INPUT_LIMIT} more characters are not shown.`;
+    : `${input.slice(0, SHOWN_LIMIT)}\n… ${input.length - SHOWN_LIMIT} more characters are not shown.`;
 
 /** What one yes to the page of an MCP App allows. Not good for a call of the agent. */
 const appGrant = (app: string, name: string, input: string) =>
@@ -731,7 +737,7 @@ export const stillAsks = (questions: ReadonlyArray<string>) =>
 
 /** Auto mode could not read a call. The agent can make it shorter, and the owner cannot. */
 const TOO_LONG =
-  "Farstep did not run this call: it is too long to check. The owner was not asked, because you can solve this yourself. Write files with your edit tool, one file for each call, and keep shell commands short. If the call cannot be made shorter, go on without it and say so at the end.";
+  "Farstep did not run this call: it is too long to check. The owner was not asked, because you can solve this yourself. Write new files and change existing ones with your edit tool, not with a script that holds the text, and keep shell commands short. If the call cannot be made shorter, go on without it and say so at the end.";
 
 /** No model answered. Most often they are busy for a minute. */
 const NO_ANSWER =

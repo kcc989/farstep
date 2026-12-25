@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Approvals from "./Approvals.ts";
-import type { Opinion } from "./AutoMode.ts";
+import { CALL_LIMIT, type Opinion } from "./AutoMode.ts";
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   // SAFETY: the runtime context is only for the Durable Object's own calls.
@@ -207,6 +207,16 @@ describe("auto mode", () => {
     await answer("once");
 
     expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+  });
+
+  it("shows the person all of the longest call that it can stop", async () => {
+    const { approvals, asked } = setup({}, STOP);
+    const command = `psql $PROD -c '${"x".repeat(CALL_LIMIT - 100)}'; echo end`;
+
+    await run(approvals.gate("bash", JSON.stringify({ command })));
+
+    expect(asked[0]?.card?.code).toBe(command);
+    expect(asked[0]?.input).toContain("echo end");
   });
 
   it("sends a call that is too long back to the agent, and asks nobody", async () => {
