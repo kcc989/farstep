@@ -171,6 +171,7 @@ import {
 } from "./lib/Props.ts";
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
+import * as CheckPlan from "./lib/CheckPlan.ts";
 import * as Checkpoints from "./lib/Checkpoints.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
@@ -702,6 +703,11 @@ const SHOWN_KEY = "shown";
 
 /** What the verifier's change touches, read at the same time. */
 const FACTS_KEY = "change-facts";
+
+/** The verifier's check plan for its turn, and what came of it. */
+const PLAN_KEY = "check-plan";
+
+const NO_PLAN = "Your task asks for no check plan. Do the wide run, as your role says.";
 
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
@@ -1962,6 +1968,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(
           Effect.catchCause((cause) => Effect.logWarning("thread: base not taken in", cause)),
         );
+
+      /** What the checkout said about the verifier's change. */
+      const changeFacts = kv
+        .get(Acceptance.Facts, FACTS_KEY)
+        .pipe(Effect.map(Option.getOrElse((): Acceptance.Facts => ({ skill: true, files: [] }))));
+
+      /** The check plan of the turn that runs, or null when its run tries none. */
+      const planOf = ({ context, turn }: Meta) =>
+        context?.review?.plan !== true || turn === null
+          ? Effect.succeed(null)
+          : kv
+              .get(CheckPlan.Kept, PLAN_KEY)
+              .pipe(
+                Effect.map((kept) =>
+                  Option.isSome(kept) && kept.value.run === turn.requestId
+                    ? kept.value
+                    : CheckPlan.fresh(turn.requestId),
+                ),
+              );
 
       /** Show a reviewer the commit of its turn. A workspace that started again shows it again. */
       const showReviewed = (started: boolean) =>
@@ -7546,6 +7571,41 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
+        /** Take the verifier's check plan. A string is why it was not taken. */
+        takePlan: (given: CheckPlan.Plan) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const kept = yield* planOf(current);
+
+            if (kept === null) return NO_PLAN;
+
+            const fast = yield* fastDecisions(current);
+
+            const likely =
+              fast.routes || fast.results
+                ? yield* SystemOne.shows(SystemOne.runOn(ai), given.claims)
+                : null;
+
+            const step = CheckPlan.takePlan(kept, given, (yield* changeFacts).files, likely);
+
+            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
+
+            return step.problem;
+          }),
+
+        takePlanResults: (given: CheckPlan.Results) =>
+          Effect.gen(function* () {
+            const kept = yield* planOf(yield* meta);
+
+            if (kept === null) return NO_PLAN;
+
+            const step = CheckPlan.takeResults(kept, given, Date.now());
+
+            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
+
+            return step.problem;
+          }),
+
         /** What the verifier must play, or why its result cannot be taken now. */
         proofFor: (given: Acceptance.Submission) =>
           Effect.gen(function* () {
@@ -7558,12 +7618,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (Option.isNone(saved))
               return proofRefused("The acceptance checks were not read yet.");
 
-            const facts = Option.getOrElse(
-              yield* kv.get(Acceptance.Facts, FACTS_KEY),
-              (): Acceptance.Facts => ({ skill: true, files: [] }),
-            );
+            const facts = yield* changeFacts;
+            const plan = yield* planOf(yield* meta);
 
-            const problem = Acceptance.submissionProblem(saved.value, given, facts.files);
+            const problem =
+              (plan === null ? null : CheckPlan.proofProblem(plan, given)) ??
+              Acceptance.submissionProblem(saved.value, given, facts.files);
 
             if (problem !== null) return proofRefused(problem);
 
@@ -7580,6 +7640,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   repository: target.repository.slug,
                   /** The project does not say yet how to run it. */
                   newSkill: !facts.skill,
+                  /** The check plan that it played before, to compare. */
+                  plan: plan === null ? null : CheckPlan.playedOf(plan),
                 }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,

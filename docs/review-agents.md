@@ -298,6 +298,52 @@ proportion.
 
 It runs on the model of the project's threads. Pick another one in its settings.
 
+## The check plan
+
+The wide run above does the same for a new label and for a new editor. A check plan fits the change:
+the verifier lists what must be true now (claims), and for each claim the cheapest check that would
+show it if it were false. That is one test, one command, one picture or the steps of a person.
+
+It is **on trial** (`lib/CheckPlan.ts`). In each project, 20 changes get both: first the plan, then
+the wide run as always, in the same turn. Only the wide run is the proof, so a poor plan harms nothing.
+A run of these changes takes longer.
+
+**Which changes.** The first run of a change, when Farstep starts it. A run for a fix, one that a person
+or an agent asked for, and these changes get the wide run only (`wideOnly`):
+
+- A path that has to do with sign-in, permissions, secrets, payments, merges, stored data or dependencies.
+- More than 40 files, or files that Farstep could not read.
+
+**What Farstep refuses.** `plan_submit` takes the plan and `plan_result` its results. A plan is refused when
+
+- a changed file is in no claim (documents, tests and settings of tools do not count),
+- a file of a page has only claims about rules, or
+- the check cannot show the claim: what a person sees needs a picture or the steps, and what a person
+  does needs the steps or a command.
+
+A result needs output or a picture. A test that passed counts only with the output of how it fails on
+the code before the change. A claim that failed must come back in the wide run with the same id. After 4
+refused calls the plan is left out, so that it never holds up the wide run.
+
+**The comparison.** The project keeps for each change what the plan found, what only the wide run found,
+and the time of both (`check-plan-trial` in `lib/Reviews.ts`). The summary of the run has one sentence
+about it. `settings_read` in the project chat shows the numbers at any time. After change 20 the plan
+stops, and the project chat tells the owner the result. If the plan should replace the wide run then, that
+is a change of the code.
+
+**System One.** When one of the person's fast decisions is on, the small model gets one question for each
+claim: if this claim were false, would its check show it? The trial only keeps the answer. Nothing
+depends on it, because nobody has tested the model on code yet ([system-one.md](system-one.md)).
+
+**What the numbers do not say.** One agent plays both parts, so what it saw in the plan can help the wide
+run, and the wide run starts with an app that already runs. Thus its time looks shorter than it is
+alone. Twenty changes show a plan that often misses faults. They do not show that it never does.
+
+`scripts/verify-eval.ts --plan` plays both parts on the changes with planted faults, and counts what the
+plan alone found and refused. Four of them were played on 2026-12-25, with Claude in place of the project's
+model: the plan found both faults and refused neither of the two right changes. That shows that an agent
+can follow the plan, not how often a plan misses something.
+
 ## Merge
 
 `change_merge` refuses while a scenario failed or a high finding is open (`mergeProblem`). While a review runs, the merge queue waits for it. The
@@ -329,5 +375,5 @@ then stops, and an agent that reads goes on. If that one finds a serious problem
   Runs of a reviewer are in the project's spend.
 
 Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/Acceptance.ts`, `packages/server/src/lib/ReviewAgents.ts`,
-`packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
+`packages/server/src/lib/CheckPlan.ts`, `packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
 `native/mac/src/reviews.rs` and `native/mac/src/ui/reviews.rs`.

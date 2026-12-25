@@ -222,6 +222,52 @@ export const ended = ({ answers }: typeof EndAnswer.Type): Result["outcome"] | n
   return gaveUp.noul >= yes && waits.noul < no ? "failed" : null;
 };
 
+/* ---------- the verifier's check plan ---------- */
+
+const ShowsAnswer = Schema.Struct({ answers: Schema.Record(Schema.String, Likely) });
+
+/**
+ * For each claim of a check plan, how likely its check shows that the claim is false when it is.
+ * One question for each claim: a small model judges one statement better than a whole change. Only
+ * the comparison reads it (lib/CheckPlan.ts). Null: no answer. Never fails.
+ */
+export const shows = <R>(
+  run: RunModel<R>,
+  claims: ReadonlyArray<{ readonly claim: string; readonly check: string; readonly how: string }>,
+) =>
+  Effect.gen(function* () {
+    const answer = yield* tried(
+      run,
+      FAST_MODEL,
+      {
+        model: "clef-2",
+        state: {
+          claims: claims.map(({ check, claim, how }) => ({
+            claim: claim.slice(0, 1000),
+            check: `${check}: ${how.slice(0, 1000)}`,
+          })),
+        },
+        questions: Object.fromEntries(
+          claims.map((_, index) => [
+            `claim${index}`,
+            asks(
+              `If the \`claim\` of number ${index} in \`claims\` (counted from 0) were false, would its \`check\` show it? A check that looks at something else, or that would look the same, is No.`,
+            ),
+          ]),
+        ),
+      },
+      ShowsAnswer,
+    );
+
+    const likely = claims.flatMap((_, index) => {
+      const given = answer?.answers[`claim${index}`];
+
+      return given === undefined ? [] : [given.noul];
+    });
+
+    return likely.length === claims.length ? likely : null;
+  });
+
 const count = Schema.optional(
   Schema.NullOr(Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Json)) })),
 );

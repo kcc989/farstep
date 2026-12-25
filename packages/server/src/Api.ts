@@ -2599,6 +2599,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
           modelNamed: (name) => project.modelNamed(name),
           runNotes: project.runNotes(),
+          checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
           learning: project.learning(),
           setLearning: (on) => project.setLearning(on),
@@ -2692,6 +2693,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
               }),
             },
             submitReview: (result) => project.submitReview(threadId, result),
+            submitPlan: (plan) => stub.takePlan(plan),
+            submitPlanResults: (results) => stub.takePlanResults(results),
             submitProof: (given) =>
               Effect.gen(function* () {
                 const wanted = yield* stub.proofFor(given);
@@ -2719,6 +2722,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",
+                  plan: wanted.plan,
                 });
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")
