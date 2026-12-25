@@ -20,6 +20,7 @@ import {
   BROWSER_PROMPT,
   type BrowserController,
   type BrowserInput,
+  type BrowserPoint,
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
@@ -7936,7 +7937,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /* ---------- the workspace browser (see lib/BrowserBox.ts) ---------- */
 
-        browserState: () => BrowserBox.state(box),
+        browserState: (at?: BrowserPoint) =>
+          at === undefined
+            ? BrowserBox.state(box)
+            : touchOften.pipe(Effect.andThen(BrowserBox.stateAt(box, at))),
 
         browserStart: () => touchOften.pipe(Effect.andThen(BrowserBox.start(box))),
 

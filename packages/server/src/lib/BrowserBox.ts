@@ -2,10 +2,13 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   BROWSER_PORT,
   BrowserController,
+  BrowserElement,
   type BrowserFrame,
   type BrowserInput,
+  type BrowserPoint,
   BrowserState,
 } from "@farstep/contract/Browser";
+import { Invalid } from "@farstep/contract/Errors";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -163,4 +166,42 @@ export const input = (box: Cloudflare.ContainerClient, event: BrowserInput) =>
     );
 
     return Option.isSome(response) && response.value.status === 200;
+  });
+
+/** The element at a point of the page; null when nothing is there. */
+const elementAt = (box: Cloudflare.ContainerClient, at: BrowserPoint) =>
+  Effect.gen(function* () {
+    const response = yield* call(
+      box,
+      HttpClientRequest.post(`${URL_BASE}/element`).pipe(
+        HttpClientRequest.bodyText(JSON.stringify(at), "application/json"),
+      ),
+      "8 seconds",
+    );
+
+    if (Option.isNone(response))
+      return yield* new Invalid({ message: "The browser does not answer. Try again." });
+
+    // A browser server that started before the last update of Farstep does not know this path.
+    if (response.value.status === 404)
+      return yield* new Invalid({
+        message: "This browser started before the last update. Comments work when it starts again.",
+      });
+
+    if (response.value.status !== 200)
+      return yield* new Invalid({ message: "The page did not say what is there. Try again." });
+
+    return yield* response.value.json.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.NullOr(BrowserElement))),
+      Effect.mapError(
+        () => new Invalid({ message: "The page did not say what is there. Try again." }),
+      ),
+    );
+  });
+
+export const stateAt = (box: Cloudflare.ContainerClient, at: BrowserPoint) =>
+  Effect.gen(function* () {
+    const element = yield* elementAt(box, at);
+
+    return { ...(yield* state(box)), element };
   });

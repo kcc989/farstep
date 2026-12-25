@@ -349,6 +349,22 @@ holds the shapes (`BranchDiff`, `ReviewComment`) and names no host; `lib/Diff.ts
 sources to them.
 Comments are not posted to the pull request on GitHub.
 
+## Comments on the running app
+
+"Comment" in the browser panel lets a person click an element of the page in the workspace browser.
+The app asks `GetBrowser` with a point (`at`), and `browserd.mjs` answers with the element there.
+This only reads the page, so it works while the agent drives. For the outline under the pointer
+nothing is kept. For a comment (`keep`) the browser server writes the element's HTML, look, component
+and picture to `/tmp/farstep-comments/<id>.md` and `.png` in the workspace.
+
+The comments go out through `SendReview` (`page`) as one message with a short name of each element
+and the path of its file. The HTML is not in the message: auto mode takes a person's message as
+permission, and the text of a page must not give any. The file of a component comes from what React,
+Vue, Svelte and Astro put in the page in development; a production build has only the selector.
+
+A browser server that started before an update does not know the path `/element`, and the app says so.
+Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
+
 ## MCP
 
 Connections belong to a person. Tokens live in the `Owner` DO, encrypted.

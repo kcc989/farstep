@@ -1,7 +1,11 @@
 import {
+  BrowserComment,
+  BrowserElement,
   BrowserFrame,
   type BrowserInput,
   type BrowserState,
+  MAX_BROWSER_COMMENT,
+  MAX_BROWSER_COMMENTS,
   HistoryInput,
   MouseInput,
   NavigateInput,
@@ -11,6 +15,8 @@ import {
 } from "@farstep/contract/Browser";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
@@ -18,12 +24,15 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   FetchBrowserFrame,
+  FindBrowserElement,
   GetBrowser,
   SendBrowserInput,
+  SendReview,
   SetBrowserController,
   StartBrowser,
 } from "../client/Rpc.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { FocusText } from "./Focus.ts";
 
 /**
  * The workspace browser beside the chat: the screen of the Chromium in the
@@ -31,6 +40,10 @@ import { icon, spinner } from "../ui/Icons.ts";
  * `browser` command; the person watches, and can take it over to sign in or
  * fix something, then hand it back. While the person drives, their clicks,
  * keys and pastes go to the page and the agent's commands are refused.
+ *
+ * With Comment on, the element under the pointer shows an outline, and a click
+ * opens a comment on it. This changes nothing in the page, so it works while
+ * the agent drives. The comments wait on this device until they are sent.
  */
 
 /** Named keys sent as key presses; any other single character is typed as text. */
@@ -78,6 +91,20 @@ const Message = UiSchema.TaggedEnum({
   Navigated: { kind: Schema.Literals(["back", "forward", "reload"]) },
   ChangedUrl: { value: Schema.String },
   SubmittedUrl: {},
+  ToggledComments: {},
+  Pointed: { x: Schema.Number, y: Schema.Number, keep: Schema.Boolean },
+  PointedAway: {},
+  PointedAt: { x: Schema.Number, y: Schema.Number, keep: Schema.Boolean },
+  PointedNowhere: { keep: Schema.Boolean },
+  Found: { element: Schema.NullOr(BrowserElement), keep: Schema.Boolean },
+  NotFound: { reason: Schema.String, keep: Schema.Boolean },
+  ChangedComment: { text: Schema.String },
+  AddedComment: {},
+  CancelledComment: {},
+  EditedComment: { comment: BrowserComment },
+  RemovedComment: { id: Schema.String },
+  SentComments: {},
+  Sent: {},
   Done: {},
   Failed: { reason: Schema.String },
 });
@@ -97,26 +124,156 @@ const MapPoint = Command.make(
     args: {
       x: Schema.Number,
       y: Schema.Number,
-      width: Schema.Number,
-      height: Schema.Number,
     },
   },
-  ({ x, y, width, height }) =>
+  ({ x, y }) =>
     Effect.sync(() => {
       const image = globalThis.document.getElementById(SCREEN);
 
-      if (image === null) return null;
+      if (!(image instanceof HTMLImageElement)) return null;
 
       const box = image.getBoundingClientRect();
 
       if (box.width === 0 || box.height === 0) return null;
 
       return {
-        x: Math.round(((x - box.left) / box.width) * width),
-        y: Math.round(((y - box.top) / box.height) * height),
+        // The picture has the size of the page, also after the agent changed it.
+        x: Math.round(((x - box.left) / box.width) * image.naturalWidth),
+        y: Math.round(((y - box.top) / box.height) * image.naturalHeight),
       };
     }),
 );
+
+/* ---------- Comments kept on this device until they are sent ---------- */
+
+const SavedJson = Schema.fromJsonString(Schema.Array(BrowserComment));
+
+const storageKey = (threadId: string) => `farstep.browser-comments.${threadId}`;
+
+const loadSaved = (threadId: string): ReadonlyArray<BrowserComment> => {
+  try {
+    return Option.getOrElse(
+      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(threadId))),
+      () => [],
+    );
+  } catch {
+    return [];
+  }
+};
+
+const SaveComments = Command.make(
+  "farstep/SaveBrowserComments",
+  { args: { threadId: Schema.String, comments: Schema.Array(BrowserComment) } },
+  ({ threadId, comments }) =>
+    Effect.sync(() => {
+      try {
+        if (comments.length === 0) globalThis.localStorage.removeItem(storageKey(threadId));
+        else globalThis.localStorage.setItem(storageKey(threadId), JSON.stringify(comments));
+      } catch {
+        // Private mode: the comments stay in the open panel only.
+      }
+    }),
+);
+
+/** The comments that wait, with the one that is open and has words. */
+const withOpen = (comments: ReadonlyArray<BrowserComment>, open: BrowserComment | null) => {
+  if (open === null || open.text.trim() === "") return comments;
+
+  const comment = { ...open, text: open.text.trim() };
+  const at = comments.findIndex((item) => item.element.id === comment.element.id);
+
+  return at === -1 ? [...comments, comment] : comments.with(at, comment);
+};
+
+/** Ask what is at a point of the window. */
+const pointAt = (at: { readonly x: number; readonly y: number }, keep: boolean) =>
+  MapPoint.make(at).pipe(
+    Command.map((point) =>
+      point === null ? Message.PointedNowhere({ keep }) : Message.PointedAt({ ...point, keep }),
+    ),
+  );
+
+const share = (part: number, whole: number) => `${(part / whole) * 100}%`;
+
+/** The outline over the picture of the page, around an element. */
+const outline = (h: H, element: BrowserElement, picked: boolean) =>
+  h.div
+    .class("browser-outline", picked && "browser-outline-picked")
+    .attr("aria-hidden", "true")
+    .style({
+      left: share(element.x, element.pageWidth),
+      top: share(element.y, element.pageHeight),
+      width: share(element.width, element.pageWidth),
+      height: share(element.height, element.pageHeight),
+    });
+
+const commentBox = (h: H, { element, text }: BrowserComment) =>
+  h.div
+    .key(`open-${element.id}`)
+    .class("review-compose")
+    .children(
+      h.div.class("browser-element").attr("title", element.selector).children(element.label),
+      h.textarea
+        .class("review-input")
+        .attr("rows", "2")
+        .onMount(FocusText())
+        .attr("maxlength", String(MAX_BROWSER_COMMENT))
+        .attr("placeholder", "Tell the agent what to change here")
+        .attr("aria-label", "Comment")
+        .value(text)
+        .on("input", ({ value }) => Message.ChangedComment({ text: value }))
+        .on(
+          "keydown",
+          ({ key, meta, ctrl, composing }) =>
+            composing
+              ? undefined
+              : key === "Enter" && (meta || ctrl)
+                ? Message.AddedComment()
+                : key === "Escape"
+                  ? Message.CancelledComment()
+                  : undefined,
+          { preventDefault: true },
+        ),
+      h.div.class("review-compose-foot").children(
+        h.span.class("review-hint").children("⌘ Enter to add"),
+        h.span.class("spacer"),
+        h.button
+          .class("button button-small")
+          .attr("type", "button")
+          .on("click", Message.CancelledComment())
+          .children("Cancel"),
+        h.button
+          .class("button button-small")
+          .attr("type", "button")
+          .disabled(text.trim() === "")
+          .on("click", Message.AddedComment())
+          .children("Add comment"),
+      ),
+    );
+
+const waitingComment = (h: H, comment: BrowserComment) =>
+  h.div
+    .key(comment.element.id)
+    .class("review-comment")
+    .children(
+      h.div
+        .class("browser-element")
+        .attr("title", comment.element.selector)
+        .children(comment.element.label),
+      h.div.class("review-comment-text").children(comment.text),
+      h.div.class("review-comment-foot").children(
+        h.button
+          .class("button-quiet")
+          .attr("type", "button")
+          .on("click", Message.EditedComment({ comment }))
+          .children("Edit"),
+        h.button
+          .class("button-quiet")
+          .attr("type", "button")
+          .on("click", Message.RemovedComment({ id: comment.element.id }))
+          .children("Remove"),
+      ),
+    );
 
 const BUTTONS = ["left", "middle", "right"] as const;
 
@@ -175,6 +332,19 @@ export const BrowserPanel = Html.component({
     /** The address the person is typing; null shows the page's own. */
     urlDraft: Schema.NullOr(Schema.String),
     notice: Schema.NullOr(Schema.String),
+    /** A click on the page picks an element for a comment. */
+    commenting: Schema.Boolean,
+    /** The element under the pointer. */
+    under: Schema.NullOr(BrowserElement),
+    /** The server looks for the element under the pointer; the newest point waits in `next`. */
+    looking: Schema.Boolean,
+    next: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+    /** Comments added and not sent yet. */
+    comments: Schema.Array(BrowserComment),
+    /** The comment whose box is open. */
+    open: Schema.NullOr(BrowserComment),
+    /** The agent got the comments. */
+    sent: Schema.Boolean,
   }),
   message: Message,
   events: Events,
@@ -186,7 +356,23 @@ export const BrowserPanel = Html.component({
   },
 })
   .make({
-    init: () => ({ frame: null, fetching: false, urlDraft: null, notice: null }),
+    init: ($) => {
+      const comments = loadSaved($.props.threadId);
+
+      return {
+        frame: null,
+        fetching: false,
+        urlDraft: null,
+        notice: null,
+        commenting: comments.length > 0,
+        under: null,
+        looking: false,
+        next: null,
+        comments,
+        open: null,
+        sent: false,
+      };
+    },
     update: {
       Tick: ($) => {
         const state = AsyncResult.getOrElse($.queries.state, () => null);
@@ -248,7 +434,7 @@ export const BrowserPanel = Html.component({
         if (state === null || state.controller !== "human") return $.model;
 
         return $.run(
-          MapPoint.make({ x, y, width: state.width, height: state.height }).pipe(
+          MapPoint.make({ x, y }).pipe(
             Command.map((point) =>
               point === null
                 ? Message.Done()
@@ -309,6 +495,122 @@ export const BrowserPanel = Html.component({
               sendInput($.props.threadId, NavigateInput.make({ url })),
             );
       },
+      ToggledComments: ($) =>
+        $.evolve({
+          commenting: !$.model.commenting,
+          under: null,
+          next: null,
+          open: null,
+          sent: false,
+          notice: null,
+        }),
+      Pointed: ($, { x, y, keep }) => {
+        if (!$.model.commenting) return $.model;
+
+        // One question at a time for the outline. A click does not wait for it.
+        if (!keep && $.model.looking) return $.evolve({ next: { x, y } });
+
+        return $.evolve(keep ? { sent: false } : { looking: true, next: null }).run(
+          pointAt({ x, y }, keep),
+        );
+      },
+      PointedAway: ($) => $.evolve({ under: null, next: null }),
+      PointedNowhere: ($, { keep }) => (keep ? $.model : $.evolve({ looking: false })),
+      PointedAt: ($, { x, y, keep }) =>
+        $.run(
+          FindBrowserElement.make({
+            threadId: ThreadId.make($.props.threadId),
+            at: { x, y, keep },
+          }).pipe(
+            Command.match({
+              onSuccess: ({ element }) =>
+                element === undefined
+                  ? Message.NotFound({ reason: "Update Farstep to comment on the page.", keep })
+                  : Message.Found({ element, keep }),
+              onFailure: (error) =>
+                Message.NotFound({
+                  reason: Predicate.isTagged(error, "Invalid")
+                    ? error.message
+                    : "The page did not say what is there. Try again.",
+                  keep,
+                }),
+            }),
+          ),
+        ),
+      Found: ($, { element, keep }) => {
+        if (keep)
+          return element === null || !$.model.commenting
+            ? $.model
+            : $.evolve({
+                // A click on another element keeps what was written on the one before.
+                comments: withOpen($.model.comments, $.model.open),
+                open: { element, text: "" },
+                notice: null,
+              }).run(
+                SaveComments.make({
+                  threadId: $.props.threadId,
+                  comments: withOpen($.model.comments, $.model.open),
+                }).pipe(Command.asNoop),
+              );
+
+        const { next } = $.model;
+
+        // The pointer went on while the server looked.
+        return next === null
+          ? $.evolve({ looking: false, under: element })
+          : $.evolve({ next: null, under: element }).run(pointAt(next, false));
+      },
+      NotFound: ($, { reason, keep }) =>
+        $.evolve(
+          keep ? { notice: reason } : { notice: reason, looking: false, next: null, under: null },
+        ),
+      ChangedComment: ($, { text }) =>
+        $.evolve({ open: (open) => (open === null ? null : { ...open, text }) }),
+      AddedComment: ($) => {
+        const comments = withOpen($.model.comments, $.model.open);
+
+        if ($.model.open === null || $.model.open.text.trim() === "") return $.model;
+
+        return $.evolve({ comments, open: null, under: null }).run(
+          SaveComments.make({ threadId: $.props.threadId, comments }).pipe(Command.asNoop),
+        );
+      },
+      CancelledComment: ($) => $.evolve({ open: null }),
+      EditedComment: ($, { comment }) => $.evolve({ open: comment }),
+      RemovedComment: ($, { id }) => {
+        const comments = $.model.comments.filter(({ element }) => element.id !== id);
+
+        return $.evolve({ comments }).run(
+          SaveComments.make({ threadId: $.props.threadId, comments }).pipe(Command.asNoop),
+        );
+      },
+      SentComments: ($) => {
+        const comments = withOpen($.model.comments, $.model.open);
+
+        if (comments.length === 0) return $.model;
+
+        if (comments.length > MAX_BROWSER_COMMENTS)
+          return $.evolve({ notice: `Send at most ${MAX_BROWSER_COMMENTS} comments at once.` });
+
+        return $.evolve({ comments, open: null, notice: null }).run(
+          SendReview.make({
+            threadId: ThreadId.make($.props.threadId),
+            requestId: crypto.randomUUID(),
+            comments: [],
+            note: "",
+            page: comments,
+          }).pipe(
+            Command.match({
+              onSuccess: () => Message.Sent(),
+              onFailure: () => Message.Failed({ reason: "The comments were not sent. Try again." }),
+            }),
+          ),
+        );
+      },
+      Sent: ($) =>
+        $.evolve({ comments: [], commenting: false, under: null, next: null, sent: true }).run(
+          SaveComments.make({ threadId: $.props.threadId, comments: [] }).pipe(Command.asNoop),
+        ),
       Done: ($) => $.evolve({ notice: null }),
       Failed: ($, { reason }) => $.evolve({ notice: reason }),
     },
@@ -322,6 +624,12 @@ export const BrowserPanel = Html.component({
     view: (h, model) => {
       const state = AsyncResult.getOrElse(h.queries.state, () => null);
       const human = state?.controller === "human";
+      const commenting = model.commenting;
+      /** The person's clicks and keys go to the page. */
+      const live = human && !commenting;
+      const waiting = withOpen(model.comments, model.open).length;
+      const sending = h.isRunning(SendReview);
+      const shown = model.open?.element ?? model.under;
 
       return h.section.class("artifact browser").children(
         h.header.class("artifact-head").children(
@@ -345,6 +653,16 @@ export const BrowserPanel = Html.component({
                 ),
             ),
           h.span.class("spacer"),
+          state?.running === true
+            ? h.button
+                .key("comment")
+                .class("button browser-control")
+                .attr("type", "button")
+                .attr("aria-pressed", commenting ? "true" : "false")
+                .attr("title", "Click a part of the page to tell the agent what to change")
+                .on("click", Message.ToggledComments())
+                .children(icon(h, "chat", 14), commenting ? "Stop commenting" : "Comment")
+            : null,
           state?.running === true
             ? human
               ? h.button
@@ -380,37 +698,67 @@ export const BrowserPanel = Html.component({
           : [
               toolbar(h, state, human, model.urlDraft),
               h.div
-                .class("browser-screen", human && "browser-screen-live")
+                .class(
+                  "browser-screen",
+                  live && "browser-screen-live",
+                  commenting && "browser-screen-pick",
+                )
                 .attr("tabindex", "0")
                 .attr(
                   "aria-label",
-                  human ? "Browser screen: your clicks and keys go to the page" : "Browser screen",
+                  commenting
+                    ? "Browser screen: click a part of it to comment"
+                    : live
+                      ? "Browser screen: your clicks and keys go to the page"
+                      : "Browser screen",
                 )
                 .on(
                   "keydown",
                   ({ key, ctrl, meta, composing }) =>
-                    human && !composing ? Message.Key({ key, ctrl, meta }) : undefined,
+                    live && !composing ? Message.Key({ key, ctrl, meta }) : undefined,
                   { preventDefault: true },
                 )
-                .on("paste", ({ text }) => (human ? Message.Pasted({ text }) : undefined), {
+                .on("paste", ({ text }) => (live ? Message.Pasted({ text }) : undefined), {
                   preventDefault: true,
                 })
                 .on("mousedown", ({ x, y, button }) =>
-                  human ? Message.Pressed({ type: "mousePressed", x, y, button }) : undefined,
+                  live ? Message.Pressed({ type: "mousePressed", x, y, button }) : undefined,
                 )
+                .on("click", ({ x, y }) =>
+                  commenting ? Message.Pointed({ x, y, keep: true }) : undefined,
+                )
+                .on("pointermove", ({ x, y, pointerType }) =>
+                  commenting && pointerType !== "touch"
+                    ? Message.Pointed({ x, y, keep: false })
+                    : undefined,
+                )
+                .on("pointerleave", () => (commenting ? Message.PointedAway() : undefined))
                 .on("mouseup", ({ x, y, button }) =>
-                  human ? Message.Pressed({ type: "mouseReleased", x, y, button }) : undefined,
+                  live ? Message.Pressed({ type: "mouseReleased", x, y, button }) : undefined,
                 )
                 .children(
                   model.frame === null
                     ? h.div.class("browser-empty").children(spinner(h, 14))
-                    : h.img
-                        .attr("id", SCREEN)
-                        .class("browser-image")
-                        .attr("alt", model.frame.title || "Browser screen")
-                        .attr("draggable", "false")
-                        .attr("src", `data:image/jpeg;base64,${model.frame.jpeg}`),
+                    : h.div.class("browser-page").children(
+                        h.img
+                          .attr("id", SCREEN)
+                          .class("browser-image")
+                          .attr("alt", model.frame.title || "Browser screen")
+                          .attr("draggable", "false")
+                          .attr("src", `data:image/jpeg;base64,${model.frame.jpeg}`),
+                        commenting && shown !== null && shown.url === model.frame.url
+                          ? outline(h, shown, model.open !== null)
+                          : null,
+                      ),
                 ),
+              commenting && (model.open !== null || model.comments.length > 0)
+                ? h.div.class("browser-comments").children(
+                    model.open === null ? null : commentBox(h, model.open),
+                    model.comments
+                      .filter(({ element }) => element.id !== model.open?.element.id)
+                      .map((comment) => waitingComment(h, comment)),
+                  )
+                : null,
               h.div.class("browser-foot").children(
                 human
                   ? [
@@ -424,16 +772,41 @@ export const BrowserPanel = Html.component({
                         .children("Scroll down"),
                       h.span
                         .class("browser-hint")
-                        .children("Click the page, then type. Hand back when you are done."),
+                        .children(
+                          commenting
+                            ? "Click a part of the page to comment on it."
+                            : "Click the page, then type. Hand back when you are done.",
+                        ),
                     ]
                   : h.span
                       .class("browser-hint")
                       .children(
-                        "Watching. Take over to sign in or to fix something; the agent waits until you hand it back.",
+                        commenting
+                          ? "Click a part of the page to comment on it."
+                          : model.sent
+                            ? "The agent has your comments."
+                            : "Watching. Take over to sign in or to fix something; the agent waits until you hand it back.",
                       ),
                 model.notice === null
                   ? null
                   : h.span.class("danger").attr("role", "alert").children(model.notice),
+                commenting && (waiting > 0 || model.open !== null)
+                  ? [
+                      h.span.class("spacer"),
+                      h.button
+                        .class("button button-small button-primary")
+                        .attr("type", "button")
+                        .disabled(sending || waiting === 0)
+                        .on("click", Message.SentComments())
+                        .children(
+                          sending
+                            ? "Sending"
+                            : waiting > 1
+                              ? `Send ${waiting} comments`
+                              : "Send comment",
+                        ),
+                    ]
+                  : null,
               ),
             ],
       );
@@ -446,5 +819,7 @@ export const BrowserPanel = Html.component({
       SetBrowserController.layer,
       FetchBrowserFrame.layer,
       SendBrowserInput.layer,
+      FindBrowserElement.layer,
+      SendReview.layer,
     ]),
   );

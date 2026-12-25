@@ -112,7 +112,12 @@ import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
-import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
+import {
+  type BrowserElement,
+  type BrowserFrame,
+  browserMessage,
+  type BrowserState,
+} from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   STORAGE_QUOTA_BYTES,
@@ -3515,8 +3520,37 @@ const authSettings = (): AuthSettings => ({
 
 const DEV_BROWSER = process.env["FARSTEP_DEV_BROWSER"] ?? "http://127.0.0.1:9230";
 
+/** FARSTEP_DEV_BROWSER=sample: a still page with one element, with no Chromium. */
+const SAMPLE_BROWSER = DEV_BROWSER === "sample";
+
+const SAMPLE_PAGE = { url: "http://localhost:3000/", title: "Orders" };
+
+const SAMPLE_ELEMENT: BrowserElement = {
+  id: "",
+  url: SAMPLE_PAGE.url,
+  label: 'button "Export orders"',
+  selector: "button.save",
+  source: "SaveButton in src/SaveButton.tsx",
+  x: 200,
+  y: 120,
+  width: 180,
+  height: 60,
+  pageWidth: 660,
+  pageHeight: 400,
+};
+
 const devBrowserState = () =>
   Effect.promise(async (): Promise<BrowserState> => {
+    if (SAMPLE_BROWSER)
+      return {
+        running: true,
+        controller: "agent",
+        ...SAMPLE_PAGE,
+        width: SAMPLE_ELEMENT.pageWidth,
+        height: SAMPLE_ELEMENT.pageHeight,
+        reason: "",
+      };
+
     const response = await fetch(`${DEV_BROWSER}/state`).catch(() => null);
 
     // SAFETY: the local browser server answers /state with the BrowserState fields but `reason`.
@@ -4850,13 +4884,47 @@ const handlers = Api.toLayer({
     }),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
-  GetBrowser: () => devBrowserState(),
+  GetBrowser: ({ at }) =>
+    Effect.gen(function* () {
+      const state = yield* devBrowserState();
+
+      if (at === undefined) return state;
+
+      if (SAMPLE_BROWSER)
+        return { ...state, element: { ...SAMPLE_ELEMENT, id: at.keep ? "sample1" : "" } };
+
+      const element = yield* Effect.promise(async () => {
+        const response = await fetch(`${DEV_BROWSER}/element`, {
+          method: "POST",
+          body: JSON.stringify(at),
+        }).catch(() => null);
+
+        // SAFETY: the local browser server answers /element with a BrowserElement or null.
+        return response === null || !response.ok
+          ? null
+          : ((await response.json()) as BrowserElement | null);
+      });
+
+      return { ...state, element };
+    }),
   StartBrowser: () =>
     Effect.promise(() => fetch(`${DEV_BROWSER}/start`, { method: "POST" }).catch(() => null)).pipe(
       Effect.andThen(devBrowserState()),
     ),
   GetBrowserFrame: ({ after }) =>
     Effect.promise(async (): Promise<BrowserFrame | null> => {
+      if (SAMPLE_BROWSER)
+        return {
+          seq: 1,
+          jpeg: Buffer.from(
+            await Bun.file(
+              `${import.meta.dir}/../native/mac/assets/dmg/background.png`,
+            ).arrayBuffer(),
+          ).toString("base64"),
+          ...SAMPLE_PAGE,
+          controller: "agent",
+        };
+
       const response = await fetch(`${DEV_BROWSER}/frame?after=${after}`).catch(() => null);
 
       if (response === null || response.status !== 200) return null;
@@ -4960,17 +5028,23 @@ const handlers = Api.toLayer({
               problem: null,
             },
     ),
-  SendReview: ({ threadId, comments, note }) =>
+  SendReview: ({ threadId, comments, note, page }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
 
-      const text = reviewMessage(
-        comments,
-        note,
-        thread.summary.branch === null
-          ? null
-          : { head: thread.summary.branch, headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192" },
-      );
+      const text =
+        page !== undefined
+          ? browserMessage(page)
+          : reviewMessage(
+              comments,
+              note,
+              thread.summary.branch === null
+                ? null
+                : {
+                    head: thread.summary.branch,
+                    headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+                  },
+            );
 
       yield* append(
         threadId,

@@ -11,6 +11,43 @@ export const BrowserController = Schema.Literals(["agent", "human"]);
 
 export type BrowserController = typeof BrowserController.Type;
 
+/* ---------- Comments on parts of the page ---------- */
+
+/**
+ * A point of the page, in page pixels. To look there changes nothing in the page, so it works while
+ * the agent drives. `keep` writes what the agent needs to know of the element, for a comment.
+ */
+export const BrowserPoint = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  keep: Schema.Boolean,
+});
+
+export type BrowserPoint = typeof BrowserPoint.Type;
+
+/** One element of the page on show, as a comment names it. Its words come from the page. */
+export const BrowserElement = Schema.Struct({
+  /** The file in the workspace with its HTML and look, for the agent. Empty: only pointed at. */
+  id: Schema.String,
+  url: Schema.String,
+  /** What it is and says: `button "Save"`. */
+  label: Schema.String,
+  /** A CSS selector that finds it. */
+  selector: Schema.String,
+  /** Its component and file, when the page's framework tells them in development. */
+  source: Schema.NullOr(Schema.String),
+  /** Its box on the screen, in page pixels. */
+  x: Schema.Number,
+  y: Schema.Number,
+  width: Schema.Number,
+  height: Schema.Number,
+  /** The size of the page then: an agent can show it as on a phone. */
+  pageWidth: Schema.Number,
+  pageHeight: Schema.Number,
+});
+
+export type BrowserElement = typeof BrowserElement.Type;
+
 export const BrowserState = Schema.Struct({
   /** False when the workspace is not running or the agent has not opened the browser. */
   running: Schema.Boolean,
@@ -22,6 +59,8 @@ export const BrowserState = Schema.Struct({
   height: Schema.Number,
   /** Why the browser is not running, for the panel; empty when it runs. */
   reason: Schema.String,
+  /** What is at the point that the app asked about; null: nothing. Missing: it did not ask. */
+  element: Schema.optional(Schema.NullOr(BrowserElement)),
 });
 
 export type BrowserState = typeof BrowserState.Type;
@@ -80,6 +119,43 @@ export const BrowserInput = Schema.Union([
 ]);
 
 export type BrowserInput = typeof BrowserInput.Type;
+
+export const BrowserComment = Schema.Struct({ element: BrowserElement, text: Schema.String });
+
+export type BrowserComment = typeof BrowserComment.Type;
+
+export const MAX_BROWSER_COMMENTS = 30;
+export const MAX_BROWSER_COMMENT = 4000;
+
+/** Where the browser server writes what it knows of each element (browserd.mjs). */
+const ELEMENTS = "/tmp/farstep-comments";
+
+/** Whether an element's file can have this name. */
+export const isElementId = (id: string) => /^[a-z0-9]{1,40}$/.test(id);
+
+const oneLine = (text: string, limit: number) => text.replace(/\s+/g, " ").trim().slice(0, limit);
+
+/**
+ * The comments as the message that the agent reads and the thread shows. A person's message can
+ * permit things, so it has few words of the page: its HTML is in the file that it names.
+ */
+export const browserMessage = (comments: ReadonlyArray<BrowserComment>): string =>
+  [
+    `Comments on the running app: ${comments.length === 1 ? "1 comment" : `${comments.length} comments`}`,
+    ...comments.map(({ element, text }, index) =>
+      [
+        `${index + 1}. ${oneLine(element.label, 80)} on ${oneLine(element.url, 300)}`,
+        ...text
+          .trim()
+          .split("\n")
+          .map((line) => `   ${line}`),
+        `   Element: ${oneLine(element.selector, 300)}`,
+        ...(element.source === null ? [] : [`   Code: ${oneLine(element.source, 200)}`]),
+        `   Details: ${ELEMENTS}/${element.id}.md`,
+      ].join("\n"),
+    ),
+    "Address each comment, check the result in the browser, then say what you changed for each one.",
+  ].join("\n\n");
 
 /** The browser server's port inside the workspace container. */
 export const BROWSER_PORT = 9230;
