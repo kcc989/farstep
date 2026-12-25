@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import {
   commandScript,
   commandText,
   editScript,
+  endCommandScript,
   globScript,
   leftOutIn,
   readScript,
@@ -19,6 +20,9 @@ const sh = (script: string) => {
   return { exitCode: out.status ?? -1, output: `${out.stdout}${out.stderr}` };
 };
 
+const scriptOf = (command: string, asked?: number) =>
+  commandScript(crypto.randomUUID(), command, asked);
+
 const fileWith = (text: string) => {
   const path = join(mkdtempSync(join(tmpdir(), "tools-")), "it's a file.ts");
 
@@ -29,7 +33,7 @@ const fileWith = (text: string) => {
 
 describe("a command", () => {
   it("runs in bash and keeps its exit code", () => {
-    expect(sh(commandScript(`[[ "it's" == it* ]] && echo {a,b}; exit 3`))).toEqual({
+    expect(sh(scriptOf(`[[ "it's" == it* ]] && echo {a,b}; exit 3`))).toEqual({
       exitCode: 3,
       output: "a b\n",
     });
@@ -37,7 +41,7 @@ describe("a command", () => {
 
   it("can end a server by its name, and not itself", () => {
     const out = sh(
-      commandScript('pkill -f "no-such-server-$((40 + 2)).js|no-such-server"; echo "code $?"'),
+      scriptOf('pkill -f "no-such-server-$((40 + 2)).js|no-such-server"; echo "code $?"'),
     );
 
     expect(out).toEqual({ exitCode: 0, output: "code 1\n" });
@@ -46,18 +50,46 @@ describe("a command", () => {
   it("does not wait for a server that it leaves in the background", () => {
     const from = Date.now();
 
-    expect(sh(commandScript("sleep 20 & echo started")).output).toBe("started\n");
+    expect(sh(scriptOf("sleep 20 & echo started")).output).toBe("started\n");
     expect(Date.now() - from).toBeLessThan(5000);
   });
 
   it("ends at its time limit, and says how to go on", () => {
-    const out = sh(commandScript("echo up; sleep 20", 1));
+    const out = sh(scriptOf("echo up; sleep 20", 1));
 
     expect(commandText(out, 1)).toMatch(/^exit 124\nup\n[\s\S]*Stopped after 1 seconds/);
   });
 
+  it("is ended with what it started, and leaves the servers of earlier commands", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "ends-"));
+    const server = Number(sh(scriptOf("sleep 30 & echo $!")).output);
+    const id = crypto.randomUUID();
+
+    // The child ignores the polite signal, in a group of its own.
+    const stubborn = `set -m; bash -c 'trap "" TERM; touch ${folder}/up; sleep 4; touch ${folder}/late' & wait`;
+    const run = spawn("sh", ["-c", commandScript(id, stubborn)], { stdio: "ignore" });
+    const over = new Promise((resolve) => run.on("exit", resolve));
+
+    await expect.poll(() => existsSync(`${folder}/up`), { timeout: 5000 }).toBe(true);
+    sh(endCommandScript(id));
+    await over;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+
+    expect(existsSync(`${folder}/late`)).toBe(false);
+    expect(() => process.kill(server, 0)).not.toThrow();
+    process.kill(server);
+  }, 15_000);
+
+  it("does not start when its end came first", () => {
+    const id = crypto.randomUUID();
+
+    sh(endCommandScript(id));
+
+    expect(sh(commandScript(id, "echo started")).output).toBe("");
+  });
+
   it("names the file with the whole of a long output", () => {
-    const { output } = sh(commandScript("seq 1 20000"));
+    const { output } = sh(scriptOf("seq 1 20000"));
     const file = /whole output is in (\S+)\]/.exec(output)?.[1] ?? "";
 
     expect(output.startsWith("1\n2\n")).toBe(true);

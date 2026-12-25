@@ -1,6 +1,6 @@
 import * as Customize from "../lib/Customize.ts";
 import type { RuntimeContext } from "alchemy";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context as CallContext } from "@earendil-works/chord/context";
 import type {
   Context,
   ImageContent,
@@ -596,32 +596,73 @@ const toolHook = async (host: PiHost, event: string, key: string, payload: HookI
 };
 
 /**
+ * Wait for a tool's work, but not after a stop: the harness ends a stopped turn only when its
+ * tools have returned. `end` ends work that would go on by itself, and the stop waits for it.
+ */
+export const untilStopped = async <A>(
+  signal: AbortSignal | undefined,
+  work: () => Promise<A>,
+  end?: () => Promise<void>,
+): Promise<A> => {
+  if (signal === undefined) return work();
+
+  signal.throwIfAborted();
+
+  const left = Promise.withResolvers<never>();
+  const leave = () => left.reject(signal.reason);
+
+  signal.addEventListener("abort", leave, { once: true });
+
+  try {
+    return await Promise.race([work(), left.promise]);
+  } catch (error) {
+    // What cannot be ended keeps nobody waiting.
+    if (signal.aborted) await end?.().catch(() => {});
+
+    throw error;
+  } finally {
+    // The harness aborts the signal of each call that is over, too.
+    signal.removeEventListener("abort", leave);
+  }
+};
+
+/**
  * Run a tool only when the chat's controls let it; otherwise the model gets why not.
  * PreToolUse hooks can block it, and PostToolUse hooks can add feedback, as in Claude Code.
+ * After a stop it starts nothing more; `end` ends a `run` that would go on by itself.
  */
 const guarded = async (
   host: PiHost,
   api: { readonly callId: string },
+  { abortSignal }: CallContext,
   key: string,
   input: string,
   run: () => Promise<ToolText>,
+  end?: () => Promise<void>,
 ): Promise<ToolText> => {
-  const verdict = await host.runPromise(host.gate(key, input, programOf(api)));
+  const verdict = await untilStopped(abortSignal, () =>
+    host.runPromise(host.gate(key, input, programOf(api))),
+  );
 
   if (!verdict.ok) return notRun(api, verdict.message);
 
   const toolInput: unknown = JSON.parse(input);
-  const blocked = await toolHook(host, "PreToolUse", key, { tool_input: toolInput });
+
+  const blocked = await untilStopped(abortSignal, () =>
+    toolHook(host, "PreToolUse", key, { tool_input: toolInput }),
+  );
 
   if (blocked !== null) return notRun(api, `a PreToolUse hook blocked it: ${blocked}`);
 
-  const result = await run();
+  const result = await untilStopped(abortSignal, run, end);
   const output = result.output.map((part) => (part.type === "text" ? part.text : "")).join("");
 
-  const feedback = await toolHook(host, "PostToolUse", key, {
-    tool_input: toolInput,
-    tool_response: output.slice(0, 20_000),
-  });
+  const feedback = await untilStopped(abortSignal, () =>
+    toolHook(host, "PostToolUse", key, {
+      tool_input: toolInput,
+      tool_response: output.slice(0, 20_000),
+    }),
+  );
 
   return feedback === null
     ? result
@@ -682,8 +723,8 @@ const searchTools = (host: PiHost) =>
           "Search file contents under a folder with an extended regular expression. Returns path:line:text.",
         parameters: obj({ pattern: str(), path: str(), glob: opt(str()) }),
         replay: "safe",
-        execute: async (args, api) =>
-          guarded(host, api, "read", JSON.stringify(args), async () => {
+        execute: async (args, api, context) =>
+          guarded(host, api, context, "read", JSON.stringify(args), async () => {
             const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
 
             const { here, shell } = await lookIn(
@@ -704,8 +745,8 @@ const searchTools = (host: PiHost) =>
           "List the files under a folder whose path fits a pattern, such as **/* for all, *.ts at any depth or src/**/*.ts. node_modules is left out.",
         parameters: obj({ pattern: str(), path: str() }),
         replay: "safe",
-        execute: async (args, api) =>
-          guarded(host, api, "read", JSON.stringify(args), async () => {
+        execute: async (args, api, context) =>
+          guarded(host, api, context, "read", JSON.stringify(args), async () => {
             const { here, shell } = await lookIn(
               host,
               args.path,
@@ -761,15 +802,25 @@ const codingTools = (
       name: "bash",
       description: `Run a bash command in the workspace. Each call is a new shell that starts in the same folder: for a worker thread, its repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
       parameters: obj({ command: str(), timeout_seconds: opt(num()) }),
-      execute: async (args, api) =>
-        guarded(host, api, "bash", JSON.stringify(args), async () =>
-          text(
-            WorkspaceTools.commandText(
-              await shell(WorkspaceTools.commandScript(args.command, args.timeout_seconds)),
-              args.timeout_seconds,
+      execute: async (args, api, context) => {
+        const id = crypto.randomUUID();
+
+        return guarded(
+          host,
+          api,
+          context,
+          "bash",
+          JSON.stringify(args),
+          async () =>
+            text(
+              WorkspaceTools.commandText(
+                await shell(WorkspaceTools.commandScript(id, args.command, args.timeout_seconds)),
+                args.timeout_seconds,
+              ),
             ),
-          ),
-        ),
+          async () => void (await shell(WorkspaceTools.endCommandScript(id))),
+        );
+      },
     }),
     defineTool({
       name: "read",
@@ -777,8 +828,8 @@ const codingTools = (
         "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
       parameters: obj({ path: str(), offset: opt(num()), limit: opt(num()) }),
       replay: "safe",
-      execute: async (args, api) =>
-        guarded(host, api, "read", JSON.stringify(args), async () => {
+      execute: async (args, api, context) =>
+        guarded(host, api, context, "read", JSON.stringify(args), async () => {
           const picture = WorkspaceTools.imageTypeOf(args.path);
 
           if (picture !== null) return lookAt(args.path, picture);
@@ -801,8 +852,8 @@ const codingTools = (
         "Write a whole text file in the workspace, creating directories. To change part of a file, use edit.",
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
-      execute: async (args, api) =>
-        guarded(host, api, "edit", JSON.stringify(args), async () => {
+      execute: async (args, api, context) =>
+        guarded(host, api, context, "edit", JSON.stringify(args), async () => {
           const result = await shell(
             WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
           );
@@ -820,8 +871,8 @@ const codingTools = (
         new_text: str(),
         replace_all: opt(bool()),
       }),
-      execute: async (args, api) =>
-        guarded(host, api, "edit", JSON.stringify(args), async () => {
+      execute: async (args, api, context) =>
+        guarded(host, api, context, "edit", JSON.stringify(args), async () => {
           const result = await shell(
             WorkspaceTools.editScript(
               args.path,
@@ -877,8 +928,8 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
           "Search the web for current information. Returns a short summary and the source links. Cite the sources you use as markdown links.",
         parameters: obj({ query: str() }),
         replay: "safe",
-        execute: async (args, api) =>
-          guarded(host, api, "web_search", JSON.stringify(args), async () =>
+        execute: async (args, api, context) =>
+          guarded(host, api, context, "web_search", JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.search(args.query))),
           ),
       }),
@@ -887,8 +938,8 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
         description: FETCH_TOOL.description,
         parameters: obj({ url: str(), question: str() }),
         replay: "safe",
-        execute: async (args, api) =>
-          guarded(host, api, "web_fetch", JSON.stringify(args), async () =>
+        execute: async (args, api, context) =>
+          guarded(host, api, context, "web_fetch", JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.fetch(args.url, args.question))),
           ),
       }),
@@ -950,10 +1001,11 @@ const mcpTools = (
             parameters: unsafe<Mcp.ToolArguments>(
               (tool.inputSchema ?? { type: "object" }) as PiSchema,
             ),
-            execute: async (args, api) =>
+            execute: async (args, api, context) =>
               guarded(
                 host,
                 api,
+                context,
                 mcpToolKey(server, tool.name),
                 JSON.stringify(args),
                 async (): Promise<ToolText> => {
@@ -1044,14 +1096,20 @@ const resourceTools = (host: PiHost) => [
       "List the resources and resource templates of the connected MCP servers (server, URI, name).",
     parameters: obj({}),
     replay: "safe",
-    execute: async () => text(await host.runPromise(host.mcp.resources)),
+    execute: async (_args, _api, { abortSignal }) =>
+      text(await untilStopped(abortSignal, () => host.runPromise(host.mcp.resources))),
   }),
   defineTool({
     name: "mcp_read_resource",
     description: "Read one MCP resource by its server and URI.",
     parameters: obj({ server: str(), uri: str() }),
     replay: "safe",
-    execute: async (args) => text(await host.runPromise(host.mcp.read(args.server, args.uri))),
+    execute: async (args, _api, { abortSignal }) =>
+      text(
+        await untilStopped(abortSignal, () =>
+          host.runPromise(host.mcp.read(args.server, args.uri)),
+        ),
+      ),
   }),
 ];
 
@@ -1161,7 +1219,7 @@ const subagentExtension = (
         // A rerun after a restart finds the same child and the same submission.
         replay: "safe",
         execute: async (args, api, context) =>
-          guarded(host, api, "task", JSON.stringify(args), async () => {
+          guarded(host, api, context, "task", JSON.stringify(args), async () => {
             const agent = host.agents.find((item) => item.name === args.subagent_type);
 
             if (agent === undefined)
@@ -1686,6 +1744,37 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
             new AdapterError({ message: `compact: ${String(cause)}`, retryable: true }),
         });
 
+      const abortRun = async () => {
+        try {
+          // The text is read before the abort: the harness drops it then.
+          if (answering)
+            await host.runPromise(
+              host.stopped.put({ generation: context.generation, text: partial }),
+            );
+
+          await conversation.abort(ctx);
+        } catch {
+          // The next message goes on also when the stop failed.
+        }
+      };
+
+      let stopping: Promise<void> | undefined;
+
+      /** A second stop joins the first: one of its own would end the message that came between. */
+      const stopNow = () => {
+        stopping ??= abortRun().finally(() => {
+          stopping = undefined;
+        });
+
+        return stopping;
+      };
+
+      /**
+       * A message waits for the stop before it. The harness queues one that comes while a run is
+       * being aborted, and starts no run for it after that.
+       */
+      const afterStopping = Effect.promise(() => stopping ?? Promise.resolve());
+
       const submit = (input: TurnInput, fresh: boolean) => {
         const command = compactCommand(input.text);
 
@@ -1913,6 +2002,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         start: markSeen,
         send: (input) =>
           Effect.gen(function* () {
+            // Before the newest entry is read: a stop still writes entries of the turn that it ends.
+            yield* afterStopping;
             yield* markSeen;
 
             activeTurn = input.requestId;
@@ -1924,6 +2015,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         // `requestId` makes a resubmit after eviction return the same submission; hooks ran already.
         resume: (input) =>
           Effect.gen(function* () {
+            yield* afterStopping;
+
             // A session that did not read this turn before (a restarted object) goes on from
             // the entry the last reader kept, not from the newest one.
             if (activeTurn !== input.requestId) {
@@ -1938,12 +2031,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           }),
         stream,
         join,
-        // The text is read before the abort: the harness drops it then.
-        stop: Effect.suspend(() =>
-          answering
-            ? host.stopped.put({ generation: context.generation, text: partial })
-            : Effect.void,
-        ).pipe(Effect.andThen(Effect.promise(() => conversation.abort(ctx))), Effect.ignore),
+        stop: Effect.promise(stopNow),
         answer: Effect.sync(() => lastText),
       };
 

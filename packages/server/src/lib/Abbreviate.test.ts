@@ -14,6 +14,7 @@ const GAPS = /left out here/g;
 /** A command as an agent runs it: about 40 KB, with characters of several bytes at each cut. */
 const ran = (last: string, code: number) => {
   const script = commandScript(
+    crypto.randomUUID(),
     `printf 'x'; for i in $(seq 1 4000); do printf 'aaaaaa😀'; done; printf '\\n%s\\n' '${last}'; exit ${code}`,
   );
 
