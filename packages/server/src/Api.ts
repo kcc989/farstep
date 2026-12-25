@@ -110,6 +110,7 @@ import type { ScheduledTask } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
+  type ReplyTo,
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
@@ -253,6 +254,7 @@ import * as Auth from "./lib/Auth.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Team from "./lib/Team.ts";
 import * as Guard from "./lib/Guard.ts";
 import type { RuntimeContext } from "alchemy";
@@ -4668,6 +4670,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       sharing: ProjectSharing,
       text: string,
       author: Author,
+      replyTo: ReplyTo | undefined,
     ) =>
       Effect.gen(function* () {
         if (summary.kind !== "orchestrator") return true;
@@ -4681,7 +4684,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           summary.model?.credentialId ?? null,
           {
             system: Team.JUDGE_SYSTEM,
-            user: Team.judgePrompt(lines, Team.withAuthor(text, author)),
+            user: Team.judgePrompt(
+              lines,
+              Replies.withReply(Team.withAuthor(text, author), replyTo),
+            ),
             maxTokens: 64,
           },
           Team.judged,
@@ -4700,17 +4706,26 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly source: "person" | "app";
         /** The person pressed a button that is for the agent, so nobody has to judge the text. */
         readonly forAgent?: true;
+        /** The entry of this thread that it answers. */
+        readonly replyTo?: string | undefined;
       },
     ) =>
       Effect.gen(function* () {
         yield* refuseReadOnly(summary);
 
         const { attachments, requestId, source, text } = message;
+
+        // An entry that is gone, as after a rewind, does not hold the message back.
+        const replyTo =
+          message.replyTo === undefined
+            ? undefined
+            : ((yield* stub.replyTo(message.replyTo)) ?? undefined);
+
         const project = projects.getByName(summary.projectId);
         const sharing = yield* project.sharing();
 
         if (sharing === null)
-          yield* project.send(summary.id, text, requestId, attachments, undefined, source);
+          yield* project.send(summary.id, text, requestId, attachments, undefined, source, replyTo);
         else {
           // These ids are for messages that Farstep makes, which carry no name.
           if (isReserved(requestId))
@@ -4719,7 +4734,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const who = yield* currentCaller;
           const author = { userId: who.userId, name: who.name };
 
-          if (message.forAgent === true || (yield* isForFarstep(summary, sharing, text, author)))
+          if (
+            message.forAgent === true ||
+            (yield* isForFarstep(summary, sharing, text, author, replyTo))
+          )
             yield* project.send(
               summary.id,
               text,
@@ -4727,8 +4745,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               attachments,
               { author, space: who.space },
               source,
+              replyTo,
             );
-          else yield* stub.hear(text, requestId, attachments, author);
+          else yield* stub.hear(text, requestId, attachments, author, replyTo);
         }
 
         // The reply does not wait for the title.
@@ -5308,7 +5327,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               yield* deliver(
                 { stub, summary },
-                { text: payload.text, requestId: payload.requestId, attachments, source: "person" },
+                {
+                  text: payload.text,
+                  requestId: payload.requestId,
+                  attachments,
+                  source: "person",
+                  replyTo: payload.replyTo,
+                },
               );
 
               yield* exec.waitUntil(

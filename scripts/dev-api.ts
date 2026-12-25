@@ -18,6 +18,7 @@ import {
   patchOf,
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import * as Replies from "../packages/server/src/lib/Replies.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
@@ -3011,6 +3012,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         text: message.text,
         attachments: [...message.attachments],
         ...(message.author && { author: message.author }),
+        ...Replies.kept(message.replyTo),
         ...(!answers && { unanswered: true }),
       }),
     );
@@ -4201,9 +4203,11 @@ const sendMessage = (
     text,
     requestId,
     attachments,
-  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    replyTo,
+  }: Omit<WaitingMessage, "attachments" | "author" | "replyTo"> & {
     readonly threadId: ThreadId;
     readonly attachments?: ReadonlyArray<Attachment> | undefined;
+    readonly replyTo?: string | undefined;
   },
   headers: Readonly<Record<string, string | undefined>>,
 ) =>
@@ -4215,7 +4219,14 @@ const sendMessage = (
 
     const { sharing } = yield* projectOf(thread.summary.projectId);
     const by = me(callerId(headers));
-    const base = { requestId, text, attachments: attachments ?? [] };
+    const answered = thread.entries.find((entry) => entry.id === replyTo);
+
+    const base = {
+      requestId,
+      text,
+      attachments: attachments ?? [],
+      ...Replies.kept(answered && Replies.of(answered)),
+    };
 
     const message: WaitingMessage =
       sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };

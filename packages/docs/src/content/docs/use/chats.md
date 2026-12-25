@@ -49,6 +49,10 @@ A message you send while the agent works reaches it after its current step, so y
 
 Press Esc to stop the agent.
 
+## Reply to one message
+
+In a project chat, point at a message and press **Reply**. It shows in a small card above your text, and **×** takes it away. Your sent message shows what it answers: press that line to go to the message. The agent, and a thread that gets your message from the project chat, see it too.
+
 ## React with an emoji
 
 Point at a message and press the smiley to put an emoji on it. Press the emoji under the message to take it off.

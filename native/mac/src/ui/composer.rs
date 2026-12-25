@@ -5,7 +5,8 @@
 use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
 use super::parts::{
-    button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner, staged_files,
+    answering_card, button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner,
+    staged_files,
 };
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
@@ -425,6 +426,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
             .children(super::slash::view(s, p))
+            .children(s.answering.as_ref().map(|answering| answering_card(p, answering)))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
             .child(line.key("composer-line"))

@@ -95,6 +95,8 @@ const FLOWS = {
   // A project's plugins stay in the window of its settings.
   plugins: { scene: "chat", shows: "settings-close" },
   reply: { scene: "home", shows: "Hello from the Mac app" },
+  // The sent message has a line that leads to the message that it answers.
+  "reply-to": { scene: "home", shows: "answered-e9" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
   // In place of the message box: to the author, back by the change's card, and run again.

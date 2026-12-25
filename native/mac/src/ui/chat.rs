@@ -18,13 +18,14 @@ use super::thread::dock;
 use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction,
+    AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction, ReplyTo,
     ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{is_chat, is_pinned, pin};
 use crate::page;
+use crate::replies::{self, Answering};
 use crate::reveal::{shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
@@ -38,7 +39,8 @@ struct Link {
 
 /// The project chat as people read it (`chatItemsOf`).
 enum Item {
-    User(At, String, Vec<Attachment>),
+    /// The last part: the message that it answers.
+    User(At, String, Vec<Attachment>, Option<ReplyTo>),
     Agent(At, String, Vec<Attachment>, Vec<Link>),
     FromThread {
         at: At,
@@ -92,8 +94,8 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
                 items.extend(ask::said(entry).map(|(of, text)| Item::Said(of.to_owned(), text.to_owned())))
             }
-            Entry::User { text, attachments, .. } => {
-                items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default()))
+            Entry::User { text, attachments, reply_to, .. } => {
+                items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default(), reply_to.clone()))
             }
             Entry::Assistant { text, attachments, .. } => {
                 let held = match items.last() {
@@ -376,20 +378,22 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let count = items.len();
     items.extend(waiting);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
-        Item::User(at, text, attachments) => {
-            message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))
+        Item::User(at, text, attachments, reply_to) => {
+            let body = user_message(s, p, &text, &attachments, reply_to.as_ref());
+            let own = Some(Answering::again(reply_to.as_ref()));
+            message(s, p, &at, reactions_of(&at.id), &text, Some(Answering::to(&at.id, &text, &attachments)), own, body)
         }
         Item::Agent(at, text, attachments, links) => {
-            let mut body = col().w_full().child(if live && newest == Some(index) {
-                live_prose(&text, p)
-            } else {
-                message_prose(s, &text, p)
-            });
+            let written = live && newest == Some(index);
+            let mut body =
+                col().w_full().child(if written { live_prose(&text, p) } else { message_prose(s, &text, p) });
             body = body.children(shared_files(s, p, &attachments));
             if !links.is_empty() {
                 body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
-            message(s, p, &at, reactions_of(&at.id), &text, false, body)
+            // The server has no message to answer while the agent still writes it.
+            let answers = (!written).then(|| Answering::to(&at.id, &text, &attachments));
+            message(s, p, &at, reactions_of(&at.id), &text, answers, None, body)
         }
         Item::FromThread { at, thread_id, title, text, report, attachments } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
@@ -406,7 +410,16 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
             if let Some(report) = report {
                 body = body.child(report_meta(p, &report));
             }
-            message(s, p, &at, reactions_of(&at.id), &text, false, body)
+            message(
+                s,
+                p,
+                &at,
+                reactions_of(&at.id),
+                &text,
+                Some(Answering::to(&at.id, &text, &attachments)),
+                None,
+                body,
+            )
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Ask(entry) => ask::view(s, p, &entries, &entry),
@@ -470,17 +483,36 @@ fn project_buttons(s: &State, p: &Palette) -> Option<El> {
 
 /// A message with its toolbar over it while it is hovered (`msgActions`): the time, React,
 /// Reply, Copy, and for an own message Edit and send again.
-fn message(s: &State, p: &Palette, at: &At, reactions: &[Reaction], text: &str, own: bool, body: El) -> El {
+#[allow(clippy::too_many_arguments)]
+fn message(
+    s: &State,
+    p: &Palette,
+    at: &At,
+    reactions: &[Reaction],
+    text: &str,
+    // What a reply to it answers; without one it has no Reply.
+    answers: Option<Answering>,
+    // For an own message: what it answers itself, which stays when it is sent again.
+    own: Option<Option<Answering>>,
+    body: El,
+) -> El {
     let when = ago(at.ms, s.now);
-    let chips = reactions::chips(s, p, &at.id, reactions).map(|chips| if own { chips.self_end() } else { chips });
+    let chips =
+        reactions::chips(s, p, &at.id, reactions).map(|chips| if own.is_some() { chips.self_end() } else { chips });
     let when = if when == "now" { when } else { format!("{when} ago") };
-    let quote: String = text.lines().map(|line| format!("> {line}\n")).collect();
-    let reply = move |s: &mut State, tx: &mut Tx| write(s, tx, format!("{quote}\n"));
-    let again = own.then(|| {
+    let reply = answers.map(|answers| {
+        tool_button(p, &icons::REPLY, "Reply")
+            .key(format!("reply-{}", at.id))
+            .on_press(move |s: &mut State, tx: &mut Tx| replies::start(s, tx, answers.clone()))
+    });
+    let again = own.map(|answering| {
         let text = text.to_owned();
-        tool_button(p, &icons::PEN, "Edit and send again")
-            .key(format!("again-{}", at.id))
-            .on_press(move |s: &mut State, tx: &mut Tx| write(s, tx, text.clone()))
+        tool_button(p, &icons::PEN, "Edit and send again").key(format!("again-{}", at.id)).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.answering = s.answering.take().or_else(|| answering.clone());
+                write(s, tx, text.clone());
+            },
+        )
     });
     let bar = elevate(
         row().padding(3.0).gap(1.0).items_center().radius(tokens::RADIUS_CONTROL).fill(p.raised.c()),
@@ -488,7 +520,7 @@ fn message(s: &State, p: &Palette, at: &At, reactions: &[Reaction], text: &str, 
     )
     .child(label(when, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
     .child(reactions::button(s, p, &at.id, reactions))
-    .child(tool_button(p, &icons::REPLY, "Reply").key(format!("reply-{}", at.id)).on_press(reply))
+    .children(reply)
     .child(copy_button(s, p, &at.id, text))
     .children(again)
     .group_opacity(0.0, 1.0)

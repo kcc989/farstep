@@ -24,11 +24,11 @@ use crate::card::{Card, card_of, is_card_tool};
 use crate::changes;
 use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
-use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
     ThreadState, ThreadSummary,
 };
+use crate::generated::contract::{Forwarded, ReplyTo};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -42,7 +42,7 @@ use crate::web::steps_live;
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
     /// The last one: Farstep wrote it, and not a person.
-    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, bool),
+    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, bool, Option<&'a ReplyTo>),
     Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
@@ -120,9 +120,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
                 blocks.extend(ask::said(entry).map(|(of, text)| (id, Block::Said(of, text))))
             }
-            Entry::User { text, attachments, forwarded, relayed, .. } => blocks.push((
+            Entry::User { text, attachments, forwarded, relayed, reply_to, .. } => blocks.push((
                 id,
-                Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref(), relayed.is_some()),
+                Block::User(
+                    text,
+                    attachments.as_deref().unwrap_or(&[]),
+                    forwarded.as_ref(),
+                    relayed.is_some(),
+                    reply_to.as_ref(),
+                ),
             )),
             Entry::Assistant { text, attachments, .. } => {
                 blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
@@ -846,8 +852,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
-            Block::User(text, _, _, true) if read_only => brief_card(s, p, id, text),
-            Block::User(text, attachments, forwarded, _) => {
+            Block::User(text, _, _, true, _) if read_only => brief_card(s, p, id, text),
+            Block::User(text, attachments, forwarded, _, reply_to) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                     None => {
@@ -863,7 +869,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .w_full()
                             .items_end()
                             .hover_group()
-                            .child(user_message(s, p, text, attachments))
+                            .child(user_message(s, p, text, attachments, reply_to))
                             .children(forwarded.map(|forwarded| forwarded_line(s, p, id, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .children((!unsent).then(|| {
