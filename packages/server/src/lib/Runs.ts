@@ -104,6 +104,7 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     Making: () => null,
     Text: () => null,
     Thinking: () => null,
+    Background: () => null,
     Session: () => null,
     Context: () => null,
     Compacted: () => null,

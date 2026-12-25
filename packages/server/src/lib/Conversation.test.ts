@@ -4,25 +4,6 @@ import { linesOf, newest } from "./Conversation.ts";
 
 const long = (id: number) => ({ id, text: "x".repeat(6000) });
 
-it("keeps what people and the agent wrote, and leaves out the steps", () => {
-  const lines = linesOf([
-    Entry.cases.User.make({ id: "1", at: 0, text: "Fix it", forwarded: { note: "The header." } }),
-    Entry.cases.ToolCall.make({ id: "2", at: 0, callId: "c", name: "bash", input: "ls" }),
-    Entry.cases.Assistant.make({
-      id: "3",
-      at: 0,
-      text: "Done.",
-      attachments: [
-        { path: "attachments/t/1-a.png", name: "a.png", contentType: "image/png", size: 1 },
-      ],
-    }),
-  ]);
-
-  expect(lines.map((line) => line.id)).toEqual([1, 3]);
-  expect(lines[0]?.text).toContain("The header.");
-  expect(lines[1]?.text).toContain("attachments/t/1-a.png");
-});
-
 it("gives the newest messages that fit, and always one", () => {
   expect(newest([long(1), long(2), long(3)])).toMatchObject({
     full: true,

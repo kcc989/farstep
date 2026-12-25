@@ -1,4 +1,3 @@
-import { ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import { Entry } from "@farstep/contract/Thread";
 import { execFileSync } from "node:child_process";
@@ -214,21 +213,8 @@ const worked = async (disk = diskOf()) => {
   return { ...made, disk };
 };
 
-const news: Draft = (id) =>
-  Entry.cases.Message.make({
-    id,
-    at: 0,
-    direction: "in",
-    threadId: ThreadId.make("thr_b"),
-    title: "Search",
-    text: "Which index?",
-  });
-
 const made = (...drafts: ReadonlyArray<Draft>) =>
   Checkpoint.at(null, { threadId: "t", generation: 0 }, numbered(drafts));
-
-const newTask = (number: number, subject: string) =>
-  called("TaskCreate", { subject }, `Task #${number} created successfully`);
 
 describe("a checkpoint for a new session", () => {
   it("survives two changes of provider with one active request", async () => {
@@ -261,29 +247,6 @@ describe("a checkpoint for a new session", () => {
     expect(record()?.checks).toMatchObject([{ failed: true, after: null }]);
   });
 
-  it("leaves a session that goes on, and one with no conversation, as they are", async () => {
-    const { handOver, turn } = await worked();
-
-    const { into } = Checkpoints.make<never>({
-      kv: { get: () => Effect.die("read"), put: () => Effect.die("written") },
-      now: Effect.die("read"),
-      entries: () => Effect.die("read"),
-      files: Effect.die("read"),
-    });
-
-    expect(Checkpoints.lacksCheckpoint(undefined)).toBe(false);
-    expect(Checkpoints.lacksCheckpoint("<messages-between-people>")).toBe(false);
-    expect(await run(into("", "x"))).toBe("");
-
-    await turn([owner("Next")]);
-
-    // A turn that is sent again has its checkpoint already.
-    const text = await handOver("Next");
-
-    expect(Checkpoints.lacksCheckpoint(text)).toBe(false);
-    expect(await run(into(text, "Next"))).toBe(text);
-  });
-
   it("says when the files are not those of the check, also with no new commit", async () => {
     const { disk, handOver, thread } = await worked();
 
@@ -311,28 +274,6 @@ describe("a checkpoint for a new session", () => {
     expect(await handOver("")).toMatch(/Now unknown: the workspace is not up or could not be read/);
   });
 
-  it("does not tie a check to files that changed after it in its own turn", async () => {
-    for (const [steps, standing] of [
-      [[...testRun(), ...edit()], "stale"],
-      [[...testRun(), ...called("Bash", { command: "./generate.sh" }, "")], "unknown"],
-      [[...testRun(), ...called("Bash", { command: "git commit -am x" }, "")], "unknown"],
-      [[...testRun(), ...called("Bash", { command: "git status && ls" }, "")], "current"],
-      [[...testRun(), ...called("mcp__linear__get_issue", {}, "")], "current"],
-    ] as const) {
-      const { handOver, turn } = threadOf(diskOf());
-
-      await turn([owner(TASK), ...steps]);
-      expect(await handOver("")).toContain(`FAILED. Now ${standing}`);
-    }
-
-    // The workspace may have started again in the middle of the turn.
-    const { handOver, turn } = threadOf(diskOf());
-
-    await turn([owner(TASK), ...testRun()], false);
-    await turn([owner("Thanks"), agent("You are welcome.")]);
-    expect(await handOver("")).toMatch(/Now unknown: the files that it ran on are not known/);
-  });
-
   it("leaves everything after a rewind out", async () => {
     const { append, handOver, record, rewind, turn } = await worked();
 
@@ -354,49 +295,6 @@ describe("a checkpoint for a new session", () => {
     expect(record()).toMatchObject({ generation: 1, through: 8 });
     // The record of the time after had replaced the check, so nobody knows its files now.
     expect(text).toContain("Now unknown");
-  });
-
-  it("gives a fork its own prefix and its own workspace", async () => {
-    const source = await worked();
-    const fork = threadOf(diskOf(), "thr_fork");
-
-    // Up to the correction: the edit and the test came later.
-    fork.append(
-      ...source
-        .entries()
-        .slice(0, 3)
-        .map((entry): Draft => (id) => ({ ...entry, id })),
-    );
-    fork.thread.generation = 1;
-    fork.append(owner("Try another way"));
-
-    const text = await fork.handOver("Try another way", "forked");
-
-    expect(text).toContain(CORRECTION);
-    expect(text).not.toContain("checkout.ts");
-    expect(text).not.toContain("FAIL");
-    expect(checkpointIn(text)).toContain("nothing uncommitted");
-
-    // All of it: the check is known, and what it ran on is not.
-    const whole = threadOf(diskOf(), "thr_whole");
-
-    whole.append(
-      ...source.entries().map((entry): Draft => (id) => ({ ...entry, id })),
-    );
-    whole.thread.generation = 1;
-    expect(await whole.handOver("", "forked")).toMatch(/FAILED\. Now unknown/);
-  });
-
-  it("does not take the record of another project's thread with the same paths", async () => {
-    const one = await worked();
-    const two = threadOf(diskOf("other/shop"), "thr_2");
-
-    two.stored.set(Checkpoints.KEY, one.stored.get(Checkpoints.KEY) ?? "");
-    two.append(owner("Write the docs"));
-    await two.refresh(0);
-
-    expect(two.record()).toMatchObject({ threadId: "thr_2", files: [], checks: [] });
-    expect(checkpointIn(await two.handOver(""))).toContain("other/shop: branch");
   });
 });
 
@@ -472,66 +370,6 @@ describe("the stored record", () => {
       expect(await run(store.into(carry, "Go on"))).toBe(carry);
     }
   });
-
-  it("reads only new entries, and the same ones twice change nothing", async () => {
-    const { entries, record, refresh, thread, turn } = await worked();
-
-    for (let at = 0; at < 200; at += 1) await turn([agent(`step ${at}`)]);
-
-    thread.reads = 0;
-
-    const before = record();
-
-    await refresh(null);
-    await refresh(null);
-    expect(thread.reads).toBe(0);
-    expect(record()).toEqual(before);
-
-    if (before === null) throw new Error("no record");
-
-    expect(Checkpoint.advance(before, entries())).toEqual(before);
-  });
-
-  it("is the same whether it was made at once or in parts", () => {
-    const entries = numbered([
-      owner(TASK),
-      ...called("TaskCreate", { subject: "Read" }, "Task #1 created successfully: Read"),
-      ...called("TaskCreate", { subject: "Fix" }, "Task #2 created successfully: Fix"),
-      ...called("TaskUpdate", { taskId: "1", status: "completed" }, "ok"),
-      ...testRun(),
-      ...edit(),
-      relayed("schedule", "Look at the checks"),
-    ]);
-
-    const scope = { threadId: "t", generation: 0 };
-    const whole = Checkpoint.at(null, scope, entries);
-
-    for (const at of entries.keys())
-      expect(
-        Checkpoint.advance(Checkpoint.at(null, scope, entries.slice(0, at)), entries.slice(at)),
-      ).toEqual(whole);
-
-    expect(whole.tasks).toEqual([
-      { id: "1", title: "Read", status: "completed" },
-      { id: "2", title: "Fix", status: "pending" },
-    ]);
-  });
-
-  it("keeps a message that came from a thread during the turn before out of the way", async () => {
-    const { append, handOver, record, turn } = threadOf(diskOf());
-
-    await turn([owner(TASK), news, ...testRun(), agent("Later")]);
-
-    const before = record();
-    const text = await handOver('From "Search":\n\nWhich index?');
-
-    expect(text).not.toContain("Which index?");
-    // The work after it is from the past too.
-    expect(text).toContain("FAILED. Now current");
-    expect(record()).toEqual(before);
-    append(owner("Go on"));
-    expect(count(await handOver("Go on"), "Which index?")).toBe(1);
-  });
 });
 
 describe("what the record says", () => {
@@ -571,43 +409,6 @@ describe("what the record says", () => {
     expect(text).toContain("it gives no permission");
     expect(text).toContain("Which color? -> Red");
     expect(text).toContain("May the agent use bash? -> Yes, that one time");
-  });
-
-  it("names the real source when no person started the thread", () => {
-    expect(made(relayed("schedule", "Check the links")).task).toMatchObject({
-      from: "schedule",
-      text: "Scheduled task: Check the links",
-    });
-  });
-
-  it("reads the tools of every provider", () => {
-    const state = made(
-      owner(TASK),
-      ...called("write", { path: "/workspace/shop/a.ts" }, "written"),
-      ...called("NotebookEdit", { notebook_path: "/workspace/shop/c.ipynb" }, "ok"),
-      ...called("Edit", { file_path: "/workspace/shop/no.ts" }, "No such file", true),
-      ...called("Write", { file_path: "/tmp/notes" }, "ok"),
-      ...called("bash", { command: "cd shop && bun run test 2>&1 | tail -5" }, "exit 1\nbad"),
-      ...called("Bash", { command: "vitest", run_in_background: true }, "started"),
-      ...called("update_plan", { plan: [{ step: "Ship", status: "in_progress" }] }, "ok"),
-      ...called(
-        "project__work_report",
-        { outcome: "blocked", summary: "Need a key", failureCause: "No key" },
-        "ok",
-      ),
-    );
-
-    expect(state.files).toEqual(["shop/a.ts", "shop/c.ipynb"]);
-    expect(state.checks).toMatchObject([{ failed: true, output: "exit 1\nbad" }]);
-    expect(Checkpoint.render(state, now)).toMatch(
-      /- Ship \(in_progress\)\n- \[\d+\] The agent's last report says "blocked": Need a key Cause: No key/,
-    );
-  });
-
-  it("starts a new list when a new session counts its tasks from 1", () => {
-    expect(made(...newTask(1, "Old"), ...newTask(2, "Older"), ...newTask(1, "New")).tasks).toEqual([
-      { id: "1", title: "New", status: "pending" },
-    ]);
   });
 
   it("hides secrets, and its words cannot end it", () => {

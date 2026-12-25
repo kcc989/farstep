@@ -35,10 +35,21 @@ export const SetTheme = Command.make(
     }),
 );
 
-export const Push = Schema.Literals(["granted", "denied", "default", "unsupported"]);
+export const Push = Schema.Literals(["granted", "denied", "default", "unsupported", "install"]);
 
 export type Push = typeof Push.Type;
 
-/** Notification permission on this device, or "unsupported". */
-export const pushPermission = (): Push =>
-  "Notification" in globalThis ? globalThis.Notification.permission : "unsupported";
+/** An iPad says that it is a Mac, but a Mac has no touch screen. */
+const isAppleMobile = () =>
+  /iPhone|iPad/.test(navigator.userAgent) ||
+  (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+
+/**
+ * Notification permission on this device, or "unsupported". "install": an iPhone has notifications
+ * only for a web app on its Home Screen.
+ */
+export const pushPermission = (): Push => {
+  if ("Notification" in globalThis) return globalThis.Notification.permission;
+
+  return isAppleMobile() ? "install" : "unsupported";
+};

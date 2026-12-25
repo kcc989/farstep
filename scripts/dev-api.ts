@@ -61,6 +61,7 @@ import {
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { entryOf } from "../packages/server/src/lib/Changelog.ts";
+import { newPushKey } from "../packages/server/src/lib/WebPush.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -112,7 +113,12 @@ import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
-import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
+import {
+  type BrowserElement,
+  type BrowserFrame,
+  browserMessage,
+  type BrowserState,
+} from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   STORAGE_QUOTA_BYTES,
@@ -167,6 +173,7 @@ import {
   withChanges,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2069,6 +2076,88 @@ addThread(
   ],
 );
 
+const helperStep = (
+  callId: string,
+  parent: string | null,
+  name: string,
+  input: Schema.JsonObject,
+) =>
+  Entry.cases.ToolCall.make({
+    id: callId,
+    at: now - 3 * MINUTE,
+    callId,
+    name,
+    input: JSON.stringify(input),
+    ...(parent !== null && { parent }),
+  });
+
+const helperEnd = (callId: string, output: string) =>
+  Entry.cases.ToolResult.make({
+    id: `${callId}-done`,
+    at: now - 2 * MINUTE,
+    callId,
+    output,
+    isError: false,
+  });
+
+// Two subagents, one of them at work in the background beside a command.
+addThread(
+  summary("thr_subagents", "Find out why the export is slow", "Working", 2, {
+    background: [
+      {
+        id: "b1",
+        callId: "h6",
+        kind: "subagent",
+        title: "Measure the database queries",
+        startedAt: now - 3 * MINUTE,
+      },
+      {
+        id: "b2",
+        callId: "h9",
+        kind: "command",
+        title: "Run the export with 50,000 rows",
+        startedAt: now - 2 * MINUTE,
+      },
+    ],
+  }),
+  [
+    Entry.cases.User.make({
+      id: "h1",
+      at: now - 4 * MINUTE,
+      text: "The CSV export takes a minute. Find out why.",
+    }),
+    helperStep("h2", null, "Agent", {
+      description: "Read the export code",
+      prompt: "Read how the CSV export makes its rows. Say what it does once for each row.",
+    }),
+    helperStep("h3", "h2", "Grep", { pattern: "toCsv" }),
+    helperEnd("h3", "src/export/csv.ts"),
+    helperStep("h4", "h2", "Read", { file_path: "src/export/csv.ts" }),
+    helperEnd("h4", "export const toCsv = ..."),
+    helperStep("h5", "h2", "Read", { file_path: "src/export/rows.ts" }),
+    helperEnd("h5", "export const rowsOf = ..."),
+    helperEnd("h2", "The export asks the database for the owner of each row, one row at a time."),
+    helperStep("h6", null, "Agent", {
+      description: "Measure the database queries",
+      prompt: "Count the queries of one export and measure how long they take.",
+    }),
+    helperEnd("h6", "It works in the background."),
+    helperStep("h7", "h6", "Read", { file_path: "src/db/queries.ts" }),
+    helperEnd("h7", "export const ownerOf = ..."),
+    helperStep("h8", "h6", "Bash", { command: "bun scripts/count-queries.ts" }),
+    helperStep("h9", null, "Bash", {
+      command: "bun scripts/export.ts --rows 50000",
+      run_in_background: true,
+    }),
+    helperEnd("h9", "Command running in background with ID: b2."),
+    Entry.cases.Assistant.make({
+      id: "h10",
+      at: now - 1 * MINUTE,
+      text: "The export asks the database once for each row. I measure now how much of the minute that is.",
+    }),
+  ],
+);
+
 const cardChat = (
   chatId: string,
   title: string,
@@ -2444,6 +2533,9 @@ new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui
 </script></body></html>`;
 
 const notifications: Array<Notification> = [];
+
+/** A browser can subscribe with it, but the sample data sends nothing. */
+const pushKey = newPushKey();
 
 /* ---------- Live events ---------- */
 
@@ -3517,8 +3609,37 @@ const authSettings = (): AuthSettings => ({
 
 const DEV_BROWSER = process.env["FARSTEP_DEV_BROWSER"] ?? "http://127.0.0.1:9230";
 
+/** FARSTEP_DEV_BROWSER=sample: a still page with one element, with no Chromium. */
+const SAMPLE_BROWSER = DEV_BROWSER === "sample";
+
+const SAMPLE_PAGE = { url: "http://localhost:3000/", title: "Orders" };
+
+const SAMPLE_ELEMENT: BrowserElement = {
+  id: "",
+  url: SAMPLE_PAGE.url,
+  label: 'button "Export orders"',
+  selector: "button.save",
+  source: "SaveButton in src/SaveButton.tsx",
+  x: 200,
+  y: 120,
+  width: 180,
+  height: 60,
+  pageWidth: 660,
+  pageHeight: 400,
+};
+
 const devBrowserState = () =>
   Effect.promise(async (): Promise<BrowserState> => {
+    if (SAMPLE_BROWSER)
+      return {
+        running: true,
+        controller: "agent",
+        ...SAMPLE_PAGE,
+        width: SAMPLE_ELEMENT.pageWidth,
+        height: SAMPLE_ELEMENT.pageHeight,
+        reason: "",
+      };
+
     const response = await fetch(`${DEV_BROWSER}/state`).catch(() => null);
 
     // SAFETY: the local browser server answers /state with the BrowserState fields but `reason`.
@@ -4860,13 +4981,47 @@ const handlers = Api.toLayer({
     }),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
-  GetBrowser: () => devBrowserState(),
+  GetBrowser: ({ at }) =>
+    Effect.gen(function* () {
+      const state = yield* devBrowserState();
+
+      if (at === undefined) return state;
+
+      if (SAMPLE_BROWSER)
+        return { ...state, element: { ...SAMPLE_ELEMENT, id: at.keep ? "sample1" : "" } };
+
+      const element = yield* Effect.promise(async () => {
+        const response = await fetch(`${DEV_BROWSER}/element`, {
+          method: "POST",
+          body: JSON.stringify(at),
+        }).catch(() => null);
+
+        // SAFETY: the local browser server answers /element with a BrowserElement or null.
+        return response === null || !response.ok
+          ? null
+          : ((await response.json()) as BrowserElement | null);
+      });
+
+      return { ...state, element };
+    }),
   StartBrowser: () =>
     Effect.promise(() => fetch(`${DEV_BROWSER}/start`, { method: "POST" }).catch(() => null)).pipe(
       Effect.andThen(devBrowserState()),
     ),
   GetBrowserFrame: ({ after }) =>
     Effect.promise(async (): Promise<BrowserFrame | null> => {
+      if (SAMPLE_BROWSER)
+        return {
+          seq: 1,
+          jpeg: Buffer.from(
+            await Bun.file(
+              `${import.meta.dir}/../native/mac/assets/dmg/background.png`,
+            ).arrayBuffer(),
+          ).toString("base64"),
+          ...SAMPLE_PAGE,
+          controller: "agent",
+        };
+
       const response = await fetch(`${DEV_BROWSER}/frame?after=${after}`).catch(() => null);
 
       if (response === null || response.status !== 200) return null;
@@ -4970,17 +5125,23 @@ const handlers = Api.toLayer({
               problem: null,
             },
     ),
-  SendReview: ({ threadId, comments, note }) =>
+  SendReview: ({ threadId, comments, note, page }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
 
-      const text = reviewMessage(
-        comments,
-        note,
-        thread.summary.branch === null
-          ? null
-          : { head: thread.summary.branch, headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192" },
-      );
+      const text =
+        page !== undefined
+          ? browserMessage(page)
+          : reviewMessage(
+              comments,
+              note,
+              thread.summary.branch === null
+                ? null
+                : {
+                    head: thread.summary.branch,
+                    headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+                  },
+            );
 
       yield* append(
         threadId,
@@ -6454,6 +6615,13 @@ Bun.serve({
     // Carry the sign-in to another address (here: any).
     if (url.pathname === "/sign-in-code" && request.method === "POST")
       return withCors(Response.json({ code: "dev" }));
+
+    if (url.pathname === PUSH_PATH)
+      return withCors(
+        request.method === "POST"
+          ? new Response(null, { status: 204 })
+          : Response.json({ publicKey: (await pushKey).publicKey }),
+      );
 
     const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
 

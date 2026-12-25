@@ -40,6 +40,7 @@ import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
+import * as PushStore from "./lib/PushStore.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
@@ -157,6 +158,7 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
       const notifications = yield* PubSub.unbounded<Notification>();
+      const { push, ...pushDevices } = PushStore.make(kv, dataKey);
 
       const refusals = kv
         .get(RefusalList, "web:refusals")
@@ -861,7 +863,12 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             }
 
             yield* PubSub.publish(notifications, notification);
+
+            // A push service can be slow, and the thread does not wait for it.
+            yield* state.waitUntil(push(notification));
           }),
+
+        ...pushDevices,
 
         ...InboxStore.make(kv),
 

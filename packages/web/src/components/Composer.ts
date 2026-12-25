@@ -303,6 +303,8 @@ export const UsageRing = Html.component({
     spend: Schema.NullOr(ThreadSpend),
     credentialId: Schema.NullOr(Schema.String),
     runsHref: Schema.String,
+    /** A project chat has nothing to compact: each message starts a new session. */
+    compacts: Schema.Boolean,
   }),
   model: Schema.Struct({ open: Schema.Boolean }),
   message: UsageMessage,
@@ -420,12 +422,14 @@ export const UsageRing = Html.component({
                 plan?.credits === undefined || plan.credits === null
                   ? null
                   : line("Credits", `${creditCount(plan.credits)} left`),
-                h.button
-                  .class("button usage-compact")
-                  .attr("type", "button")
-                  .disabled(context === null)
-                  .on("click", UsageMessage.ClickedCompact())
-                  .children("Compact"),
+                h.props.compacts
+                  ? h.button
+                      .class("button usage-compact")
+                      .attr("type", "button")
+                      .disabled(context === null)
+                      .on("click", UsageMessage.ClickedCompact())
+                      .children("Compact")
+                  : null,
               )
           : null,
       );

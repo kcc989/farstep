@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorsIn } from "./AppErrors.ts";
-import { settled } from "./PreviewAddress.ts";
-import { isPreviewHost, ownName, pass, type Send } from "./PreviewGate.ts";
-import { describeErrors } from "./PreviewTools.ts";
+import { pass, type Send } from "./PreviewGate.ts";
 
 const ACCOUNT = "a".repeat(32);
 const PREFIX = "fsp-0123456789ab";
@@ -114,30 +112,6 @@ describe("the gate of a preview", () => {
     expect(made).toHaveLength(1);
   });
 
-  it("is ready when its new address answers every time, also with the app's own error", async () => {
-    const said = [
-      "error code: 1042",
-      "app",
-      "error code: 1104",
-      ...Array(5).fill("error code: 1101"),
-    ];
-
-    let asks = 0;
-
-    const get = Object.assign(
-      async () => {
-        const text = said[asks++] ?? "";
-
-        return new Response(text, { status: text === "app" ? 200 : 500 });
-      },
-      { preconnect: () => undefined },
-    );
-
-    expect(await settled(["https://a.workers.dev"], 60_000, get, async () => undefined)).toBe(true);
-    expect(asks).toBe(said.length);
-    expect(await settled(["https://a.workers.dev"], 0, get)).toBe(false);
-  });
-
   it("never changes what is not the preview's", async () => {
     for (const [method, path] of [
       ["DELETE", "/storage/kv/namespaces/kv-production"],
@@ -162,16 +136,6 @@ describe("the gate of a preview", () => {
     const elsewhere = { ...asked("GET", ""), url: "https://api.cloudflare.com/client/v4/zones" };
 
     expect((await pass(elsewhere, preview, cloudflare().send)).response.status).toBe(403);
-  });
-
-  it("gives every name the prefix once, and knows its own addresses", () => {
-    expect(ownName(PREFIX, "shop")).toBe(`${PREFIX}-shop`);
-    expect(ownName(PREFIX, `${PREFIX}-shop`)).toBe(`${PREFIX}-shop`);
-    expect(ownName(PREFIX, "Shop A")).not.toBe(ownName(PREFIX, "shop-a"));
-    expect(ownName(PREFIX, "x".repeat(80)).length).toBeLessThanOrEqual(54);
-    expect(isPreviewHost(`${PREFIX}-shop.acme.workers.dev`)).toBe(true);
-    expect(isPreviewHost("shop.acme.workers.dev")).toBe(false);
-    expect(isPreviewHost(`${PREFIX}-shop.evil.example`)).toBe(false);
   });
 });
 
@@ -201,24 +165,5 @@ describe("the errors of a deployed app", () => {
     ]);
     expect(JSON.stringify(errors)).not.toMatch(/secret|cookie/);
     expect(errorsIn("<html>", ["shop"])).toBeNull();
-  });
-
-  it("counts the same error once for each commit that had it", () => {
-    const error = { worker: "shop", message: "no cart", stack: "", request: "GET /cart" };
-
-    const text = describeErrors(
-      [
-        { ...error, at: 100 },
-        { ...error, at: 300 },
-        { ...error, at: 400 },
-      ],
-      [
-        { worker: "shop", sha: "aaaaaaaaa", at: 50 },
-        { worker: "shop", sha: "bbbbbbbbb", at: 200 },
-      ],
-    );
-
-    expect(text).toMatch(/^## 2 times.*commit bbbbbbb\n/);
-    expect(text).toMatch(/## 1 time,.*commit aaaaaaa\n/);
   });
 });

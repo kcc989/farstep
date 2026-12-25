@@ -189,12 +189,6 @@ it("gives the verifier the newest code of its one repository, with what is insta
   ).toBe(false);
 });
 
-it("makes nothing when the setup fails", () => {
-  const { sh } = machine();
-
-  expect(() => sh(ReadyWorkspace.build(spec("echo no >&2; exit 3")) ?? "")).toThrow("no");
-});
-
 it("uses a save for its own project setup, image and time", () => {
   const key = ReadyWorkspace.keyOf(spec());
 

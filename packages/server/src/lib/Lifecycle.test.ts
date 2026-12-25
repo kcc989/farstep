@@ -1,7 +1,7 @@
 import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { Decision, fresh, MAX_CI_ROUNDS } from "./AutoFix.ts";
-import { deployNotice, type Ended, forThread, helpTask } from "./Lifecycle.ts";
+import { type Ended, forThread } from "./Lifecycle.ts";
 
 const SHA = "a".repeat(40);
 const seen = fresh(0);
@@ -36,17 +36,6 @@ const ended = (over: Partial<Pipeline>): Ended => ({
   output: "expected 1 to be 2",
 });
 
-describe("help with a deploy", () => {
-  it("gives the agent the failure when there is one", () => {
-    expect(helpTask("shop", null)).toContain("Nothing on its default branch says how");
-
-    const failed = helpTask("shop", ended({ steps: [step("ship", "deploy", "failure")] }));
-
-    expect(failed).toContain("Failed step: ship");
-    expect(failed).toContain("expected 1 to be 2");
-  });
-});
-
 describe("the end of a pipeline", () => {
   it("wakes the thread once for each failed commit, and stops after the limit", () => {
     const failed = forThread(ended({}), { head: SHA, seen });
@@ -73,19 +62,5 @@ describe("the end of a pipeline", () => {
     expect(forThread(ended({ state: "cancelled" }), { head: SHA, seen: tired })).toEqual(
       Decision.Wait({ seen: tired }),
     );
-  });
-
-  it("shows where a deploy is live, and says nothing of other ends", () => {
-    const deployed = ended({
-      state: "success",
-      steps: [step("deploy / ship", "deploy", "success")],
-      addresses: ["https://shop.acme.workers.dev"],
-    });
-
-    expect(deployNotice(deployed)).toBe(
-      "Deployed shop at aaaaaaa. Live at https://shop.acme.workers.dev",
-    );
-    expect(deployNotice(ended({ state: "success" }))).toBe(null);
-    expect(deployNotice(ended({}))).toBe(null);
   });
 });

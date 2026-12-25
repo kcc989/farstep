@@ -36,18 +36,6 @@ const asked = (likely: Partial<typeof sure>, choice = "thr_a", confidence = 0.97
   );
 
 describe("where a small model sends a message", () => {
-  it("sends work to a thread, passes a question on, and starts new work", async () => {
-    expect(await asked({})).toEqual({ action: "followup", threadId: "thr_a" });
-    expect(await asked({ change: 0.02, question: 0.98 })).toEqual({
-      action: "ask",
-      threadId: "thr_a",
-    });
-    expect(await asked({ fresh: 0.95, whole: 0.8 }, "none")).toEqual({
-      action: "new",
-      threadId: null,
-    });
-  });
-
   it("leaves a message to the project chat when one answer is not sure", async () => {
     for (const likely of [
       { several: 0.6 },

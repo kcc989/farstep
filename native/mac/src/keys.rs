@@ -35,6 +35,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         || s.thread_name.take().is_some()
         || s.share.take().is_some()
         || s.review.as_mut().is_some_and(|pane| pane.editing.take().is_some())
+        || s.browser.as_mut().is_some_and(|pane| pane.open.take().is_some())
     {
         // The field that had the keys is gone.
         tx.blur();

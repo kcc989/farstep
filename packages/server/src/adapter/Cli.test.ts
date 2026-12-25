@@ -307,6 +307,45 @@ describe("the place in a conversation of Claude Code", () => {
   });
 });
 
+/** A line of a subagent that the call `t1` started. */
+const inside = (type: "assistant" | "user", block: Schema.JsonObject) =>
+  JSON.stringify({ type, parent_tool_use_id: "t1", message: { role: type, content: [block] } });
+
+/** The result of the call that started a subagent. */
+const handBack = (result: Schema.JsonObject) =>
+  JSON.stringify({
+    type: "user",
+    message: {
+      content: [{ type: "tool_result", tool_use_id: "t1", content: "[Subagent hand-back] ..." }],
+    },
+    tool_use_result: { agentId: "a1", ...result },
+  });
+
+/** What it gives the thread. */
+const gaveBack = (result: Schema.JsonObject) =>
+  eventsOfLine(handBack(result)).flatMap((event) =>
+    AgentEvent.guards.ToolResult(event) ? [event.output] : [],
+  );
+
+describe("a subagent of Claude Code", () => {
+  it("keeps its steps under the call that started it, and its words out of the answer", () => {
+    const call = { type: "tool_use", id: "t2", name: "Read", input: {} };
+
+    expect(eventsOfLine(inside("assistant", call))).toEqual([
+      AgentEvent.cases.ToolCall.make({ callId: "t2", name: "Read", input: "{}", parent: "t1" }),
+    ]);
+    expect(eventsOfLine(inside("assistant", { type: "text", text: "I found it" }))).toEqual([]);
+    expect(eventsOfLine(inside("assistant", { type: "thinking", thinking: "Hm" }))).toEqual([]);
+  });
+
+  it("gives back its own words, without the notes for the model", () => {
+    expect(gaveBack({ status: "completed", content: [{ type: "text", text: "Found" }] })).toEqual([
+      "Found",
+    ]);
+    expect(gaveBack({ status: "async_launched" })).toEqual(["It works in the background."]);
+  });
+});
+
 const ends = (line: Schema.JsonObject) =>
   eventsOfLine(JSON.stringify({ type: "result", ...line })).some(AgentEvent.guards.TurnEnded);
 

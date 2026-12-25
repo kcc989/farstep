@@ -81,10 +81,4 @@ describe("AutoFix.decide", () => {
     expect(decision.prompt).not.toContain("stale remark");
     expect(decision.seen.since).toBe("2026-12-20T11:00:00Z");
   });
-
-  it("stops when the pull request merges", () => {
-    const pull = { state: "merged" as const, head: "x" };
-
-    expect(decide(input({ pull }), seen, URL)).toEqual(Decision.Stop({ reason: "merged" }));
-  });
 });

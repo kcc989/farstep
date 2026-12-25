@@ -89,6 +89,7 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
+import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import {
@@ -130,6 +131,8 @@ import {
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
+  PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -5935,7 +5938,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           GetBrowser: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserState(payload.at)),
+              asApiError,
+            ),
 
           StartBrowser: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
@@ -6032,6 +6038,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { stub, summary } = yield* threadOf(payload.threadId);
 
               yield* refuseReadOnly(summary);
+
+              const page = (payload.page ?? []).filter((comment) => comment.text.trim() !== "");
+
+              if (page.length > 0) {
+                if (page.some((comment) => comment.text.length > MAX_BROWSER_COMMENT))
+                  return yield* new Invalid({ message: "A comment is too long." });
+
+                if (page.some((comment) => !isElementId(comment.element.id)))
+                  return yield* new Invalid({ message: "A comment has no element." });
+
+                return yield* projects
+                  .getByName(summary.projectId)
+                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+              }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
@@ -7789,7 +7809,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RevokeDevice: (payload) =>
             Effect.flatMap(currentCaller, (who) =>
               people().revokeDevice(who.userId, payload.deviceId),
-            ).pipe(Effect.asVoid),
+            ).pipe(Effect.andThen(owner().forgetPush(payload.deviceId)), Effect.asVoid),
 
           NewDeviceToken: (payload) =>
             Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
@@ -7863,9 +7883,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const left = yield* people().spaceOf(payload.memberId);
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
@@ -8219,6 +8242,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : (yield* HttpServerResponse.json({ code })).pipe(
                   HttpServerResponse.setHeader("cache-control", "no-store"),
                 ),
+          );
+        }
+
+        // Where this browser or phone gets notifications while Farstep is closed (WebPush.ts).
+        if (url.pathname === PUSH_PATH && request.method === "GET")
+          return withCors(yield* HttpServerResponse.json({ publicKey: yield* owner().pushKey() }));
+
+        if (url.pathname === PUSH_PATH && request.method === "POST") {
+          const { deviceId } = yield* currentCaller;
+
+          const body = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(PushSubscriptionBody))),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const saved =
+            body !== null && (yield* owner().savePush({ ...body, deviceId, at: Date.now() }));
+
+          return withCors(
+            saved
+              ? HttpServerResponse.empty({ status: 204 })
+              : HttpServerResponse.text("Farstep does not know this push service.\n", {
+                  status: 400,
+                }),
           );
         }
 

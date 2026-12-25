@@ -72,6 +72,13 @@ afterAll(() => {
   execFileSync(process.execPath, [script, "--end"], { env });
 });
 
+/** The lines of a turn's log that the CLI wrote, without those of `chat-turn` itself. */
+const linesOf = (id: string) =>
+  readFileSync(join(dir, `turn-${id}.jsonl`), "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => !line.startsWith('{"type":"farstep_'));
+
 it("gives a running turn each message once, and ends it after the last answer", async () => {
   run("t1", "first", "", process.execPath, cli);
   await sleep(200);
@@ -86,7 +93,7 @@ it("gives a running turn each message once, and ends it after the last answer", 
 
   expect(run("--join", "t1", "m3", "too late").status).toBe(1);
 
-  const lines = readFileSync(join(dir, "turn-t1.jsonl"), "utf8").trim().split("\n");
+  const lines = linesOf("t1");
 
   expect(lines.map((line) => JSON.parse(line).result)).toEqual(["first+during", "late"]);
   // The first answer is not the end of the turn.
@@ -105,7 +112,7 @@ it("takes a prompt from stdin that is too long for an argument", async () => {
   for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t2.exit")); tries++)
     await sleep(100);
 
-  const line = readFileSync(join(dir, "turn-t2.jsonl"), "utf8").trim();
+  const [line = ""] = linesOf("t2");
 
   expect(JSON.parse(line).result).toBe(long);
 }, 20_000);
@@ -125,7 +132,9 @@ it("sends the turns of a project chat as blocks, and marks the last one for the 
   for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t4.exit")); tries++)
     await sleep(100);
 
-  expect(JSON.parse(readFileSync(join(dir, "turn-t4.jsonl"), "utf8")).result).toEqual([
+  const [line = ""] = linesOf("t4");
+
+  expect(JSON.parse(line).result).toEqual([
     { type: "text", text: "one" },
     { type: "text", text: "two", cache_control: { type: "ephemeral", ttl: "1h" } },
     { type: "text", text: "now" },
@@ -142,7 +151,7 @@ it("goes on in a copy of a conversation that ends at a message", async () => {
   for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t3.exit")); tries++)
     await sleep(100);
 
-  const line = readFileSync(join(dir, "turn-t3.jsonl"), "utf8").trim();
+  const [line = ""] = linesOf("t3");
 
   expect(JSON.parse(line).result).toBe("--resume s1 --fork-session --resume-session-at u1");
 }, 20_000);
@@ -191,8 +200,29 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (r
 });
 `;
 
-/** A folder of its own with this CLI, and the thread that `chat-turn` tells of the work. */
-const leaver = async () => {
+/** Stands in for Claude Code with a subagent that works on after the turn, and then answers. */
+const HELPS = `
+const say = (line) => process.stdout.write(JSON.stringify({ session_id: "s1", ...line }) + "\\n");
+const system = (subtype, more) => say({ type: "system", subtype, ...more });
+const said = (block, parent) => say({ type: "assistant", parent_tool_use_id: parent, message: { content: [block] } });
+const task = { task_id: "a1", task_type: "local_agent", description: "Look around", start_time: 5 };
+require("node:readline").createInterface({ input: process.stdin }).on("line", () => {
+  said({ type: "tool_use", id: "t1", name: "Agent", input: {} }, null);
+  system("background_tasks_changed", { tasks: [task, { ...task, task_id: "w1", ambient: true }] });
+  system("task_started", { task_id: "a1", tool_use_id: "t1" });
+  say({ type: "result", num_turns: 1, result: "" });
+  setTimeout(() => {
+    said({ type: "tool_use", id: "t2", name: "Read", input: {} }, "t1");
+    system("task_notification", { task_id: "a1", tool_use_id: "t1", status: "completed", summary: "Found it" });
+    system("background_tasks_changed", { tasks: [] });
+    said({ type: "text", text: "It is there" }, null);
+    say({ type: "result", num_turns: 2, result: "It is there" });
+  }, 300);
+});
+`;
+
+/** A folder of its own with a CLI, and the thread that `chat-turn` tells of the work. */
+const leaver = async (source = LEAVES) => {
   const root = join(dir, crypto.randomUUID());
   const program = join(root, "leaves.cjs");
 
@@ -215,7 +245,7 @@ const leaver = async () => {
   const { port } = thread.address() as AddressInfo;
 
   mkdirSync(root);
-  writeFileSync(program, LEAVES);
+  writeFileSync(program, source);
   writeFileSync(
     join(root, "mcp.json"),
     JSON.stringify({ mcpServers: { farstep: { url: `http://127.0.0.1:${port}/farstep` } } }),
@@ -228,6 +258,11 @@ const leaver = async () => {
     root,
     told,
     send: (id: string, text: string) => call(id, text, "", process.execPath, program),
+    events: (id: string) =>
+      readFileSync(join(root, `turn-${id}.jsonl`), "utf8")
+        .split("\n")
+        .flatMap((line) => eventsOfLine(line))
+        .filter(AgentEvent.isAnyOf(["ToolCall", "ToolResult", "Background", "Text"])),
     said: (id: string) =>
       readFileSync(join(root, `turn-${id}.jsonl`), "utf8")
         .trim()
@@ -317,5 +352,32 @@ it("shows when a command in the background was cut off with its process", async 
   process.kill(-Number(readFileSync(join(talk.root, "chat/pid"), "utf8")), "SIGKILL");
   await sleep(200);
   expect(use()).toBe("gone");
+  talk.close();
+}, 20_000);
+
+it("shows what runs in the background, and what a subagent did between two turns", async () => {
+  const { Background, Text, ToolCall, ToolResult } = AgentEvent.cases;
+  const talk = await leaver(HELPS);
+  const task = { id: "a1", kind: "subagent", title: "Look around", startedAt: 5 } as const;
+
+  talk.send("w1", "first");
+  await talk.ended("w1");
+  expect(talk.events("w1")).toEqual([
+    Background.make({ tasks: [] }),
+    ToolCall.make({ callId: "t1", name: "Agent", input: "{}" }),
+    Background.make({ tasks: [task] }),
+    Background.make({ tasks: [{ ...task, callId: "t1" }] }),
+  ]);
+  await sleep(600);
+
+  const id = talk.told[0]?.arguments.id ?? "";
+
+  await talk.ended(id);
+  expect(talk.events(id)).toEqual([
+    ToolCall.make({ callId: "t2", name: "Read", input: "{}", parent: "t1" }),
+    ToolResult.make({ callId: "t1", output: "Found it", isError: false }),
+    Background.make({ tasks: [] }),
+    Text.make({ text: "It is there" }),
+  ]);
   talk.close();
 }, 20_000);

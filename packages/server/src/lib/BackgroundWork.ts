@@ -1,3 +1,5 @@
+import { BackgroundTask } from "@farstep/contract/Thread";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
@@ -31,6 +33,45 @@ export const textOf = ({ text }: Work) =>
     ...(text.trim() === "" ? [] : [text.trim().slice(0, 2000)]),
     "The workspace restarted before you could go on from it. Look at the result if it is still there, and finish what you waited for.",
   ].join("\n\n");
+
+/** Lists show at most this many. */
+const TASKS_LIMIT = 20;
+
+const TITLE_LIMIT = 200;
+
+/** A task as `chat-turn` writes it, with Claude Code's own word for what it is. */
+const Running = Schema.Struct({
+  id: Schema.String,
+  call: Schema.optional(Schema.String),
+  type: Schema.String,
+  title: Schema.String,
+  at: Schema.Number,
+});
+
+const decodeRunning = Schema.decodeUnknownOption(Running);
+
+const kindOf = (type: string): BackgroundTask["kind"] => {
+  if (type === "local_bash") return "command";
+
+  return type === "local_agent" ? "subagent" : "other";
+};
+
+/** What runs in the background, from a line of `chat-turn`. */
+export const tasksIn = (
+  tasks: ReadonlyArray<Schema.Json> | undefined,
+): ReadonlyArray<BackgroundTask> =>
+  (tasks ?? [])
+    .flatMap((task) => Option.toArray(decodeRunning(task)))
+    .slice(0, TASKS_LIMIT)
+    .map(({ at, call, id, title, type }) =>
+      BackgroundTask.make({
+        id,
+        ...(call !== undefined && { callId: call }),
+        kind: kindOf(type),
+        title: title.slice(0, TITLE_LIMIT),
+        startedAt: at,
+      }),
+    );
 
 /** Starts the id of a turn that tells the agent that its work in the background was cut off. */
 const CUT = "cut:";

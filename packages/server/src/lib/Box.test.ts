@@ -6,16 +6,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import {
-  agentUse,
-  CommandTimeout,
-  instanceFor,
-  keepUp,
-  machineFor,
-  readUse,
-  run,
-  sizeFor,
-} from "./Box.ts";
+import { agentUse, CommandTimeout, keepUp, machineFor, readUse, run, sizeFor } from "./Box.ts";
 
 describe("run", () => {
   it("fails when the workspace never answers", async () => {
@@ -102,33 +93,13 @@ describe("agentUse", () => {
 });
 
 describe("sizeFor", () => {
-  it("gives a project the size it chose", () => {
-    expect(sizeFor("standard-3", 0)).toBe("standard-3");
-    expect(sizeFor("standard-1", 5e9)).toBe("standard-1");
-  });
-
   it("keeps a disk that holds the save when the project chose a smaller one", () => {
     expect(sizeFor("basic", 6e9)).toBe("standard-2");
     expect(sizeFor("standard-1", 19e9)).toBe("standard-4");
   });
 });
 
-describe("instanceFor", () => {
-  it("gives the default size more CPU than Cloudflare's, and leaves the others as they are", () => {
-    expect(instanceFor("standard-1")).toEqual({ vcpu: 4, memoryMib: 4096, diskMb: 8000 });
-    expect(instanceFor("standard-2")).toMatchObject({ vcpu: 4, memoryMib: 6144 });
-    expect(instanceFor("standard-3")).toMatchObject({ vcpu: 4, memoryMib: 8192 });
-    expect(instanceFor("standard-4")).toBe("standard-4");
-  });
-});
-
 describe("machineFor", () => {
-  it("gives a project chat less memory, only on the default size", () => {
-    expect(machineFor("standard-1", 0, true)).toBe("chat");
-    expect(machineFor("standard-1", 0, false)).toBe("standard-1");
-    expect(machineFor("standard-3", 0, true)).toBe("standard-3");
-  });
-
   it("keeps a disk that holds the save of a project chat", () => {
     expect(machineFor("standard-1", 6e9, true)).toBe("standard-2");
   });

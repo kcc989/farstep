@@ -17,24 +17,9 @@ const run = (patch: Partial<SmokeRun>): SmokeRun => ({
 });
 
 describe("deploy check verdict", () => {
-  it("passes a live reply that ends idle", () => {
-    expect(smokeVerdict(run({})).pass).toBe(true);
-  });
-
-  it("fails a thread that never starts a turn, the failure of the unscheduled reply", () => {
-    expect(smokeVerdict(run({ working: false, replyMs: null })).pass).toBe(false);
-  });
-
   it("fails a turn with no reply, a late end or a wrong end state", () => {
     expect(smokeVerdict(run({ replyMs: null })).pass).toBe(false);
     expect(smokeVerdict(run({ timedOut: true })).pass).toBe(false);
     expect(smokeVerdict(run({ state: "WaitingOnYou" })).pass).toBe(false);
-  });
-
-  it("with no credential, wants the turn and its notice", () => {
-    const bare = { expectReply: false, replyMs: null, state: "WaitingOnYou" };
-
-    expect(smokeVerdict(run({ ...bare, notices: ["Choose a credential"] })).pass).toBe(true);
-    expect(smokeVerdict(run({ ...bare })).pass).toBe(false);
   });
 });

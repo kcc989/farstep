@@ -290,6 +290,13 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
+- `bin/chat-turn` also says what runs in the background, with lines of its own in the log
+  (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
+  and both apps show it over the message box. What came of such work is a second result of the call
+  that started it. A stop of the workspace or of the turn clears the list.
+- A call that a subagent of Claude Code made has the `parent` that started the subagent, so the apps
+  show it in the row of that call. The words of a subagent never go into the answer. What it does
+  between two turns comes to the thread at the start of the next one.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
@@ -403,6 +410,22 @@ the `git diff` text the thread keeps with its change request. `@farstep/contract
 holds the shapes (`BranchDiff`, `ReviewComment`) and names no host; `lib/Diff.ts` maps both
 sources to them.
 Comments are not posted to the pull request on GitHub.
+
+## Comments on the running app
+
+"Comment" in the browser panel lets a person click an element of the page in the workspace browser.
+The app asks `GetBrowser` with a point (`at`), and `browserd.mjs` answers with the element there.
+This only reads the page, so it works while the agent drives. For the outline under the pointer
+nothing is kept. For a comment (`keep`) the browser server writes the element's HTML, look, component
+and picture to `/tmp/farstep-comments/<id>.md` and `.png` in the workspace.
+
+The comments go out through `SendReview` (`page`) as one message with a short name of each element
+and the path of its file. The HTML is not in the message: auto mode takes a person's message as
+permission, and the text of a page must not give any. The file of a component comes from what React,
+Vue, Svelte and Astro put in the page in development; a production build has only the selector.
+
+A browser server that started before an update does not know the path `/element`, and the app says so.
+Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
 
 ## MCP
 
@@ -573,8 +596,19 @@ All state is on the server. Web, desktop, mobile and CLI use one contract
 (`packages/contract`, Effect Schema + Effect RPC). View logic is Effect UI programs.
 One Tauri shell (desktop and mobile) loads the same web app. The Mac app is the exception:
 native Rust with Rune (`native/mac`), speaking the same RPC contract through types generated
-from it (`scripts/native-gen.ts`), and matched to the web app screen for screen. Notification events
-for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push delivery.
+from it (`scripts/native-gen.ts`), and matched to the web app screen for screen.
+
+Notifications for `WaitingOnYou` and `ReadyForReview` go to the `Owner` object of each person:
+
+- **Web Push** (`lib/WebPush.ts`, `lib/PushStore.ts`): the web app subscribes its browser and saves the
+  address at `/push`. `Owner.notify` encrypts the text for that browser and sends it, and the service
+  worker (`packages/web/public/sw.js`) shows it with no page open. Each person has one signing key, sealed
+  at rest. Only the push services of the browser makers are called. A subscription belongs to a signed-in
+  device: it goes when the device is signed out, when the person is removed, or when the push service
+  says that it ended.
+- **A page with no push** shows them itself from the stream `WatchNotifications`, while it is open.
+- **The Mac app** (`native/mac/src/notices.rs`) asks each of its deployments every 15 seconds. It has no
+  Apple push, so it must run.
 
 ## System One
 

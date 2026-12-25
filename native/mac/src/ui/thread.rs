@@ -96,6 +96,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         })
         .collect();
     let results = results_of(entries);
+    // What a subagent does is in the row of the call that started it.
+    let inside = steps::inside_of(entries);
+    let nested: std::collections::HashSet<&str> = inside.values().flatten().map(|call| call.call_id).collect();
     let read_at: std::collections::HashMap<&str, f64> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -105,6 +108,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         .collect();
     for entry in entries {
         let id = steady_id(entry);
+        if matches!(entry, Entry::ToolCall { call_id, .. } if nested.contains(call_id.as_str())) {
+            continue;
+        }
         // A card tool that answered is its card, not a step (`blocksOf`).
         if let Entry::ToolCall { call_id, name, input, .. } = entry
             && is_card_tool(name)
@@ -193,6 +199,11 @@ fn results_of(entries: &[Entry]) -> Results<'_> {
         .collect()
 }
 
+fn facts_of<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
+    let background = s.data.thread.as_ref().and_then(|thread| thread.background.as_deref());
+    steps::Facts::new(entries, results_of(entries), background)
+}
+
 /// The cards of the transcript on show: the id of each one's block, the card as the agent's
 /// tool read it, when, and the input of that call.
 pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
@@ -277,11 +288,11 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
 
 /// The hosts whose favicons the transcript shows now.
 pub fn favicon_hosts(s: &State) -> Vec<String> {
-    let results = results_of(&s.data.entries);
+    let facts = facts_of(s, &s.data.entries);
     blocks_of(&s.data.entries)
         .iter()
         .filter_map(|(id, block)| match block {
-            Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &results)),
+            Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &facts)),
             Block::Card { card, .. } => Some(cards::images_of(s.cards.get(*id).map_or(card, |(fresh, _)| fresh))),
             _ => None,
         })
@@ -304,14 +315,14 @@ pub fn state_label(state: ThreadState) -> &'static str {
 /// both fit. In a small window and beside another chat (`split`) it waits, and opens over the chat.
 /// The review pane and a page of an agent take its place.
 fn details_on_show(s: &State, split: bool, room: f32) -> bool {
-    let taken = s.review.is_some() || s.page.open.is_some();
+    let taken = s.review.is_some() || s.browser.is_some() || s.page.open.is_some();
     !taken && s.details.unwrap_or(!split && sizes::details_fit(room))
 }
 
 /// If the thread's pull requests are on show in place of its chat: the review pane and a page of an
 /// agent stand beside the chat.
 fn pulls_on_show(s: &State) -> bool {
-    s.pulls && s.review.is_none() && s.page.open.is_none()
+    s.pulls && s.review.is_none() && s.browser.is_none() && s.page.open.is_none()
 }
 
 /// Shows the thread's pull requests in place of its chat.
@@ -339,8 +350,8 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
     };
     // The pane of a review takes the place of the rail, and of the chat where both do not fit or
     // another chat stands beside. So does a page that an agent made.
-    let page = s.page.open.as_deref().filter(|_| s.review.is_none());
-    let alone = (s.review.is_some() || page.is_some()) && (split || room <= 660.0);
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && s.browser.is_none());
+    let alone = (s.review.is_some() || s.browser.is_some() || page.is_some()) && (split || room <= 660.0);
     let details = details_on_show(s, split, room);
     let over = split || !sizes::details_fit(room);
     let pulls = pulls_on_show(s);
@@ -361,10 +372,13 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
             .children((!alone).then(|| {
                 if pulls { super::pulls::view(s, p, thread) } else { main(s, p, "Reply to this thread", split) }
             }))
-            .children(match (&s.review, page) {
-                (Some(pane), _) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
-                (None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
-                (None, None) => details.then(|| {
+            .children(match (&s.review, &s.browser, page) {
+                (Some(pane), ..) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
+                (None, Some(pane), _) => {
+                    Some(super::workspace_browser::view(s, p, pane, super::review::width(room, alone)))
+                }
+                (None, None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
+                (None, None, None) => details.then(|| {
                     let rail = rail(s, p, project, thread);
                     if !over {
                         return rail;
@@ -389,16 +403,27 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .border_sides([0.0, 0.0, 1.0, 0.0], p.bar_line.c())
         .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .child(el().grow(1.0))
+        .child(
+            icon_button(p, &icons::GLOBE)
+                .help("Watch the agent's browser, or comment on your app")
+                .key("open-browser")
+                .on_press(crate::workspace_browser::toggle),
+        )
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    let page = s.page.open.as_deref();
-    let alone = page.is_some() && (split || room <= 660.0);
+    let page = s.page.open.as_deref().filter(|_| s.browser.is_none());
+    let alone = (page.is_some() || s.browser.is_some()) && (split || room <= 660.0);
     col().w_full().h_full().child(head).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .children((!alone).then(|| main(s, p, "Reply", split)))
+            .children(
+                s.browser
+                    .as_ref()
+                    .map(|pane| super::workspace_browser::view(s, p, pane, super::review::width(room, alone))),
+            )
             .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id))),
     )
 }
@@ -578,7 +603,8 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     let home = shown == thread.id;
     let changes = s.review.is_some();
     let pulls = pulls_on_show(s);
-    let chat_on = !changes && !page && !pulls;
+    let browser = s.browser.is_some();
+    let chat_on = !changes && !page && !pulls && !browser;
     let ink = p.ink.c();
     // The names need room: on a narrow thread only the tab on show keeps its own.
     let short = right && room < 760.0;
@@ -652,6 +678,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
         opens(tab.children(counted(runs)).help(says.join("\n")), &here.unwrap_or(first).reviewer_id)
     });
     let open = page.then(|| tab("page", "Page", icon(&icons::REPORT, 15.0, ink), true));
+    let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
         return None;
@@ -686,7 +713,10 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items(right.then(|| PopupItem::new("expand", "Open as a full page")))
         .items(right.then(|| PopupItem::new("details", if details { "Hide details" } else { "Show details" })))
         .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
-        .items([PopupItem::new("fork", "Fork thread")])
+        .items([
+            PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
+            PopupItem::new("fork", "Fork thread"),
+        ])
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([
             PopupItem::new("pin", if starred { "Unpin" } else { "Pin" }),
@@ -698,6 +728,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("expand") => crate::beside::expand(s),
         Some("details") => on_side(s, right, |s| set_details(s, !details)),
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
+        Some("browser") => on_side(s, right, crate::workspace_browser::toggle),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
         Some("share") => on_side(s, right, open_share),
         Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),
@@ -807,6 +838,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let entries = &entries[part.start.min(entries.len())..part.end.min(entries.len())];
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
+    let facts = facts_of(s, entries);
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let open: std::collections::HashSet<&str> =
@@ -922,7 +954,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
-            Block::Steps(calls) => steps::view(s, p, id, &calls, &results),
+            Block::Steps(calls) => steps::view(s, p, id, &calls, &facts),
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(tokens::TYPE_META, 18.75, 400.0);

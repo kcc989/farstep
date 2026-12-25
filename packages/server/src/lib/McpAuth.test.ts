@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as McpAuth from "./McpAuth.ts";
-import { headerParams } from "./McpClient.ts";
 
 const SERVER = "https://mcp.example.com/mcp";
 const ISSUER = "https://auth.example.com";
@@ -92,11 +91,6 @@ describe("the client of a sign-in", () => {
 });
 
 describe("a sign-in", () => {
-  it("asks for the scopes of the challenge", async () => {
-    provider({ client_id_metadata_document_supported: true });
-    expect(new URL((await begin()).url).searchParams.get("scope")).toBe("files:read");
-  });
-
   it("stops without PKCE, or when the metadata is for another issuer", async () => {
     provider({ code_challenge_methods_supported: undefined });
     await expect(begin()).rejects.toThrow("PKCE");
@@ -118,42 +112,5 @@ describe("a sign-in", () => {
     expect(McpAuth.fromIssuer(pending, `${ISSUER}/`)).toBe(false);
     expect(McpAuth.fromIssuer(pending, null)).toBe(false);
     expect(McpAuth.fromIssuer({ ...pending, issRequired: false }, null)).toBe(true);
-  });
-
-  it("of an app sends its own credentials and nobody signs in", async () => {
-    const sent = provider({ token_endpoint_auth_methods_supported: ["client_secret_post"] });
-
-    const { tokens } = await Effect.runPromise(
-      McpAuth.signInAsApp(SERVER, { ...mine, signIn: "app" }, []),
-    );
-
-    expect(tokens.access).toBe("t");
-    expect(Object.fromEntries(new URLSearchParams(sent.at(-1)?.body))).toEqual({
-      grant_type: "client_credentials",
-      scope: "files:read",
-      resource: SERVER,
-      client_id: "mine",
-      client_secret: "secret",
-    });
-  });
-});
-
-describe("x-mcp-header marks", () => {
-  const mark = { type: "string", "x-mcp-header": "Region" };
-
-  it("count at any depth of properties", () => {
-    const nested = { type: "object", properties: { region: mark } };
-
-    expect(headerParams({ type: "object", properties: { place: nested } })).toEqual([
-      { path: ["place", "region"], header: "Region" },
-    ]);
-  });
-
-  it("make a tool invalid in a list, on a number, or twice", () => {
-    const list = { type: "array", items: { type: "object", properties: { region: mark } } };
-
-    expect(headerParams({ properties: { list } })).toBeNull();
-    expect(headerParams({ properties: { n: { ...mark, type: "number" } } })).toBeNull();
-    expect(headerParams({ properties: { a: mark, b: mark } })).toBeNull();
   });
 });

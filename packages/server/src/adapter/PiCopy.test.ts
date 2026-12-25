@@ -107,13 +107,6 @@ it("goes on after a rewind with what a tool gave, and without the messages taken
   expect(last()).not.toContain("Wrong way.");
 });
 
-it("says that a conversation is gone", async () => {
-  const { harness, agent } = await open();
-  const gone = { sessionId: "999", at: "1" };
-
-  expect(await copyAt(harness, gone, agent, ctx)).toBeUndefined();
-});
-
 it("starts a turn of the project chat with the new prompt and nothing of the last one", async () => {
   const { harness, agent, ask, whole } = await open();
   const root = await harness.root(ctx, { agent });

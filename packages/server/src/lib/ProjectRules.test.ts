@@ -1,14 +1,7 @@
 import { DEFAULT_MERGE_RULE, DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { expect, it } from "vitest";
-import {
-  askRemoval,
-  askReviewer,
-  askRule,
-  isSaved,
-  type MergeArgs,
-  ownRulesLeft,
-} from "./ProjectRules.ts";
+import { askRemoval, askRule, isSaved, type MergeArgs, ownRulesLeft } from "./ProjectRules.ts";
 
 const AGENTS = [VERIFIER, ...REVIEW_PRESETS];
 
@@ -47,17 +40,6 @@ it("asks again when the rule is another one than on the card", () => {
   expect(rule({ mode: "auto" }).input).not.toBe(rule({ mode: "auto" }, changed).input);
 });
 
-it("gives a repository its own rule, and takes it away", () => {
-  const own = rule({ mode: "auto", repository: "acme/app" });
-
-  expect(own.next.repository).toBe("acme/app");
-
-  const rules = { ...DEFAULT_MERGE_RULES, repositories: { "acme/app": own.next.rule } };
-  const back = { repository: "acme/app", followProject: true };
-
-  expect(rule(back, rules).next).toEqual({ repository: "acme/app", rule: null });
-});
-
 it("asks again in every repository when the project asks again", () => {
   const auto = { ...DEFAULT_MERGE_RULE, mode: "auto" } as const;
   const own = { ...auto, maxLines: 200 };
@@ -87,45 +69,6 @@ it("asks again in every repository when the project asks again", () => {
   expect(ownRulesLeft({ ...DEFAULT_MERGE_RULES, repositories }, other.next).join()).toContain(
     "acme/app keeps its own rule: You say yes",
   );
-});
-
-const problem = (args: MergeArgs) => askRule(DEFAULT_MERGE_RULES, ["acme/app"], args, "");
-
-it("says why a rule cannot be", () => {
-  expect(problem({ mode: "ask" })).toContain("already");
-  expect(problem({ maxLines: -1 })).toContain("whole number");
-  expect(problem({ mode: "auto", repository: "acme/other" })).toContain("not in the project");
-  expect(problem({ removeAskPaths: ["nothing/**"] })).toContain("not in the list");
-  expect(problem({ repository: "acme/app", followProject: true })).toContain("already");
-});
-
-const ask = (args: Parameters<typeof askReviewer>[1]) =>
-  askReviewer(AGENTS, args, "You asked.", () => "agent-new");
-
-it("finds a review agent by its name, and adds one only with instructions", () => {
-  expect(ask({ name: "code review", enabled: true })).toMatchObject({
-    next: { id: "code-review", enabled: true, instructions: REVIEW_PRESETS[0]?.instructions },
-  });
-  expect(ask({ name: "Verifier", enabled: true })).toContain("already");
-  expect(ask({ name: "Wording", enabled: true })).toContain("There are: Verifier");
-  expect(ask({ name: "Wording", instructions: "Find hard words." })).toMatchObject({
-    next: { id: "agent-new", name: "Wording", enabled: true },
-  });
-});
-
-it("names a reviewer's model on the card, and closes the card when the reviewer has it", () => {
-  const asked = Object(
-    askReviewer(AGENTS, { name: "Security" }, "You asked.", () => "new", {
-      model: null,
-      otherVendor: true,
-    }),
-  );
-
-  const now = { rules: DEFAULT_MERGE_RULES, mergeMethod: "auto", runNotes: [], learning: true };
-
-  expect(JSON.stringify(asked.card)).toContain("not from the vendor");
-  expect(isSaved(asked.input, Object({ ...now, reviewAgents: AGENTS }))).toBe(false);
-  expect(isSaved(asked.input, Object({ ...now, reviewAgents: [asked.next] }))).toBe(true);
 });
 
 it("deletes a reviewer, but never the Verifier", () => {

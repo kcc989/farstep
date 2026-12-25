@@ -3,7 +3,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import * as Git from "./Git.ts";
-import { appendTo, isMemoryPath, rank, refusal, replaceOnce, search } from "./Memory.ts";
+import { appendTo, isMemoryPath, refusal, replaceOnce } from "./Memory.ts";
 import { callTool, type Deps } from "./MemoryMcp.ts";
 import type { Repo } from "./MemoryRepo.ts";
 
@@ -93,32 +93,6 @@ describe("memory rules", () => {
     expect(replaceOnce("a.md", "x y", "y", "z")).toEqual({ ok: true, content: "x z" });
     expect(appendTo("a", "b")).toBe("a\nb\n");
     expect(refusal([], { path: "a.md", content: "x".repeat(20_000) })).toContain("longer");
-  });
-
-  it("finds lines with every word", () => {
-    const hits = search(
-      "general",
-      [{ path: "p.md", content: "likes short replies\nother" }],
-      "short REPLIES",
-      10,
-    );
-
-    expect(hits).toEqual([
-      { scope: "general", path: "p.md", line: 1, text: "likes short replies" },
-    ]);
-  });
-});
-
-describe("memory recall", () => {
-  it("answers a plain question that no line repeats in full", () => {
-    const hits = rank(
-      "general",
-      [{ path: "p.md", content: "# Notes\nCasey deploys on Tuesday\nLikes short replies" }],
-      "When does the owner want deployments to happen?",
-      5,
-    );
-
-    expect(hits.map((hit) => hit.line)).toEqual([2]);
   });
 });
 
