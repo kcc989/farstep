@@ -32,25 +32,18 @@ correct the docs and `not` together.
 
 ## Result (2026-12-25, Claude Code 2.1.356, Antigravity 1.6.4)
 
-| Check                                                                | Claude | ChatGPT    | Antigravity    | OpenRouter |
-| -------------------------------------------------------------------- | ------ | ---------- | -------------- | ---------- |
-| The answer shows while the model writes it                           | yes    | yes        | **no** (1)     | yes        |
-| The whole answer stays in the chat, once                             | yes    | yes        | yes            | yes        |
-| A command shows while it runs, and then its output                   | yes    | yes        | **no** (1)     | yes        |
-| Stop ends an answer, and the model stops too                         | yes    | yes        | yes            | yes        |
-| Stop ends the command that runs                                      | yes    | **no** (2) | yes            | **no** (2) |
-| The message after a stopped first answer goes on in the conversation | yes    | yes        | **no** (3)     | yes        |
-| A message sent just after Stop, while a command runs, gets an answer | yes    | **no** (2) | yes            | **no** (2) |
-| Ask, Off and Auto for a command                                      | yes    | yes        | yes            | yes        |
-| The tokens of a turn are those of its model calls                    | yes    | yes        | yes            | yes        |
-| Each turn has its own cost in dollars                                | yes    | yes        | no, as it says | yes        |
-
-1. The CLI writes its text and its tool calls as `step_update` lines. `Cli.ts` reads only its `result`
-   line, so the thread shows the answer at the end, and no steps.
-2. Nothing ends the command in the workspace, so it runs to its end or its time limit. Pi's `abort`
-   waits for it, and a message that comes meanwhile stays in Pi's queue also after that.
-3. The id of the conversation is in the CLI's first line, but `Cli.ts` reads it from the last one,
-   which a stopped turn does not have. After a turn that ended, the id is known.
+| Check                                                                | Claude | ChatGPT | Antigravity    | OpenRouter |
+| -------------------------------------------------------------------- | ------ | ------- | -------------- | ---------- |
+| The answer shows while the model writes it                           | yes    | yes     | yes            | yes        |
+| The whole answer stays in the chat, once                             | yes    | yes     | yes            | yes        |
+| A command shows while it runs, and then its output                   | yes    | yes     | yes            | yes        |
+| Stop ends an answer, and the model stops too                         | yes    | yes     | yes            | yes        |
+| Stop ends the command that runs                                      | yes    | yes     | yes            | yes        |
+| The message after a stopped first answer goes on in the conversation | yes    | yes     | yes            | yes        |
+| A message sent just after Stop, while a command runs, gets an answer | yes    | yes     | yes            | yes        |
+| Ask, Off and Auto for a command                                      | yes    | yes     | yes            | yes        |
+| The tokens of a turn are those of its model calls                    | yes    | yes     | yes            | yes        |
+| Each turn has its own cost in dollars                                | yes    | yes     | no, as it says | yes        |
 
 ## Limits
 

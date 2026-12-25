@@ -35,7 +35,7 @@ const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = ["change_open"];
 const NOTE = {
   type: "string",
   description:
-    "Only what the thread needs and the owner's message does not say, in one or two sentences: which of several asks is its part, or a fact or decision from this chat. No plan, no steps, no summary of the message. Omit it when the message says it all.",
+    "Most often omitted: the thread gets the owner's message itself. Give it only for a fact that the thread needs and the message does not say: which of several asks is its part, or a decision from this chat. One short sentence. No plan, no steps, no summary of the message. When a thread's message is what you answer, it is the whole message instead, as long as needed.",
 };
 
 /** Read by `endsTurn` (lib/EndTurn.ts) and by workspace/bin/end-turn. */

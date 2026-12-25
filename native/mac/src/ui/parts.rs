@@ -345,6 +345,13 @@ pub fn window_page(head: El, children: impl IntoIterator<Item = El>) -> El {
     col().w_full().h_full().child(row().w_full().pt(24.0).px(28.0).pb(12.0).child(head)).child(list)
 }
 
+/// A text field that grows with its text up to `height`, then scrolls and keeps the caret in view.
+/// `max_h` on the field itself would draw the rest of the text outside it. A long address breaks
+/// where the line ends.
+pub fn scrolling_field(key: String, height: f32, input: El) -> El {
+    col().key(key).max_h(height).scroll(rune::ScrollSpec { stick_bottom: false }).child(input.wrap_anywhere().w_full())
+}
+
 /// Discard and Save of a project settings page, with what the last Save did before them. Save is
 /// dim while there is nothing to save.
 pub fn save_actions(s: &State, p: &Palette, changed: bool, save: fn(&mut State)) -> El {
@@ -407,6 +414,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         let base = row().h(30.0).px(12.0).center().radius(tokens::RADIUS_CONTROL);
         let base = if on { elevate(base.fill(p.raised.c()), p.control) } else { base };
         base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink2.c() }))
+            .key(format!("segment-{text}"))
             .on_press(move |s: &mut State| pick(s, choice))
     });
     row()

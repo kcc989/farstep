@@ -422,7 +422,13 @@ export const CHECKS: ReadonlyArray<Check> = [
 
       place.model.says({ run: "echo hello" }, says("Ready."));
 
-      const turn = await send(session, "Run it.");
+      const first = await send(session, "Run it.");
+
+      await first.ended;
+      place.model.says({ run: "echo hello" }, says("Ready."));
+
+      // The second one: a CLI can report the total of the conversation.
+      const turn = await send(session, "Again.");
 
       await turn.ended;
 

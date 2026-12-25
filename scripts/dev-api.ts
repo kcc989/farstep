@@ -158,6 +158,7 @@ import {
   changesOf,
   withChanges,
   mcpAppMessage,
+  takesMessages,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2298,6 +2299,14 @@ addThread(
       at: now - 29 * MINUTE,
       text: "Safari 18 starts a download only from a link that is in the document. A `click()` on a detached anchor does nothing, so append the link first ([WebKit](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/)).",
     }),
+    Entry.cases.Artifact.make({
+      id: "cs7",
+      at: now - 29 * MINUTE,
+      artifactId: "sync-plan",
+      title: "Offline notes plan",
+      version: 2,
+      format: "markdown",
+    }),
   ],
 );
 
@@ -3204,6 +3213,25 @@ const sampleMerges = (key: string): Merges => {
 
 const inboxLater = new Map<string, Inbox.Later>();
 
+let inboxSeen: ReadonlyArray<Inbox.Seen> = [];
+
+let inboxEnded: ReadonlyArray<Inbox.Ended> = [];
+
+/** What the Owner DO does. */
+const acted = (act: Inbox.Act) => {
+  const open = inboxSeen.find((one) => one.item.id === act.id && Inbox.howOf(one.item, act));
+  const last = Inbox.justEnded(inboxEnded, act, Date.now());
+
+  if (open !== undefined)
+    inboxSeen = inboxSeen.map((one) =>
+      one === open ? { ...one, how: Inbox.howOf(one.item, act) } : one,
+    );
+  else if (last !== undefined)
+    inboxEnded = inboxEnded.map((one) =>
+      one === last ? { ...one, how: Inbox.howOf(one.item, act) } : one,
+    );
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = withConnections({ ...project, ...patch });
@@ -3735,6 +3763,7 @@ addThread(
   {
     ...summary("thr_reviewer", "Code review: Fix Safari export button", "Idle", 4, {}),
     kind: "reviewer",
+    branch: null,
   },
   [
     Entry.cases.User.make({
@@ -3770,6 +3799,44 @@ addThread(
       id: "rv5",
       at: now - 5 * MINUTE,
       text: "The review is saved: one high finding and one medium finding.",
+    }),
+  ],
+);
+
+addThread(
+  {
+    ...summary("thr_verifier", "Verifier: Fix Safari export button", "Idle", 4, {}),
+    kind: "reviewer",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "vf1",
+      at: now - 9 * MINUTE,
+      relayed: "review",
+      text: [
+        'Check that the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep works.',
+        "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n</task>",
+      ].join("\n\n"),
+    }),
+    Entry.cases.ToolCall.make({
+      id: "vf2",
+      at: now - 8 * MINUTE,
+      callId: "vfc1",
+      name: "bash",
+      input: '{"command":"bun scripts/dev-api.ts"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "vf3",
+      at: now - 8 * MINUTE,
+      callId: "vfc1",
+      output: "Listening on http://localhost:1338",
+      isError: false,
+    }),
+    Entry.cases.Assistant.make({
+      id: "vf4",
+      at: now - 5 * MINUTE,
+      text: "### Passed\n\nI started the app and exported two lists. Both files open.",
     }),
   ],
 );
@@ -3865,6 +3932,7 @@ let devReviews: ReadonlyArray<Review> = [
     id: "thr_safari:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
+    reviewerId: ThreadId.make("thr_verifier"),
     summary: "I started the app and exported two lists. Both files open.",
     proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
     proof: [
@@ -3959,6 +4027,10 @@ const sendMessage = (
 ) =>
   Effect.gen(function* () {
     const thread = yield* threadOf(threadId);
+
+    if (!takesMessages(thread.summary.kind))
+      return yield* new Invalid({ message: "This thread is read only." });
+
     const { sharing } = yield* projectOf(thread.summary.projectId);
     const by = me(callerId(headers));
     const base = { requestId, text, attachments: attachments ?? [] };
@@ -4161,22 +4233,52 @@ const handlers = Api.toLayer({
 
       const busy = sources.filter((source) => source.threads.some(Inbox.isWorking));
 
+      const items = Inbox.itemsOf(
+        sources,
+        new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
+        [...inboxLater.values()],
+        Date.now(),
+      );
+
+      ({ seen: inboxSeen, ended: inboxEnded } = Inbox.follow(
+        inboxSeen,
+        inboxEnded,
+        items,
+        Date.now(),
+      ));
+
       return {
-        items: Inbox.itemsOf(
-          sources,
-          new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
-          [...inboxLater.values()],
-          Date.now(),
-        ),
+        items,
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };
     }),
-  SetInboxLater: ({ id: item, version, later }) =>
+  SetInboxLater: ({ dismiss, id: item, version, later }) =>
     Effect.sync(() => {
-      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now()));
+      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now(), dismiss));
       else inboxLater.delete(item);
     }),
+  ListInboxHistory: (_, { headers }) =>
+    Effect.sync(() => ({
+      items: Inbox.historyOf(
+        inboxEnded,
+        new Map([
+          ["general", []],
+          ...projects.flatMap((project) =>
+            seenBy(project, callerId(headers))
+              ? [
+                  [
+                    String(project.id),
+                    [...threads.values()].flatMap(({ summary: item }) =>
+                      item.projectId === project.id ? [item] : [],
+                    ),
+                  ] as const,
+                ]
+              : [],
+          ),
+        ]),
+      ),
+    })),
   WatchThread: ({ threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
@@ -4204,7 +4306,16 @@ const handlers = Api.toLayer({
       { threadId, text: mcpAppMessage("linear", text), requestId, attachments: [] },
       headers,
     ),
-  StopThread: ({ threadId }) => interrupt(threadId),
+  StopThread: ({ threadId }) =>
+    Effect.suspend(() => {
+      devReviews = devReviews.map((review) =>
+        review.reviewerId === threadId && review.state === "running"
+          ? { ...review, state: "failed" as const, problem: "Stopped.", endedAt: Date.now() }
+          : review,
+      );
+
+      return interrupt(threadId);
+    }),
   // The dev server has no workspaces to start.
   WarmThread: () => Effect.void,
   SendNow: ({ threadId, requestId }) =>
@@ -4320,6 +4431,8 @@ const handlers = Api.toLayer({
       const next = yield* queueMerge(threadId, on);
 
       if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
+      if (on) acted({ id: `thread:${threadId}`, how: "You chose to merge it." });
 
       return next;
     }),
@@ -4503,7 +4616,12 @@ const handlers = Api.toLayer({
       }).catch(() => null);
     }),
   ResumeThread: ({ threadId }) =>
-    threadOf(threadId).pipe(Effect.andThen(setState(threadId, "Working")), Effect.asVoid),
+    threadOf(threadId).pipe(
+      Effect.andThen(setState(threadId, "Working")),
+      Effect.map(() =>
+        acted({ id: `thread:${threadId}`, how: "You told the agent to try again." }),
+      ),
+    ),
   ProbeContainer: () =>
     Effect.succeed({
       threadId: ThreadId.make("thr_probe"),
@@ -4659,6 +4777,8 @@ const handlers = Api.toLayer({
     }),
   AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      acted(Inbox.approvalAct(threadId, approvalId, decision));
+
       if (approvalId === MERGE_CARD.approvalId) return yield* answerMergeCard(decision, reason);
 
       const asked = threads
@@ -4685,15 +4805,25 @@ const handlers = Api.toLayer({
     }),
   ListReviews: ({ threadId }) =>
     Effect.succeed(
-      devReviews.filter((review) => threadId === null || review.threadId === threadId),
+      devReviews.filter(
+        (review) =>
+          threadId === null || review.threadId === threadId || review.reviewerId === threadId,
+      ),
     ),
-  StartReview: ({ threadId }) =>
-    Effect.sync(() => {
-      devReviews = devReviews.map((review) =>
-        review.threadId === threadId
-          ? { ...review, state: "running" as const, startedAt: Date.now(), endedAt: null }
-          : review,
-      );
+  StartReview: ({ threadId, agentId }) =>
+    Effect.gen(function* () {
+      const reviewers = new Set<ThreadId>();
+
+      devReviews = devReviews.map((review) => {
+        if (review.threadId !== threadId || (agentId ?? review.agentId) !== review.agentId)
+          return review;
+
+        reviewers.add(review.reviewerId);
+
+        return { ...review, state: "running" as const, startedAt: Date.now(), endedAt: null };
+      });
+
+      for (const reviewer of reviewers) yield* setState(reviewer, "Working");
     }),
   SetFinding: ({ reviewId, findingId, status }) =>
     Effect.suspend(() => {
@@ -5141,6 +5271,8 @@ const handlers = Api.toLayer({
         ...found.edit,
         state: EDIT_STATE[action],
       };
+
+      if (action !== "undo") acted(Inbox.editAct(editId, action));
 
       return found.edit;
     }),
@@ -5670,6 +5802,8 @@ const handlers = Api.toLayer({
       devLinear = DEV_LINEAR;
     }),
   AnswerMcpInput: ({ threadId, inputId, answers }) => {
+    acted(Inbox.inputAct(threadId, inputId, answers));
+
     const done = Entry.cases.McpInputDone.make({
       id: id("e"),
       at: Date.now(),

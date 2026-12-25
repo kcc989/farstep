@@ -384,7 +384,11 @@ export const serve = (model: Model, approver: () => Approver) =>
       if (request.method !== "POST") return new Response(null, { status: 405 });
 
       const body = Schema.decodeUnknownSync(McpServer.BodyText)(await request.text());
-      const reply = await run(PermitMcp.handle(permit(approver()), noPrograms, body));
+
+      // No thread is here to follow work between two turns.
+      const reply = await run(
+        PermitMcp.handle(permit(approver()), noPrograms, () => Effect.succeed(false), body),
+      );
 
       return reply === null ? new Response(null, { status: 202 }) : Response.json(reply);
     },

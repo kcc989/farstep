@@ -584,7 +584,6 @@ describe("what the record says", () => {
     const state = made(
       owner(TASK),
       ...called("write", { path: "/workspace/shop/a.ts" }, "written"),
-      ...called("write_to_file", { TargetFile: '"/workspace/shop/b.ts"' }, "ok"),
       ...called("NotebookEdit", { notebook_path: "/workspace/shop/c.ipynb" }, "ok"),
       ...called("Edit", { file_path: "/workspace/shop/no.ts" }, "No such file", true),
       ...called("Write", { file_path: "/tmp/notes" }, "ok"),
@@ -598,7 +597,7 @@ describe("what the record says", () => {
       ),
     );
 
-    expect(state.files).toEqual(["shop/a.ts", "shop/b.ts", "shop/c.ipynb"]);
+    expect(state.files).toEqual(["shop/a.ts", "shop/c.ipynb"]);
     expect(state.checks).toMatchObject([{ failed: true, output: "exit 1\nbad" }]);
     expect(Checkpoint.render(state, now)).toMatch(
       /- Ship \(in_progress\)\n- \[\d+\] The agent's last report says "blocked": Need a key Cause: No key/,

@@ -120,6 +120,7 @@ pub fn waits(s: &State, route: &Route) -> bool {
 /// Puts away what is typed on a side that closes.
 pub fn put_away(s: &mut State, side: &mut State) {
     crate::review::keep(side);
+    crate::document::keep(side);
     if let Some(key) = key_of(&side.route) {
         put(s, key, (std::mem::take(&mut side.draft), std::mem::take(&mut side.staged)));
         save(s);
@@ -138,7 +139,7 @@ pub fn restore(s: &mut State) {
 /// Writes every draft's text, the one on show too.
 pub fn save(s: &State) {
     crate::review::keep(s);
-    crate::document::keep(s);
+    crate::document::keep_all(s);
     write(s, key_of(&s.route));
 }
 

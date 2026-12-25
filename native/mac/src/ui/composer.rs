@@ -4,7 +4,9 @@
 
 use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
-use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, spinner, staged_files};
+use super::parts::{
+    button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner, staged_files,
+};
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
     start_voice, stop_thread,
@@ -363,10 +365,6 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let input = text_input(&s.draft, sans(tokens::TYPE_PROSE, 23.25, 400.0))
         .key(s.at("composer"))
         .label(placeholder)
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .max_h(230.0)
         .py(5.0)
         .px(4.0)
         .placeholder(placeholder, p.ink3.c())
@@ -377,6 +375,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         })
         .on_key_preview(move |s: &mut State, ev, tx| on_side(s, right, |s| in_box(s, ev, tx)))
         .on_submit(move |s: &mut State, _| on_side(s, right, send));
+    let input = scrolling_field(s.at("composer-scroll"), 230.0, input).grow(1.0).flex_basis(0.0).min_w(0.0);
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let act = if working && empty {
@@ -434,4 +433,35 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     )
     .key(s.at("composer-box"));
     col().w_full().child(card).child(foot(s, p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long text scrolls inside the message box, also one line with no spaces.
+    #[test]
+    fn a_long_text_stays_in_the_box() {
+        let (lines, one_line) = ("line of a command\n".repeat(40), "nospaces".repeat(200));
+        for (text, scrolls) in [("One line", false), (lines.as_str(), true), (one_line.as_str(), true)] {
+            let mut s = State::default();
+            s.set_draft(text.to_owned());
+            let view = |s: &State, _: &mut rune::Cx<State>| {
+                col().w_full().h_full().justify_end().child(composer(s, &tokens::LIGHT, "Message"))
+            };
+            let mut app = rune::Runtime::new(s, view, (500.0, 600.0), rune::Env::new(true, 1.0));
+            for _ in 0..10 {
+                app.frame(1.0 / 60.0);
+            }
+            let place = |key: &str| {
+                let all = app.elements();
+                all.iter().find(|at| at.key.as_deref() == Some(key)).expect("it is there").rect
+            };
+            let ([_, top, _, height], [_, box_top, _, box_height]) = (place("composer-scroll"), place("composer-box"));
+            assert!(top >= box_top && top + height <= box_top + box_height, "the text area is in the box");
+            assert!(height <= 230.0, "{height}");
+            let [.., text_height] = place("composer");
+            assert_eq!(text_height > height + 1.0, scrolls, "{text_height} in {height}");
+        }
+    }
 }
