@@ -7824,7 +7824,7 @@ input.search-input:focus {
 }
 
 .msg-forwarded {
-  max-width: min(480px, 85%);
+  max-width: 480px;
   margin-top: 6px;
   color: var(--ink-3);
   font-size: var(--text-meta);
