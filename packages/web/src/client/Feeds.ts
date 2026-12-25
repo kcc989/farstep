@@ -107,8 +107,6 @@ export interface Paced {
   } | null;
 }
 
-export const emptyPaced: Paced = { live: emptyLive, answer: null };
-
 /** An answer that is longer than this when the page first sees it was not written just now. */
 const JOINED_LATE = 400;
 

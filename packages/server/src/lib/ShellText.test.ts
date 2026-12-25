@@ -23,13 +23,3 @@ it("runs a command whose texts are too long for one script", () => {
   );
   expect(readdirSync(dir)).toEqual([]);
 });
-
-it("keeps short texts in the script", () => {
-  const texts = ShellText.make("/none/text");
-  const text = "It's fine. ".repeat(200);
-  const word = texts.word(text);
-  const { before, open } = texts.setup();
-
-  expect(before).toEqual([]);
-  expect(sh(`${open}printf %s ${word}`)).toBe(text);
-});

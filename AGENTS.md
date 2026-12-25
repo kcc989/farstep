@@ -21,7 +21,10 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 - Test files share their workers (`vitest.config.ts`), so a test must not leave a change behind. One
   that stubs a global, `process.env`, a module or the clock gets a worker of its own.
 - `bun run fix` corrects format and most lint errors.
-- Write a test for a rule or for a bug that you corrected. Do not write tests that repeat the code.
+- Keep tests few. Most changes need none. Write one when a fault would lose work, leak a secret, spend
+  money, merge or deploy wrongly, leave an agent stuck, or break an older app, and for a bug that
+  came back. Do not test words, layout, order, defaults or scripts for developers, and do not repeat
+  the code. Before you add a test, look for one to extend.
 
 ## See your change
 

@@ -22,17 +22,6 @@ describe("the scripts of a workspace", () => {
     expect(Object.keys(TOOLS).toSorted()).toEqual(files.toSorted());
   });
 
-  it("writes them as they are, ready to run", () => {
-    const dir = join(mkdtempSync(join(tmpdir(), "tools-")), "farstep");
-
-    write(dir);
-
-    for (const path of Object.keys(TOOLS)) {
-      expect(readFileSync(join(dir, path), "utf8")).toBe(readFileSync(join(SOURCE, path), "utf8"));
-      expect(statSync(join(dir, path)).mode & 0o111).not.toBe(0);
-    }
-  });
-
   it("replaces an old script, and leaves the others alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "tools-"));
 

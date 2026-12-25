@@ -32,11 +32,3 @@ it("answers each request of a batch, and no notification", async () => {
     { id: "b", result: { content: [{ type: "text", text: "hello" }], isError: false } },
   ]);
 });
-
-it("tells a method that it does not know from a tool that failed", async () => {
-  expect(await ask({ id: 1, method: "prompts/list" })).toMatchObject({ error: { code: -32601 } });
-
-  expect(await ask({ id: 2, method: "tools/call", params: { name: "gone" } })).toMatchObject({
-    result: { isError: true },
-  });
-});

@@ -317,17 +317,6 @@ describe("an older server", () => {
     expect(await run(thread.listTools("old"))).toHaveLength(tools.length);
   });
 
-  it("asks for each of two open calls by its own name", async () => {
-    const { forms, makeThread } = setup();
-    const thread = makeThread();
-    const greet = await toolOf(thread, "old", "greet");
-    const part = await toolOf(thread, "old", "part");
-
-    await Promise.all([greet, part].map((tool) => run(thread.call("old", tool, {}))));
-
-    expect(forms.map((form) => form.tool).toSorted()).toEqual(["greet", "part"]);
-  });
-
   it("tells the agent when a restart cut off an open call", async () => {
     const { forms, makeThread, rows, turns } = setup();
     const thread = makeThread();

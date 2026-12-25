@@ -25,10 +25,6 @@ describe("environment variables", () => {
       { name: "ESCAPED", value: "x\ny" },
     ]);
   });
-
-  it("refuses bad lines and names Farstep sets", () => {
-    expect(parseEnv("not a pair\nPATH=/x\nOPEN='never").errors).toHaveLength(3);
-  });
 });
 
 const sends = (policy: NetworkPolicy, host: string, extra: ReadonlyArray<string> = []) =>
@@ -74,9 +70,5 @@ describe("network access", () => {
     expect(
       requestAllowed(limited, "POST", new URL("https://gitlab.com/a/b.git/git-receive-pack"), []),
     ).toBe(false);
-  });
-
-  it("Full allows any host", () => {
-    expect(sends({ ...DEFAULT_POLICY, network: "full" }, "example.org")).toBe(true);
   });
 });

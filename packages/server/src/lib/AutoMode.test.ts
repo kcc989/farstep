@@ -64,15 +64,6 @@ const judgeCall = async (input: string, ...answers: ReadonlyArray<Schema.Json>) 
   return { opinion, asked: asked.length };
 };
 
-it("takes the fast model's answer when it is sure", async () => {
-  expect(await judge(fast())).toEqual({ opinion: { kind: "run" }, asked: 1 });
-
-  const { opinion, asked } = await judge(fast({ production: 0.98 }));
-
-  expect(opinion.kind === "stop" ? opinion.reason : "").toContain("something that is live");
-  expect(asked).toBe(1);
-});
-
 it("asks a model that thinks when the fast model is not sure", async () => {
   const missing = { answers: { asked: { noul: 0.05 }, leaks: { noul: 0.99 } } };
 

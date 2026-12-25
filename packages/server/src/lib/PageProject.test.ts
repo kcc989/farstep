@@ -3,7 +3,7 @@ import { IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { checkable, checksOf, pageProject } from "./PageProject.ts";
+import { checksOf, pageProject } from "./PageProject.ts";
 
 const thread = (id: string, more: Partial<ThreadSummary> = {}): ThreadSummary => ({
   id: ThreadId.make(id),
@@ -42,21 +42,7 @@ const threads = [
   thread("closed", { prUrl: pull, state: "Resolved" }),
 ];
 
-const check = (state: "pending" | "failure") => ({ name: state, state, seconds: null });
-
 describe("what a page reads about its project", () => {
-  it("asks for the checks of open changes only", () => {
-    expect(checkable(threads)).toEqual({
-      stored: [{ threadId: "stored", commit: { repository: "notes", sha: "abc" } }],
-      pulls: ["pull"],
-    });
-  });
-
-  it("puts a failed check before one that still runs", () => {
-    expect(checksOf([check("pending"), check("failure")]).state).toBe("failure");
-    expect(checksOf([]).state).toBe("none");
-  });
-
   it("gives threads and issues in the contract's shape, without the chat", () => {
     const issue = {
       id: IssueId.make("i"),

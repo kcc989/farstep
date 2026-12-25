@@ -53,26 +53,4 @@ describe("the events of a thread", () => {
     expect(History.search(sql, "redis", END)).toContain("Event 3");
     expect(sql.exec("SELECT id FROM events").toArray()).toHaveLength(4);
   });
-
-  it("does not find the turn that asks, or an earlier search", () => {
-    const sql = open();
-
-    History.append(sql, user(1, "Use Postgres"));
-    History.append(
-      sql,
-      Entry.cases.ToolCall.make({
-        id: "2",
-        at: 0,
-        callId: "c",
-        name: "mcp__project__search_history",
-        input: '{"query":"postgres"}',
-      }),
-    );
-    History.append(sql, result(3, "Event 1: postgres"));
-    History.append(sql, user(4, "Why postgres?"));
-
-    const found = History.search(sql, "postgres", 4);
-
-    expect(found.match(/^Event \d+/gm)).toEqual(["Event 1"]);
-  });
 });

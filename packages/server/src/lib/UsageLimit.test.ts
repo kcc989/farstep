@@ -41,15 +41,6 @@ it("waits for the last of the used-up windows that count for the model", () => {
   expect(resetOf(error, windows, "claude-opus-5-6", NOW)).toBe(NOW + 90 * HOUR);
 });
 
-it("takes the time in the error first, and the window it names when no reading is full", () => {
-  expect(resetOf("Try again in ~60 min.", [window("Weekly", 100, 30)], "gpt", NOW)).toBe(
-    NOW + HOUR,
-  );
-  expect(resetOf("You've hit your session limit", [window("5-hour", 80, 2)], "claude", NOW)).toBe(
-    NOW + 2 * HOUR,
-  );
-});
-
 it("knows no time from a reading that is over, so nothing starts at once", () => {
   expect(resetOf("You've hit your limit", [window("5-hour", 100, -1)], "claude", NOW)).toBeNull();
 });

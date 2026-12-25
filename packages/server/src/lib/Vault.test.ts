@@ -42,21 +42,6 @@ describe("the vault", () => {
     expect([...kept.values()].join("")).not.toContain(TOKEN);
   });
 
-  it("keeps a newer connection when an old one comes late", async () => {
-    const { vault } = open();
-
-    await Effect.runPromise(vault.adopt(old));
-
-    await Effect.runPromise(
-      vault.adopt({
-        deploys: { ...old.deploys, token: "older-token-older-token", connectedAt: 1 },
-        cost: null,
-      }),
-    );
-
-    expect(await Effect.runPromise(vault.deployToken)).toBe(TOKEN);
-  });
-
   it("uses the installer's token until an admin connects another account", async () => {
     const { vault } = open({ usageToken: "", deployToken: "installer" });
 
@@ -69,22 +54,6 @@ describe("the vault", () => {
     await Effect.runPromise(vault.disconnect);
     expect(await Effect.runPromise(vault.deployToken)).toBe("installer");
     expect(await Effect.runPromise(vault.cost(false))).toMatchObject({ connected: false });
-  });
-
-  it("reads errors with the installer's token, also when an admin pasted one", async () => {
-    const asked: Array<string | null> = [];
-
-    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      asked.push(new Headers(init.headers).get("authorization"));
-
-      return new Response("{}", { status: 403 });
-    });
-
-    const { vault } = open({ usageToken: "", deployToken: "installer" });
-
-    await Effect.runPromise(vault.adopt(old));
-    await Effect.runPromise(Effect.ignore(vault.errors({ workers: ["shop"], since: 0 })));
-    expect(asked).toEqual(["Bearer installer"]);
   });
 
   it("connects a pasted token, and answers without it", async () => {

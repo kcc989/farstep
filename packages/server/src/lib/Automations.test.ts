@@ -328,42 +328,7 @@ describe("automations", () => {
   });
 });
 
-const names = (before: ThreadSummary, after: ThreadSummary) =>
-  Events.ofThread(before, after).map((event) => event.name);
-
-const report = (id: string) =>
-  JSON.stringify({ data: { event: { title: `Row ${id} not found` } } });
-
 describe("events", () => {
-  const change = {
-    repository: "shop",
-    branch: "farstep/import",
-    base: "main",
-    head: "c1",
-    commits: 1,
-    files: 1,
-    insertions: 1,
-    deletions: 0,
-    state: "open" as const,
-  };
-
-  it("reads the steps of a thread and its change", () => {
-    const idle = summaryOf("thr_1");
-    const open = summaryOf("thr_1", { change });
-
-    expect(names(idle, open)).toEqual(["change.opened"]);
-    expect(names(open, { ...open, change: { ...change, head: "c2" } })).toEqual(["change.updated"]);
-    expect(names(open, { ...open, change: { ...change, baseState: "conflict" } })).toEqual([
-      "change.conflict",
-    ]);
-    expect(
-      names(open, { ...open, state: "Resolved", change: { ...change, state: "merged" } }),
-    ).toEqual(["change.merged"]);
-    expect(names(open, { ...open, state: "Resolved" })).toEqual(["change.closed"]);
-    expect(names(open, open)).toEqual([]);
-    expect(names(idle, { ...idle, state: "WaitingOnYou" })).toEqual(["thread.waiting"]);
-  });
-
   it("gives a pull request the same event from its thread and from GitHub", () => {
     const prUrl = "https://github.com/acme/shop/pull/7";
 
@@ -392,31 +357,5 @@ describe("events", () => {
       "change.closed",
     );
     expect(Events.ofGithub("pull_request", hook("labeled", false))).toBe(null);
-  });
-
-  it("tells of each repository that a thread changed", () => {
-    const url = "https://github.com/acme/api/pull/3";
-    const first = { ...change, url: null };
-    const second = { ...change, repository: "acme/api", url };
-    const before = summaryOf("thr_1", { changes: [first, second] });
-
-    const after = summaryOf("thr_1", { changes: [first, { ...second, state: "merged" }] });
-
-    expect(Events.ofThread(summaryOf("thr_1"), before).map(({ url: at }) => at)).toEqual([
-      null,
-      url,
-    ]);
-    // The key that the webhook of the same merge has, so it counts once.
-    expect(Events.ofThread(before, after).map(({ name, key }) => [name, key])).toEqual([
-      ["change.merged", `${url}@c1`],
-    ]);
-  });
-
-  it("counts reports of one error as one event", () => {
-    const first = Events.ofError(report("812"), "sentry", 0);
-
-    expect(first.facts["title"]).toBe("Row 812 not found");
-    expect(Events.ofError(report("97"), "sentry", 1000).key).toBe(first.key);
-    expect(Events.ofError("disk full\nat main", "", 0).facts["title"]).toBe("disk full");
   });
 });

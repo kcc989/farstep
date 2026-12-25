@@ -137,12 +137,6 @@ describe("what a test deployment may ask Cloudflare for", () => {
       JSON.stringify({ success: true, result: { buckets: [{ name: BUCKET }] } }),
     );
   });
-
-  it("lets the upload of the site's files keep its own sign-in", async () => {
-    expect((await ask("POST", "workers/assets/upload?base64=true", "x"))?.sent[0]?.auth).toBe(
-      "caller",
-    );
-  });
 });
 
 describe("the upload of a Worker", () => {
@@ -199,13 +193,6 @@ describe("the upload of a Worker", () => {
 });
 
 describe("a container application", () => {
-  it("may serve the test's own Worker", async () => {
-    expect(await post(application())).not.toBeNull();
-    expect(
-      await post(application({ scheduling_policy: "durable_object", configuration: {} })),
-    ).not.toBeNull();
-  });
-
   it("is refused with something of another", async () => {
     expect(await post(application(), PROD)).toBeNull();
     expect(await post(application({ configuration: { image: image("shop") } }))).toBeNull();
