@@ -13,7 +13,7 @@ use crate::app::{Route, State, model_name};
 use crate::changes;
 use crate::generated::contract::{
     Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
-    ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadChange, ThreadSummary,
+    ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadChange, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -236,6 +236,50 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
         .children(words.map(|text| note(text, false, p)))
         .children((!rows.is_empty()).then(|| col().w_full().gap(2.0).children(rows)))
         .children(played)
+}
+
+/// `ReviewerBar`: where other threads have the message box. A reviewer takes no messages, so it
+/// leads to the thread whose agent can change the work.
+pub fn reviewer_bar(s: &State, p: &Palette) -> El {
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let found = reviews::of_reviewer(s);
+    let (text, ink) = match &s.reviews.notice {
+        Some(reason) => (reason.as_str(), p.danger.c()),
+        None => ("This thread is read only.", p.ink2.c()),
+    };
+    let text = el()
+        .grow(1.0)
+        .flex_basis(160.0)
+        .min_w(0.0)
+        .px(6.0)
+        .child(label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wrap());
+    let stop = working.then(|| quiet_button(p, "Stop").key(s.at("reviewer-stop")).on_press(crate::app::stop_thread));
+    let again = found.filter(|(_, again)| *again).map(|_| {
+        quiet_button(p, "Run again")
+            .key(s.at("reviewer-again"))
+            .help("Check the newest commit now")
+            .on_press(reviews::run_again)
+    });
+    let author = found.zip(s.data.thread.as_ref()).map(|((review, _), own)| {
+        link(
+            button(p, "Message the main thread", true, 32.0),
+            Route::Thread(own.project_id.clone(), review.thread_id.clone()),
+        )
+        .key(s.at("reviewer-author"))
+    });
+    let bar = row()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .padding(10.0)
+        .gap(8.0)
+        .radius(tokens::RADIUS_COMPOSER)
+        .fill(p.raised.c())
+        .child(text)
+        .children(stop)
+        .children(again)
+        .children(author);
+    elevate(bar, p.composer)
 }
 
 /// `.review-agents`: the part of a change's card with what its review agents found.

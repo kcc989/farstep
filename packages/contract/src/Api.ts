@@ -709,7 +709,7 @@ const SendReview = Rpc.make("SendReview", {
   error: ApiError,
 });
 
-/** The reviews of the project's changes, or those of one thread's change. */
+/** The reviews of the project's changes, those of one thread's change, or the one of a reviewer. */
 const ListReviews = Rpc.make("ListReviews", {
   payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
   success: Schema.Array(Review),

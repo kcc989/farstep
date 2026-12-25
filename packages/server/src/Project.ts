@@ -3715,28 +3715,16 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
+            // The Api refuses these. Here it would get the context of a worker, which can write.
+            if ((yield* reviews.reviewer(threadId)) !== null)
+              return yield* Effect.die(new Error("a reviewer takes no messages"));
+
             if (sender !== undefined) {
               yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
               yield* notePerson(threadId, sender.author);
             }
 
             if (source === "person") yield* automations.clearChain(threadId);
-
-            const reviewed = yield* readerContextOf(threadId);
-
-            // A question to a reviewer: it stays read-only, on the commit that it reviewed.
-            if (reviewed !== null)
-              return yield* threads
-                .getByName(threadId)
-                .send(
-                  text,
-                  requestId,
-                  yield* reviewContext(reviewed),
-                  undefined,
-                  attachments,
-                  sender?.author,
-                  source,
-                );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 

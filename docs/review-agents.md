@@ -73,6 +73,18 @@ The thread shows its task as a card with one line, which opens to the whole text
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
 in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
 
+A person cannot write in it (`takesMessages` in the contract). The check stays neutral, and the agent
+that can change the work reads only its own thread. In place of the message box there is a bar
+(`ReviewerBar`, `reviewer_bar` in the Mac app):
+
+- **Stop** while the reviewer works. The review then has no result, and does not start again by itself
+  for this commit.
+- **Run again** when its agent is on and the change is open.
+- **Message the main thread** opens the thread whose change it checks.
+
+The server refuses a message, a reaction, an edit and line comments there too, because an older app
+still shows the box. A sign-in that ended or an error can still be answered in the thread.
+
 It gets the diff, the commits, the task and the author's last report in
 `/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
 can hold text that tries to steer the reviewer. So:

@@ -77,6 +77,9 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
+  // In place of the message box: to the author, back by the change's card, and run again.
+  "reviewer-again": { scene: "verifier", shows: '"Stop"' },
+  "reviewer-author": { scene: "reviewer", shows: "Reply to this thread" },
   "review-agents": { scene: "review-agents", shows: "Review agents" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.

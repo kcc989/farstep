@@ -147,7 +147,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     return problem;
   };
 
-  const list = () => run(reviews.list(author));
+  const list = (of: ThreadId = author) => run(reviews.list(of));
 
   // One agent at a time: the verifier is on at first.
   await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
@@ -307,6 +307,25 @@ it("stops after three rounds and tells the owner once", async () => {
   expect(flow.asked).toHaveLength(3);
   expect(flow.sent).toHaveLength(4);
   expect(flow.waits).toHaveLength(1);
+});
+
+it("leaves a review that a person stopped until they run it again", async () => {
+  const { reviews, sent, push, list } = await project();
+  const reviewer = ThreadId.make("thr_reviewer1");
+
+  await push("a".repeat(40), "p1");
+  await run(reviews.reviewerChanged({ ...summaryOf(reviewer, "reviewer"), state: "Working" }));
+  await run(reviews.reviewerChanged({ ...summaryOf(reviewer, "reviewer"), updatedAt: 2 }));
+  await run(reviews.advance(author));
+  expect(sent).toHaveLength(1);
+
+  // The reviewer's own thread finds its review, to run it again and to lead to the author.
+  const [stopped] = await list(reviewer);
+
+  expect(stopped).toMatchObject({ state: "failed", threadId: author });
+  expect(await run(reviews.startNow(author, stopped?.agentId ?? null))).toBeNull();
+  expect(sent).toHaveLength(2);
+  expect(await list(reviewer)).toMatchObject([{ state: "running" }]);
 });
 
 const played = (over: Partial<Proof> = {}): Proof => ({
