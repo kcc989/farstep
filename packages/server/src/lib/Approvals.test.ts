@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Approvals from "./Approvals.ts";
-import type { Opinion } from "./AutoMode.ts";
+import { CALL_LIMIT, type Opinion } from "./AutoMode.ts";
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   // SAFETY: the runtime context is only for the Durable Object's own calls.
@@ -186,6 +186,39 @@ describe("auto mode", () => {
     expect(judged.at(-1)?.[2].allowed).toEqual([{ tool: "bash", input: DROP }]);
   });
 
+  it("takes back the questions of finished work, but not one that Farstep always asks", async () => {
+    const { answer, approvals, asked, done, turns } = setup({}, STOP);
+
+    await run(approvals.gate("bash", DROP));
+    await run(approvals.approve("mcp__project__change_merge", "{}"));
+
+    expect(await run(approvals.withdraw(() => true))).toBe(1);
+    expect(done).toMatchObject([{ approvalId: asked[0]?.approvalId, withdrawn: true }]);
+    expect((await run(approvals.open)).map(({ tool }) => tool)).toEqual([
+      "mcp__project__change_merge",
+    ]);
+
+    // A late answer to the old card finds nothing, and the call is still stopped.
+    await run(approvals.answer(asked[0]?.approvalId ?? "", "once"));
+
+    expect(turns).toEqual([]);
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+
+    await answer("once");
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+  });
+
+  it("shows the person all of the longest call that it can stop", async () => {
+    const { approvals, asked } = setup({}, STOP);
+    const command = `psql $PROD -c '${"x".repeat(CALL_LIMIT - 100)}'; echo end`;
+
+    await run(approvals.gate("bash", JSON.stringify({ command })));
+
+    expect(asked[0]?.card?.code).toBe(command);
+    expect(asked[0]?.input).toContain("echo end");
+  });
+
   it("sends a call that is too long back to the agent, and asks nobody", async () => {
     const { approvals, asked, page } = setup({}, { kind: "long" });
     const verdict = await run(approvals.gate("bash", DROP));
@@ -296,7 +329,9 @@ describe("a merge that the person allowed", () => {
 
     await run(chat.approvals.approve(MERGE, "newer commit", true, undefined, merge));
 
-    expect(chat.done).toMatchObject([{ approvalId: old, over: "A newer card asks this." }]);
+    expect(chat.done).toMatchObject([
+      { approvalId: old, withdrawn: true, over: "A newer card asks this." },
+    ]);
     expect(await run(chat.approvals.open)).toHaveLength(1);
   });
 });

@@ -333,7 +333,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let last = entries.iter().rposition(|entry| matches!(entry, Entry::Assistant { .. }));
     // The answer that is being written is the last one there is.
     let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
-    let items = items_of(&entries);
+    let (waiting, mut items): (Vec<Item>, Vec<Item>) = items_of(&entries)
+        .into_iter()
+        .partition(|item| matches!(item, Item::Ask(entry) if ask::waits(&entries, entry)));
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
         _ if s.data.making.is_some() => crate::web::MAKING,
@@ -346,6 +348,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let empty = entries.is_empty() && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let count = items.len();
+    items.extend(waiting);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
         Item::User(at, text, attachments) => {
             message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))

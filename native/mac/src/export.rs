@@ -92,6 +92,7 @@ fn entry_markdown(entry: &Entry, detail: Detail) -> Option<String> {
         }
         Entry::McpInputDone { .. } => None,
         Entry::ApprovalDone { over: Some(over), .. } => full.then(|| format!("_Approval: {over}_")),
+        Entry::ApprovalDone { withdrawn: Some(true), .. } => full.then(|| "_Approval: no longer needed_".to_owned()),
         Entry::ApprovalDone { decision, .. } => full.then(|| format!("_Approval: {}_", wire(decision))),
     }
 }

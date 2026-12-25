@@ -173,6 +173,19 @@ export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
     .some((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
 };
 
+/** The approvals that the agent asked for before its last report. */
+export const askedBefore = (entries: ReadonlyArray<Entry>): ReadonlySet<string> => {
+  const at = entries.findLastIndex(
+    (entry) => Entry.guards.ToolCall(entry) && entry.name.endsWith(REPORT_TOOL),
+  );
+
+  return new Set(
+    entries
+      .slice(0, Math.max(0, at))
+      .flatMap((entry) => (Entry.guards.Approval(entry) ? [entry.approvalId] : [])),
+  );
+};
+
 /** The last text of the agent after the newest message to it, or null. */
 export const lastWordsIn = (entries: ReadonlyArray<Entry>) => {
   const asked = entries.findLastIndex(

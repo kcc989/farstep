@@ -109,7 +109,17 @@ export type ChatItem =
       readonly done: ApprovalDone | null;
     };
 
-type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
+export type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
+
+/** How a question about a call ended. */
+export type Ended = "once" | "always" | "deny" | "withdrawn";
+
+export const endOf = (done: ApprovalDone): Ended =>
+  done.withdrawn === true ? "withdrawn" : done.decision;
+
+/** A card that waits for the person: it stands at the end of the chat, where they look. */
+export const waitsHere = (item: { readonly kind: string; readonly done?: unknown }) =>
+  (item.kind === "approval" || item.kind === "input") && item.done === null;
 
 export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];

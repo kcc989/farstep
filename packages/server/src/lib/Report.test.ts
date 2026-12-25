@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Entry } from "@farstep/contract/Thread";
-import { complete, lacksLastWords, lastWordsIn, reportOf, wordsOf } from "./Report.ts";
+import { askedBefore, complete, lacksLastWords, lastWordsIn, reportOf, wordsOf } from "./Report.ts";
 
 it("asks for the summary as the last message only when the agent wrote none", () => {
   const base = { id: "1", at: 0 };
@@ -93,4 +93,20 @@ describe("reportOf", () => {
       prUrl: "https://github.com/acme/app/pull/9",
     });
   });
+});
+
+const approval = (approvalId: string) =>
+  Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool: "bash", input: "{}" });
+
+it("knows which approvals the agent asked for before it reported", () => {
+  const report = Entry.cases.ToolCall.make({
+    id: "",
+    at: 0,
+    callId: "c",
+    name: "mcp__project__work_report",
+    input: "{}",
+  });
+
+  expect([...askedBefore([approval("a"), report, approval("b")])]).toEqual(["a"]);
+  expect(askedBefore([approval("a")]).size).toBe(0);
 });

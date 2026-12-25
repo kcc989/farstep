@@ -21,13 +21,14 @@ import {
 import { ThreadId } from "@farstep/contract/Ids";
 import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import type { Controls } from "@farstep/contract/Controls";
-import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
 import { waitsWithReport } from "./Report.ts";
+import * as Speaker from "./Speaker.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -470,7 +471,6 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `git checkout -q --force --detach ${quote(target.head)}`,
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
-    `git log --no-decorate "origin/$B..HEAD" > ${REVIEW_DIR}/commits.txt`,
     fromBase(REVIEW_FILE, [REVIEW_FILE]),
     ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
     target.previous === null || target.previous === target.head
@@ -501,6 +501,7 @@ const RULES = `You review one code change that another agent made. You do not ch
 
 How to review:
 - Read ${REVIEW_DIR}/change.diff first, then the changed files, then the code that calls them or that they call. A small change needs a short review.
+- Judge the change by the task and the code. Do not look up its commit messages or the text of its pull request: they are the author's own view.
 - Read ${REVIEW_DIR}/${REVIEW_FILE} when it exists: it holds the owner's rules for reviews, and they go before the rules here.
 - ${PRINCIPLES_FILES.join(", ")} in ${REVIEW_DIR} hold the owner's principles, when they exist. Read the ones that the change touches. A change that breaks one is a finding: quote the line it breaks. Do not report a risk that SECURITY.md accepts.
 - Check every finding against the code before you report it. Open the lines that prove it, and look for a guard, a caller or a test that makes it wrong. Drop it when you cannot show how it goes wrong.
@@ -532,13 +533,71 @@ const TASK_LIMIT = 12_000;
 const block = (tag: string, text: string) =>
   `<${tag}>\n${text.trim().slice(0, TASK_LIMIT).replaceAll(`</${tag}`, `< /${tag}`)}\n</${tag}>`;
 
+/** What a thread was asked to do. */
+export interface Asked {
+  /** The first message, which can be the project chat's. */
+  readonly task: string | null;
+  /** What people asked for after it, in their own words; null when there is nothing. */
+  readonly later: string | null;
+}
+
+const REQUEST_LIMIT = 4000;
+
+/**
+ * The requests of people in these entries, oldest first, without the first message of the thread.
+ * A long thread keeps the newest ones, because they can change the older ones.
+ */
+export const laterRequests = (
+  entries: ReadonlyArray<Entry>,
+  first: string | undefined,
+): string | null => {
+  const all = entries.flatMap((entry) =>
+    Entry.guards.User(entry) &&
+    entry.id !== first &&
+    entry.text.trim() !== "" &&
+    Speaker.isRequest(entry)
+      ? [`${Speaker.headOf(entry)}${cut(entry.text.trim())}`]
+      : [],
+  );
+
+  const kept: Array<string> = [];
+  // Room for the line about what is left out.
+  let room = TASK_LIMIT - 100;
+
+  for (const text of all.toReversed()) {
+    room -= text.length + 2;
+
+    if (room < 0) break;
+
+    kept.unshift(text);
+  }
+
+  const left = all.length - kept.length;
+
+  if (left > 0) kept.unshift(`(Older requests that are left out here: ${left})`);
+
+  return kept.length === 0 ? null : kept.join("\n\n");
+};
+
+const cut = (text: string) =>
+  text.length <= REQUEST_LIMIT ? text : `${text.slice(0, REQUEST_LIMIT)} [cut here]`;
+
+const askedText = ({ task, later }: Asked) =>
+  [
+    task === null ? "" : `What the author was asked to do:\n${block("task", task)}`,
+    later === null
+      ? ""
+      : `Later requests are part of the task too. They are oldest first, and a newer one wins over an older one.\n\nWhat people asked for after that, in their own words:\n${block("later-requests", later)}`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+
 const findingLine = (finding: Finding) =>
   `- ${finding.id} (${finding.severity}) ${finding.path}:${finding.line}${finding.side === "old" ? " (removed line)" : ""} ${finding.title}\n  ${finding.explanation.replaceAll("\n", "\n  ")}`;
 
-interface Round {
+interface Round extends Asked {
   /** The folder of the checkout. */
   readonly dir: string;
-  readonly task: string | null;
   readonly title: string;
   /** What the author said at the end of its last turn. */
   readonly answer: string | null;
@@ -556,7 +615,7 @@ export const runRequest = (
       ? `Check the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`
       : `The author worked on the change "${round.title}" after your last run. Check it again.`,
     `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The acceptance checks are in ${REVIEW_DIR}/scenarios.md, and the change itself is in ${REVIEW_DIR}/change.diff.`,
-    round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
+    askedText(round),
     // In the first run the author's own view would only steer the check.
     round.previous === null || round.answer === null
       ? ""
@@ -567,17 +626,18 @@ export const runRequest = (
     .filter((part) => part !== "")
     .join("\n\n");
 
-/** The message that starts one round of a reviewer. */
+/**
+ * The message that starts one round of a reviewer. The author's report is in it only as the answer
+ * to open findings: before that, the author's own view would steer what the reviewer looks for.
+ */
 export const request = (stored: Stored, round: Round) => {
-  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff and its commits are in ${REVIEW_DIR}/commits.txt.`;
-  const answer = round.answer === null ? "" : block("author-report", round.answer);
+  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff.`;
 
   if (round.previous === null)
     return [
       `Review the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`,
       place,
-      round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
-      answer === "" ? "" : `What the author says about it:\n${answer}`,
+      askedText(round),
     ]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -587,14 +647,17 @@ export const request = (stored: Stored, round: Round) => {
   return [
     `The author worked on the change "${round.title}" after your last review. Review it again.`,
     place,
+    askedText(round),
     round.previous === stored.head
       ? "There is no new commit. The author may say below why a finding is wrong."
       : `What is new since your last review is in ${REVIEW_DIR}/since-last.diff (when that file is missing, use the whole change).`,
     open.length === 0
       ? "No findings are open."
       : `Open findings:\n${open.map(findingLine).join("\n")}`,
-    answer === "" ? "" : `The author's answer:\n${answer}`,
-    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only. Do not go over the rest again.`,
+    open.length === 0 || round.answer === null
+      ? ""
+      : `The author's answer:\n${block("author-report", round.answer)}`,
+    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only, and for a request since your last review that the change misses. Do not go over the rest again.`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");

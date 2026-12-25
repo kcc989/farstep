@@ -8,6 +8,7 @@ import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, isAside, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
+import { LIMIT_TITLE } from "./Fault.ts";
 import { waitingReasonOf } from "./Report.ts";
 
 /** What needs the person: one list from all the places where something can wait for them. */
@@ -58,16 +59,44 @@ export const reviewed = (threads: ReadonlyArray<ThreadSummary>, merges: Source["
 
 const OPEN_THREAD = "Open the thread";
 
-/** What a stopped thread needs, when its own report is why it stopped. */
-const stoppedAsks = ({ report, waitingReason }: ThreadSummary) => {
-  if (report === null || waitingReason === null || report.missing === true) return null;
+/** What the person does about a stopped thread, and the button that takes them to it. */
+const stoppedWords = ({ report, retry, waitingReason }: ThreadSummary) => {
+  if (waitingReason?.startsWith(LIMIT_TITLE) === true)
+    return {
+      asks: "Choose another model to go on now, or wait until the limit resets.",
+      opens: "Choose another model",
+    };
 
-  if (waitingReasonOf(report) !== waitingReason) return null;
+  const opens = "Reply in the thread";
 
-  return report.outcome === "blocked"
-    ? "The agent needs something from you before it can go on."
-    : "The agent could not finish this. Tell it what to do next.";
+  if (retry === true)
+    return { asks: "The agent stopped on an error. Try again, or tell it what to do.", opens };
+
+  if (report === null || waitingReason === null || waitingReasonOf(report) !== waitingReason)
+    return { asks: "This thread stopped. Tell the agent what to do next.", opens };
+
+  if (report.missing === true)
+    return {
+      asks: "The agent stopped and did not say if it is done. Ask it, or tell it to go on.",
+      opens,
+    };
+
+  return {
+    asks:
+      report.outcome === "blocked"
+        ? "The agent needs something from you before it can go on."
+        : "The agent could not finish this. Tell it what to do next.",
+    opens,
+  };
 };
+
+/** How long a finished change waits for its checks and reviews before the person hears of it. */
+const CHECK_MS = 60 * 60_000;
+
+/** Nothing to decide yet: the change comes to the person when its checks and reviews end. */
+const isChecked = (thread: ThreadSummary, change: InboxChange | null, now: number) =>
+  (change?.status !== "Checks running" && change?.status !== "In review") ||
+  now - thread.updatedAt >= CHECK_MS;
 
 /** What the person decides about a finished change: `held` is why the merge rule left it to them. */
 const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: string | null) => {
@@ -85,9 +114,9 @@ const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: s
     case "Checks failed":
       return `The checks failed. Tell the agent to correct ${them}, or what to do instead.`;
     case "Checks running":
-      return `The checks still run. You can merge ${them} when they pass.`;
+      return "The checks have run for more than an hour. See what holds them up.";
     case "In review":
-      return `A review still runs. You can merge ${them} when it finds nothing.`;
+      return "A review has run for more than an hour. See what holds it up.";
     default:
       return `A review found ${status.replace("open ", "")}. Tell the agent to correct ${count === 1 ? "it" : "them"}, or what to do instead.`;
   }
@@ -127,18 +156,23 @@ const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
     return ask.opens === undefined ? item : { ...item, opens: ask.opens };
   }
 
-  const asks = stoppedAsks(thread);
-  const text = thread.waitingReason ?? thread.report?.summary ?? null;
+  const why = thread.waitingReason ?? thread.report?.summary ?? null;
+
+  // `asks` says the rest of that reason already.
+  const text =
+    thread.report?.missing === true && waitingReasonOf(thread.report) === why
+      ? thread.report.summary || null
+      : why;
 
   const item: InboxItem = {
     ...base,
-    version: text ?? "",
+    ...stoppedWords(thread),
+    version: why ?? "",
     kind: "stopped",
     text: text === null ? null : text.slice(0, TEXT_LIMIT),
-    opens: OPEN_THREAD,
   };
 
-  return asks === null ? item : { ...item, asks, opens: "Reply in the thread" };
+  return thread.retry === true ? { ...item, retry: true } : item;
 };
 
 const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
@@ -185,8 +219,11 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       ref: record.id,
       at: record.at,
     })),
-  ...reviewed(source.threads, source.merges).map((thread): InboxItem => {
+  ...reviewed(source.threads, source.merges).flatMap((thread): ReadonlyArray<InboxItem> => {
     const change = openChangeOf(thread, source.checks, source.reviews, now);
+
+    if (!isChecked(thread, change, now)) return [];
+
     const held = source.merges.held.find((item) => item.threadId === thread.id);
     const text = thread.report?.summary ?? null;
 
@@ -208,9 +245,9 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       at: thread.updatedAt,
     };
 
-    return change === null
-      ? item
-      : { ...item, ...changeWords(thread, change, held?.reason ?? null) };
+    return [
+      change === null ? item : { ...item, ...changeWords(thread, change, held?.reason ?? null) },
+    ];
   }),
   ...source.edits
     .filter((edit) => edit.state === "proposed")

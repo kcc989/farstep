@@ -187,7 +187,15 @@ import {
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
-import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
+import {
+  type ApprovalDone,
+  type ThreadLink,
+  chatItemsOf,
+  endOf,
+  quoteOf,
+  saysAgain,
+  waitsHere,
+} from "../ui/Chat.ts";
 import {
   PromptArgument,
   promptCommand,
@@ -422,8 +430,6 @@ type Block =
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
       readonly done: ApprovalDone | null;
     };
-
-type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
 
 const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   const blocks: Array<Block> = [];
@@ -2821,7 +2827,7 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
-      done: done?.decision ?? null,
+      done: done === null ? null : endOf(done),
       over: done?.over ?? null,
     },
   });
@@ -2994,18 +3000,20 @@ const transcript = (
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
   // The line under the transcript says that the agent thinks: a block with no step yet adds nothing.
-  const shown = blocks.filter(
+  const rest = blocks.filter((block) => !waitsHere(block));
+
+  const shown = rest.filter(
     (block, index) =>
       !working ||
       ui.detail !== "normal" ||
-      index < blocks.length - 1 ||
+      index < rest.length - 1 ||
       block.kind !== "steps" ||
       block.calls.length > 0,
   );
 
   const first = firstRow(shown.length, ui.older);
 
-  const rows = shown.slice(first).map((block, at) => {
+  const rows = [...shown.slice(first), ...blocks.filter(waitsHere)].map((block, at) => {
     const index = first + at;
     const next = shown[index + 1];
 
@@ -3471,11 +3479,12 @@ const chatTranscript = (
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
-  const items = chatItemsOf(entries);
+  const all = chatItemsOf(entries);
+  const items = all.filter((item) => !waitsHere(item));
 
   const first = firstRow(items.length, ui.older);
 
-  const rows = items.slice(first).map((item, at) => {
+  const rows = [...items.slice(first), ...all.filter(waitsHere)].map((item, at) => {
     const index = first + at;
 
     switch (item.kind) {

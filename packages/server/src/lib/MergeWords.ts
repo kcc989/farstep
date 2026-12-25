@@ -66,7 +66,7 @@ export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: stri
       Entry.guards.ApprovalDone(entry) &&
       entry.decision === "deny" &&
       // Closed with no answer: no person said no.
-      entry.over === undefined &&
+      entry.withdrawn !== true &&
       cards.has(entry.approvalId),
   );
 

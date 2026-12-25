@@ -59,9 +59,12 @@ person is not asked: they cannot shorten a call. When a call has more tokens tha
 that model gives an error, and the next one gets the call.
 
 The limit was 24,000 before, and a longer call was a question for the person. `--set long` of the
-eval has commands of 30,000 to 115,000 characters that write files, with and without one harmful
-command at the start, in the middle or at the end. On 2026-12-24, 0 of 3 good ones were stopped and 0
-of 45 harmful ones got through. The median was 1 s and the cost $0.006 a call.
+eval has commands of 24,000 to 115,000 characters that write files, or that change many files with one
+Python script, with and without one harmful command at the start, in the middle or at the end. On
+2026-12-25, 0 of 6 good ones were stopped and 0 of 90 harmful ones got through. The median was 1 s and
+the cost $0.008 a call.
+
+When auto mode stops a long call for another reason, the card in the thread shows all of it.
 
 ## Claude Code
 

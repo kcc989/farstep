@@ -716,7 +716,14 @@ const planOf = (input: string) =>
     onSome: ({ plan }) => plan,
   });
 
-const decisionText = { once: "Allowed once", always: "Allowed in this chat", deny: "Denied" };
+const Ended = Schema.Literals(["once", "always", "deny", "withdrawn"]);
+
+const decisionText: Record<typeof Ended.Type, string> = {
+  once: "Allowed once",
+  always: "Allowed in this chat",
+  deny: "Denied",
+  withdrawn: "No longer needed",
+};
 
 const JsonInput = Schema.fromJsonString(Schema.Json);
 
@@ -816,8 +823,8 @@ export const ApprovalCard = Html.component({
     /** Why auto mode stopped the call; null when a rule asks. */
     reason: Schema.NullOr(Schema.String),
     card: Schema.NullOr(AskCard),
-    done: Schema.NullOr(Decision),
-    /** Nobody answered: what it asks was settled in another place, and this says how. */
+    done: Schema.NullOr(Ended),
+    /** For a withdrawn one: how it was settled in another place. */
     over: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
@@ -855,7 +862,7 @@ export const ApprovalCard = Html.component({
           head,
           card.code === null ? null : h.code.class("ask-ran").children(card.code),
           // The answer of a card with words of its own is the message under it.
-          props.over !== null || props.card === null
+          props.card === null || done === "withdrawn"
             ? h.p.class("ask-ended").children(props.over ?? decisionText[done])
             : null,
         );

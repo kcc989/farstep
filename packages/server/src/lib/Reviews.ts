@@ -69,8 +69,8 @@ export interface Deps {
     text: string,
     shots: ReadonlyArray<Attachment>,
   ) => Effect.Effect<void, never, RuntimeContext>;
-  /** What the owner first asked of a thread. */
-  readonly taskOf: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** What a thread was asked to do, up to now. */
+  readonly askedOf: (thread: ThreadId) => Effect.Effect<ReviewAgents.Asked, never, RuntimeContext>;
   /** The files that a thread's change touches; null when they cannot be read. */
   readonly filesOf: (
     thread: ThreadId,
@@ -288,7 +288,8 @@ export const make = (deps: Deps) => {
         const round = {
           dir: folderOf(repository),
           title: author.title,
-          task: previous === null ? yield* deps.taskOf(author.id) : null,
+          // In each round: people can ask for more between two rounds.
+          ...(yield* deps.askedOf(author.id)),
           answer: author.report?.summary ?? null,
           previous,
         };
