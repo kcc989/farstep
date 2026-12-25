@@ -1,3 +1,4 @@
+import type * as Schema from "effect/Schema";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -189,6 +190,19 @@ describe("the place in a conversation of Claude Code", () => {
       AgentEvent.cases.Session.make({ sessionId: "s1", at: "u1" }),
     ]);
     expect(eventsOfLine(answerLine("toolu_1")).filter(AgentEvent.guards.Session)).toEqual([]);
+  });
+});
+
+const ends = (line: Schema.JsonObject) =>
+  eventsOfLine(JSON.stringify({ type: "result", ...line })).some(AgentEvent.guards.TurnEnded);
+
+describe("the end of a turn of Claude Code", () => {
+  it("is not its note of a command that the stop of the workspace cut off", () => {
+    const origin = { kind: "task-notification" };
+
+    expect(ends({ num_turns: 0, origin, result: "" })).toBe(false);
+    expect(ends({ num_turns: 2, origin, result: "Done" })).toBe(true);
+    expect(ends({ num_turns: 0, result: "No goal set" })).toBe(true);
   });
 });
 

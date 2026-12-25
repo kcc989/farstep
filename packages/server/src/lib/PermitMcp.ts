@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
+import * as BackgroundWork from "./BackgroundWork.ts";
 import * as CodeMode from "./CodeMode.ts";
 import * as McpServer from "./McpServer.ts";
 
@@ -10,7 +11,8 @@ import * as McpServer from "./McpServer.ts";
  * The "farstep" MCP server in a Mode B container. Claude Code calls its tool `permit`
  * through `--permission-prompt-tool` for each call that needs a decision, and the thread
  * answers it from the chat's controls and grants. With connected servers it also has
- * `run_program` (code mode).
+ * `run_program` (code mode). `chat-turn` calls its `background`, which no agent sees
+ * (lib/BackgroundWork.ts).
  */
 
 export const SERVER = "farstep";
@@ -78,8 +80,18 @@ const answerPermit = (permit: Permit, asked: McpServer.ToolCall["arguments"]) =>
     return { text: JSON.stringify(decision), isError: false };
   });
 
+/** Whether the thread follows this work: false when its conversation is over. */
+export type Follow = (work: BackgroundWork.Work) => Effect.Effect<boolean, never, RuntimeContext>;
+
+const answerFollow = (follow: Follow, asked: McpServer.ToolCall["arguments"]) =>
+  Option.match(Schema.decodeUnknownOption(BackgroundWork.Work)(asked), {
+    onNone: () => Effect.succeed({ text: "Not such work.", isError: true }),
+    onSome: (work) =>
+      Effect.map(follow(work), (taken) => ({ text: JSON.stringify({ taken }), isError: false })),
+  });
+
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (permit: Permit, programs: Programs, body: McpServer.Body) =>
+export const handle = (permit: Permit, programs: Programs, follow: Follow, body: McpServer.Body) =>
   McpServer.handle(
     {
       name: "farstep",
@@ -88,6 +100,8 @@ export const handle = (permit: Permit, programs: Programs, body: McpServer.Body)
       ),
       call: ({ name, arguments: asked }) => {
         if (name === TOOL.name) return answerPermit(permit, asked);
+
+        if (name === BackgroundWork.TOOL) return answerFollow(follow, asked);
 
         if (name !== RUN) return Effect.succeed({ text: `No tool named ${name}.`, isError: true });
 

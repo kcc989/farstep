@@ -22,15 +22,15 @@ describe("run", () => {
 
 describe("readUse", () => {
   it("sees a quiet workspace whose files are all saved", () => {
-    expect(readUse("0.02\nsaved\n")).toEqual({ busy: false, saved: true });
+    expect(readUse("0.02\nsaved\nrests\n")).toEqual({ busy: false, saved: true, waits: false });
   });
 
   it("sees a command that still runs, and files newer than the save", () => {
-    expect(readUse("0.84\nchanged\n")).toEqual({ busy: true, saved: false });
+    expect(readUse("0.84\nchanged\nwaits\n")).toEqual({ busy: true, saved: false, waits: true });
   });
 
   it("saves again when it cannot read the workspace", () => {
-    expect(readUse("")).toEqual({ busy: false, saved: false });
+    expect(readUse("")).toEqual({ busy: false, saved: false, waits: false });
   });
 });
 

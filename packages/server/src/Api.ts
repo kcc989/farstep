@@ -2681,6 +2681,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const reply = yield* PermitMcp.handle(
           (tool, input) => stub.permit(tool, input),
           { servers: stub.programServers(), run: (code) => stub.runProgram(code) },
+          (work) => stub.followWork(work),
           body,
         );
 
