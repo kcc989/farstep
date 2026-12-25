@@ -156,6 +156,23 @@ A person's yes to a merge (words, a card or a button) means "merge it", not "mer
 
 A rule or a grant looks at no single change, so these merges still wait for their reviews.
 
+### Merge when verified
+
+While a review of the change runs, the button is a quiet **Merge when verified**, and **Merge now** is in
+a small menu beside it (`MergeButton` and the review pane, in both apps). It is a yes that waits for
+the reviews (`afterReviews` of `QueueMerge`):
+
+- The change waits in the queue until all its reviews ended, also after a repair by its thread. Then it
+  merges as after any other yes.
+- A serious problem that the thread does not repair, or a review that did not finish, leaves the
+  change to the person.
+- **Merge now** ends the wait, also for a change that is in the queue already. So do later words of the
+  owner in a chat ("merge it now"). An agent that calls `change_merge` without such words changes nothing.
+- An older deployment does not know the wait and would merge at once. `canWait` in `GetMerges` says that
+  this one does; without it the Mac app shows **Merge**.
+
+The Threads panel and the inbox show no merge button while a review runs.
+
 There is no other way to merge a thread's change: the buttons, `/land`, an agent's `change_merge`, the
 rule and a grant all put it in the queue. Only a change that no thread made merges by itself
 (`mergePull`).

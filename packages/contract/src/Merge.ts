@@ -225,6 +225,11 @@ export const Merges = Schema.Struct({
   held: Schema.Array(HeldMerge),
   /** The last merges, newest first. */
   records: Schema.Array(MergeRecord),
+  /**
+   * A merge can wait for the reviews (`QueueMerge`). Missing on an older deployment, which only the
+   * Mac app can meet.
+   */
+  canWait: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Merges = typeof Merges.Type;

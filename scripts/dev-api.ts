@@ -3216,7 +3216,9 @@ const devPageProject = (key: string) => {
 /** Merging per project, made at the first read. */
 const merges = new Map<string, Merges>();
 
-const keepMerges = (key: string, next: Merges) => {
+const keepMerges = (key: string, given: Merges) => {
+  const next: Merges = { ...given, canWait: true };
+
   merges.set(key, next);
 
   return next;
@@ -4184,6 +4186,7 @@ let devReviews: ReadonlyArray<Review> = [
     ],
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     id: "thr_csv:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
@@ -4226,10 +4229,12 @@ let devReviews: ReadonlyArray<Review> = [
     ],
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     reviewerId: ThreadId.make("thr_csv_review"),
     summary: "The import keeps every row, and the tests cover empty lines.",
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     id: "thr_csv:slop",
     agentId: "slop",
     agentName: "Slop",
@@ -4313,7 +4318,7 @@ const sendMessage = (
     else yield* take(threadId, message);
   });
 
-const queueMerge = (threadId: ThreadId, on: boolean) =>
+const queueMerge = (threadId: ThreadId, on: boolean, note = "Waits for its place") =>
   Effect.gen(function* () {
     const { summary: thread } = yield* threadOf(threadId);
     const all = mergesOf(thread.projectId);
@@ -4332,7 +4337,7 @@ const queueMerge = (threadId: ThreadId, on: boolean) =>
               title: thread.title,
               repository,
               state: "waiting",
-              note: "Waits for its place",
+              note,
               allowed: MergeAllowed.cases.Person.make({ by: null }),
               at: Date.now(),
             },
@@ -4705,9 +4710,13 @@ const handlers = Api.toLayer({
         grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
       }),
     ),
-  QueueMerge: ({ threadId, on }) =>
+  QueueMerge: ({ afterReviews, threadId, on }) =>
     Effect.gen(function* () {
-      const next = yield* queueMerge(threadId, on);
+      const next = yield* queueMerge(
+        threadId,
+        on,
+        afterReviews === true ? "Merges when its review passes" : undefined,
+      );
 
       if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
 
@@ -4715,6 +4724,7 @@ const handlers = Api.toLayer({
 
       return next;
     }),
+
   AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
     Effect.sync(() => {
       const all = mergesOf(key);
