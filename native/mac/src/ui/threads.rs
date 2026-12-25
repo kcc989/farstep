@@ -158,7 +158,7 @@ pub fn change_line(p: &Palette, key: &str, change: &InboxChange) -> El {
     let size = (change.insertions.0 + change.deletions.0 > 0.0).then(|| {
         row()
             .gap(4.0)
-            .child(small(&format!("+{}", change.insertions.0), p.signal.c()))
+            .child(small(&format!("+{}", change.insertions.0), p.diff_add_ink.c()))
             .child(small(&format!("−{}", change.deletions.0), p.danger.c()))
     });
     let color = match change.tone {

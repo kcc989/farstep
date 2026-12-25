@@ -12,6 +12,7 @@
  * Color has three jobs (Casey, 2026-12-22), and all else stays gray:
  * `primary` is the send button and the logo; `signal` and `notice` are
  * notifications and links; a `hue` is a project's icon and the owner's messages in it.
+ * The count of added lines is green, as on every code host: `diffAddInk` (Casey, 2026-12-25).
  */
 
 export const color = {
@@ -46,6 +47,7 @@ export const color = {
     huePink: "#B93A7E",
     danger: "#C93A27",
     diffAdd: "rgba(23,23,22,.045)",
+    diffAddInk: "#27774A",
     diffDel: "rgba(201,58,39,.07)",
     diffDelInk: "#9E2F20",
     codeKeyword: "#7A3E9D",
@@ -99,6 +101,7 @@ export const color = {
     huePink: "#EE8FBE",
     danger: "#F0705E",
     diffAdd: "rgba(255,255,255,.05)",
+    diffAddInk: "#5DB681",
     diffDel: "rgba(240,112,94,.10)",
     diffDelInk: "#F0907F",
     codeKeyword: "#C9A3E6",
@@ -236,6 +239,7 @@ const vars = (palette: Palette) =>
     `--hue-pink: ${palette.huePink};`,
     `--danger: ${palette.danger};`,
     `--diff-add: ${palette.diffAdd};`,
+    `--diff-add-ink: ${palette.diffAddInk};`,
     `--diff-del: ${palette.diffDel};`,
     `--diff-del-ink: ${palette.diffDelInk};`,
     `--code-keyword: ${palette.codeKeyword};`,

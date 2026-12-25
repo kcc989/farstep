@@ -99,10 +99,15 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
     let change = changes::main_of(thread)?;
     let status = changes::word(thread, &change);
+    let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let name = match (&change.url, change.number) {
-        (Some(url), _) => format!("#{}", changes::number(url)),
-        (None, Some(number)) => format!("#{}", number.0),
-        (None, None) => format!("+{} −{}", change.insertions.0, change.deletions.0),
+        (Some(url), _) => label(format!("#{}", changes::number(url)), style, p.ink.c()),
+        (None, Some(number)) => label(format!("#{}", number.0), style, p.ink.c()),
+        // A change from before Farstep gave numbers has its size for a name.
+        (None, None) => row()
+            .gap(4.0)
+            .child(label(format!("+{}", change.insertions.0), style, p.diff_add_ink.c()))
+            .child(label(format!("−{}", change.deletions.0), style, p.danger.c())),
     };
     // A pull request has its checks on its host, one press away.
     let checks = changes::checks_of(&s.data.change_checks, &change).filter(|_| change.url.is_none());
@@ -118,7 +123,6 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     } else {
         format!("Failed: {}. Review changes", failed.join(", "))
     };
-    let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
     let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
     let chip = row()
         .h(36.0)
@@ -128,7 +132,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
         .radius(tokens::RADIUS_PILL)
         .fill(p.raised.c())
         .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
-        .child(label(name, style, p.ink.c()))
+        .child(name)
         .children(word.map(|word| label(word, style, if word == "Checks failed" { p.danger.c() } else { p.ink3.c() })));
     let chip = elevate(chip, p.lift).key(s.at("pr-chip"));
     Some(match change.url {

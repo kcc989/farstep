@@ -2259,7 +2259,7 @@ button.model-picker {
 }
 
 .change-add {
-  color: var(--signal);
+  color: var(--diff-add-ink);
 }
 
 .change-del {
@@ -9324,7 +9324,7 @@ input.search-input:focus {
 }
 
 .review-plus {
-  color: var(--ink-2);
+  color: var(--diff-add-ink);
 }
 
 .review-minus {
