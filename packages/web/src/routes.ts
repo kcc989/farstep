@@ -88,21 +88,42 @@ export type AppRoute = typeof AppRoute.Type;
 /** After the address of a thread: its changes are open beside the chat. */
 export const CHANGES_HASH = "#changes";
 
-/** `CHANGES_HASH` for one repository, of a thread that changed several; null: its main change. */
-export const changesHash = (repository: string | null) =>
-  repository === null ? CHANGES_HASH : `${CHANGES_HASH}=${encodeURIComponent(repository)}`;
+/** Which changes of a thread are open. */
+export interface ChangesPlace {
+  /** Of a thread that changed several repositories: this one. Null: its main change. */
+  readonly repository: string | null;
+  /** One that newer work replaced, as `changeKey` names it. Null: the newest. */
+  readonly change: string | null;
+}
+
+/** `CHANGES_HASH` with the changes that it opens. */
+export const changesHash = ({ change, repository }: ChangesPlace) =>
+  `${CHANGES_HASH}${repository === null ? "" : `=${encodeURIComponent(repository)}`}${change === null ? "" : `&change=${encodeURIComponent(change)}`}`;
+
+/** After the address of a reviewer's thread: the run that is on show, by its `startedAt`. */
+export const runHash = (run: number) => `#run=${run}`;
+
+export const runIn = (hash: string) => {
+  const run = /^#run=(\d+)$/.exec(hash)?.[1];
+
+  return run === undefined ? null : Number(run);
+};
 
 /** Which changes a hash opens; null when it opens none. */
-export const changesIn = (hash: string): { readonly repository: string | null } | null => {
-  if (hash === CHANGES_HASH) return { repository: null };
+export const changesIn = (hash: string): ChangesPlace | null => {
+  const found = /^#changes(?:=([^&]*))?(?:&change=(.*))?$/.exec(hash);
 
-  if (!hash.startsWith(`${CHANGES_HASH}=`)) return null;
+  if (found === null) return null;
 
   try {
-    return { repository: decodeURIComponent(hash.slice(CHANGES_HASH.length + 1)) };
+    const [, repository, change] = found.map((part) =>
+      part === undefined ? null : decodeURIComponent(part),
+    );
+
+    return { repository: repository ?? null, change: change ?? null };
   } catch {
     // A person can cut an address in the middle of a sign.
-    return { repository: null };
+    return { repository: null, change: null };
   }
 };
 

@@ -78,7 +78,13 @@ export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: stri
 
       // `relayed`: an automation or a connected service wrote it.
       if (Entry.guards.User(entry) && entry.relayed === undefined)
-        return [{ from: "person", at, text: cut(entry.text) }];
+        return [
+          // What "merge it" is about can be a message from long before.
+          ...(entry.replyTo === undefined || entry.replyTo.from === "person"
+            ? []
+            : [{ from: "agent" as const, at, text: cut(entry.replyTo.text) }]),
+          { from: "person", at, text: cut(entry.text) },
+        ];
 
       return Entry.guards.Assistant(entry) && entry.shell !== true && entry.text.trim() !== ""
         ? [{ from: "agent", at, text: cut(entry.text) }]

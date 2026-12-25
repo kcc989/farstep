@@ -46,6 +46,11 @@ pub fn humanize(path: &str) -> String {
 
 /// A line of Markdown as plain words: no list marker, link target or emphasis marks.
 pub fn plain_line(line: &str) -> String {
+    unlinked(line).replace(['*', '_', '`'], "").trim().to_owned()
+}
+
+/// The same with its emphasis marks.
+pub fn unlinked(line: &str) -> String {
     let text = line.trim_start();
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     let text = if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|mark| text.strip_prefix(mark)) {
@@ -78,7 +83,7 @@ pub fn plain_line(line: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.replace(['*', '_', '`'], "").trim().to_owned()
+    out
 }
 
 /// The front matter's lines and the text after it, when `content` starts with one.

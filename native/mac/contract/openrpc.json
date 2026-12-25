@@ -5659,6 +5659,33 @@
                         "name"
                       ],
                       "additionalProperties": false
+                    },
+                    "replyTo": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string",
+                          "enum": [
+                            "agent",
+                            "person",
+                            "thread"
+                          ]
+                        },
+                        "threadId": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "text"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -6869,6 +6896,33 @@
                       "required": [
                         "userId",
                         "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "replyTo": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string",
+                          "enum": [
+                            "agent",
+                            "person",
+                            "thread"
+                          ]
+                        },
+                        "threadId": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "text"
                       ],
                       "additionalProperties": false
                     }
@@ -8580,6 +8634,33 @@
                           },
                           "required": [
                             "note"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "replyTo": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "from": {
+                              "type": "string",
+                              "enum": [
+                                "agent",
+                                "person",
+                                "thread"
+                              ]
+                            },
+                            "threadId": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "text"
                           ],
                           "additionalProperties": false
                         },
@@ -10956,6 +11037,33 @@
                               "name"
                             ],
                             "additionalProperties": false
+                          },
+                          "replyTo": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "string",
+                                "enum": [
+                                  "agent",
+                                  "person",
+                                  "thread"
+                                ]
+                              },
+                              "threadId": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "text"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -11374,6 +11482,33 @@
                               },
                               "required": [
                                 "note"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "replyTo": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "agent",
+                                    "person",
+                                    "thread"
+                                  ]
+                                },
+                                "threadId": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "text"
                               ],
                               "additionalProperties": false
                             },
@@ -13750,6 +13885,33 @@
                                   "name"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "replyTo": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
+                                      "agent",
+                                      "person",
+                                      "thread"
+                                    ]
+                                  },
+                                  "threadId": {
+                                    "type": "string"
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "text"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -14165,6 +14327,33 @@
                             },
                             "required": [
                               "note"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "replyTo": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "string",
+                                "enum": [
+                                  "agent",
+                                  "person",
+                                  "thread"
+                                ]
+                              },
+                              "threadId": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "text"
                             ],
                             "additionalProperties": false
                           },
@@ -16541,6 +16730,33 @@
                                 "name"
                               ],
                               "additionalProperties": false
+                            },
+                            "replyTo": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "agent",
+                                    "person",
+                                    "thread"
+                                  ]
+                                },
+                                "threadId": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "text"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -17063,6 +17279,13 @@
             }
           },
           "required": false
+        },
+        {
+          "name": "replyTo",
+          "schema": {
+            "type": "string"
+          },
+          "required": false
         }
       ],
       "result": {
@@ -17121,6 +17344,9 @@
               ],
               "additionalProperties": false
             }
+          },
+          "replyTo": {
+            "type": "string"
           }
         },
         "required": [
@@ -26376,6 +26602,20 @@
           "required": false
         },
         {
+          "name": "change",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
           "name": "scope",
           "schema": {
             "anyOf": [
@@ -26566,6 +26806,16 @@
               }
             ]
           },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scope": {
             "anyOf": [
               {
@@ -26678,6 +26928,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "change",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -26748,6 +27012,16 @@
             "maxLength": 4000
           },
           "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
             "anyOf": [
               {
                 "type": "string"
@@ -29591,6 +29865,33 @@
                     "required": [
                       "userId",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "replyTo": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "person",
+                          "thread"
+                        ]
+                      },
+                      "threadId": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "text"
                     ],
                     "additionalProperties": false
                   }
@@ -34341,6 +34642,33 @@
                       "required": [
                         "userId",
                         "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "replyTo": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string",
+                          "enum": [
+                            "agent",
+                            "person",
+                            "thread"
+                          ]
+                        },
+                        "threadId": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "text"
                       ],
                       "additionalProperties": false
                     }

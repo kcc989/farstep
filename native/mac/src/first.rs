@@ -103,6 +103,7 @@ impl First {
             unanswered: None,
             relayed: None,
             forwarded: None,
+            reply_to: None,
             reactions: None,
         }
     }
@@ -193,7 +194,7 @@ fn make(
     }
     made(project);
     set?;
-    deliver(client, id, thread_id, text, files)
+    deliver(client, id, thread_id, text, files, None)
 }
 
 /// Applies what the job brought back, whatever is on show now.
@@ -234,9 +235,9 @@ pub fn take(s: &mut State, id: &str, news: News) {
                 }
             }
             if s.route == back {
-                put_back(s, reason, text, files);
+                put_back(s, reason, text, files, None);
             } else {
-                crate::drafts::keep(s, &back, text, files);
+                crate::drafts::keep(s, &back, text, files, None);
             }
         }
     }

@@ -17,7 +17,7 @@ const RECENT_LIMIT: usize = 30;
 const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 
 /// The height of the top row, the same as a chat's header beside it.
-pub const TOP_ROW: f32 = 56.0;
+pub const TOP_ROW: f32 = tokens::BAR_HEIGHT;
 
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
 /// the page.

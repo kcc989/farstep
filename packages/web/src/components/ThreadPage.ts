@@ -5,6 +5,10 @@ import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
   briefOf,
+  type ChatRun,
+  chatRuns,
+  pickRun,
+  runName,
   isRunning,
   openProblems,
   type Review,
@@ -52,6 +56,8 @@ import {
   type Forwarded,
   QUICK_REACTIONS,
   type Reaction,
+  type ReplyTo,
+  snippetOf,
   WaitingMessage,
   autoFixes,
   sameRepo,
@@ -99,7 +105,7 @@ import {
   suggests,
 } from "../client/Reading.ts";
 import { FocusField } from "./Focus.ts";
-import { keepDraft, readDraft } from "../client/Drafts.ts";
+import { Answering, keepAnswering, keepDraft, readAnswering, readDraft } from "../client/Drafts.ts";
 import {
   SendWithFiles,
   StagedFile,
@@ -132,6 +138,7 @@ import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
+import { Dropdown } from "./Dropdown.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { ReviewChips, ReviewerBar, ReviewFindings, runRows, staysBeside } from "./ReviewAgents.ts";
@@ -197,7 +204,7 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute, changesHash, changesIn } from "../routes.ts";
+import { AppRoute, changesHash, changesIn, type ChangesPlace, runIn } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
@@ -205,7 +212,6 @@ import {
   type ThreadLink,
   chatItemsOf,
   endOf,
-  quoteOf,
   saysAgain,
   waitsHere,
 } from "../ui/Chat.ts";
@@ -264,6 +270,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
     reason: Schema.String,
     text: Schema.String,
     files: Schema.Array(StagedFile),
+    answering: Schema.NullOr(Answering),
   },
   ClickedSendNow: { requestId: Schema.String },
   /** Take a waiting message back; with `edit`, its text and files go in the composer. */
@@ -289,6 +296,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
     threadId: Schema.String,
     changes: Schema.optionalKey(Schema.Boolean),
     repository: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    change: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** Of a reviewer: the run to show. */
+    run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   },
   /** The person deleted a thread in the Threads panel. */
   DeletedOther: { threadId: Schema.String },
@@ -312,7 +322,14 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
   ClosedArtifact: {},
   /** Null: the only change of the thread, or its branch. */
-  OpenedReview: { repository: Schema.NullOr(Schema.String) },
+  OpenedReview: {
+    repository: Schema.NullOr(Schema.String),
+    /** One that newer work replaced, as `changeKey` names it. */
+    change: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  },
+  /** Show one run of the reviewer whose chat is on show; null: always the newest. */
+  PickedReviewer: { threadId: Schema.String },
+  PickedRun: { run: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])) },
   ClosedReview: {},
   /** Only the chat, with nothing beside it but the thread's own panel. */
   ClosedPanes: {},
@@ -337,7 +354,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
   PickedReaction: { entryId: Schema.String, emoji: Schema.String, on: Schema.Boolean },
-  ClickedReply: { text: Schema.String },
+  ClickedReply: Answering.fields,
+  /** The next message answers no message any more. */
+  RemovedReply: {},
+  /** Go to the message that another one answers. */
+  ClickedAnswered: { id: Schema.String },
+  /** It is above the rows on the page, or gone. */
+  MissedAnswered: { id: Schema.String },
   ClickedCopy: { id: Schema.String, text: Schema.String },
   ClickedCopyLink: { id: Schema.String },
   /** The "Copied" mark has shown long enough. */
@@ -369,7 +392,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   CancelledEdit: {},
   SubmittedEdit: {},
   /** Put an earlier message in the composer again, as a new message. */
-  ClickedReuse: { text: Schema.String },
+  ClickedReuse: { text: Schema.String, answering: Schema.NullOr(Answering) },
   ClickedRetry: {},
   /** Give the agent the turn that ended with an error again. */
   ClickedTryAgain: {},
@@ -1393,12 +1416,12 @@ const threadHere = (
   h: H,
   thread: ThreadSummary,
   beside: boolean,
-  changes: { readonly repository: string | null } | null = null,
+  changes: ChangesPlace | null = null,
 ) =>
   h.a
     .attr(
       "href",
-      `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes.repository)}`,
+      `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes)}`,
     )
     .on(
       "click",
@@ -1408,6 +1431,7 @@ const threadHere = (
           threadId: thread.id,
           changes: changes !== null,
           repository: changes?.repository ?? null,
+          change: changes?.change ?? null,
         }),
       ),
       { preventDefault: true },
@@ -1419,9 +1443,14 @@ const reviewerName = (review: Review, reviews: ReadonlyArray<Review>) =>
     ? `${review.agentName}, ${review.repository.split("/").at(-1) ?? ""}`
     : review.agentName;
 
+/** The reviews that have a chat to look at, each in the same place when it runs again. */
+const reviewersOf = (reviews: ReadonlyArray<Review>) =>
+  reviews.filter(({ state }) => state !== "skipped").toSorted((a, b) => a.id.localeCompare(b.id));
+
 /**
  * The bar is a path: the project, the thread and, on the tab of a reviewer, that reviewer. Each part
- * before the last one leads up to it.
+ * before the last one leads up to it. Beside the chat it is slim: Back, the title, the tabs and the
+ * menu, which has the rest.
  */
 const header = (
   h: H,
@@ -1436,6 +1465,8 @@ const header = (
   edit: ThreadEdit,
   beside: boolean,
   browser: boolean,
+  /** The thread's tabs, when they stand in this bar. */
+  tabs: Content | null,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1535,7 +1566,7 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    // Beside the chat only the full-page button and the menu stay; the rest is in the menu.
+    tabs,
     own && !beside
       ? h.button
           .class("button-quiet")
@@ -1543,14 +1574,6 @@ const header = (
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
     own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
-    beside
-      ? h.a
-          .class("icon-button")
-          .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: summary.id } }))
-          .attr("aria-label", "Open as a full page")
-          .attr("title", "Open as a full page")
-          .children(icon(h, "expand", 16))
-      : null,
     own
       ? threadMenu(h, summary, edit, { beside, browser })
       : worker
@@ -1561,7 +1584,7 @@ const header = (
             .attr("aria-label", "Project settings")
             .attr("title", "Project settings")
             .children(icon(h, "gear", 17)),
-    panel,
+    own && beside ? null : panel,
   );
 };
 
@@ -1605,12 +1628,23 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
 );
 
 /**
- * The one navigation of a thread, under its bar. The bar and the panel are of the thread on every
- * tab; a tab changes only what is between them. A new part of a thread gets a tab here, not a
- * link of its own. What opens beside the chat (a page, the browser) has a tab while it is open.
+ * The one navigation of a thread, under its bar, or in it beside the chat. The bar and the panel are
+ * of the thread on every tab; a tab changes only what is between them. A new part of a thread gets a
+ * tab here, not a link of its own. All review agents share one, so the row stays short. What opens
+ * beside the chat (a page, the browser) has a tab while it is open.
  */
 const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
+  const now = Date.now();
   const home = shown === thread.id;
+  const reviewers = reviewersOf(reviews);
+
+  /** What the tab stands for: a problem first, then a review that works. */
+  const first =
+    reviewers.find((review) => openProblems(review) > 0) ??
+    reviewers.find((review) => isRunning(review, now)) ??
+    reviewers.find(({ state }) => state !== "done") ??
+    reviewers[0];
+
   const changes = changesOf(thread);
   const all = [...changes, ...earlierOf(thread)];
   const hasChanges = changes.length > 0 || thread.branch !== null;
@@ -1659,22 +1693,29 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
               ? h.button
                   .attr("type", "button")
                   .on("click", ThreadPageMessage.OpenedReview({ repository: null }))
-              : threadHere(h, thread, beside, { repository }),
+              : threadHere(h, thread, beside, { repository, change: null }),
           },
         ]
       : []),
-    ...reviews
-      // A skipped change never had a reviewer to look at.
-      .filter(({ state }) => state !== "skipped")
-      // Not by time: a tab keeps its place when its review runs again.
-      .toSorted((a, b) => a.id.localeCompare(b.id))
-      .map((review) => ({
-        key: review.id,
-        name: reviewerName(review, reviews),
-        title: `${review.agentName}: ${reviewLabel(review, Date.now())}`,
-        glyph: reviewGlyph(h, review),
-        ...chat(review.reviewerId),
-      })),
+    ...(first === undefined
+      ? []
+      : [
+          {
+            key: "reviews",
+            name: reviewers.length > 1 ? "Reviews" : first.agentName,
+            title: reviewers
+              .map((review) => `${reviewerName(review, reviews)}: ${reviewLabel(review, now)}`)
+              .join("\n"),
+            // Several agents have a list of their own, and each its runs.
+            count: reviewers.length > 1 ? 0 : (first.runs?.length ?? 0) + 1,
+            glyph: reviewGlyph(h, first),
+            // The one on show stays: the bar over its chat has the way to the others.
+            ...chat(
+              reviewers.find(({ reviewerId }) => reviewerId === shown)?.reviewerId ??
+                first.reviewerId,
+            ),
+          },
+        ]),
     ...(pane === "page" || pane === "browser"
       ? [
           {
@@ -1700,12 +1741,14 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
             element
               .key(key)
               .class("rail-tab", on && "rail-tab-on")
+              // On a narrow thread the name of a tab does not show.
+              .attr("aria-label", name)
               .attr("title", title)
               .attr("aria-current", on ? "page" : "false")
               .onMount(TabInView())
               .children(
                 glyph,
-                name,
+                h.span.class("rail-tab-name").children(name),
                 "count" in part && part.count > 1
                   ? h.span.class("rail-tab-count").children(String(part.count))
                   : null,
@@ -1719,6 +1762,8 @@ type ThreadEdit = {
   readonly menuOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
+  /** The thread's own panel is open, which the menu says beside the chat. */
+  readonly details: boolean;
 };
 
 /** The header's "more" menu on a worker thread: the actions without their own button, then pin, rename, delete. */
@@ -1758,6 +1803,29 @@ const threadMenu = (
                     .children(icon(h, "trash", 15), "Delete thread"),
                 ]
               : [
+                  shown.beside
+                    ? h.a
+                        .class("msg-menu-item")
+                        .attr("role", "menuitem")
+                        .attr(
+                          "href",
+                          AppRoute.Thread.href({
+                            params: { projectId: summary.projectId, threadId: summary.id },
+                          }),
+                        )
+                        .children(icon(h, "expand", 15), "Open as a full page")
+                    : null,
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.SetDetails({ open: !edit.details }))
+                        .children(
+                          icon(h, "panelRight", 15),
+                          edit.details ? "Hide details" : "Show details",
+                        )
+                    : null,
                   shown.beside
                     ? h.button
                         .class("msg-menu-item")
@@ -2075,6 +2143,44 @@ const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
                   h.div.class("msg-forwarded-note").children(forwarded.note),
                 ),
         );
+
+/** Above a message that answers another one: the start of that one. A press goes to it. */
+const answeredLine = (h: H, replyTo: ReplyTo | null | undefined) => {
+  if (replyTo === null || replyTo === undefined) return null;
+
+  const { id, text } = replyTo;
+  const inside = [icon(h, "reply", 14), h.span.children(`“${snippetOf(text)}”`)];
+
+  // A forwarded message answers one in the project chat, which is not on this page.
+  return id === undefined
+    ? h.div.class("msg-answered").children(inside)
+    : h.button
+        .class("msg-answered")
+        .attr("type", "button")
+        .attr("title", "Go to this message")
+        .on("click", ThreadPageMessage.ClickedAnswered({ id }))
+        .children(inside);
+};
+
+/** In the message box: the message that the next one answers. */
+const answeringCard = (h: H, { text }: Answering) =>
+  h.div
+    .class("composer-answering")
+    .key("answering")
+    .children(
+      icon(h, "reply", 16),
+      h.span.children(`“${text}”`),
+      h.button
+        .class("composer-answering-remove")
+        .attr("type", "button")
+        .attr("aria-label", "Do not reply to this message")
+        .on("click", ThreadPageMessage.RemovedReply())
+        .children(icon(h, "close", 16)),
+    );
+
+/** The same message for the message box again, when it is in this chat. */
+const answeringAgain = (replyTo: ReplyTo | null | undefined): Answering | null =>
+  replyTo?.id === undefined ? null : { id: replyTo.id, text: snippetOf(replyTo.text) };
 
 /** Below a message: copy it, edit it (the person's own), try again (the last reply) or fork. */
 const turnTools = (
@@ -2474,6 +2580,136 @@ const changeName = (h: H, change: ThreadChange, alone: boolean) =>
           : `${change.repository} #${prNumber(change.url)}`,
     );
 
+/** Over a reviewer's chat: which reviewer and which of its runs is on show, and the way to the others. */
+const runBar = (
+  h: H,
+  {
+    past,
+    reviews,
+    run,
+    runs,
+    shown,
+  }: {
+    readonly runs: ReadonlyArray<ChatRun>;
+    readonly run: ChatRun | null;
+    readonly past: boolean;
+    readonly reviews: ReadonlyArray<Review>;
+    /** The reviewer on show. */
+    readonly shown: string;
+  },
+) => {
+  const reviewers = reviewersOf(reviews);
+  const several = reviewers.length > 1 && reviewers.some(({ reviewerId }) => reviewerId === shown);
+
+  return run === null && !several
+    ? null
+    : h.div
+        .key("run-bar")
+        .class("run-bar")
+        .children(
+          several
+            ? Dropdown(h, {
+                key: "reviewers",
+                props: {
+                  label: "Review agent to show",
+                  options: reviewers.map((review) => ({
+                    value: review.reviewerId,
+                    label: reviewerName(review, reviews),
+                  })),
+                  value: shown,
+                },
+                onEmit: {
+                  Picked: ({ value }) => ThreadPageMessage.PickedReviewer({ threadId: value }),
+                },
+              })
+            : null,
+          run === null
+            ? null
+            : runs.length < 2
+              ? h.span.class("run-bar-name").children(runName(run))
+              : Dropdown(h, {
+                  key: "runs",
+                  props: {
+                    label: "Run to show",
+                    options: runs
+                      .toReversed()
+                      .map((item) => ({ value: item.id, label: runName(item) })),
+                    value: run.id,
+                  },
+                  onEmit: {
+                    Picked: ({ value }) =>
+                      ThreadPageMessage.PickedRun({
+                        run: value === runs.at(-1)?.id ? null : value,
+                      }),
+                  },
+                }),
+          run === null
+            ? null
+            : h.span.class("run-bar-time").children(`${ago(run.at, Date.now())} ago`),
+          past
+            ? h.button
+                .class("button button-quiet button-small")
+                .attr("type", "button")
+                .on("click", ThreadPageMessage.PickedRun({ run: null }))
+                .children("Go to the newest")
+            : null,
+        );
+};
+
+/** The changes that the Changes tab can show, the newest first: those now, then the earlier ones. */
+const changesToRead = (summary: ThreadSummary | null) => {
+  if (summary === null) return [];
+
+  const now = changesOf(summary);
+  const earlier = earlierOf(summary).toReversed();
+  const all = [...now, ...earlier];
+  const alone = all.every(({ repository }) => sameRepo(repository, all[0]?.repository ?? ""));
+
+  const row = (change: ThreadChange, old: boolean) => ({
+    value: changeKey(change),
+    label: [
+      change.url === null ? `Change ${changeKey(change)}` : `Pull request #${prNumber(change.url)}`,
+      ...(alone ? [] : [change.repository]),
+      changeWord(summary, change),
+    ].join(" · "),
+    repository: now.length < 2 && !old ? null : change.repository,
+    change: old ? changeKey(change) : null,
+  });
+
+  return [
+    ...now.map((change) => row(change, false)),
+    // One with no number has no name to ask for it by.
+    ...earlier.filter((change) => changeKey(change) !== "").map((change) => row(change, true)),
+  ];
+};
+
+/** Which of `changesToRead` the Changes tab shows. */
+const pickedChange = (
+  summary: ThreadSummary | null,
+  repository: string | null,
+  change: string | null,
+) => {
+  if (change !== null || summary === null) return change ?? "";
+
+  const changes = changesOf(summary);
+
+  const now =
+    repository === null
+      ? mainChangeOf(changes)
+      : changes.find((item) => sameRepo(item.repository, repository));
+
+  return now === undefined ? "" : changeKey(now);
+};
+
+/** A press on a reviewer or on one of its runs. The run of the reviewer on show opens in place. */
+const openedReviewer = (
+  at: CardPlace,
+  { run, threadId }: { readonly run: number | null; readonly threadId: string },
+) =>
+  threadId === at.reviewer
+    ? ThreadPageMessage.PickedRun({ run })
+    : ThreadPageMessage.OpenedThread({ threadId, run });
+
 const changeStats = (h: H, change: ThreadChange) =>
   // A pull request from before these numbers were kept has none.
   change.commits === 0
@@ -2549,7 +2785,10 @@ const changeCard = (
               )
               .children("Review changes")
           : // The comments go to the thread that made the change, so its chat is beside them.
-            threadHere(h, summary, at.beside, { repository: alone ? null : change.repository })
+            threadHere(h, summary, at.beside, {
+              repository: alone ? null : change.repository,
+              change: null,
+            })
               .class("button")
               .attr("title", "Read the diff and comment on lines")
               .children("Review changes"),
@@ -2571,7 +2810,7 @@ const changeCard = (
           open: open && change.head !== undefined && summary.state !== "Resolved",
           ...at,
         },
-        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
+        onEmit: { Opened: (to) => openedReviewer(at, to) },
       }),
       ChangeExplanation(h, {
         key: `explanation-${summary.id}-${change.repository}`,
@@ -2642,13 +2881,15 @@ const earlierCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   reviews: ReadonlyArray<Review>,
+  at: CardPlace,
   now: number,
 ) => {
   const alone = changesOf(summary).length < 2;
+  const key = changeKey(change);
 
   const checked = reviews.flatMap((review) => {
     const runs = sameRepo(review.repository, change.repository)
-      ? runsAbout(review, changeKey(change), false, now)
+      ? runsAbout(review, key, false, now)
       : [];
 
     return runs.length === 0 ? [] : [{ review, runs }];
@@ -2667,6 +2908,25 @@ const earlierCard = (
           h.span.children(changeWord(summary, change)),
         ),
       changeStats(h, change),
+      key === ""
+        ? null
+        : h.div.class("pr-card-actions").children(
+            (at.reviewer === null
+              ? h.button
+                  .attr("type", "button")
+                  .on(
+                    "click",
+                    ThreadPageMessage.OpenedReview({ repository: change.repository, change: key }),
+                  )
+              : threadHere(h, summary, at.beside, {
+                  repository: change.repository,
+                  change: key,
+                })
+            )
+              .class("button")
+              .attr("title", "Read the diff of this one")
+              .children("View changes"),
+          ),
       checked.map(({ review, runs }) =>
         h.div
           .key(review.id)
@@ -2675,7 +2935,13 @@ const earlierCard = (
             h.div
               .class("review-agent-head")
               .children(h.span.class("fold-name").children(review.agentName)),
-            runRows(h, runs, now),
+            runRows(h, runs, now, {
+              href: AppRoute.Thread.href({
+                params: { projectId: summary.projectId, threadId: review.reviewerId },
+              }),
+              stays: at.beside || review.reviewerId === at.reviewer,
+              opens: (run) => openedReviewer(at, { run, threadId: review.reviewerId }),
+            }),
           ),
       ),
       change.url === null
@@ -2712,7 +2978,7 @@ const pullsPage = (
               .key("earlier")
               .class("pulls-label")
               .children(`Earlier ${pullsName(earlier).toLowerCase()}`),
-        earlier.map((change) => earlierCard(h, summary, change, reviews, now)),
+        earlier.map((change) => earlierCard(h, summary, change, reviews, at, now)),
       ),
     );
 };
@@ -3164,33 +3430,49 @@ const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
 
 /**
  * The bar of the side panel, over the panel and apart from the chat's own bar.
- * With the panel closed, only the button that opens it.
+ * With the panel closed, only the button that opens it. It stays when a thread takes the panel's place.
  */
 const panelHead = (
   h: H,
-  tab: RailTab | null,
-  pages: ReadonlyArray<ProjectTab>,
-  picked: boolean,
-  full: boolean,
-  counts: ForPerson,
-) => [
-  tab === null
-    ? null
-    : h.div.class("panel-head", picked && "rail-picked").children(
-        railTabs(h, tab, pages, counts),
-        h.span.class("spacer"),
-        h.button
-          .class("icon-button panel-full-toggle")
-          .attr("type", "button")
-          .attr("aria-label", full ? "Show the chat again" : "Full screen")
-          .attr("title", full ? "Show the chat again" : "Full screen")
-          .on("click", ThreadPageMessage.ToggledPanelFull())
-          .children(icon(h, full ? "shrink" : "expand", 16)),
-        panelToggle(h, true, counts),
-      ),
-  // Shown by the styles while the panel is not on show.
-  panelToggle(h, false, counts),
-];
+  {
+    full,
+    over,
+    pages,
+    picked,
+    tab,
+    counts,
+  }: {
+    readonly tab: RailTab | null;
+    readonly pages: ReadonlyArray<ProjectTab>;
+    readonly picked: boolean;
+    readonly full: boolean;
+    readonly counts: ForPerson;
+    /** The thread that has the panel's place, under this bar. */
+    readonly over: { readonly projectId: string; readonly threadId: string } | null;
+  },
+) => {
+  const name = over !== null ? "Open as a full page" : full ? "Show the chat again" : "Full screen";
+
+  return [
+    tab === null
+      ? null
+      : h.div.class("panel-head", picked && "rail-picked").children(
+          railTabs(h, tab, pages, counts),
+          h.span.class("spacer"),
+          (over === null
+            ? h.button.attr("type", "button").on("click", ThreadPageMessage.ToggledPanelFull())
+            : h.a.attr("href", AppRoute.Thread.href({ params: over }))
+          )
+            .class("icon-button panel-full-toggle")
+            .attr("aria-label", name)
+            .attr("title", name)
+            .children(icon(h, full ? "shrink" : "expand", 16)),
+          panelToggle(h, true, counts),
+        ),
+    // Shown by the styles while the panel is not on show.
+    panelToggle(h, false, counts),
+  ];
+};
 
 /** Threads, Issues and Context, then the pages that have a tab: what the side panel can show. */
 const railTabs = (
@@ -3479,6 +3761,7 @@ const transcript = (
             .class("msg-user-body")
             .children(
               authorLine(h, block.entry.author, ui.me),
+              answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
               block.entry.text.trim() === ""
                 ? null
@@ -3703,6 +3986,36 @@ const FocusComposer = Command.make(
     }),
 );
 
+const rowOf = (threadId: string, id: string) =>
+  globalThis.document.querySelector(
+    `.thread[data-thread="${CSS.escape(threadId)}"] #${CSS.escape(`m-${id}`)}`,
+  );
+
+/** Scroll to a message of the chat and mark it for a moment. False when it is not on the page. */
+const ShowMessage = Command.make(
+  "farstep/ShowMessage",
+  {
+    args: {
+      threadId: Schema.String,
+      id: Schema.String,
+      /** Older rows were just asked for: give them time to come on the page. */
+      drawing: Schema.Boolean,
+    },
+  },
+  ({ drawing, id, threadId }) =>
+    Effect.gen(function* () {
+      for (let tries = drawing ? 40 : 0; tries > 0 && rowOf(threadId, id) === null; tries -= 1)
+        yield* Effect.sleep("50 millis");
+
+      const row = rowOf(threadId, id);
+
+      row?.scrollIntoView({ block: "center" });
+      row?.animate([{ background: "var(--sunken)" }, { background: "transparent" }], 1600);
+
+      return row !== null;
+    }),
+);
+
 /** Start the workspace while the person types. */
 const warmWorkspace = (threadId: ThreadId) =>
   WarmThread.make({ threadId }).pipe(
@@ -3745,6 +4058,7 @@ const waitingMessages = (
           .class("msg-user-body")
           .children(
             authorLine(h, message.author, me),
+            answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
             message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
           ),
@@ -3796,12 +4110,16 @@ const messageActions = (
     readonly id: string;
     readonly at: number;
     readonly text: string;
+    readonly attachments: ReadonlyArray<Attachment>;
+    readonly replyTo?: ReplyTo | null;
     readonly reactions: ReadonlyArray<Reaction>;
   },
   /** The owner's own message can be edited and sent again. */
   own: boolean,
   thread: { readonly href: string } | null,
   now: number,
+  /** The agent still writes it: the server has no message to answer yet. */
+  live = false,
 ) => {
   const when = ago(item.at, now);
 
@@ -3820,12 +4138,20 @@ const messageActions = (
       .attr("aria-expanded", reactOpen ? "true" : "false")
       .on("click", ThreadPageMessage.ToggledMenu({ id: `react:${item.id}` }))
       .children(icon(h, "smile", 16)),
-    h.button
-      .class("msg-action")
-      .attr("type", "button")
-      .attr("aria-label", "Reply")
-      .on("click", ThreadPageMessage.ClickedReply({ text: item.text }))
-      .children(icon(h, "reply", 16)),
+    live
+      ? null
+      : h.button
+          .class("msg-action")
+          .attr("type", "button")
+          .attr("aria-label", "Reply")
+          .on(
+            "click",
+            ThreadPageMessage.ClickedReply({
+              id: item.id,
+              text: snippetOf(item.text) || item.attachments.map((file) => file.name).join(", "),
+            }),
+          )
+          .children(icon(h, "reply", 16)),
     h.button
       .class("msg-action")
       .attr("type", "button")
@@ -3838,7 +4164,13 @@ const messageActions = (
           .attr("type", "button")
           .attr("aria-label", "Edit and send again")
           .attr("title", "Edit and send again")
-          .on("click", ThreadPageMessage.ClickedReuse({ text: item.text }))
+          .on(
+            "click",
+            ThreadPageMessage.ClickedReuse({
+              text: item.text,
+              answering: answeringAgain(item.replyTo),
+            }),
+          )
           .children(icon(h, "pen", 16))
       : null,
     h.button
@@ -3929,6 +4261,7 @@ const chatTranscript = (
           .children(
             messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
             authorLine(h, item.author, ui.me),
+            answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
             item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
@@ -3940,7 +4273,7 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-agent")
           .children(
-            messageActions(h, ui, item, false, null, now),
+            messageActions(h, ui, item, false, null, now, live === item.id),
             live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
             messageAttachments(h, projectId, item.attachments),
             reactionChips(h, item.id, item.reactions, ui.me),
@@ -4093,12 +4426,14 @@ const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
   text: string,
   files: ReadonlyArray<StagedFile>,
+  answering: Answering | null = null,
 ) =>
   SendWithFiles.make({
     projectId: chat.projectId,
     threadId: chat.threadId,
     text,
     files,
+    answering,
   }).pipe(
     Command.map((result) =>
       result.ok
@@ -4107,7 +4442,17 @@ const sendMessage = (
             reason: result.error ?? "Send failed",
             text,
             files,
+            answering,
           }),
+    ),
+  );
+
+const showMessage = (threadId: string, id: string, drawing = false) =>
+  ShowMessage.make({ threadId, id, drawing }).pipe(
+    Command.map((there) =>
+      there || drawing
+        ? ThreadPageMessage.FinishedAction()
+        : ThreadPageMessage.MissedAnswered({ id }),
     ),
   );
 
@@ -4145,7 +4490,13 @@ const ThreadPageEvents = UiSchema.TaggedEnum({
     changes: Schema.Boolean,
     /** Of a thread that changed several repositories: the one whose changes open. */
     repository: Schema.NullOr(Schema.String),
+    /** The change that newer work replaced, when that one opens. */
+    change: Schema.NullOr(Schema.String),
+    /** Of a reviewer: the run that opens. */
+    run: Schema.NullOr(Schema.Number),
   },
+  /** The side panel takes its place back from the thread beside the page. */
+  Panel: {},
   /** This thread is no more: it cannot stay beside the page. */
   Deleted: { threadId: Schema.String },
 });
@@ -4159,10 +4510,15 @@ export const ThreadPageNoDeps = Html.component({
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
     /** Shown beside another thread: the page's title and keys stay with that one. */
     beside: Schema.optional(Schema.Boolean),
+    /** The thread that stands beside this one, in the place of the side panel. */
+    split: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its changes are open from the start. */
     changes: Schema.optional(Schema.Boolean),
     /** Of a thread that changed several repositories: the one whose changes are open. */
     repository: Schema.optional(Schema.NullOr(Schema.String)),
+    change: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Of a reviewer: the run on show from the start. */
+    run: Schema.optional(Schema.NullOr(Schema.Number)),
   }),
   model: Schema.Struct({
     draft: Schema.String,
@@ -4171,6 +4527,8 @@ export const ThreadPageNoDeps = Html.component({
     notice: Schema.NullOr(Schema.String),
     /** Files added to the composer, sent with the next message. */
     files: Schema.Array(StagedFile),
+    /** The message that the next one answers. */
+    answering: Schema.NullOr(Answering),
     /** A file drag is over the chat. */
     dragging: Schema.Boolean,
     /** Files are dragged somewhere over the window. */
@@ -4194,6 +4552,10 @@ export const ThreadPageNoDeps = Html.component({
     /** The review pane (the branch's diff) is open beside the chat. */
     review: Schema.Boolean,
     reviewOf: Schema.NullOr(Schema.String),
+    /** The pane shows this change, which newer work replaced; null: the newest one. */
+    reviewChange: Schema.NullOr(Schema.String),
+    /** A reviewer's run on show: its task's entry or its `startedAt`; null: the newest. */
+    run: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
     /** The workspace browser is open beside the chat (an open artifact goes first). */
     browser: Schema.Boolean,
     /** The thread's pull requests have the place of the chat, while nothing above is open. */
@@ -4350,6 +4712,7 @@ export const ThreadPageNoDeps = Html.component({
     warmedAt: 0,
     notice: null,
     files: [],
+    answering: readAnswering(props.threadId),
     dragging: false,
     filesNear: false,
     signIn: null,
@@ -4366,6 +4729,16 @@ export const ThreadPageNoDeps = Html.component({
       props.beside === true
         ? (props.repository ?? null)
         : (changesIn(globalThis.location.hash)?.repository ?? null),
+    reviewChange:
+      props.beside === true
+        ? (props.change ?? null)
+        : (changesIn(globalThis.location.hash)?.change ?? null),
+    run:
+      props.beside === true
+        ? (props.run ?? null)
+        : // A link to one message opens the run that has it.
+          (runIn(globalThis.location.hash) ??
+          (/^#m-(.+)$/.exec(globalThis.location.hash)?.[1] || null)),
     browser: false,
     pulls: false,
     share: false,
@@ -4513,7 +4886,13 @@ export const ThreadPageNoDeps = Html.component({
       }),
     CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
     PickedRailTab: ($, { tab }) =>
-      $.evolve({ railTab: tab, railPicked: true, artifact: null, review: false, browser: false }),
+      $.evolve({
+        railTab: tab,
+        railPicked: true,
+        artifact: null,
+        review: false,
+        browser: false,
+      }).emit(ThreadPageEvents.Panel()),
     ChangedPageTab: ($, { artifactId, tab }) =>
       $.run(
         SetArtifactTab.make({
@@ -4535,6 +4914,10 @@ export const ThreadPageNoDeps = Html.component({
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
+      // The thread in the panel's place closes with it.
+      if (($.props.split ?? null) !== null)
+        return $.evolve({ railTab: null, railPicked: false }).emit(ThreadPageEvents.Panel());
+
       // On a narrow page the panel lies over the chat, so it waits until it is asked for.
       const shown =
         $.model.railTab !== null &&
@@ -4548,7 +4931,7 @@ export const ThreadPageNoDeps = Html.component({
     },
     // What stands in the panel's place gives way to it.
     SetDetails: ($, { open }) =>
-      $.evolve({ details: open, artifact: null, review: false, browser: false }),
+      $.evolve({ details: open, artifact: null, review: false, browser: false, menu: null }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -4625,10 +5008,18 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    ClickedReply: ($, { text }) =>
-      $.evolve({ draft: quoteOf(text, $.model.draft), menu: null }).run(
+    ClickedReply: ($, { id, text }) =>
+      $.evolve({ answering: { id, text }, menu: null }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
+    RemovedReply: ($) =>
+      $.evolve({ answering: null }).run(
+        FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
+      ),
+    ClickedAnswered: ($, { id }) => $.run(showMessage($.props.threadId, id)),
+    // Once with all rows on the page. A message that is gone then leaves the chat as it is.
+    MissedAnswered: ($, { id }) =>
+      $.evolve({ older: Infinity }).run(showMessage($.props.threadId, id, true)),
     ClickedCopy: ($, { id, text }) => $.evolve({ copied: id, menu: null }).run(copied(id, text)),
     CopiedPassed: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
     ClickedCopyLink: ($, { id }) =>
@@ -4636,11 +5027,13 @@ export const ThreadPageNoDeps = Html.component({
         copied(id, `${globalThis.location.origin}${globalThis.location.pathname}#m-${id}`),
       ),
     SubmittedDraft: ($) => {
-      const { files, draft: text } = $.model;
+      const { answering, files, draft: text } = $.model;
 
       return text.trim() === "" && files.length === 0
         ? $.model
-        : $.evolve({ draft: "", notice: null, files: [] }).run(sendMessage($.props, text, files));
+        : $.evolve({ draft: "", notice: null, files: [], answering: null }).run(
+            sendMessage($.props, text, files, answering),
+          );
     },
     RecalledLast: ($) => {
       const view = viewOf($.queries.feed);
@@ -4655,15 +5048,17 @@ export const ThreadPageNoDeps = Html.component({
 
       return last === undefined
         ? $.model
-        : $.evolve({ draft: last.text }).run(
-            FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
-          );
+        : $.evolve({
+            draft: last.text,
+            answering: (current) => current ?? answeringAgain(last.replyTo),
+          }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop));
     },
     SucceededSend: ($) => $.model,
     FailedSend: ($, { reason }) => $.evolve({ notice: reason }),
-    FailedSendFiles: ($, { reason, text, files }) =>
+    FailedSendFiles: ($, { reason, text, files, answering }) =>
       $.evolve({
         notice: `Not sent. ${reason}`,
+        answering: (current) => current ?? answering,
         draft: (draft) => joinDrafts(text, draft),
         files: (current) => [...files, ...current],
       }),
@@ -4685,6 +5080,7 @@ export const ThreadPageNoDeps = Html.component({
 
       return $.evolve({
         draft: (draft) => joinDrafts(message.text, draft),
+        answering: (current) => current ?? answeringAgain(message.replyTo),
         files: (current) => [...stagedAgain(message.attachments), ...current],
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop));
     },
@@ -4708,10 +5104,20 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
-    OpenedThread: ($, { threadId, changes = false, repository = null }) =>
+    OpenedThread: (
+      $,
+      { threadId, changes = false, repository = null, change = null, run = null },
+    ) =>
       // The thread takes the panel's place, beside the chat.
       $.evolve({ panelFull: false }).emit(
-        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId, changes, repository }),
+        ThreadPageEvents.Beside({
+          projectId: $.props.projectId,
+          threadId,
+          changes,
+          repository,
+          change,
+          run,
+        }),
       ),
     DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
@@ -4924,10 +5330,12 @@ export const ThreadPageNoDeps = Html.component({
         ),
       );
     },
-    ClickedReuse: ($, { text }) =>
-      $.evolve({ draft: (draft) => joinDrafts(text, draft), menu: null }).run(
-        FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
-      ),
+    ClickedReuse: ($, { text, answering }) =>
+      $.evolve({
+        draft: (draft) => joinDrafts(text, draft),
+        answering: (current) => current ?? answering,
+        menu: null,
+      }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
     ClickedRetry: ($) => {
       const last = answered(viewOf($.queries.feed)?.entries ?? []);
 
@@ -4945,8 +5353,35 @@ export const ThreadPageNoDeps = Html.component({
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
-    OpenedReview: ($, { repository }) =>
-      $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
+    OpenedReview: ($, { repository, change = null }) =>
+      $.evolve({
+        review: true,
+        reviewOf: repository,
+        reviewChange: change,
+        artifact: null,
+        browser: false,
+      }),
+    PickedReviewer: ($, { threadId }) =>
+      threadId === $.props.threadId
+        ? $.model
+        : $.props.beside === true
+          ? $.emit(
+              ThreadPageEvents.Beside({
+                projectId: $.props.projectId,
+                threadId,
+                changes: false,
+                repository: null,
+                change: null,
+                run: null,
+              }),
+            )
+          : $.run(
+              Navigation.Thread.push({ params: { projectId: $.props.projectId, threadId } }).pipe(
+                Command.map(() => ThreadPageMessage.FinishedAction()),
+              ),
+            ),
+    PickedRun: ($, { run }) =>
+      $.evolve({ run, older: 0, pulls: false, review: false, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
     ClosedPanes: ($) => $.evolve({ review: false, artifact: null, browser: false, pulls: false }),
     OpenedPulls: ($) =>
@@ -4981,6 +5416,9 @@ export const ThreadPageNoDeps = Html.component({
     ),
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
+    ),
+    Subscription.make("keep-answering", model.answering?.id ?? "", () =>
+      Stream.fromEffectDrain(keepAnswering(props.threadId, model.answering)),
     ),
     props.beside !== true &&
       HtmlSubscription.shortcuts(
@@ -5063,11 +5501,12 @@ export const ThreadPageNoDeps = Html.component({
                   project?.name ?? "Project",
                   false,
                   detailsToggles(h),
-                  { menuOpen: false, renaming: null, confirmDelete: false },
+                  { menuOpen: false, renaming: null, confirmDelete: false, details: false },
                   place.beside,
                   false,
+                  place.beside ? tabs(original) : null,
                 ),
-                tabs(original),
+                place.beside ? null : tabs(original),
                 h.div
                   .class("thread-body")
                   .children(
@@ -5099,6 +5538,26 @@ export const ThreadPageNoDeps = Html.component({
           project?.name ?? (starting === null ? "Project" : chatTitle(starting.text));
 
         const now = Date.now();
+
+        const runs = readOnly
+          ? chatRuns(
+              value.entries
+                .filter(Entry.guards.User)
+                .filter(({ relayed }) => relayed !== undefined),
+              read,
+              original === null ? [] : [...changesOf(original), ...earlierOf(original)],
+              now,
+            )
+          : [];
+
+        const picked = pickRun(runs, value.entries, model.run);
+        /** The chat shows a run that ended, also while a newer one works. */
+        const past = !picked.newest && runs.length > 0;
+
+        const seen: ThreadView =
+          past && summary !== null
+            ? { summary: { ...summary, state: "Idle" }, entries: picked.entries, live: null }
+            : { ...value, entries: picked.entries };
 
         const effective =
           summary?.model ??
@@ -5180,6 +5639,7 @@ export const ThreadPageNoDeps = Html.component({
         const railTab = tabOnShow(model.railTab, pages);
         const page = pageOf(railTab, pages);
 
+        const split = h.props.split ?? null;
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
         // Another panel in its place hides the thread's own, whatever the person chose before.
@@ -5217,11 +5677,20 @@ export const ThreadPageNoDeps = Html.component({
                   project,
                   projectName,
                   conversation,
-                  // An open artifact stands in the panel's place, with its own bar.
-                  orchestrator && model.artifact === null
-                    ? panelHead(h, railTab, pages, model.railPicked, model.panelFull, {
-                        waiting: needYou(threads, merges),
-                        unread: unreadIn(threads, merges),
+                  // An open artifact stands in the panel's place, with its own bar. Over a thread
+                  // beside the chat the panel's bar is always there.
+                  orchestrator && (model.artifact === null || split !== null)
+                    ? panelHead(h, {
+                        tab: split === null ? railTab : (railTab ?? "threads"),
+                        pages,
+                        picked: model.railPicked,
+                        full: model.panelFull,
+                        counts: {
+                          waiting: needYou(threads, merges),
+                          unread: unreadIn(threads, merges),
+                        },
+                        over:
+                          split === null ? null : { projectId: h.props.projectId, threadId: split },
                       })
                     : orchestrator
                       ? null
@@ -5230,11 +5699,15 @@ export const ThreadPageNoDeps = Html.component({
                     menuOpen: model.menu === THREAD_MENU,
                     renaming: model.renaming,
                     confirmDelete: model.confirmDelete,
+                    details: details === true,
                   },
-                  h.props.beside === true,
+                  place.beside,
                   model.browser,
+                  place.beside && !conversation && !orchestrator ? tabs(original ?? summary) : null,
                 ),
-            summary === null || conversation || orchestrator ? null : tabs(original ?? summary),
+            summary === null || conversation || orchestrator || place.beside
+              ? null
+              : tabs(original ?? summary),
             h.div
               .class(
                 "thread-body",
@@ -5246,87 +5719,101 @@ export const ThreadPageNoDeps = Html.component({
                 pulls && summary !== null
                   ? pullsPage(h, original ?? summary, checks, reviews, place, now)
                   : main.children(
-                      h.div.class("thread-scroll").children(
-                        h.div
-                          .class("transcript", orchestrator && "transcript-chat")
-                          .onMount(GlideOnGrowth())
-                          .children(
-                            waiting
-                              ? h.div.class("banner banner-quiet").children("Reconnecting")
-                              : null,
-                            // The error at the end of the chat says it already.
-                            summary === null || endsWithFault(value.entries)
-                              ? null
-                              : waitingBanner(
-                                  h,
-                                  summary,
-                                  credential !== undefined,
-                                  project?.sharing === undefined
-                                    ? null
-                                    : { admin: me?.role === "admin" },
-                                ),
-                            pending === null ? null : pendingBlock(h, pending),
-                            pending === null || summary?.state === "Working"
-                              ? null
-                              : activityLine(h, "Thinking"),
-                            value.entries.length === 0 && pending === null
-                              ? orchestrator && project !== null
-                                ? projectStart(h, project, me?.name ?? "")
-                                : h.div
-                                    .class("thread-empty")
-                                    .children(
-                                      h.h2.class("thread-empty-title").children("No messages yet"),
-                                      h.p.children(
-                                        orchestrator || conversation
-                                          ? "Write the first one."
-                                          : readOnly
-                                            ? "The review has not started yet."
-                                            : "Write to this worker directly.",
-                                      ),
-                                    )
-                              : null,
-                            ...(orchestrator
-                              ? chatTranscript(
-                                  h,
-                                  h.props.projectId,
-                                  h.props.threadId,
-                                  value.entries,
-                                  value.live?.entryId ?? null,
-                                  threads,
-                                  {
-                                    ...model,
-                                    me: me?.id ?? null,
-                                    project,
-                                    working: summary?.state === "Working",
-                                  },
-                                  model.artifact,
-                                )
-                              : transcript(
-                                  h,
-                                  h.props.projectId,
-                                  h.props.threadId,
-                                  value,
-                                  threads,
-                                  credentials,
-                                  model.artifact,
-                                  {
-                                    ...model,
-                                    me: me?.id ?? null,
-                                    project,
-                                    readOnly,
-                                  },
-                                )),
-                            summary?.state === "Working"
-                              ? activityLine(h, activityOf(value), turnStart(value.entries))
-                              : null,
-                            ...waitingMessages(
-                              h,
-                              h.props.projectId,
-                              summary?.waiting ?? [],
-                              me?.id ?? null,
+                      readOnly
+                        ? runBar(h, {
+                            runs,
+                            run: picked.run,
+                            past,
+                            reviews,
+                            shown: h.props.threadId,
+                          })
+                        : null,
+                      h.div
+                        .key(`chat-${past ? (picked.run?.id ?? "") : ""}`)
+                        .class("thread-scroll")
+                        .children(
+                          h.div
+                            .class("transcript", orchestrator && "transcript-chat")
+                            .onMount(GlideOnGrowth())
+                            .children(
+                              waiting
+                                ? h.div.class("banner banner-quiet").children("Reconnecting")
+                                : null,
+                              // The error at the end of the chat says it already.
+                              summary === null || past || endsWithFault(value.entries)
+                                ? null
+                                : waitingBanner(
+                                    h,
+                                    summary,
+                                    credential !== undefined,
+                                    project?.sharing === undefined
+                                      ? null
+                                      : { admin: me?.role === "admin" },
+                                  ),
+                              pending === null ? null : pendingBlock(h, pending),
+                              pending === null || summary?.state === "Working"
+                                ? null
+                                : activityLine(h, "Thinking"),
+                              value.entries.length === 0 && pending === null
+                                ? orchestrator && project !== null
+                                  ? projectStart(h, project, me?.name ?? "")
+                                  : h.div
+                                      .class("thread-empty")
+                                      .children(
+                                        h.h2
+                                          .class("thread-empty-title")
+                                          .children("No messages yet"),
+                                        h.p.children(
+                                          orchestrator || conversation
+                                            ? "Write the first one."
+                                            : readOnly
+                                              ? "The review has not started yet."
+                                              : "Write to this worker directly.",
+                                        ),
+                                      )
+                                : null,
+                              ...(orchestrator
+                                ? chatTranscript(
+                                    h,
+                                    h.props.projectId,
+                                    h.props.threadId,
+                                    value.entries,
+                                    value.live?.entryId ?? null,
+                                    threads,
+                                    {
+                                      ...model,
+                                      me: me?.id ?? null,
+                                      project,
+                                      working: summary?.state === "Working",
+                                    },
+                                    model.artifact,
+                                  )
+                                : transcript(
+                                    h,
+                                    h.props.projectId,
+                                    h.props.threadId,
+                                    seen,
+                                    threads,
+                                    credentials,
+                                    model.artifact,
+                                    {
+                                      ...model,
+                                      me: me?.id ?? null,
+                                      project,
+                                      readOnly,
+                                    },
+                                  )),
+                              summary?.state === "Working" && !past
+                                ? activityLine(h, activityOf(value), turnStart(value.entries))
+                                : null,
+                              ...waitingMessages(
+                                h,
+                                h.props.projectId,
+                                summary?.waiting ?? [],
+                                me?.id ?? null,
+                              ),
                             ),
-                          ),
-                      ),
+                        ),
                       h.form
                         .class("composer-dock")
                         .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
@@ -5443,6 +5930,9 @@ export const ThreadPageNoDeps = Html.component({
                                       : slashMenu(h, rows, active, (item) =>
                                           ThreadPageMessage.PickedSlash({ item }),
                                         ),
+                                    model.answering === null
+                                      ? null
+                                      : answeringCard(h, model.answering),
                                     stagedFiles(h, h.props.projectId, model.files, (file) =>
                                       ThreadPageMessage.RemovedFile({ file }),
                                     ),
@@ -5663,14 +6153,18 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}`,
+                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}-${model.reviewChange ?? ""}`,
                         props: {
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
                           repository: reviewedOf(summary, model.reviewOf),
+                          change: model.reviewChange,
+                          changes: changesToRead(summary),
+                          picked: pickedChange(summary, model.reviewOf, model.reviewChange),
                           pushed: summary !== null && changesOf(summary).length > 0,
                           ...explainable(summary, model.reviewOf),
                           merge:
+                            model.reviewChange === null &&
                             summary !== null &&
                             summary.state === "ReadyForReview" &&
                             hasOpenChange(summary)
@@ -5682,6 +6176,7 @@ export const ThreadPageNoDeps = Html.component({
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedPanes(),
                           Merged: () => ThreadPageMessage.MergedFromReview(),
+                          Picked: (change) => ThreadPageMessage.OpenedReview(change),
                           OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
                       })

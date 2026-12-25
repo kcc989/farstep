@@ -70,7 +70,7 @@ pub fn said(entry: &Entry) -> Option<(&str, &str)> {
 }
 
 pub fn said_view(s: &State, p: &Palette, id: &str, text: &str) -> El {
-    col().w_full().child(user_message(s, p, text, &[]).key(s.at(&format!("said-{id}"))))
+    col().w_full().child(user_message(s, p, text, &[], None).key(s.at(&format!("said-{id}"))))
 }
 
 /// The words for a question from a server that did not write them (`plainCard`).

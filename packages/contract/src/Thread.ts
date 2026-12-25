@@ -225,12 +225,37 @@ const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F
 export const isEmoji = (text: string) =>
   text.length <= 32 && EMOJI.test(text) && [...new Intl.Segmenter().segment(text)].length === 1;
 
+/** The message that a person answers with theirs (Reply), as it was then. */
+export const ReplyTo = Schema.Struct({
+  /** Its entry in the same transcript. Missing when it is in another chat, as for a forwarded message. */
+  id: Schema.optionalKey(Schema.String),
+  from: Schema.Literals(["agent", "person", "thread"]),
+  /** With `from` "thread": which one. */
+  threadId: Schema.optionalKey(ThreadId),
+  /** Its Markdown, cut when it is long. */
+  text: Schema.String,
+});
+
+export type ReplyTo = typeof ReplyTo.Type;
+
+/** The start of a message on one line, without its Markdown marks: how clients show a `ReplyTo`. */
+export const snippetOf = (text: string) =>
+  text
+    .replaceAll(/^\s*(?:```.*|#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, "")
+    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replaceAll(/\*\*|`/g, "")
+    .replaceAll(/(?<!\w)\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)/g, "$1")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+
 /** An owner message that waits for the running turn. It is not in the transcript yet. */
 export const WaitingMessage = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(Attachment),
   author: Schema.optionalKey(Author),
+  replyTo: Schema.optionalKey(ReplyTo),
 });
 
 export type WaitingMessage = typeof WaitingMessage.Type;
@@ -630,6 +655,7 @@ export const Entry = Schema.TaggedUnion({
     /** Not a person's own words: where they came from (a `MessageSource`), such as "schedule". */
     relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
+    replyTo: Schema.optionalKey(ReplyTo),
     reactions,
   },
   Assistant: {

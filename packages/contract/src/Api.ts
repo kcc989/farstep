@@ -283,6 +283,8 @@ const SendMessage = Rpc.make("SendMessage", {
     text: Schema.String,
     requestId: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The id of the entry in this thread that the message answers. */
+    replyTo: Schema.optionalKey(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,
@@ -723,6 +725,8 @@ const GetThreadDiff = Rpc.make("GetThreadDiff", {
     threadId: ThreadId,
     /** Which of the thread's changes; missing: the first that is open. */
     repository: Schema.optional(Schema.String),
+    /** One change of all that the thread made, also one that ended, as `changeKey` names it. */
+    change: Schema.optional(Schema.String),
     /** `turn`: only what changed since the last message, also while the agent works. */
     scope: Schema.optional(DiffScope),
   },
@@ -742,6 +746,8 @@ const SendReview = Rpc.make("SendReview", {
     note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
     /** The repository that the comments are on; missing: the thread's first open change. */
     repository: Schema.optional(Schema.String),
+    /** The change that they are on, when it is not the newest one there (`GetThreadDiff`). */
+    change: Schema.optional(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,

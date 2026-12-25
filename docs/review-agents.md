@@ -90,7 +90,17 @@ that run goes to `runs` in short: the commit, how it ended and the change that i
 The newest 30 stay. The scenarios of one change do not go over to the next change.
 
 The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each
-with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`).
+with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
+reviewer's chat.
+
+The tab Changes shows the diff of one change, and a list picks which (`changesToRead` in `ThreadPage.ts`,
+`choices` in `review.rs`). For an earlier one, `GetThreadDiff` takes its `change`. The Git host still has
+the diff of an ended pull request. Of a stored change the thread keeps it when newer work takes its place
+(`endedDiffKey` in `Thread.ts`), so one that was replaced before this has none.
+
+A reviewer has one chat for all its runs, and the tab shows one run at a time (`chatRuns`, `pickRun`). A
+run starts with a task from Farstep. The commit in the text of the task finds the run in `runs`, so
+those words must stay as they are.
 
 ## The reviewer is a thread
 
@@ -99,10 +109,12 @@ what it said before. It is in no list. Its tab opens it, and so does **Open its 
 agent's opened line on the change's card.
 
 Its chat is a tab of the thread that made the change. A thread has one navigation (`threadTabs` in the
-web app, `tabs` in `ui/thread.rs`): Chat, Pull requests, Changes, one tab for each reviewer, and the page or the
-browser while it is open. The bar above it, its menu and the panel beside it are of the thread on
+web app, `tabs` in `ui/thread.rs`): Chat, Pull requests, Changes, one tab for all reviewers, and the page or the
+browser while it is open. With one reviewer that tab has its name; with several it is **Reviews**, it
+opens the one with a problem first, and a list over the chat goes to the others. The bar above it, its menu and the panel beside it are of the thread on
 every tab; a tab changes only what is between them. Beside another chat, all tabs open on the same
-side. The bar is a path, project › thread › reviewer, and each part before the last one leads up to it.
+side, and they stand in the thread's one slim bar. Beside the project chat the bar of the side panel stays
+over it (`panelHead`, `panel_head`): a press on a tab there gives the panel its place back. The bar is a path, project › thread › reviewer, and each part before the last one leads up to it.
 A new part of a thread gets a tab there. When the thread changed several repositories, each card
 opens its own diff on every tab, and Changes on a reviewer's tab opens the change that it read. To
 find the thread of a reviewer, the apps ask `ListReviews` with the reviewer's id.
