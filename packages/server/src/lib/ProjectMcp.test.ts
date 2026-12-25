@@ -12,6 +12,7 @@ import { noChecks } from "./Checks.ts";
 import { sumUp } from "./GitHubCi.ts";
 import { NO_PROOF } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
+import type { Place } from "./PreviewTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
 
@@ -137,6 +138,7 @@ const setup = (
   off = false,
   words: string | null = null,
   problem = "The merge rule asks each time.",
+  place: Place = { account: "Acme", on: true },
 ) => {
   const ran: Array<Review> = [];
   const issues: Array<Issue> = [];
@@ -252,6 +254,7 @@ const setup = (
 
           return { state: "ready", sha: SHA, addresses: [PREVIEW_URL], left: [], note: null };
         }),
+      place: Effect.succeed(place),
       deployed: unused,
       errors: () => Effect.succeed([]),
     },
@@ -280,6 +283,8 @@ const setup = (
       automationRuns: () => unused,
       mcpEvents: () => unused,
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
+      place: Effect.succeed(place),
+      setDeploys: (on) => Effect.sync(() => void acts.push(`deploys ${on}`)),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
       allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
@@ -695,6 +700,34 @@ it("asks for a change of the environment only with a reason", async () => {
 
   await call("settings_update", { setupScript: "ls", reason: "Threads start sooner." });
   expect(acts).toEqual(['ask {"environment":"Default","setupScript":"ls"}']);
+});
+
+it("says whether the account or the project's deploys are missing, and turns them on after a yes", async () => {
+  const caller = { threadId: "thr_a", kind: "worker" } as const;
+  const at = (place: Place) => setup(caller, false, null, undefined, place);
+
+  const none = at({ account: null, on: false });
+
+  expect((await none.call("settings_read")).text).toContain("No Cloudflare account is connected");
+  expect((await none.call("settings_update", { deploys: true, reason: "yes" })).text).toContain(
+    "Settings > Tools > Cloudflare",
+  );
+  expect(none.acts).toEqual([]);
+
+  const off = at({ account: "Acme", on: false });
+
+  expect((await off.call("settings_read")).text).toContain("deploys are off for this project");
+  expect(
+    (await off.call("settings_update", { deploys: true, setupScript: "ls", reason: "yes" }))
+      .isError,
+  ).toBe(true);
+  await off.call("settings_update", { deploys: true, reason: "To see it live." });
+  await off.call("settings_update", { deploys: true, reason: "To see it live, yes." });
+  expect(off.acts).toEqual([
+    'ask {"deploys":true,"account":"Acme"}',
+    'ask {"deploys":true,"account":"Acme"}',
+    "deploys true",
+  ]);
 });
 
 it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {

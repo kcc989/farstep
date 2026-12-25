@@ -393,6 +393,25 @@ export const settingsCard = (
   };
 };
 
+/** The card for the project's use of the Cloudflare account, or for its end. */
+export const deploysCard = (on: boolean, account: string | null, reason: string): AskCard => ({
+  question: on
+    ? `Let this project deploy to “${short(account ?? "Cloudflare")}”?`
+    : "Turn off deploys for this project?",
+  link: null,
+  facts: [fact(AGENT_SAYS, reason)],
+  code: null,
+  covered: true,
+  once: on
+    ? choice(
+        "Turn on deploys",
+        "Each open change gets a preview at its own address, and each merge goes live. Cloudflare can bill the account for it.",
+      )
+    : choice("Turn off deploys", "Previews go away. What is live stays live."),
+  always: null,
+  deny: choice("Leave it as it is", "The agent goes on without this change."),
+});
+
 const workflowCard = (fields: Fields): AskCard => ({
   question: "Push changed GitHub workflow files?",
   link: null,

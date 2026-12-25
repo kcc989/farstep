@@ -21675,6 +21675,124 @@
       }
     },
     {
+      "name": "ListDeployPlans",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {
+                "type": "string"
+              },
+              "how": {
+                "type": "string",
+                "enum": [
+                  "actions",
+                  "script",
+                  "wrangler",
+                  "cf",
+                  "none",
+                  "elsewhere",
+                  "unknown"
+                ]
+              },
+              "helperId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "repository",
+              "how",
+              "helperId"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "StartDeployHelp",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "threadId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "GetPreview",
       "paramStructure": "by-name",
       "params": [

@@ -58,6 +58,7 @@ import { entryOf } from "../packages/server/src/lib/Changelog.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
+import { helpTask, helpTitle } from "../packages/server/src/lib/Lifecycle.ts";
 import * as PreviewKeys from "../packages/server/src/lib/PreviewKeys.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
@@ -3680,6 +3681,36 @@ const devStep = (
 
 const DEV_T0 = Date.now() - 40_000;
 
+/** A deploy that a person started goes on by the clock: it is live after a few seconds. */
+const devProgress = (item: Pipeline): Pipeline => {
+  const age = Date.now() - item.createdAt;
+
+  if (item.action !== DEPLOY_ACTION.name || item.state === "cancelled" || age < 2000) return item;
+
+  const at = item.createdAt + 2000;
+  const done = age > 7000;
+
+  const next: Pipeline = {
+    ...item,
+    sha: "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c",
+    state: done ? "success" : "running",
+    startedAt: at,
+    endedAt: done ? at + 5000 : null,
+    steps: [
+      devStep("deploy", "deploy", "npx wrangler deploy", done ? "success" : "running", at, 5),
+    ],
+  };
+
+  return done
+    ? { ...next, addresses: [`https://${item.repository.split("/").at(-1)}.example.workers.dev`] }
+    : next;
+};
+
+/** `FARSTEP_DEV_DEPLOYS=new`: one repository's deploy failed, and nothing deploys the other. */
+const devNewDeploys = process.env["FARSTEP_DEV_DEPLOYS"] === "new";
+
+const devDeployHelpers = new Map<string, ThreadId>();
+
 const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
   const hour = 3_600_000;
 
@@ -3698,8 +3729,25 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
   const t2 = DEV_T0 - 2 * hour;
   const t3 = DEV_T0 - 26 * hour;
 
+  if (devNewDeploys)
+    return [
+      ...(devStarted.get(repository) ?? []).map(devProgress),
+      ...(repository === "field-notes"
+        ? []
+        : [
+            {
+              ...base(t2, "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c", "main"),
+              state: "failure" as const,
+              endedAt: t2 + 24_000,
+              steps: [
+                devStep("deploy", "deploy", "bunx wrangler deploy", "failure", t2 + 5000, 19),
+              ],
+            },
+          ]),
+    ];
+
   return [
-    ...(devStarted.get(repository) ?? []),
+    ...(devStarted.get(repository) ?? []).map(devProgress),
     {
       ...base(t1, "9c1e4b7a2d5f8e3b6a9c1e4b7a2d5f8e3b6a9c1e", "farstep/cart-totals"),
       state: "running",
@@ -4522,6 +4570,31 @@ const handlers = Api.toLayer({
           ? [CHECKS_ACTION, DEPLOY_ACTION]
           : [CHECKS_ACTION],
     ),
+  ListDeployPlans: (payload) =>
+    Effect.map(projectOf(payload.projectId), (project) =>
+      project.repositories.map(({ slug }) => ({
+        repository: slug,
+        how: devNewDeploys && slug === "field-notes" ? ("none" as const) : ("wrangler" as const),
+        helperId: devDeployHelpers.get(slug) ?? null,
+      })),
+    ),
+  StartDeployHelp: ({ repository }) =>
+    Effect.sync(() => {
+      const known = devDeployHelpers.get(repository);
+
+      if (known !== undefined) return { threadId: known };
+
+      const failed = repository !== "field-notes";
+      const started = summary(id("thr"), helpTitle(repository, failed), "Working", 0);
+
+      addThread({ ...started, updatedAt: Date.now() }, [
+        Entry.cases.User.make({ id: id("e"), at: Date.now(), text: helpTask(repository, null) }),
+      ]);
+
+      devDeployHelpers.set(repository, started.id);
+
+      return { threadId: started.id };
+    }),
   ListPipelines: ({ repository }) => Effect.succeed(devPipelines(repository)),
   GetPipeline: ({ repository, pipelineId }) => {
     const found = devPipelines(repository).find((item) => item.id === pipelineId);

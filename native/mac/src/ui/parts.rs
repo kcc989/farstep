@@ -34,6 +34,13 @@ pub fn icon(source: &'static Icon, size: f32, color: Color) -> El {
     rune::icon(source, size).color(color)
 }
 
+/// The Farstep mark in its two greens, as `mark` in the web app's `Icons.ts`.
+pub fn mark(p: &Palette, size: f32) -> El {
+    el().size(size, size)
+        .child(icon(&icons::MARK_RING, size, p.mark_ring.c()).absolute(0.0, 0.0))
+        .child(icon(&icons::MARK_BASE, size, p.mark_base.c()).absolute(0.0, 0.0))
+}
+
 /// One line of text in a style and color.
 pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)

@@ -245,6 +245,9 @@ const TurnRoutes = Schema.Array(
   }),
 );
 
+/** The last thread that a person started to help with the deploy of a repository, by its slug. */
+const DeployHelpers = Schema.Record(Schema.String, ThreadId);
+
 /** What System One said about a message, from before the project chat did anything with it. */
 const SmallRoute = Schema.Struct({
   /** Null: it was not sure. */
@@ -4462,6 +4465,52 @@ This project is shared, so it has no general memory: use only the project scope,
             );
 
             yield* kv.put(Principles.Answered, "principles", { answer: "draft", threadId: id });
+
+            return id;
+          }),
+
+        /** The open threads that help with a deploy, by repository. */
+        deployHelpers: () =>
+          Effect.gen(function* () {
+            const helpers = Option.getOrElse(
+              yield* kv.get(DeployHelpers, "deployHelpers"),
+              () => ({}),
+            );
+
+            const all = yield* summaries;
+
+            return Object.fromEntries(
+              Object.entries(helpers).filter(([, id]) =>
+                all.some((item) => item.id === id && item.state !== "Resolved"),
+              ),
+            );
+          }),
+
+        /** Start a thread that helps with the deploy of a repository. */
+        startDeployHelp: (repository: string, title: string, task: string, author?: Author) =>
+          Effect.gen(function* () {
+            const helpers: typeof DeployHelpers.Type = Option.getOrElse(
+              yield* kv.get(DeployHelpers, "deployHelpers"),
+              () => ({}),
+            );
+
+            const open = (yield* summaries).find(
+              (item) => item.id === helpers[repository] && item.state !== "Resolved",
+            );
+
+            if (open !== undefined) return open.id;
+
+            // The last helper's id in the request: two presses at once start one thread.
+            const { id } = yield* startWorker(
+              title,
+              task,
+              `deploy-help:${repository}:${helpers[repository] ?? "first"}`,
+              "person",
+              [],
+              author,
+            );
+
+            yield* kv.put(DeployHelpers, "deployHelpers", { ...helpers, [repository]: id });
 
             return id;
           }),

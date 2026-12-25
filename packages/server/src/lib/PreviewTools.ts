@@ -19,6 +19,24 @@ export interface Deployed {
   readonly at: number;
 }
 
+/** Where a project deploys to. */
+export interface Place {
+  /** The Cloudflare account of this Farstep, by name; null: none is connected. */
+  readonly account: string | null;
+  /** The project may use it. */
+  readonly on: boolean;
+}
+
+/** What an agent does about a project that cannot deploy yet; null: nothing is missing. */
+export const missingOf = ({ account, on }: Place): string | null => {
+  if (account === null)
+    return `No Cloudflare account is connected to this Farstep, so nothing can deploy. An admin connects one in Settings > Tools > Cloudflare${on ? "" : "; then deploys must be turned on for this project"}. Tell the owner that this is what is missing.`;
+
+  return on
+    ? null
+    : `The Cloudflare account "${account}" is connected to this Farstep, but deploys are off for this project. Ask to turn them on with settings_update and deploys: true: the owner gets a card. After a yes, ci_start on the change deploys its preview.`;
+};
+
 export interface Deps {
   readonly now: () => number;
   readonly change: ChangeTools.Deps;
@@ -27,6 +45,8 @@ export interface Deps {
     repository: string,
     line: string,
   ) => Effect.Effect<Preview | null, never, RuntimeContext>;
+  /** Whether the project may deploy, and where: what a missing preview can lack. */
+  readonly place: Effect.Effect<Place, never, RuntimeContext>;
   /** What the project's pipelines deployed to production, from all its repositories. */
   readonly deployed: Effect.Effect<ReadonlyArray<Deployed>, never, RuntimeContext>;
   readonly errors: (
@@ -172,9 +192,13 @@ const found = (deps: Deps, name: string) =>
   });
 
 /** Why the newest commit has no preview that runs. */
-const reasonOf = (preview: Preview | null) => {
+const reasonOf = (preview: Preview | null, place: Place) => {
+  const missing = missingOf(place);
+
+  if (missing !== null && (preview === null || preview.state === "none")) return missing;
+
   if (preview === null)
-    return "No pipeline ran for it. Previews need a connected Cloudflare account, deploys turned on in the project's settings, and a Wrangler file, cloudflare.config.ts or a step with deploy: true.";
+    return "No pipeline deployed it. Deploys are on for this project, so start one with ci_start. A preview also needs a Wrangler file, cloudflare.config.ts or a step with deploy: true.";
 
   switch (preview.state) {
     case "building":
@@ -201,10 +225,15 @@ const placeOf = (preview: Preview) => [
 ];
 
 /** The same for the verifier, which cannot wait for a pipeline. */
-const reasonForChecked = (preview: Preview | null) => {
+const reasonForChecked = (preview: Preview | null, place: Place) => {
   if (preview?.state === "building") return "A pipeline still runs, so ask again later.";
 
-  return preview?.state === "ready" ? "The preview serves another commit." : reasonOf(preview);
+  // A verifier has no tool to turn deploys on.
+  if (missingOf(place) !== null) return "Deploys are off for this project.";
+
+  return preview?.state === "ready"
+    ? "The preview serves another commit."
+    : reasonOf(preview, place);
 };
 
 /** For the verifier: another commit's address proves nothing, so it is not given. */
@@ -222,7 +251,7 @@ const readChecked = (deps: Deps, checked: Checked) =>
     return ChangeTools.ok(
       [
         `The commit ${short(checked.head)} that you check has no preview now.`,
-        reasonForChecked(preview),
+        reasonForChecked(preview, yield* deps.place),
         "Without a preview, use the checkout.",
       ].join("\n"),
     );
@@ -243,7 +272,7 @@ const read = (deps: Deps, name: string) =>
     return ChangeTools.ok(
       [
         `The newest commit ${short(head)} of ${ref} has no preview yet.`,
-        reasonOf(preview),
+        reasonOf(preview, yield* deps.place),
         ...(preview === null || preview.sha === ""
           ? []
           : [

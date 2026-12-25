@@ -42,7 +42,7 @@ const failedStep = (pipeline: Pipeline) => pipeline.steps.find((step) => step.st
 export const nameOf = (pipeline: Pipeline) => failedStep(pipeline)?.name ?? "the pipeline";
 
 /** What failed, and the end of its output. */
-export const failureText = ({ pipeline, output }: Ended) => {
+export const failureText = ({ pipeline, output }: Pick<Ended, "pipeline" | "output">) => {
   const step = failedStep(pipeline);
 
   return [
@@ -56,6 +56,20 @@ export const failureText = ({ pipeline, output }: Ended) => {
     .filter((part) => part !== null)
     .join("\n");
 };
+
+/* ---------- help with a deploy, which a person asked for ---------- */
+
+export const helpTitle = (repository: string, failed: boolean) =>
+  failed ? `Correct the deploy of ${repository}` : `Set up the deploy of ${repository}`;
+
+/** The task of the thread that makes a repository ready to deploy. `failed`: its last deploy. */
+export const helpTask = (repository: string, failed: Pick<Ended, "pipeline" | "output"> | null) =>
+  [
+    failed === null
+      ? `Make the repository ${repository} ready to deploy to Cloudflare. Nothing on its default branch says how to deploy it yet. Read the code first and choose what fits it: most often a Wrangler file for a Worker with static assets. If an open change of another thread adds this already, do not do it again: say so. If there is no code that can run yet, say what is missing.`
+      : `The last deploy of the repository ${repository} to production failed. Find the cause and correct it.\n\n${failureText(failed)}`,
+    "Farstep runs the deploy itself: a preview for your change, and production after the merge. It gives the deploy step its Cloudflare token, so never ask for one and do not deploy by hand. Prove your change on its preview before you report. When the cause is not in the code, such as a permission of the token or a workers.dev address that the account does not have yet, change nothing: tell the owner exactly what to do on Cloudflare.",
+  ].join("\n\n");
 
 /* ---------- a thread's own change ---------- */
 
