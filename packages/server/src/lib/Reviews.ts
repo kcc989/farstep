@@ -17,7 +17,12 @@ import {
   RunNotes,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import { type Attachment, MAX_ATTACHMENTS, ThreadSummary } from "@farstep/contract/Thread";
+import {
+  type Attachment,
+  changesOf,
+  MAX_ATTACHMENTS,
+  ThreadSummary,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -52,6 +57,8 @@ export interface Deps {
     /** End the run that is under way first. */
     instead: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  /** End the turn that a reviewer runs. */
+  readonly stop: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Give the thread that made the change work, shown as a notice. */
   readonly ask: (
     thread: ThreadId,
@@ -153,6 +160,11 @@ const notStarted = ({ retry: _retry, ...stored }: ReviewAgents.Stored): ReviewAg
   endedAt: Date.now(),
 });
 
+const mergedIn = (thread: ThreadSummary | null) =>
+  (thread === null ? [] : changesOf(thread)).flatMap((change) =>
+    change.state === "merged" ? [change.repository] : [],
+  );
+
 const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
 
 export const make = (deps: Deps) => {
@@ -222,6 +234,29 @@ export const make = (deps: Deps) => {
           all.find((repo) => repo.slug.toLowerCase() === change.repository.toLowerCase()) ?? null,
       ),
     );
+
+  /** The change merged while the verifier ran: nobody waits for the result any more. */
+  const endMerged = (stored: ReviewAgents.Stored) =>
+    Effect.gen(function* () {
+      const { retry: _retry, ...rest } = stored;
+
+      // Saved first: the end of the reviewer's turn then finds a review that is over.
+      yield* save({
+        ...rest,
+        state: "failed",
+        problem: "Stopped, because the change was merged.",
+        endedAt: Date.now(),
+      });
+
+      yield* deps.stop(stored.reviewerId).pipe(
+        // It still runs, so the next try must find it.
+        Effect.onError(() =>
+          Effect.gen(function* () {
+            if ((yield* storedAt(reviewKey(stored.id))) !== null) yield* save(stored);
+          }),
+        ),
+      );
+    });
 
   /** Start a round. The record says "running" before any other object is asked. */
   const start = (
@@ -322,7 +357,14 @@ export const make = (deps: Deps) => {
         );
 
         // Deleted while the message was on its way: it can have started the reviewer again.
-        if (yield* gone) yield* deps.erase(reviewerId);
+        if (yield* gone) return yield* deps.erase(reviewerId);
+
+        // The same for a merge: the stop came before there was a turn to end.
+        if (
+          isVerifier(agent) &&
+          mergedIn(yield* deps.thread(author.id)).includes(change.repository)
+        )
+          yield* endMerged(stored);
       });
 
       yield* begin.pipe(
@@ -480,6 +522,18 @@ export const make = (deps: Deps) => {
       const first = yield* deps.thread(threadId);
 
       if (first === null) return;
+
+      const merged = mergedIn(first);
+
+      // One that reads goes on: what it finds is news for the owner after a merge too.
+      for (const stored of yield* storedOf(threadId))
+        if (
+          stored.agentId === VERIFIER.id &&
+          stored.state === "running" &&
+          !stored.submitted &&
+          merged.includes(stored.repository)
+        )
+          yield* endMerged(stored);
 
       // Nothing starts these again: the change is closed, or their agent is off now.
       for (const stored of yield* storedOf(threadId))
@@ -853,6 +907,12 @@ export const make = (deps: Deps) => {
     authorChanged: (previous: ThreadSummary | null, next: ThreadSummary) =>
       Effect.gen(function* () {
         if (next.kind !== "worker") return;
+
+        const before = mergedIn(previous);
+
+        // `advance` ends the verifier's run.
+        if (mergedIn(next).some((repository) => !before.includes(repository)))
+          yield* deps.later(next.id);
 
         const changes = ReviewAgents.changesToReview(next);
 
