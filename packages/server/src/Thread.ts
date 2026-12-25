@@ -45,6 +45,7 @@ import {
   Entry,
   type Fault as FaultShown,
   NO_SPEND,
+  ReplyTo,
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
@@ -186,6 +187,7 @@ import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
@@ -367,6 +369,7 @@ const Queued = Schema.Struct({
   author: Schema.optionalKey(Author),
   /** `text` is a person's message to the project chat. */
   forwarded: Schema.optionalKey(Forwarded),
+  replyTo: Schema.optionalKey(ReplyTo),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
   /** Sent again after its turn failed: what went ahead of it, and whether the agent had begun. */
@@ -382,6 +385,7 @@ const Turn = Schema.Struct({
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
   forwarded: Schema.optionalKey(Forwarded),
+  replyTo: Schema.optionalKey(ReplyTo),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -454,6 +458,8 @@ const Meta = Schema.Struct({
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
   rewoundForward: Schema.optionalKey(Forwarded),
+  /** The same for the message that it answered. */
+  rewoundReply: Schema.optionalKey(ReplyTo),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -774,6 +780,7 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
             text: item.text,
             attachments: item.attachments ?? [],
             ...Runs.authored(item.author),
+            ...Replies.kept(item.replyTo),
           },
         ]
       : [],
@@ -805,11 +812,18 @@ const pageOf = (server: string): AutoMode.Said => ({
 });
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
+const spoken = (
+  item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded" | "replyTo">,
+) => {
   if (item.forwarded !== undefined)
-    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded);
+    return Routing.forwardedText(
+      Replies.withReply(Team.withAuthor(item.text, item.author), item.replyTo, true),
+      item.forwarded,
+    );
 
-  return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
+  return sourceOf(item) === "person"
+    ? Replies.withReply(Team.withAuthor(item.text, item.author), item.replyTo)
+    : item.text;
 };
 
 /** Whether these are the owner's own words from the project chat, and not a question about the work. */
@@ -3199,6 +3213,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
+            ...Replies.kept(item.replyTo),
             ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
@@ -3280,7 +3295,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             UpcallBody.cases.Route.make({
               threadId: current.summary.id,
               requestId: turn.requestId,
-              message: turn.text,
+              message: Replies.withReply(turn.text, turn.replyTo),
               before: beforeMessage(recent, turn.text)
                 .flatMap((entry): ReadonlyArray<SystemOne.Said> =>
                   Entry.guards.User(entry)
@@ -3298,7 +3313,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!(yield* stands(turn))) return true;
 
           const now = yield* meta;
-          const line = `${Team.withAuthor(turn.text, turn.author)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
+          const line = `${Team.withAuthor(turn.text, turn.author)}${Replies.told(turn.replyTo, false)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
 
           // The agent hears of it with its next turn.
           yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
@@ -4150,6 +4165,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
             ...passedOn(next.forwarded),
+            ...Replies.kept(next.replyTo),
             attempt: 0,
             failures: 0,
           };
@@ -4630,6 +4646,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: failed.attachments ?? [],
             ...Runs.authored(failed.author),
             ...passedOn(failed.forwarded),
+            ...Replies.kept(failed.replyTo),
             again: { prefix: failed.prefix ?? "", began },
           };
 
@@ -5987,6 +6004,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           forwarded?: Forwarded,
           /** End the running turn, whose work nobody needs any more, and run this one next. */
           instead = false,
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6007,10 +6025,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (source === "person" && before.summary.reminder?.due === true)
               yield* setReminder(null);
 
-            // An edited or repeated message keeps what the project chat added to it.
-            const passed = passedOn(
-              forwarded ?? (source === "person" ? before.rewoundForward : undefined),
-            );
+            // An edited or repeated message keeps what the project chat added to it, and what it answers.
+            const passed = {
+              ...passedOn(forwarded ?? (source === "person" ? before.rewoundForward : undefined)),
+              ...Replies.kept(replyTo ?? (source === "person" ? before.rewoundReply : undefined)),
+            };
 
             // An owner message waits for the turn before it, and can be taken back until then.
             const waiting =
@@ -6034,7 +6053,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
-            const { rewoundForward: _used, ...rest } = current;
+            const { rewoundForward: _used, rewoundReply: _too, ...rest } = current;
 
             yield* saveMeta({
               ...rest,
@@ -6076,6 +6095,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           requestId: string,
           attachments: ReadonlyArray<Attachment>,
           author: Author,
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6090,13 +6110,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 text,
                 attachments: [...attachments],
                 author,
+                ...Replies.kept(replyTo),
                 unanswered: true,
               }),
             );
 
             const current = yield* meta;
             const files = attachments.map((file) => file.name).join(", ");
-            const line = `${Team.withAuthor(text, author)}${files === "" ? "" : ` (with files: ${files})`}`;
+            const line = `${Team.withAuthor(text, author)}${files === "" ? "" : ` (with files: ${files})`}${Replies.told(replyTo, false)}`;
 
             yield* saveMeta({
               ...current,
@@ -7034,8 +7055,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* points.dropFrom(from);
 
-            const { rewoundForward: _older, ...current } = replaced(yield* meta);
-            const { forwarded } = target.value;
+            const {
+              rewoundForward: _older,
+              rewoundReply: _too,
+              ...current
+            } = replaced(yield* meta);
+
+            const { forwarded, replyTo } = target.value;
             const generation = (current.generation ?? 0) + 1;
             const copy = point === null ? null : copyOf(point, generation);
 
@@ -7052,9 +7078,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
             };
 
-            yield* saveMeta(
-              forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
-            );
+            yield* saveMeta({
+              ...rewound,
+              ...(forwarded !== undefined && { rewoundForward: forwarded }),
+              ...(replyTo !== undefined && { rewoundReply: replyTo }),
+            });
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
               concurrency: 2,
@@ -7097,7 +7125,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (current.seq > 0) return;
 
-            const copied = entries.filter(forkable);
+            const taken = entries.filter(forkable);
+            const ids = new Map(taken.map((entry, index) => [entry.id, String(index + 1)]));
+            const copied = taken.map((entry) => Replies.copied(entry, ids));
             let seq = 0;
 
             for (const entry of copied) {
@@ -7389,9 +7419,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       .join("\n\n"),
                     attachments: askedIn(turn).attachments,
                     author: turn.author,
+                    replyTo: [turn, ...(turn.joined ?? [])].find(
+                      (item) => sourceOf(item) === "person" && item.replyTo !== undefined,
+                    )?.replyTo,
                   },
             ),
           ),
+
+        /** What a reply to the entry `id` keeps of it. Null when no message has this id. */
+        replyTo: (id: string) =>
+          Effect.gen(function* () {
+            const seq = Number(id);
+
+            if (!Number.isSafeInteger(seq) || seq < 1) return null;
+
+            const entry = yield* kv.get(Entry, entryKey(seq));
+
+            return Option.isNone(entry) ? null : Replies.of(entry.value);
+          }),
 
         /** The newest messages before entry `before`, for an agent of another thread. */
         conversation: (before: number | null) =>

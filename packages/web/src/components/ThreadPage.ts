@@ -52,6 +52,8 @@ import {
   type Forwarded,
   QUICK_REACTIONS,
   type Reaction,
+  type ReplyTo,
+  snippetOf,
   WaitingMessage,
   autoFixes,
   sameRepo,
@@ -99,7 +101,7 @@ import {
   suggests,
 } from "../client/Reading.ts";
 import { FocusField } from "./Focus.ts";
-import { keepDraft, readDraft } from "../client/Drafts.ts";
+import { Answering, keepAnswering, keepDraft, readAnswering, readDraft } from "../client/Drafts.ts";
 import {
   SendWithFiles,
   StagedFile,
@@ -204,7 +206,6 @@ import {
   type ThreadLink,
   chatItemsOf,
   endOf,
-  quoteOf,
   saysAgain,
   waitsHere,
 } from "../ui/Chat.ts";
@@ -263,6 +264,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
     reason: Schema.String,
     text: Schema.String,
     files: Schema.Array(StagedFile),
+    answering: Schema.NullOr(Answering),
   },
   ClickedSendNow: { requestId: Schema.String },
   /** Take a waiting message back; with `edit`, its text and files go in the composer. */
@@ -336,7 +338,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
   PickedReaction: { entryId: Schema.String, emoji: Schema.String, on: Schema.Boolean },
-  ClickedReply: { text: Schema.String },
+  ClickedReply: Answering.fields,
+  /** The next message answers no message any more. */
+  RemovedReply: {},
+  /** Go to the message that another one answers. */
+  ClickedAnswered: { id: Schema.String },
+  /** It is above the rows on the page, or gone. */
+  MissedAnswered: { id: Schema.String },
   ClickedCopy: { id: Schema.String, text: Schema.String },
   ClickedCopyLink: { id: Schema.String },
   /** The "Copied" mark has shown long enough. */
@@ -367,7 +375,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   CancelledEdit: {},
   SubmittedEdit: {},
   /** Put an earlier message in the composer again, as a new message. */
-  ClickedReuse: { text: Schema.String },
+  ClickedReuse: { text: Schema.String, answering: Schema.NullOr(Answering) },
   ClickedRetry: {},
   /** Give the agent the turn that ended with an error again. */
   ClickedTryAgain: {},
@@ -2074,6 +2082,44 @@ const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
                 ),
         );
 
+/** Above a message that answers another one: the start of that one. A press goes to it. */
+const answeredLine = (h: H, replyTo: ReplyTo | null | undefined) => {
+  if (replyTo === null || replyTo === undefined) return null;
+
+  const { id, text } = replyTo;
+  const inside = [icon(h, "reply", 14), h.span.children(`“${snippetOf(text)}”`)];
+
+  // A forwarded message answers one in the project chat, which is not on this page.
+  return id === undefined
+    ? h.div.class("msg-answered").children(inside)
+    : h.button
+        .class("msg-answered")
+        .attr("type", "button")
+        .attr("title", "Go to this message")
+        .on("click", ThreadPageMessage.ClickedAnswered({ id }))
+        .children(inside);
+};
+
+/** In the message box: the message that the next one answers. */
+const answeringCard = (h: H, { text }: Answering) =>
+  h.div
+    .class("composer-answering")
+    .key("answering")
+    .children(
+      icon(h, "reply", 16),
+      h.span.children(`“${text}”`),
+      h.button
+        .class("composer-answering-remove")
+        .attr("type", "button")
+        .attr("aria-label", "Do not reply to this message")
+        .on("click", ThreadPageMessage.RemovedReply())
+        .children(icon(h, "close", 16)),
+    );
+
+/** The same message for the message box again, when it is in this chat. */
+const answeringAgain = (replyTo: ReplyTo | null | undefined): Answering | null =>
+  replyTo?.id === undefined ? null : { id: replyTo.id, text: snippetOf(replyTo.text) };
+
 /** Below a message: copy it, edit it (the person's own), try again (the last reply) or fork. */
 const turnTools = (
   h: H,
@@ -3458,6 +3504,7 @@ const transcript = (
             .class("msg-user-body")
             .children(
               authorLine(h, block.entry.author, ui.me),
+              answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
               block.entry.text.trim() === ""
                 ? null
@@ -3682,6 +3729,36 @@ const FocusComposer = Command.make(
     }),
 );
 
+const rowOf = (threadId: string, id: string) =>
+  globalThis.document.querySelector(
+    `.thread[data-thread="${CSS.escape(threadId)}"] #${CSS.escape(`m-${id}`)}`,
+  );
+
+/** Scroll to a message of the chat and mark it for a moment. False when it is not on the page. */
+const ShowMessage = Command.make(
+  "farstep/ShowMessage",
+  {
+    args: {
+      threadId: Schema.String,
+      id: Schema.String,
+      /** Older rows were just asked for: give them time to come on the page. */
+      drawing: Schema.Boolean,
+    },
+  },
+  ({ drawing, id, threadId }) =>
+    Effect.gen(function* () {
+      for (let tries = drawing ? 40 : 0; tries > 0 && rowOf(threadId, id) === null; tries -= 1)
+        yield* Effect.sleep("50 millis");
+
+      const row = rowOf(threadId, id);
+
+      row?.scrollIntoView({ block: "center" });
+      row?.animate([{ background: "var(--sunken)" }, { background: "transparent" }], 1600);
+
+      return row !== null;
+    }),
+);
+
 /** Start the workspace while the person types. */
 const warmWorkspace = (threadId: ThreadId) =>
   WarmThread.make({ threadId }).pipe(
@@ -3724,6 +3801,7 @@ const waitingMessages = (
           .class("msg-user-body")
           .children(
             authorLine(h, message.author, me),
+            answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
             message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
           ),
@@ -3775,12 +3853,16 @@ const messageActions = (
     readonly id: string;
     readonly at: number;
     readonly text: string;
+    readonly attachments: ReadonlyArray<Attachment>;
+    readonly replyTo?: ReplyTo | null;
     readonly reactions: ReadonlyArray<Reaction>;
   },
   /** The owner's own message can be edited and sent again. */
   own: boolean,
   thread: { readonly href: string } | null,
   now: number,
+  /** The agent still writes it: the server has no message to answer yet. */
+  live = false,
 ) => {
   const when = ago(item.at, now);
 
@@ -3799,12 +3881,20 @@ const messageActions = (
       .attr("aria-expanded", reactOpen ? "true" : "false")
       .on("click", ThreadPageMessage.ToggledMenu({ id: `react:${item.id}` }))
       .children(icon(h, "smile", 16)),
-    h.button
-      .class("msg-action")
-      .attr("type", "button")
-      .attr("aria-label", "Reply")
-      .on("click", ThreadPageMessage.ClickedReply({ text: item.text }))
-      .children(icon(h, "reply", 16)),
+    live
+      ? null
+      : h.button
+          .class("msg-action")
+          .attr("type", "button")
+          .attr("aria-label", "Reply")
+          .on(
+            "click",
+            ThreadPageMessage.ClickedReply({
+              id: item.id,
+              text: snippetOf(item.text) || item.attachments.map((file) => file.name).join(", "),
+            }),
+          )
+          .children(icon(h, "reply", 16)),
     h.button
       .class("msg-action")
       .attr("type", "button")
@@ -3817,7 +3907,13 @@ const messageActions = (
           .attr("type", "button")
           .attr("aria-label", "Edit and send again")
           .attr("title", "Edit and send again")
-          .on("click", ThreadPageMessage.ClickedReuse({ text: item.text }))
+          .on(
+            "click",
+            ThreadPageMessage.ClickedReuse({
+              text: item.text,
+              answering: answeringAgain(item.replyTo),
+            }),
+          )
           .children(icon(h, "pen", 16))
       : null,
     h.button
@@ -3908,6 +4004,7 @@ const chatTranscript = (
           .children(
             messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
             authorLine(h, item.author, ui.me),
+            answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
             item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
@@ -3919,7 +4016,7 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-agent")
           .children(
-            messageActions(h, ui, item, false, null, now),
+            messageActions(h, ui, item, false, null, now, live === item.id),
             live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
             messageAttachments(h, projectId, item.attachments),
             reactionChips(h, item.id, item.reactions, ui.me),
@@ -4066,12 +4163,14 @@ const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
   text: string,
   files: ReadonlyArray<StagedFile>,
+  answering: Answering | null = null,
 ) =>
   SendWithFiles.make({
     projectId: chat.projectId,
     threadId: chat.threadId,
     text,
     files,
+    answering,
   }).pipe(
     Command.map((result) =>
       result.ok
@@ -4080,7 +4179,17 @@ const sendMessage = (
             reason: result.error ?? "Send failed",
             text,
             files,
+            answering,
           }),
+    ),
+  );
+
+const showMessage = (threadId: string, id: string, drawing = false) =>
+  ShowMessage.make({ threadId, id, drawing }).pipe(
+    Command.map((there) =>
+      there || drawing
+        ? ThreadPageMessage.FinishedAction()
+        : ThreadPageMessage.MissedAnswered({ id }),
     ),
   );
 
@@ -4144,6 +4253,8 @@ export const ThreadPageNoDeps = Html.component({
     notice: Schema.NullOr(Schema.String),
     /** Files added to the composer, sent with the next message. */
     files: Schema.Array(StagedFile),
+    /** The message that the next one answers. */
+    answering: Schema.NullOr(Answering),
     /** A file drag is over the chat. */
     dragging: Schema.Boolean,
     /** Files are dragged somewhere over the window. */
@@ -4323,6 +4434,7 @@ export const ThreadPageNoDeps = Html.component({
     warmedAt: 0,
     notice: null,
     files: [],
+    answering: readAnswering(props.threadId),
     dragging: false,
     filesNear: false,
     signIn: null,
@@ -4589,10 +4701,18 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    ClickedReply: ($, { text }) =>
-      $.evolve({ draft: quoteOf(text, $.model.draft), menu: null }).run(
+    ClickedReply: ($, { id, text }) =>
+      $.evolve({ answering: { id, text }, menu: null }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
+    RemovedReply: ($) =>
+      $.evolve({ answering: null }).run(
+        FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
+      ),
+    ClickedAnswered: ($, { id }) => $.run(showMessage($.props.threadId, id)),
+    // Once with all rows on the page. A message that is gone then leaves the chat as it is.
+    MissedAnswered: ($, { id }) =>
+      $.evolve({ older: Infinity }).run(showMessage($.props.threadId, id, true)),
     ClickedCopy: ($, { id, text }) => $.evolve({ copied: id, menu: null }).run(copied(id, text)),
     CopiedPassed: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
     ClickedCopyLink: ($, { id }) =>
@@ -4600,11 +4720,13 @@ export const ThreadPageNoDeps = Html.component({
         copied(id, `${globalThis.location.origin}${globalThis.location.pathname}#m-${id}`),
       ),
     SubmittedDraft: ($) => {
-      const { files, draft: text } = $.model;
+      const { answering, files, draft: text } = $.model;
 
       return text.trim() === "" && files.length === 0
         ? $.model
-        : $.evolve({ draft: "", notice: null, files: [] }).run(sendMessage($.props, text, files));
+        : $.evolve({ draft: "", notice: null, files: [], answering: null }).run(
+            sendMessage($.props, text, files, answering),
+          );
     },
     RecalledLast: ($) => {
       const view = viewOf($.queries.feed);
@@ -4619,15 +4741,17 @@ export const ThreadPageNoDeps = Html.component({
 
       return last === undefined
         ? $.model
-        : $.evolve({ draft: last.text }).run(
-            FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
-          );
+        : $.evolve({
+            draft: last.text,
+            answering: (current) => current ?? answeringAgain(last.replyTo),
+          }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop));
     },
     SucceededSend: ($) => $.model,
     FailedSend: ($, { reason }) => $.evolve({ notice: reason }),
-    FailedSendFiles: ($, { reason, text, files }) =>
+    FailedSendFiles: ($, { reason, text, files, answering }) =>
       $.evolve({
         notice: `Not sent. ${reason}`,
+        answering: (current) => current ?? answering,
         draft: (draft) => joinDrafts(text, draft),
         files: (current) => [...files, ...current],
       }),
@@ -4649,6 +4773,7 @@ export const ThreadPageNoDeps = Html.component({
 
       return $.evolve({
         draft: (draft) => joinDrafts(message.text, draft),
+        answering: (current) => current ?? answeringAgain(message.replyTo),
         files: (current) => [...stagedAgain(message.attachments), ...current],
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop));
     },
@@ -4888,10 +5013,12 @@ export const ThreadPageNoDeps = Html.component({
         ),
       );
     },
-    ClickedReuse: ($, { text }) =>
-      $.evolve({ draft: (draft) => joinDrafts(text, draft), menu: null }).run(
-        FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
-      ),
+    ClickedReuse: ($, { text, answering }) =>
+      $.evolve({
+        draft: (draft) => joinDrafts(text, draft),
+        answering: (current) => current ?? answering,
+        menu: null,
+      }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
     ClickedRetry: ($) => {
       const last = answered(viewOf($.queries.feed)?.entries ?? []);
 
@@ -4939,6 +5066,9 @@ export const ThreadPageNoDeps = Html.component({
   subscriptions: ({ model, props }) => [
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
+    ),
+    Subscription.make("keep-answering", model.answering?.id ?? "", () =>
+      Stream.fromEffectDrain(keepAnswering(props.threadId, model.answering)),
     ),
     props.beside !== true &&
       HtmlSubscription.shortcuts(
@@ -5407,6 +5537,9 @@ export const ThreadPageNoDeps = Html.component({
                                       : slashMenu(h, rows, active, (item) =>
                                           ThreadPageMessage.PickedSlash({ item }),
                                         ),
+                                    model.answering === null
+                                      ? null
+                                      : answeringCard(h, model.answering),
                                     stagedFiles(h, h.props.projectId, model.files, (file) =>
                                       ThreadPageMessage.RemovedFile({ file }),
                                     ),

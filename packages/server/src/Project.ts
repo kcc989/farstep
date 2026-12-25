@@ -83,6 +83,7 @@ import {
   type Attachment,
   type Forwarded,
   type Notification,
+  type ReplyTo,
   changesOf,
   sameRepo,
 } from "@farstep/contract/Thread";
@@ -141,6 +142,7 @@ import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -1794,6 +1796,7 @@ This project is shared, so it has no general memory: use only the project scope,
         setup?: ThreadSetup.Setup,
         /** The automations that led to it. */
         chain: ReadonlyArray<string> = [],
+        replyTo?: ReplyTo,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1827,6 +1830,8 @@ This project is shared, so it has no general memory: use only the project scope,
             author,
             source,
             forwarded,
+            false,
+            replyTo,
           );
           yield* emit(Events.threadStarted(summary));
 
@@ -2812,6 +2817,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const task = passesOn ? asked.words : note;
           const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
+          const replyTo = passesOn ? Replies.passedOn(asked.replyTo) : undefined;
 
           const target =
             decision.threadId === null
@@ -2867,6 +2873,8 @@ This project is shared, so it has no general memory: use only the project scope,
                 asked.author,
                 "route",
                 forwarded,
+                false,
+                replyTo,
               );
           }
 
@@ -2882,6 +2890,7 @@ This project is shared, so it has no general memory: use only the project scope,
               forwarded,
               chosen.setup,
               yield* automations.chainOf(asked.requestId),
+              replyTo,
             ));
 
           yield* chat.note(
@@ -3946,6 +3955,7 @@ This project is shared, so it has no general memory: use only the project scope,
           /** In a shared project: who writes, and the space their notifications go to. */
           sender?: { readonly author: Author; readonly space: string },
           source: MessageSource = "person",
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -3975,6 +3985,9 @@ This project is shared, so it has no general memory: use only the project scope,
                 attachments,
                 sender?.author,
                 source,
+                undefined,
+                false,
+                replyTo,
               );
           }),
 

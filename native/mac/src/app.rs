@@ -46,6 +46,7 @@ use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
+use crate::replies::Answering;
 use crate::rpc::{Client, RpcError};
 use std::collections::BTreeMap;
 
@@ -299,6 +300,8 @@ pub struct State {
     pub send_error: Option<String>,
     /// Files waiting in the composer.
     pub staged: Vec<Staged>,
+    /// The message that the next one answers.
+    pub answering: Option<Answering>,
     /// Files from another app are dragged over the window, and over this side of it.
     pub files_near: bool,
     pub files_over: bool,
@@ -641,6 +644,7 @@ impl Default for State {
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
+            answering: None,
             files_near: false,
             files_over: false,
             images: None,
@@ -788,8 +792,9 @@ pub enum Update {
     Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
     SendFailed(String, String, Vec<Staged>),
-    /// A message did not reach this chat, which may not be on show now: why, its text and files.
-    Unsent(Route, String, String, Vec<Staged>),
+    /// A message did not reach this chat, which may not be on show now: why, its text and files,
+    /// and what it answers.
+    Unsent(Route, String, String, Vec<Staged>, Option<Answering>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
     /// A small picture for a list: its key, size and RGBA pixels.
@@ -851,8 +856,8 @@ pub enum Update {
     Models(Vec<Credential>, Option<ModelSettings>),
     /// A chat was deleted.
     ChatDeleted(String),
-    /// The text of a waiting message that was taken back to edit.
-    TakenBack(String),
+    /// The text of a waiting message that was taken back to edit, and what it answers.
+    TakenBack(String, Option<Answering>),
     /// `.claude/settings.json` was read for its editor.
     SettingsText(Result<String, String>),
     /// Settings > Models saved (reload), or why not.
@@ -1301,12 +1306,17 @@ pub fn send(s: &mut State) {
     }
     s.set_draft(String::new());
     let files = std::mem::take(&mut s.staged);
-    send_text(s, text, files);
+    let answering = s.answering.take();
+    send_answer(s, text, files, answering);
 }
 
 /// Sends `text` and `files` to the chat on show, or starts one from Home. The composer keeps
 /// what is typed in it.
 pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
+    send_answer(s, text, files, None);
+}
+
+fn send_answer(s: &mut State, text: String, files: Vec<Staged>, answering: Option<Answering>) {
     s.send_error = None;
     if s.route == Route::Home {
         crate::first::start(s, text, files);
@@ -1323,8 +1333,8 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     crate::config::spawn(move || {
-        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files) else { return };
-        let update = Update::Unsent(route, reason, text, files);
+        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files, answering.as_ref()) else { return };
+        let update = Update::Unsent(route, reason, text, files, answering);
         if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
@@ -1334,7 +1344,8 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.
-pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
+pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>, answering: Option<Answering>) {
+    s.answering = s.answering.take().or(answering);
     s.send_error = Some(reason);
     s.staged.splice(0..0, files);
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
@@ -1561,10 +1572,14 @@ pub fn deliver(
     thread_id: String,
     text: &str,
     files: &[Staged],
+    answering: Option<&Answering>,
 ) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
     client
-        .call::<SendMessage>(&message(thread_id, text.to_owned(), attachments))
+        .call::<SendMessage>(&SendMessagePayload {
+            reply_to: answering.map(|answering| answering.id.clone()),
+            ..message(thread_id, text.to_owned(), attachments)
+        })
         .map_err(|_| "The message could not be sent.".to_owned())
 }
 
@@ -1575,7 +1590,7 @@ pub fn request_id() -> String {
 
 /// A message with a request id of its own.
 pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
-    SendMessagePayload { thread_id, text, request_id: request_id(), attachments }
+    SendMessagePayload { thread_id, text, request_id: request_id(), attachments, reply_to: None }
 }
 
 /// Sends a message that the person agreed to. Blocking: runs off the UI thread.
@@ -1895,12 +1910,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             continue;
         }
         // Nor does a message that was not sent: it goes back to its own chat.
-        if let Update::Unsent(route, reason, text, files) = update {
+        if let Update::Unsent(route, reason, text, files, answering) = update {
             changed = true;
             if route == s.route {
-                put_back(s, reason, text, files);
+                put_back(s, reason, text, files, answering);
             } else {
-                crate::drafts::keep(s, &route, text, files);
+                crate::drafts::keep(s, &route, text, files, answering);
             }
             continue;
         }
@@ -2050,7 +2065,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.linear_notice = Some(reason),
                 }
             }
-            Update::TakenBack(text) => {
+            Update::TakenBack(text, answering) => {
+                s.answering = s.answering.take().or(answering);
                 let typed = s.draft.text.trim();
                 s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
@@ -2110,7 +2126,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_editor = SkillsEditor::Settings;
                 s.skills_notice = None;
             }
-            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files, None),
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
             Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
@@ -2873,7 +2889,7 @@ pub fn send_now(s: &mut State, request_id: String) {
 }
 
 /// Takes a waiting message back; with `edit`, its text goes in the composer (`ClickedTakeBack`).
-pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
+pub fn take_back(s: &mut State, request_id: String, text: String, answering: Option<Answering>, edit: bool) {
     let Some(thread_id) = thread_on_show(s) else { return };
     report(s, "Could not take the message back. Try again.", move |client| {
         let done = client.call::<RemoveWaiting>(&RemoveWaitingPayload { thread_id, request_id }).map_err(|_| ())?;
@@ -2881,7 +2897,7 @@ pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
             (false, _) => {
                 Some(Update::SendFailed("The agent already has this message.".into(), String::new(), Vec::new()))
             }
-            (true, true) => Some(Update::TakenBack(text)),
+            (true, true) => Some(Update::TakenBack(text, answering)),
             (true, false) => None,
         })
     });
@@ -3221,7 +3237,7 @@ fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
             Ok(_) => match client.call::<SendMessage>(&message(thread_id, text, files.flatten())) {
                 Ok(()) => return,
                 // The old message is gone, so its text must not be.
-                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new()),
+                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new(), None),
             },
         };
         if sender.send((generation, update)).is_ok()

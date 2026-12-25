@@ -9,11 +9,12 @@ use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
-use crate::generated::contract::{ModelChoice, ThreadState};
+use crate::generated::contract::{ModelChoice, ReplyTo, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
 use crate::models::{Offer, key_of, offer_for, value_of};
+use crate::replies::{self, Answering};
 use crate::select::Options;
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
@@ -458,10 +459,65 @@ fn opens(view: El, item: &Attachment) -> El {
         .on_press(move |s: &mut State| crate::preview::open(s, file.clone(), None))
 }
 
-/// A person's message: its attachments, then the grey bubble (`.msg-user-body`).
-pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment]) -> El {
+/// `.msg-answered`: over a message that answers another one, the start of that one. A press goes
+/// to it, when it is in this chat.
+fn answered_line(p: &Palette, reply: &ReplyTo) -> El {
+    let words = format!("“{}”", replies::snippet(&reply.text));
+    let line = row()
+        .max_w(480.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(&icons::REPLY, 14.0, p.ink3.c()))
+        .child(label(words, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink().truncate());
+    match reply.id.clone() {
+        None => line,
+        Some(id) => line
+            .help("Go to this message")
+            .key(format!("answered-{id}"))
+            .on_press(move |s: &mut State, tx: &mut Tx| replies::show(s, tx, &id)),
+    }
+}
+
+/// `.composer-answering`: in the message box, the message that the next one answers.
+pub fn answering_card(p: &Palette, answering: &Answering) -> El {
+    let remove = el()
+        .size(28.0, 28.0)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .child(icon(&icons::CLOSE, 16.0, p.ink3.c()))
+        .help("Do not reply to this message")
+        .key("answering-remove")
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.answering = None;
+            tx.focus(s.at("composer"), false);
+        });
+    row()
+        .w_full()
+        .py(4.0)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(8.0)
+        .items_center()
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .child(icon(&icons::REPLY, 16.0, p.ink3.c()))
+        .child(
+            row()
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .child(label(format!("“{}”", answering.text), sans(14.0, 21.0, 400.0), p.ink3.c()).shrink().truncate()),
+        )
+        .child(remove)
+}
+
+/// A person's message: what it answers, its attachments, then the grey bubble (`.msg-user-body`).
+pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment], reply: Option<&ReplyTo>) -> El {
     // A row child keeps its full width unless it has `shrink`, and then runs past its box.
-    let mut body = col().shrink().max_w(560.0).items_end().gap(6.0);
+    let mut body =
+        col().shrink().max_w(560.0).items_end().gap(6.0).children(reply.map(|reply| answered_line(p, reply)));
     if !attachments.is_empty() {
         body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
             let view = if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
@@ -579,6 +635,7 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
             let id = || message.request_id.clone();
             let (now, edit, remove) = (id(), id(), id());
             let text = message.text.clone();
+            let answering = Answering::again(message.reply_to.as_ref());
             let mut actions = row()
                 .w_full()
                 .justify_end()
@@ -589,13 +646,13 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
             // A file that is already in storage cannot go back in the composer here.
             if message.attachments.is_empty() {
                 actions = actions.child(act("Edit").on_press(move |s: &mut State| {
-                    crate::app::take_back(s, edit.clone(), text.clone(), true);
+                    crate::app::take_back(s, edit.clone(), text.clone(), answering.clone(), true);
                 }));
             }
             actions = actions.child(act("Remove").on_press(move |s: &mut State| {
-                crate::app::take_back(s, remove.clone(), String::new(), false);
+                crate::app::take_back(s, remove.clone(), String::new(), None, false);
             }));
-            let body = user_message(s, p, &message.text, &message.attachments).opacity(0.6);
+            let body = user_message(s, p, &message.text, &message.attachments, message.reply_to.as_ref()).opacity(0.6);
             (format!("waiting-{}", message.request_id), col().w_full().child(body).child(actions))
         })
         .collect()

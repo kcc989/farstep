@@ -283,6 +283,8 @@ const SendMessage = Rpc.make("SendMessage", {
     text: Schema.String,
     requestId: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The id of the entry in this thread that the message answers. */
+    replyTo: Schema.optionalKey(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,
