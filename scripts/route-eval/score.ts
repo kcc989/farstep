@@ -14,7 +14,7 @@ export interface Outcome {
   readonly controls: ReadonlyArray<Control>;
   /** Whether each call that continued a thread passed on a question. */
   readonly asks: boolean;
-  /** The project chat said nothing (or something beside a question that it passed on) or wrote a route block, or a worker gave no report. */
+  /** The project chat gave no thread work and said nothing, wrote beside a question that it passed on, or wrote a route block, or a worker gave no report. */
   readonly badForm: boolean;
   /** The last report of a worker, with what it wrote beside its calls. */
   readonly report: string;
@@ -55,7 +55,7 @@ export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = n
       ? // A turn that waits for an answer may end with no report.
         !(second ?? first).calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
         handoffs.length === 0
-      : (text.trim() === "") !== asks || text.includes("```farstep-route"),
+      : (text.trim() === "" ? handoffs.length === 0 : asks) || text.includes("```farstep-route"),
     report: reportOf(second ?? first),
     afterAnswer:
       second === null

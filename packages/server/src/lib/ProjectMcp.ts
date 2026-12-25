@@ -39,11 +39,18 @@ const NOTE = {
     "Most often omitted: the thread gets the owner's message itself. Give it only for a fact that the thread needs and the message does not say: which of several asks is its part, or a decision from this chat. One short sentence. No plan, no steps, no summary of the message. When a thread's message is what you answer, it is the whole message instead, as long as needed.",
 };
 
+/** After a call of the project chat that worked: it repeats what it reads there to its owner. */
+export const ROW_SHOWS_START =
+  "The owner sees it in this chat already, so do not write that it started or runs.";
+
+export const ROW_SHOWS_MESSAGE =
+  "The owner sees it in this chat already, so do not write that you sent it.";
+
 /** Read by `endsTurn` (lib/EndTurn.ts) and by workspace/bin/end-turn. */
 const LAST = {
   type: "boolean",
   description:
-    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. With `question`, you tell the owner nothing. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
+    "True when this call is all that is left of your turn, also when you wrote no text: the chat shows the thread by itself. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do, or something to say that the thread's row does not show.",
 };
 
 /**
@@ -625,8 +632,9 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     const started = yield* deps.start(title, task, wanted);
 
-    const next =
-      wanted.wait !== true
+    const next = fromChat
+      ? ROW_SHOWS_START
+      : wanted.wait !== true
         ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
         : started.ok && started.noWait !== undefined
           ? `Its result does not come back to you: ${started.noWait}`
@@ -1089,7 +1097,9 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
 
       if (refused !== null) return fail(`Not sent: ${refused}`);
 
-      return ok(question ? "Sent. The thread answers in this chat itself." : "Sent.");
+      if (question) return ok("Sent. The thread answers in this chat itself.");
+
+      return ok(fromChat ? `Sent. ${ROW_SHOWS_MESSAGE}` : "Sent.");
     }
 
     if (call.name === ANSWER_TOOL.name) {
