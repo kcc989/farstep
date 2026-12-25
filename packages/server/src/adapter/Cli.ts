@@ -1050,8 +1050,9 @@ const cliAdapter =
             // A command (`/compact`, a skill) runs in a process of its own: the open process
             // ends first, so two processes never write one conversation. `/goal` can work for
             // hours, so it runs in the open process, where it can still take a message (`join`).
-            // A new conversation ends the open process too: it would go on with the old one. (For a
-            // copy it has ended already.) The new process stays open, so that this turn can still take a message (`join`).
+            // A new conversation, also after a rewind with no copy, ends the open process too: it
+            // would go on with the old one and what was taken back. (For a copy it has ended
+            // already.) The new process stays open, so that this turn can still take a message.
             const chatTurn = (word: string, long: boolean, rest: string) =>
               long
                 ? // Too long for an argument. A container from an older image cannot take it.
@@ -1063,7 +1064,7 @@ const cliAdapter =
                 ? once
                 : prompt.startsWith("/") && !/^\/goal\b/.test(prompt)
                   ? `${END_OPEN}${once}`
-                  : `${restart ? END_OPEN : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
+                  : `${sessionId === null ? END_OPEN : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
                       texts.word(prompt),
                       ShellText.bytesOf(prompt) > ShellText.ARGUMENT_LIMIT,
                       [

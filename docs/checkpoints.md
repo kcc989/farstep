@@ -82,5 +82,8 @@ The text with its checkpoint takes the place of the copy when the place is not k
 (no saved workspace, or one from another image), the thread runs on another kind of account now, or the
 agent is Antigravity.
 
+Claude Code stays open between turns. A new conversation ends that process first, or it would go on with
+what was taken back.
+
 A fork always gets the text. Its session is in the workspace or the storage of the first thread, and to
 bring it over takes more code of our own than it is worth.
