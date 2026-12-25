@@ -155,13 +155,35 @@ fn id_of(entry: &Entry) -> &str {
     }
 }
 
+/// Whether an entry is a card that waits for the person. It stands at the end of the chat, where
+/// they look (`waitsHere`).
+pub fn waits(entries: &[Entry], entry: &Entry) -> bool {
+    match entry {
+        Entry::Approval { approval_id: id, .. } => {
+            !entries.iter().any(|other| matches!(other, Entry::ApprovalDone { approval_id, .. } if approval_id == id))
+        }
+        Entry::McpInput { input_id: id, .. } => {
+            !entries.iter().any(|other| matches!(other, Entry::McpInputDone { input_id, .. } if input_id == id))
+        }
+        _ => false,
+    }
+}
+
+const WITHDRAWN: &str = "No longer needed";
+
 /// How a card was closed: the words for that, from a server that does not say the answer.
 fn closed(s: &State, entries: &[Entry], entry: &Entry) -> Option<&'static str> {
     let id = id_of(entry);
-    let done = entries.iter().find_map(|other| match other {
-        Entry::ApprovalDone { approval_id, decision, .. } if approval_id == id => Some(*decision),
+    let ended = entries.iter().find_map(|other| match other {
+        Entry::ApprovalDone { approval_id, decision, withdrawn, .. } if approval_id == id => {
+            Some((*decision, *withdrawn == Some(true)))
+        }
         _ => None,
     });
+    if matches!(ended, Some((_, true))) {
+        return Some(WITHDRAWN);
+    }
+    let done = ended.map(|(decision, _)| decision);
     let words = |decision| match decision {
         EntryApprovalDoneDecision::Once => "Allowed once",
         EntryApprovalDoneDecision::Always => "Allowed in this chat",
@@ -429,7 +451,8 @@ fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>) -> Optio
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
     if ended.is_some() {
-        let ended = ended.filter(|_| card.is_none());
+        // Else the person's answer is the message under it.
+        let ended = ended.filter(|words| card.is_none() || *words == WITHDRAWN);
         return Some(closed_card(p, &words.question, words.code.as_deref(), ended));
     }
     let plan = tool == PLAN_KEY;

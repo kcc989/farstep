@@ -12,6 +12,12 @@ export const ThreadKind = Schema.Literals(["orchestrator", "worker", "reviewer"]
 
 export type ThreadKind = typeof ThreadKind.Type;
 
+/**
+ * Whether a person can write in this thread. A reviewer checks a change without anyone's help, and
+ * the agent that can change the work does not read its thread: a person writes to that one.
+ */
+export const takesMessages = (kind: ThreadKind) => kind !== "reviewer";
+
 /** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
@@ -301,6 +307,8 @@ export const ThreadSummary = Schema.Struct({
   waiting: Schema.optionalKey(Schema.Array(WaitingMessage)),
   /** The question that the thread waits with. */
   ask: Schema.optionalKey(ThreadAsk),
+  /** The thread waits because its last turn failed, and "Try again" runs that turn again. */
+  retry: Schema.optionalKey(Schema.Boolean),
   /** The task that the agent works on now, from its own task list. */
   doing: Schema.optionalKey(Schema.String),
 });
@@ -682,6 +690,8 @@ export const Entry = Schema.TaggedUnion({
     decision: Schema.Literals(["once", "always", "deny"]),
     /** The answer in the person's words, which the chat shows as their message. */
     said: Schema.optionalKey(Schema.String),
+    /** Nobody answered: the agent went on without the call, so the question is over. */
+    withdrawn: Schema.optionalKey(Schema.Boolean),
   },
   /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
   McpApp: {

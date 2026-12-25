@@ -59,18 +59,33 @@ file is silent, the Claude Code Projects design applies.
 
 `GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
 sign-ins, stopped threads, merges that broke the default branch, finished changes, reminders that are
-due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
+due and proposals of agents. The Api asks each project, and `lib/Inbox.ts` makes the items from the
 threads, merges, reviews and checks that are there, so an item goes away when its cause does.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+  The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
+  to decide yet. The Threads tab counts it.
+- Each item says what the person can do (`asks`), and has a button that does it or that goes to the
+  place. A press opens the thread anew at its end, with the message box ready, also when it is
+  open beside the list already.
+- A thread whose last turn failed has **Try again** (`retry` on its summary). One at a usage limit has not:
+  the same turn fails again.
 - An approval or a question has its buttons in the inbox only when all of it can be read there
-  (`ask.whole`). Else the item opens the thread.
+  (`ask.whole`). Else the item opens the thread, and only the no is there: a no is safe unread.
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - The server says what each item is about (`asks`) and names its buttons by what they open or do
   (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
-- **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
-  each person.
+- **Later** hides an item for a day, or until its `version` changes. **Dismiss** hides it until there
+  is something new: another question, another commit, or a thread that stops again. A change of only its checks
+  is not new. The `Owner` DO keeps both for each person. Neither one answers the agent, so a
+  dismissed item stays in the **History** tab under "still open", with its buttons.
+- **History** (`ListInboxHistory`): the `Owner` DO keeps the last list that the person got
+  (`sawInbox`), and what is missing in the next one is over (`follow` in `lib/Inbox.ts`, `lib/InboxStore.ts`). So an item
+  that came and went while no app was open is not there. Each answer of the person also says what they
+  did (`acted` in `Api.ts`), from the inbox or the thread. The last 200 stay, and those of a project or thread that the
+  person cannot open any more do not show.
+- An older app shows a dismissed item under Later, and an older server takes a dismissal as Later.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
   merge queue, the news and the lists use it, and it keeps the result on the change.
 - `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
@@ -204,7 +219,8 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
 - A thread whose lockfiles are not those of the save runs the setup (or the installs) again.
 - A build that fails, or takes more than 11 minutes, changes nothing: threads clone and set up for
   themselves, and the next try is an hour later. The log says `no ready workspace` and why.
-- Reviewers and the project chat do not use it yet.
+- The verifier starts from it too, and keeps only the repository that it checks. Reviewers that only
+  read and the project chat do not use it.
 - The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
   only when it is named.
 
@@ -369,6 +385,13 @@ happens after it. The last row takes the person's own words.
   and values.
 - A change of the environment and a request for an address need a reason from the agent, in words for
   a person who has not seen the work. The card asks about what the change does (`settingsCard`).
+- A card that waits stands at the end of the chat, whatever came after it, so it is where the person looks
+  and where the inbox leads.
+- A question about a call ends when nobody needs the answer (`withdraw` in `lib/Approvals.ts`): the
+  agent reports its work as done, or the same call runs. The card then says "No longer needed", and nothing
+  runs by it. The agent hears of the open question at its first report of a turn, and can say
+  that it is blocked. Merges, settings and the other tools in `ALWAYS_ASKED` keep their card.
+  `closeLeftOver` does the same for threads that finished before this rule, when the inbox is read.
 - The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
   all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.

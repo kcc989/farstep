@@ -1,7 +1,6 @@
 import { compactCommand, Entry, shellCommand } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as AgyHook from "./AgyHook.ts";
 import { abbreviated } from "./Abbreviate.ts";
 import * as Doing from "./Doing.ts";
 import { messageLine } from "./Recent.ts";
@@ -344,12 +343,10 @@ const onCall = (state: Checkpoint, entry: typeof Entry.cases.ToolCall.Type): Che
         };
   }
 
-  // The Antigravity CLI has names of its own for the same tools.
-  const call = AgyHook.callOf(entry.name, entry.input);
-  const tool = call.tool?.toLowerCase() ?? null;
+  const tool = entry.name.toLowerCase();
 
-  if (tool !== null && EDIT_TOOLS.has(tool)) {
-    const target = Option.getOrNull(Schema.decodeUnknownOption(Target)(call.input));
+  if (EDIT_TOOLS.has(tool)) {
+    const target = Option.getOrNull(Schema.decodeUnknownOption(Target)(entry.input));
     const path = target?.file_path ?? target?.notebook_path ?? target?.path;
     const file = path === undefined ? null : fileOf(path);
     const next = disturb(state, "edit");
@@ -360,7 +357,7 @@ const onCall = (state: Checkpoint, entry: typeof Entry.cases.ToolCall.Type): Che
   }
 
   if (tool === "bash") {
-    const input = Option.getOrNull(Schema.decodeUnknownOption(Command)(call.input));
+    const input = Option.getOrNull(Schema.decodeUnknownOption(Command)(entry.input));
 
     if (input === null) return disturb(state, "command");
 
@@ -377,9 +374,7 @@ const onCall = (state: Checkpoint, entry: typeof Entry.cases.ToolCall.Type): Che
       : next;
   }
 
-  return tool !== null && (QUIET_TOOLS.has(tool) || isElsewhere(entry.name))
-    ? state
-    : disturb(state, "command");
+  return QUIET_TOOLS.has(tool) || isElsewhere(entry.name) ? state : disturb(state, "command");
 };
 
 /** The Mode A shell and Claude Code both start a failed result with its code. */
@@ -502,7 +497,9 @@ const stepped = (state: Checkpoint, entry: Entry): Checkpoint => {
       state,
       entry,
       entry.approvalId,
-      `${ANSWERS[entry.decision]}${entry.said === undefined ? "" : `: ${entry.said}`}`,
+      entry.withdrawn === true
+        ? "Nobody answered, and it is not needed any more"
+        : `${ANSWERS[entry.decision]}${entry.said === undefined ? "" : `: ${entry.said}`}`,
     );
 
   return onMessage(state, entry);

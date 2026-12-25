@@ -35,6 +35,11 @@ export const ReviewAgent = Schema.Struct({
   paths: Schema.Array(Schema.String),
   /** Null: the model of the project's threads. */
   model: Schema.NullOr(ModelChoice),
+  /**
+   * With no `model`: one from another vendor than the model that made the change, when a
+   * sign-in has one. Missing: no. Older clients save without it, and the server keeps it then.
+   */
+  otherVendor: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ReviewAgent = typeof ReviewAgent.Type;

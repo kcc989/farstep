@@ -1,13 +1,14 @@
-import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
   mergeProblem,
   type Proof,
   proofState,
   REVIEW_PRESETS,
+  type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,7 +19,15 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import { checkout, fits, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
+import {
+  BEFORE_DIR,
+  checkout,
+  fits,
+  laterRequests,
+  type Result,
+  REVIEW_DIR,
+  type Submission,
+} from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
@@ -67,11 +76,14 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const waits: Array<string> = [];
   const told: Array<string> = [];
   const retries: Array<number> = [];
+  /** Whether each message ended the run before it. */
+  const instead: Array<boolean> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   const erased: Array<string> = [];
   let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
+  let later: string | null = null;
 
   const kv: Deps["kv"] = {
     get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
@@ -94,16 +106,17 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
-    send: (_id, _agent, _target, text) =>
+    send: (_id, _agent, _target, text, _request, ends) =>
       Effect.suspend(() => {
         sent.push(text);
+        instead.push(ends);
 
         return sending;
       }),
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
-    taskOf: () => Effect.succeed("Import notes from CSV."),
+    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
     erase: (id) => Effect.sync(() => void erased.push(id)),
@@ -147,7 +160,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     return problem;
   };
 
-  const list = () => run(reviews.list(author));
+  const list = (of: ThreadId = author) => run(reviews.list(of));
 
   // One agent at a time: the verifier is on at first.
   await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
@@ -161,6 +174,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     const { ask: _ask, ...rest } = thread;
 
     thread = { ...rest, state, ...more };
+  };
+
+  const askMore = (text: string) => {
+    later = text;
   };
 
   const whileSending = (effect: typeof sending) => {
@@ -178,10 +195,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     waits,
     told,
     retries,
+    instead,
     touch,
     be,
     erased,
     whileSending,
+    askMore,
   };
 };
 
@@ -195,6 +214,24 @@ it("ends a reviewer whose thread is deleted while it starts", async () => {
 
   expect(flow.erased).toEqual(["thr_reviewer1"]);
   expect(await flow.list()).toEqual([]);
+});
+
+it("keeps the wish for another vendor when an older client saves, until a model is picked", async () => {
+  const { reviews } = await project();
+  const agent = REVIEW_PRESETS[0] ?? VERIFIER;
+
+  const saved = async (change: Partial<ReviewAgent>) =>
+    (await run(reviews.saveAgent({ ...agent, ...change })))?.find(({ id }) => id === agent.id)
+      ?.otherVendor;
+
+  expect(await saved({ otherVendor: true })).toBe(true);
+  expect(await saved({ name: "By an older app" })).toBe(true);
+  expect(await saved({ otherVendor: false })).toBeUndefined();
+
+  const model = { credentialId: CredentialId.make("cred_a"), model: "gpt-6-astra" };
+
+  await saved({ otherVendor: true });
+  expect(await saved({ model })).toBeUndefined();
 });
 
 it("starts a reviewer again after a start that failed, and gives up in the end", async () => {
@@ -277,6 +314,90 @@ it("sends high findings back and closes them when the fix holds", async () => {
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
 });
 
+it("gives a reviewer the author's report only as the answer to open findings", async () => {
+  const flow = await project();
+
+  const report = {
+    outcome: "done" as const,
+    summary: "All rows import.",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  flow.be("Idle", { report });
+  await flow.push("a".repeat(40), "p1");
+  expect(flow.sent[0]).toContain("Import notes from CSV.");
+  expect(flow.sent[0]).not.toContain(report.summary);
+
+  await flow.answer({ summary: "", findings: [HIGH] });
+  flow.askMore("Owner: Also import tags.");
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[1]).toContain(report.summary);
+  expect(flow.sent[1]).toContain("Owner: Also import tags.");
+
+  await flow.answer({
+    summary: "",
+    findings: [],
+    closed: [{ id: "f1", status: "fixed", reason: "" }],
+  });
+  await flow.push("c".repeat(40), "p3");
+  expect(flow.sent[2]).toContain("No findings are open.");
+  expect(flow.sent[2]).not.toContain(report.summary);
+});
+
+const user = (id: string, text: string, more: { relayed?: string; unanswered?: boolean } = {}) =>
+  Entry.cases.User.make({ id, at: 1, text, ...more });
+
+it("gives a reviewer what people asked for later, and the newest of it when it is long", () => {
+  const entries = [
+    user("1", "Import notes from CSV."),
+    user("2", "Also import tags."),
+    user("3", "The checks failed.", { relayed: "checks" }),
+    user("4", "Lunch?", { unanswered: true }),
+    Entry.cases.Assistant.make({ id: "5", at: 1, text: "All done." }),
+    user("6", "Leave tags out."),
+  ];
+
+  expect(laterRequests(entries, "1")).toBe("Owner: Also import tags.\n\nOwner: Leave tags out.");
+  expect(laterRequests(entries.slice(0, 1), "1")).toBeNull();
+
+  const long = Array.from({ length: 9 }, (_, index) => user(`${index}`, `${index}`.repeat(5000)));
+  const kept = laterRequests([...long, user("9", "The newest.")], "0") ?? "";
+
+  expect(kept.length).toBeLessThanOrEqual(12_000);
+  expect(kept).toContain("left out here: 6");
+  expect(kept.endsWith("Owner: The newest.")).toBe(true);
+});
+
+it("ends the verifier's run when the author replaced the commit, and only then", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push("a".repeat(40), "p1");
+  await flow.push("b".repeat(40), "p1");
+  // Only newer work of the base: a run that never ends would prove nothing.
+  expect(flow.sent).toHaveLength(1);
+
+  flow.be("Working");
+  await flow.push("c".repeat(40), "p2");
+  expect(flow.sent).toHaveLength(1);
+
+  flow.be("Idle");
+  await flow.push("c".repeat(40), "p2");
+  expect(flow.instead).toEqual([false, true]);
+  expect(flow.sent[1]).toContain("was stopped");
+  expect(await flow.list()).toMatchObject([{ state: "running", head: "c".repeat(40) }]);
+
+  // One that reads goes on: its findings hold for the next commit too.
+  const reader = await project();
+
+  await reader.push("a".repeat(40), "p1");
+  await reader.push("b".repeat(40), "p2");
+  expect(reader.sent).toHaveLength(1);
+});
+
 it("reviews each repository's change, and sends all findings at once", async () => {
   const flow = await project();
 
@@ -307,6 +428,25 @@ it("stops after three rounds and tells the owner once", async () => {
   expect(flow.asked).toHaveLength(3);
   expect(flow.sent).toHaveLength(4);
   expect(flow.waits).toHaveLength(1);
+});
+
+it("leaves a review that a person stopped until they run it again", async () => {
+  const { reviews, sent, push, list } = await project();
+  const reviewer = ThreadId.make("thr_reviewer1");
+
+  await push("a".repeat(40), "p1");
+  await run(reviews.reviewerChanged({ ...summaryOf(reviewer, "reviewer"), state: "Working" }));
+  await run(reviews.reviewerChanged({ ...summaryOf(reviewer, "reviewer"), updatedAt: 2 }));
+  await run(reviews.advance(author));
+  expect(sent).toHaveLength(1);
+
+  // The reviewer's own thread finds its review, to run it again and to lead to the author.
+  const [stopped] = await list(reviewer);
+
+  expect(stopped).toMatchObject({ state: "failed", threadId: author });
+  expect(await run(reviews.startNow(author, stopped?.agentId ?? null))).toBeNull();
+  expect(sent).toHaveLength(2);
+  expect(await list(reviewer)).toMatchObject([{ state: "running" }]);
 });
 
 const played = (over: Partial<Proof> = {}): Proof => ({
@@ -679,6 +819,7 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
     "echo main",
   )
     .replaceAll(REVIEW_DIR, join(root, "review"))
+    .replaceAll(BEFORE_DIR, join(root, "before"))
     .replaceAll("/workspace/", `${root}/`);
 
   const output = execFileSync("bash", ["-c", script], { stdio: "pipe", encoding: "utf8" });
@@ -711,5 +852,17 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(readFileSync(join(root, "review", "change.diff"), "utf8")).toContain("+rows.pop();");
   expect(existsSync(join(root, "review", "since-last.diff"))).toBe(false);
   expect(git(join(root, "notes"), "rev-parse", "HEAD")).toBe(head);
+
+  // The next round keeps what was built of the code before the change, and nothing else there.
+  const before = join(root, "before");
+
+  git(join(root, "notes"), "worktree", "add", "-q", "--detach", before, "origin/main");
+  writeFileSync(join(root, "notes", ".git", "info", "exclude"), "target\n");
+  mkdirSync(join(before, "target"));
+  writeFileSync(join(before, "note.txt"), "");
+  execFileSync("bash", ["-c", script], { stdio: "pipe" });
+  expect(existsSync(join(before, "target"))).toBe(true);
+  expect(existsSync(join(before, "note.txt"))).toBe(false);
+  expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);

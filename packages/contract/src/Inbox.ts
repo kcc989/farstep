@@ -72,6 +72,8 @@ export const InboxItem = Schema.Struct({
   asks: Schema.optionalKey(Schema.String),
   /** The words of the button that opens it, by what the person finds there. */
   opens: Schema.optionalKey(Schema.String),
+  /** "Try again" is an answer here: the last turn of the thread failed. */
+  retry: Schema.optionalKey(Schema.Boolean),
   /** The words of the button that merges `change`. */
   merges: Schema.optionalKey(Schema.String),
   /** What a yes changes, for a suggestion that asks. It shows in full beside the button. */
@@ -82,8 +84,16 @@ export const InboxItem = Schema.Struct({
   ref: Schema.NullOr(Schema.String),
   /** How many threads wait for this one thing. */
   threads: Schema.Number,
-  /** The person put it away for now: it is not counted. */
+  /** The person put it away: it is not counted. Also true for a dismissed item. */
   later: Schema.Boolean,
+  /** The person dismissed it, and it is in the history. What waited for them still waits. */
+  dismissed: Schema.optionalKey(
+    Schema.Struct({
+      at: Schema.Number,
+      /** What is still open because nobody answered. */
+      says: Schema.String,
+    }),
+  ),
   at: Schema.Number,
 });
 
@@ -98,6 +108,23 @@ export const Inbox = Schema.Struct({
 });
 
 export type Inbox = typeof Inbox.Type;
+
+/** An item that is over: the person did something about it, or it ended without them. */
+export const InboxPast = Schema.Struct({
+  id: Schema.String,
+  /** The item as it was last. Its answers do nothing now. */
+  item: InboxItem,
+  /** How it ended: 'You answered "Keep both".' */
+  how: Schema.String,
+  endedAt: Schema.Number,
+});
+
+export type InboxPast = typeof InboxPast.Type;
+
+/** What is over, the newest first. */
+export const InboxHistory = Schema.Struct({ items: Schema.Array(InboxPast) });
+
+export type InboxHistory = typeof InboxHistory.Type;
 
 /** How long an item stays away, when nothing about it changes. */
 export const LATER_MS = 24 * 60 * 60_000;

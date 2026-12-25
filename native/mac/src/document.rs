@@ -242,7 +242,7 @@ pub fn write(s: &mut State, tx: &mut Tx, about: About) {
     let Some((_, pane)) = on_show(s) else { return };
     pane.writing = Some((about, TextEdit::default()));
     pane.notice = None;
-    tx.focus("doc-comment", false);
+    tx.focus(s.at("doc-comment"), false);
 }
 
 pub fn stop_writing(s: &mut State) {
@@ -253,8 +253,8 @@ pub fn stop_writing(s: &mut State) {
 
 /// The cursor goes back to the text when the field of a comment goes away.
 pub fn back_to_text(s: &mut State, tx: &mut Tx) {
-    if let Some(edit) = edit(s) {
-        tx.focus(field_key(edit.at), false);
+    if let Some(at) = edit(s).map(|edit| edit.at) {
+        tx.focus(s.at(&field_key(at)), false);
     }
 }
 
@@ -403,6 +403,14 @@ pub fn keep(s: &State) {
     }
 }
 
+/// `keep` for each side, and for the page under a window.
+pub fn keep_all(s: &State) {
+    keep(s);
+    for other in [&s.beside, &s.under].into_iter().flatten() {
+        keep_all(other);
+    }
+}
+
 /* ---------- The bar ---------- */
 
 /// What a button of the bar does with the selected text.
@@ -489,7 +497,7 @@ pub fn change_table(s: &mut State, tx: &mut Tx, change: TableChange) {
         TableChange::Remove => {
             edit.doc.remove_island(island);
             edit.at = At::Body;
-            tx.focus(field_key(At::Body), false);
+            tx.focus(s.at(&field_key(At::Body)), false);
             return;
         }
         _ => return,
@@ -524,9 +532,10 @@ fn go_to(s: &mut State, tx: &mut Tx, at: At) {
             field.set_selection(0, field.text.len());
         }
     }
-    tx.focus_when_shown(field_key(at), false);
+    tx.focus_when_shown(s.at(&field_key(at)), false);
 }
 
+/// The name of a field, which `State::at` makes the name on one side.
 pub fn field_key(at: At) -> String {
     match at {
         At::Body => "doc-body".into(),
@@ -542,7 +551,7 @@ pub fn start_link(s: &mut State, tx: &mut Tx) {
         return;
     }
     edit.link = Some(TextEdit::new(now));
-    tx.focus_when_shown("doc-link", false);
+    tx.focus_when_shown(s.at("doc-link"), false);
 }
 
 /// The field for the address of a link.
@@ -560,7 +569,8 @@ pub fn end_link(s: &mut State, tx: &mut Tx, apply: bool) {
         let url = if known || url.is_empty() { url.to_owned() } else { format!("https://{url}") };
         edit.field_mut().set_link(Some(url.as_str()).filter(|url| !url.is_empty()));
     }
-    tx.focus(field_key(edit.at), false);
+    let at = edit.at;
+    tx.focus(s.at(&field_key(at)), false);
 }
 
 /// Opens the box for a comment on the selected words.

@@ -297,7 +297,7 @@ pub fn state_label(state: ThreadState) -> &'static str {
 /// both fit. In a small window and beside another chat (`split`) it waits, and opens over the chat.
 /// The review pane and a page of an agent take its place.
 fn details_on_show(s: &State, split: bool, room: f32) -> bool {
-    let taken = s.review.is_some() || (s.page.open.is_some() && !split);
+    let taken = s.review.is_some() || s.page.open.is_some();
     !taken && s.details.unwrap_or(!split && sizes::details_fit(room))
 }
 
@@ -316,10 +316,10 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
-    // The pane of a review takes the place of the rail, and of the chat where both do not fit.
-    // So does a page that an agent made.
-    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && !split);
-    let alone = (s.review.is_some() && split) || ((s.review.is_some() || page.is_some()) && room <= 660.0);
+    // The pane of a review takes the place of the rail, and of the chat where both do not fit or
+    // another chat stands beside. So does a page that an agent made.
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none());
+    let alone = (s.review.is_some() || page.is_some()) && (split || room <= 660.0);
     let details = details_on_show(s, split, room);
     let over = split || !sizes::details_fit(room);
     col().w_full().h_full().child(header(s, p, project, thread, title_at, details)).child(
@@ -343,8 +343,9 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
 }
 
 /// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
-/// and share, then the transcript at reading width with its steps. It has no rail.
-pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
+/// and share, then the transcript at reading width with its steps. It has no rail, but a page that
+/// the agent made opens beside the chat, or in its place where both do not fit in `room`.
+pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
     let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
     let head = row()
         .h(56.0)
@@ -357,7 +358,16 @@ pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply", split, false)))
+    let page = s.page.open.as_deref();
+    let alone = page.is_some() && (split || room <= 660.0);
+    col().w_full().h_full().child(head).child(
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .children((!alone).then(|| main(s, p, "Reply", split, false)))
+            .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id))),
+    )
 }
 
 /// `.thread-head`: crumb, title, state pill and Resolve. `details`: the thread's own panel is on show.
@@ -577,13 +587,16 @@ fn gap(above: Turn, below: Turn) -> f32 {
 /// `ended`: a chip says how the reviews ended, because the panel with them is not on show.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> El {
     let right = s.right;
+    let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
     let results = results_of(&entries);
     let reacted = reactions::by_id(&entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let mut blocks = blocks_of(&entries);
+    let open: std::collections::HashSet<&str> =
+        entries.iter().filter(|entry| ask::waits(&entries, entry)).map(steady_id).collect();
+    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(&entries).into_iter().partition(|(id, _)| open.contains(id));
     let unsent = crate::first::unsent(s);
     let working =
         crate::first::waits(s) || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
@@ -605,6 +618,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
     if working && matches!(blocks.last(), Some((_, Block::Steps(calls))) if calls.is_empty()) {
         blocks.pop();
     }
+    let last = blocks.len();
+    blocks.extend(waits);
     let kinds: Vec<Turn> = (blocks.iter().enumerate())
         .map(|(index, (_, block))| match block {
             Block::User(..) | Block::Said(..) => Turn::User,
@@ -620,12 +635,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
         .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            // A person can ask a reviewer something too: that is a message like any other.
-            Block::User(text, _, _, true)
-                if s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Reviewer) =>
-            {
-                brief_card(s, p, id, text)
-            }
+            // Before reviewers were read only, a person could write to one: that is a message like any other.
+            Block::User(text, _, _, true) if read_only => brief_card(s, p, id, text),
             Block::User(text, attachments, forwarded, _) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
@@ -643,18 +654,20 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                             .items_end()
                             .hover_group()
                             .child(user_message(s, p, text, attachments))
-                            .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
+                            .children(forwarded.map(|forwarded| forwarded_line(s, p, id, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .children((!unsent).then(|| {
                                 // In the space below the bubble, out of the flow.
                                 turn_tools(
                                     false,
                                     [
-                                        turn_time(p, at_of(id)),
-                                        reactions::button(s, p, id, reactions_of(id)),
-                                        copy_button(s, p, id, text),
-                                        edit,
-                                    ],
+                                        Some(turn_time(p, at_of(id))),
+                                        (!read_only).then(|| reactions::button(s, p, id, reactions_of(id))),
+                                        Some(copy_button(s, p, id, text)),
+                                        (!read_only).then_some(edit),
+                                    ]
+                                    .into_iter()
+                                    .flatten(),
                                 )
                                 .mt(0.0)
                                 .pin(None, None, Some(0.0), Some(-28.0))
@@ -664,18 +677,18 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
             }
             Block::Agent(text, attachments) => {
                 let newest = last_reply == Some(index) && !working;
-                let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
-                let own = s.data.thread.as_ref().is_none_or(|thread| thread.kind != ThreadKind::Reviewer);
+                let again = (newest && !read_only)
+                    .then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
                     let id = id.to_owned();
                     move |s: &mut State| fork(s, Some(id.clone()))
                 });
                 let writing = live == Some(id);
                 let tools = [
-                    Some(reactions::button(s, p, id, reactions_of(id))),
+                    (!read_only).then(|| reactions::button(s, p, id, reactions_of(id))),
                     Some(copy_button(s, p, id, text)),
                     again,
-                    own.then_some(branch),
+                    (!read_only).then_some(branch),
                     Some(turn_time(p, at_of(id))),
                 ];
                 let tools = turn_tools(newest, tools.into_iter().flatten());
@@ -732,8 +745,6 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
             Block::Artifact { artifact_id, title, version, is_document } => {
-                // Only a thread has a place for the page beside its chat.
-                let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
                 let open = artifact_id.to_owned();
                 let (kind, glyph) =
                     if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
@@ -769,16 +780,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                         .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
                 )
                 .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-                if opens {
-                    card.key(format!("artifact-{id}"))
-                        .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
-                } else {
-                    card
-                }
+                card.key(format!("artifact-{id}"))
+                    .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
-            Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == kinds.len() && at_rest),
+            Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == last && at_rest),
             Block::Ask(entry) => ask::view(s, p, &entries, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
@@ -822,7 +829,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
-    let dock = dock(p, split, over_composer(s, p, false, ended), composer(s, p, placeholder));
+    let foot = if read_only { super::reviews::reviewer_bar(s, p) } else { composer(s, p, placeholder) };
+    let dock = dock(p, split, over_composer(s, p, false, ended), foot);
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -935,12 +943,17 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .children(parts)
 }
 
-/// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.
-fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
+/// `.msg-forwarded`: under a message that the project chat passed on. It opens to the chat's note.
+fn forwarded_line(s: &State, p: &Palette, id: &str, forwarded: &Forwarded) -> El {
     let from = label("Forwarded from project chat", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-    let note = (!forwarded.note.is_empty()).then(|| {
-        label(format!("With a note: {}", forwarded.note), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
-            .wrap()
+    if forwarded.note.is_empty() {
+        return from.mt(6.0);
+    }
+    let key = format!("forwarded-{id}");
+    let open = s.step_open(&key);
+    let note = open.then(|| {
+        label(forwarded.note.clone(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
+            .wrap_anywhere()
             .align(rune::Align::End)
             .shrink()
             .min_w(0.0)
@@ -950,7 +963,15 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
         .mt(6.0)
         .gap(4.0)
         .items_end()
-        .child(from)
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(from)
+                .child(steps::chevron(p, open))
+                .key(key.clone())
+                .on_press(steps::toggle(key)),
+        )
         .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
 
@@ -1099,7 +1120,11 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))
         .child(fact(
             "Container",
-            if thread.state == ThreadState::Working { "Running".into() } else { "Asleep, resumes on reply".into() },
+            match thread.state {
+                ThreadState::Working => "Running".into(),
+                _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
+                _ => "Asleep".into(),
+            },
         ))
         .children(own.then(|| {
             let sent = match thread.report {

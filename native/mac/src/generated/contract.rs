@@ -696,6 +696,8 @@ pub struct ThreadSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
 }
 
@@ -751,6 +753,12 @@ pub struct InboxChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxItemDismissed {
+    pub at: Num,
+    pub says: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InboxItem {
     pub id: String,
     pub version: String,
@@ -768,6 +776,8 @@ pub struct InboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merges: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
@@ -781,6 +791,8 @@ pub struct InboxItem {
     pub r#ref: Option<String>,
     pub threads: Num,
     pub later: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed: Option<InboxItemDismissed>,
     pub at: Num,
 }
 
@@ -797,6 +809,22 @@ pub struct SetInboxLaterPayload {
     pub id: String,
     pub version: String,
     pub later: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismiss: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxPast {
+    pub id: String,
+    pub item: InboxItem,
+    pub how: String,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxHistory {
+    pub items: Vec<InboxPast>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1083,6 +1111,8 @@ pub enum Entry {
         decision: EntryApprovalDoneDecision,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        withdrawn: Option<bool>,
     },
     #[serde(rename = "McpApp")]
     McpApp {
@@ -2204,6 +2234,8 @@ pub struct ReviewAgent {
     pub paths: Vec<String>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
+    #[serde(rename = "otherVendor", default, skip_serializing_if = "Option::is_none")]
+    pub other_vendor: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5027,6 +5059,15 @@ impl Rpc for SetInboxLater {
     const TAG: &'static str = "SetInboxLater";
     type Payload = SetInboxLaterPayload;
     type Success = ();
+}
+
+/// The `ListInboxHistory` RPC.
+pub struct ListInboxHistory;
+
+impl Rpc for ListInboxHistory {
+    const TAG: &'static str = "ListInboxHistory";
+    type Payload = ();
+    type Success = InboxHistory;
 }
 
 /// The `WatchThread` RPC.

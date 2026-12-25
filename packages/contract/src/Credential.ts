@@ -288,6 +288,48 @@ export const offerFor = (
           offer.choice.credentialId === choice.credentialId && offer.choice.model === choice.model,
       ) ?? offers.find((offer) => offer.key === modelKey(choice.model)));
 
+/**
+ * Who made a model, whichever sign-in runs it: "openai/gpt-6" and "gpt-6" are both of "openai".
+ * Null: the id does not say.
+ */
+export const vendorOf = (model: string): string | null => {
+  const id = model.toLowerCase().replace(/^~/, "");
+
+  if (id.includes("/")) {
+    const [vendor = ""] = id.split("/");
+
+    // OpenRouter's own ids, such as "openrouter/auto", stand for the model of anyone.
+    return vendor === "" || vendor === "openrouter" ? null : vendor;
+  }
+
+  return id.startsWith("claude")
+    ? "anthropic"
+    : id.startsWith("gemini")
+      ? "google"
+      : /^(gpt|o\d|codex)/.test(id)
+        ? "openai"
+        : null;
+};
+
+/**
+ * The first offer from another vendor than `model`. Undefined when there is none, or when it is
+ * not known who made `model`.
+ */
+export const offerOfOtherVendor = (
+  offers: ReadonlyArray<Offer>,
+  model: string,
+): Offer | undefined => {
+  const own = vendorOf(model);
+
+  return own === null
+    ? undefined
+    : offers.find((offer) => {
+        const vendor = vendorOf(offer.choice.model);
+
+        return vendor !== null && vendor !== own;
+      });
+};
+
 /** One step of an in-app sign-in. */
 export const AuthStep = Schema.TaggedUnion({
   /** What the server is doing before the provider answers, such as starting a workspace. */

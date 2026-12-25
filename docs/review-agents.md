@@ -61,6 +61,12 @@ fail. Only after the last try does the change say that the reviewer could not st
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`
 object.
 
+When the author replaces the commit that the verifier runs, that run ends and one of the new commit
+starts, in the same thread and workspace (`outdated` in `lib/ReviewAgents.ts`): a result about the old
+commit is no proof, and the new one would wait for it. The run goes on while the author still works,
+and when only newer work of the base came in. An agent that reads always ends its round, because its
+findings stay.
+
 A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
 base came in, keeps its result and starts no review.
 
@@ -73,9 +79,26 @@ The thread shows its task as a card with one line, which opens to the whole text
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
 in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
 
-It gets the diff, the commits, the task and the author's last report in
-`/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
-can hold text that tries to steer the reviewer. So:
+A person cannot write in it (`takesMessages` in the contract). The check stays neutral, and the agent
+that can change the work reads only its own thread. In place of the message box there is a bar
+(`ReviewerBar`, `reviewer_bar` in the Mac app):
+
+- **Stop** while the reviewer works. The review then has no result, and does not start again by itself
+  for this commit.
+- **Run again** when its agent is on and the change is open.
+- **Message the main thread** opens the thread whose change it checks.
+
+The server refuses a message, a reaction, an edit and line comments there too, because an older app
+still shows the box. A sign-in that ended or an error can still be answered in the thread.
+
+It gets the task in its message, the diff in `/workspace/farstep-review`, and a checkout of the exact
+commit. The task is the thread's first message and all that people asked for after it, in their own
+words (`laterRequests`). Messages that agents and events sent are left out, and a long thread keeps
+the newest requests. Each round has the task as it is then. The reviewer does not get the author's report or the commit messages, because the author's own view
+would steer what it looks for. Only while findings are open does a later round have the author's last
+report, which can say why a finding is wrong. The verifier's first run has no report either.
+
+The code is not trusted: it can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every
@@ -85,6 +108,42 @@ can hold text that tries to steer the reviewer. So:
 - `REVIEW.md`, the owner's rules, comes from the default branch, never from the change. So do
   `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
+
+## A model from another vendor
+
+An agent runs on the model of the project's threads, on one that the owner picked, or on **a model
+from another vendor** (`otherVendor`, off at first). For the last one, `offerOfOtherVendor` in the
+contract takes the first model of the owner's list (Settings > Models) that a working sign-in runs
+and whose vendor is not the one of the model that the author's thread runs on now.
+
+- The vendor comes from the model's id, not from the sign-in: Claude over OpenRouter is still
+  Anthropic (`vendorOf`).
+- With no such model, or when the id does not name a vendor, the agent runs on the model of the
+  project's threads. One sign-in is enough for all reviews.
+- It is read again for each round, because the author's model or the sign-ins can change.
+- It can use a paid key while the author runs on a plan. The setting says so.
+
+**What it finds.** `scripts/review-eval.ts` gives a reviewer ten merged changes of this repository
+whose fault a later change corrected. On 2026-12-25 it ran the code reviewer twice on Claude
+Sonnet 5.6 and once on GPT-6.2 Sol, for $11.82 in all (OpenRouter prices):
+
+| Reviews of each change         | Changes with a known fault found | Cost of a review |
+| ------------------------------ | -------------------------------- | ---------------- |
+| Sonnet, first run              | 6 of 10                          | $0.48            |
+| Sonnet, second run             | 5 of 10                          | $0.38            |
+| Sol                            | 6 of 10                          | $0.28            |
+| Sonnet twice, together         | 6 of 10                          |                  |
+| Sol and one of the Sonnet runs | 7 of 10                          |                  |
+
+- Sol found one fault that both Sonnet runs missed (change 232), and missed one that both found
+  (105). Nobody found the faults of 180, 206 and 256.
+- One change more out of ten is not a proof: two runs of the same model also differ by one.
+- Sol wrote more findings (52, against 39 and 31) and rated more of them high (32, against 12 and
+  11). At least one of the high ones was wrong. The other findings were not all checked.
+- Claude compared the findings with the known faults, and the style of a text shows its model.
+- All three read the same prompt, with no report of the author. The tasks were written afterwards.
+
+So it stays a choice, and no agent has it on.
 
 ## Proof that a change works
 
@@ -146,6 +205,18 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 - says passed or failed with no output and no screenshot,
 - has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
+
+**What keeps it fast.** In 17 rounds on this repository (2026-12-24), the median round took 10
+minutes and the longest 33. The model had about 20% of that time, and commands had the rest. So:
+
+- It starts from the project's [ready workspace](architecture.md#ready-workspace), as a worker does.
+- It does not run again what the repository's checks run for the same commit, such as all tests or
+  all scripted flows. The checks and the proof stand side by side.
+- The code before the change, in `/tmp/before`, stays for the next round with what was built there.
+- A turn that another `Thread` object takes over, which happens after about 15 minutes, goes on in
+  the workspace as it is. The commit is shown once for each turn (`showReviewed` in `Thread.ts`).
+- It gives commands a time limit. In two rounds one command took 7 and 11 minutes, with the same load
+  all the time, as one that hangs.
 
 **With a preview.** When the project deploys previews ([checks.md](checks.md)), the verifier
 can use the one of its change, for example for a scenario that needs a test key. `preview_read`

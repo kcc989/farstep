@@ -4,17 +4,17 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
 use super::look::project_icon;
-use super::parts::{button, icon, icon_button, label};
+use super::parts::{button, icon, icon_button, label, segmented};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
-use crate::beside::{go, open_changes, open_thread};
+use crate::beside::{go, on_side, open_changes, open_thread};
 use crate::generated::contract::{
-    AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxGroup, InboxItem, InboxKind,
-    Project, ThreadAsk, ThreadAskKind,
+    AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxChangeTone, InboxGroup, InboxItem,
+    InboxKind, InboxPast, Project, ThreadAsk, ThreadAskKind,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::inbox;
+use crate::inbox::{self, Put};
 use crate::layer::is_chat;
 use crate::plugins::Part;
 use crate::theme::{mono, sans};
@@ -22,11 +22,16 @@ use crate::theme::{mono, sans};
 /// The narrowest list that has the answers beside the question.
 const WIDE: f32 = 560.0;
 
-/// How the list is drawn: `room` for a thread beside it, no more than `WIDE`, and that thread.
+/// The same for two answers.
+const WIDE_FOR_TWO: f32 = 720.0;
+
+/// How the list is drawn: `room` for a thread beside it, no more than `WIDE` or `WIDE_FOR_TWO`, and
+/// that thread.
 #[derive(Clone, Copy)]
 struct Shown<'a> {
     room: bool,
     narrow: bool,
+    tight: bool,
     open: Option<&'a str>,
 }
 
@@ -40,21 +45,25 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem, room: bool) {
         (InboxKind::Signin, _, Some(url)) => {
             let _ = tx.open_url_redacted(url);
         }
-        (_, Some(thread_id), _) => open_thread(s, room, item.project_id.clone(), thread_id.clone()),
+        (_, Some(thread_id), _) => {
+            open_thread(s, room, item.project_id.clone(), thread_id.clone());
+            on_side(s, room, |s| {
+                // It can be open already, farther up or with its diff: what waits is at its end.
+                crate::review::close(s);
+                tx.scroll_to_bottom(s.at("thread-scroll"));
+                if item.kind != InboxKind::Ask {
+                    tx.focus(s.at("composer"), false);
+                }
+            });
+        }
         _ => go(s, Route::Project(item.project_id.clone())),
     }
 }
 
-/// The button that opens an item. Its thread can be open beside the list already, so of a change
-/// the press shows the diff.
+/// The button that opens an item. An older server does not say what it opens.
 fn open_button(p: &Palette, item: &InboxItem, room: bool, words: &str) -> El {
-    let changes = item.change.is_some();
-    // An older server does not say what the button opens.
     let words = item.opens.as_deref().unwrap_or(words);
-    act(p, item, ("open", words, false), move |s, tx, item| match &item.thread_id {
-        Some(thread_id) if changes => open_changes(s, room, item.project_id.clone(), thread_id.clone()),
-        _ => open(s, tx, item, room),
-    })
+    act(p, item, ("open", words, false), move |s, tx, item| open(s, tx, item, room))
 }
 
 /// One button of an item. Its key is the item's with `name`.
@@ -76,10 +85,19 @@ fn is_whole(ask: &ThreadAsk) -> bool {
 }
 
 fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Vec<El> {
-    // A yes is only for what the person can read here.
+    let card = ask.card.as_ref();
+    let (deny, once) = card.map_or(("Deny", "Allow once"), |card| (card.deny.label.as_str(), card.once.label.as_str()));
+    let decide = |name: &str, text: &str, decision: EntryApprovalDoneDecision| {
+        act(p, item, (name, text, false), move |s, _, item| inbox::decide(s, item, decision))
+    };
+    let no = || decide("deny", deny, EntryApprovalDoneDecision::Deny);
+    // A yes is only for what the person can read here. A no is safe at once.
     if !is_whole(ask) {
-        let words = if ask.kind == ThreadAskKind::Approval { "See all of it" } else { "Answer in the thread" };
-        return vec![open_button(p, item, room, words)];
+        return if ask.kind == ThreadAskKind::Approval {
+            vec![no(), open_button(p, item, room, "See all of it")]
+        } else {
+            vec![open_button(p, item, room, "Answer in the thread")]
+        };
     }
     if ask.kind == ThreadAskKind::Question {
         let answer = |(index, text): (usize, &String)| {
@@ -89,12 +107,7 @@ fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Ve
         };
         return ask.options.iter().enumerate().map(answer).collect();
     }
-    let card = ask.card.as_ref();
-    let (deny, once) = card.map_or(("Deny", "Allow once"), |card| (card.deny.label.as_str(), card.once.label.as_str()));
-    let decide = |name: &str, text: &str, decision: EntryApprovalDoneDecision| {
-        act(p, item, (name, text, false), move |s, _, item| inbox::decide(s, item, decision))
-    };
-    vec![decide("deny", deny, EntryApprovalDoneDecision::Deny), decide("once", once, EntryApprovalDoneDecision::Once)]
+    vec![no(), decide("once", once, EntryApprovalDoneDecision::Once)]
 }
 
 /// What the person can do here. All other items open.
@@ -105,12 +118,26 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
         InboxKind::Signin => {
             vec![act(p, item, ("open", "Sign in", true), move |s, tx, item| open(s, tx, item, room))]
         }
-        InboxKind::Stopped => vec![opens("Open the thread")],
+        InboxKind::Stopped => {
+            let again = (item.retry == Some(true))
+                .then(|| act(p, item, ("retry", "Try again", false), |s, _, item| inbox::try_again(s, item)));
+            [opens("Reply in the thread")].into_iter().chain(again).collect()
+        }
         InboxKind::Change => {
             let ready = item.change.as_ref().is_some_and(|change| change.ready);
             let words = item.merges.as_deref().unwrap_or("Merge");
             let merge = ready.then(|| act(p, item, ("merge", words, false), |s, _, item| inbox::merge(s, item)));
-            [opens("See the changes")].into_iter().chain(merge).collect()
+            let see = item.opens.as_deref().unwrap_or("See the changes");
+            let see = act(p, item, ("open", see, false), move |s, tx, item| match &item.thread_id {
+                Some(thread_id) => open_changes(s, room, item.project_id.clone(), thread_id.clone()),
+                None => open(s, tx, item, room),
+            });
+            // Something is wrong with it, and the agent corrects it.
+            let wrong = item.change.as_ref().is_some_and(|change| change.tone == Some(InboxChangeTone::Danger));
+            let reply = wrong.then(|| {
+                act(p, item, ("reply", "Reply in the thread", false), move |s, tx, item| open(s, tx, item, room))
+            });
+            [see].into_iter().chain(reply).chain(merge).collect()
         }
         InboxKind::Reminder => {
             vec![
@@ -167,33 +194,42 @@ fn choice_lines(p: &Palette, ask: &ThreadAsk) -> Vec<El> {
         .collect()
 }
 
-/// The words of an item: its title and place, what it asks, and its change.
-fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, opened: bool) -> El {
-    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+/// What runs, word for word. The raw input of a call with a card is only in the thread.
+fn detail_of(ask: &ThreadAsk) -> Option<&String> {
+    match &ask.card {
+        Some(card) => card.code.as_ref(),
+        None => ask.detail.as_ref(),
+    }
+}
+
+/// `.inbox-head`: the title of an item, its place and its time.
+fn head(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, at: f64) -> El {
     let place = match project {
         _ if item.project_id == GENERAL_SCOPE => "All projects",
         Some(project) => project.name.as_str(),
         None => "",
     };
-    let when = ago(item.at.0, s.now);
+    let when = ago(at, s.now);
     // A chat has one name: it is the title already.
     let from = if place.is_empty() || place == item.title { when } else { format!("{place} · {when}") };
-    let head = row()
+    row()
         .w_full()
         .gap(8.0)
         .flex_wrap()
         .items_center()
         .child(label(&item.title, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap())
-        .child(label(from, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
+        .child(label(from, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+}
+
+/// The words of an item: its title and place, what it asks, and its change.
+fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, opened: bool) -> El {
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let head = head(s, p, item, project, item.at.0);
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
     let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
     let card = ask.and_then(|ask| ask.card.as_ref());
-    // What runs, word for word. The raw input of a call with a card is only in the thread.
-    let detail = match card {
-        Some(card) => card.code.as_ref(),
-        None => ask.and_then(|ask| ask.detail.as_ref()),
-    };
+    let detail = ask.and_then(detail_of);
     let detail = detail.zip(ask).map(|(detail, ask)| (detail, is_whole(ask))).map(|(detail, whole)| {
         let shown = if whole { detail.clone() } else { format!("{detail}…") };
         col()
@@ -233,41 +269,167 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
             }
             change_line(p, &format!("inbox-{}", item.id), &change)
         }))
+        .children(
+            item.dismissed.as_ref().map(|dismissed| text(&format!("You dismissed it. {}", dismissed.says), p.ink.c())),
+        )
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())))
+}
+
+/// `.inbox-put`: out of the list with no answer.
+fn put_away(p: &Palette, item: &InboxItem) -> El {
+    let one = |name: &str, words: &str, help: &str, glyph, to: Put| {
+        let of = item.clone();
+        icon_button(p, glyph)
+            .help(help)
+            .label(format!("{words}: {}", item.title))
+            .key(format!("inbox-{}-{name}", item.id))
+            .on_press(move |s: &mut State| inbox::put(s, &of, to))
+    };
+    // A suggestion has Dismiss as an answer: it ends the suggestion.
+    let dismiss = (item.kind != InboxKind::Edit).then(|| {
+        let help = "Dismiss: until there is something new. This answers nothing.";
+        one("away", "Dismiss", help, &icons::CLOSE, Put::Dismissed)
+    });
+    row()
+        .child(one("later", "Later", "Later: for a day, or until it changes", &icons::CLOCK, Put::Later))
+        .children(dismiss)
+}
+
+/// Opens what an item was about. There is no sign-in to go to any more, only its thread.
+fn open_past(s: &mut State, tx: &mut Tx, item: &InboxItem, room: bool) {
+    match (item.kind, &item.thread_id) {
+        (InboxKind::Edit, _) | (_, None) => open(s, tx, item, room),
+        (_, Some(thread_id)) => open_thread(s, room, item.project_id.clone(), thread_id.clone()),
+    }
+}
+
+/// An item that is over. All of it is in its thread.
+fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
+    let item = &past.item;
+    let room = shown.room;
+    let project = s.data.projects.iter().find(|project| project.id == item.project_id);
+    let opened = item.thread_id.is_some() && item.thread_id.as_deref() == shown.open;
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let about = item.text.as_ref().or(item.asks.as_ref());
+    let detail = item.ask.as_ref().and_then(detail_of).map(|detail| {
+        col()
+            .w_full()
+            .mt(4.0)
+            .mb(2.0)
+            .py(8.0)
+            .px(10.0)
+            .radius(tokens::RADIUS_CONTROL)
+            .fill(if opened { p.sheet.c() } else { p.sunken.c() })
+            .child(label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wrap_anywhere().max_lines(3))
+    });
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(head(s, p, item, project, past.ended_at.0))
+        .children(about.map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(detail)
+        .children(item.change.clone().map(|mut change| {
+            change.status.clear();
+            change_line(p, &format!("inbox-past-{}", past.id), &change)
+        }))
+        .child(text(&past.how, p.ink.c()));
+    let of = item.clone();
+    let press = move |s: &mut State, tx: &mut Tx| match &of.thread_id {
+        Some(thread_id) if of.kind == InboxKind::Change => {
+            open_changes(s, room, of.project_id.clone(), thread_id.clone());
+        }
+        _ => open_past(s, tx, &of, room),
+    };
+    let see = match item.kind {
+        InboxKind::Change => "See the changes",
+        InboxKind::Edit => "See all suggestions",
+        _ => "Open the thread",
+    };
+    let see = button(p, see, false, 32.0).key(format!("inbox-past-{}-open", past.id)).on_press(press);
+    let main = row().w_full().gap(14.0).items_start().child(lead(p, item, project)).child(words);
+    let body = if shown.narrow {
+        col().w_full().gap(12.0).child(main).child(row().w_full().pl(32.0).child(see))
+    } else {
+        let main = col().grow(1.0).flex_basis(0.0).min_w(0.0).child(main);
+        row().w_full().gap(14.0).items_center().child(main).child(see)
+    };
+    let of = item.clone();
+    let line = col()
+        .key(format!("inbox-past-{}", past.id))
+        .w_full()
+        .py(14.0)
+        .px(12.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .child(body)
+        .on_press(move |s: &mut State, tx: &mut Tx| open_past(s, tx, &of, room));
+    if opened { line.fill(p.sunken.c()) } else { line }
+}
+
+/// What is dismissed and still open, and what is over.
+fn history(s: &State, p: &Palette, items: &[&InboxItem], shown: Shown) -> El {
+    let title = |text: String| row().pb(10.0).child(label(text, sans(13.0, 19.5, 500.0), p.ink3.c()));
+    let mut away: Vec<_> =
+        items.iter().filter_map(|item| item.dismissed.as_ref().map(|dismissed| (dismissed.at.0, *item))).collect();
+    away.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let none_away = away.is_empty();
+    let dismissed = (!none_away).then(|| {
+        col()
+            .w_full()
+            .child(title(format!("Dismissed, still open · {}", away.len())))
+            .children(away.iter().map(|(_, item)| item_row(s, p, item, shown)))
+    });
+    let quiet = |words: &str| label(words, sans(14.0, 21.0, 400.0), p.ink3.c()).wrap();
+    let past = match &s.inbox.past {
+        _ if s.inbox.no_past => Some(quiet("Update your deployment to see the history.")),
+        None => Some(quiet("Loading")),
+        Some(past) if past.is_empty() => none_away.then(|| {
+            blank(
+                p,
+                "No history yet",
+                "What you answer, merge or dismiss shows up here, and what ends without you.".to_owned(),
+            )
+        }),
+        Some(past) => Some(
+            col()
+                .w_full()
+                .child(title("Done".to_owned()))
+                .children(past.iter().map(|past| past_row(s, p, past, shown))),
+        ),
+    };
+    col().w_full().gap(32.0).children(dismissed).children(past)
 }
 
 /// `.inbox-item`
 fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
     let project = s.data.projects.iter().find(|project| project.id == item.project_id);
     let opened = item.thread_id.is_some() && item.thread_id.as_deref() == shown.open;
-    let actions = if item.later { Vec::new() } else { actions(p, item, shown.room) };
-    let under = shown.narrow || actions.len() > 2;
-    let (of, to) = (item.clone(), !item.later);
-    let help = if item.later { "Take back" } else { "Later: for a day, or until it changes" };
-    let later = icon_button(p, if item.later { &icons::BACK } else { &icons::CLOCK })
-        .help(help)
-        .label(format!("{}: {}", if item.later { "Take back" } else { "Later" }, item.title))
-        .key(format!("inbox-{}-later", item.id))
-        .group_opacity(0.0, 1.0)
-        .on_press(move |s: &mut State| inbox::set_later(s, &of, to));
+    let away = item.later && item.dismissed.is_none();
+    let actions = if away { Vec::new() } else { actions(p, item, shown.room) };
+    let put = (!item.later).then(|| put_away(p, item));
+    let back =
+        item.later.then(|| act(p, item, ("back", "Put back", false), |s, _, item| inbox::put(s, item, Put::Back)));
+    let actions: Vec<El> = back.into_iter().chain(actions).collect();
+    let under = shown.narrow || actions.len() > if shown.tight { 1 } else { 2 };
     let main =
         row().w_full().gap(14.0).items_start().child(lead(p, item, project)).child(words(s, p, item, project, opened));
     let body = if under {
         let answers = (!actions.is_empty()).then(|| row().w_full().pl(32.0).gap(8.0).flex_wrap().children(actions));
-        // The answers have a line of their own, and Later stands at the end of the title's.
-        col().w_full().gap(12.0).child(main.pr(36.0)).children(answers).child(later.pin(
-            None,
-            Some(-7.0),
-            Some(-8.0),
-            None,
-        ))
+        // The answers have a line of their own, and Later and Dismiss stand at the end of the title's.
+        col()
+            .w_full()
+            .gap(12.0)
+            .child(main.pr(72.0))
+            .children(answers)
+            .children(put.map(|put| put.pin(None, Some(-7.0), Some(-8.0), None)))
     } else {
         row()
             .w_full()
             .gap(14.0)
             .items_center()
             .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(main))
-            .child(row().gap(8.0).items_center().child(later).children(actions))
+            .child(row().gap(8.0).items_center().children(put).children(actions))
     };
     let of = item.clone();
     let room = shown.room;
@@ -295,13 +457,17 @@ fn nothing(s: &State, p: &Palette) -> El {
     } else {
         format!("{} {does} in {}.", many(working, "thread"), many(projects, "project"))
     };
-    let about = format!("{now} Questions and finished changes of all projects show up here.");
+    blank(p, "Nothing needs you", format!("{now} Questions and finished changes of all projects show up here."))
+}
+
+/// `.inbox-none`
+fn blank(p: &Palette, title: &str, about: String) -> El {
     col()
         .w_full()
         .py(48.0)
         .gap(6.0)
         .items_center()
-        .child(label("Nothing needs you", sans(tokens::TYPE_CARD_TITLE, 24.0, 600.0), p.ink.c()))
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 24.0, 600.0), p.ink.c()))
         .child(
             label(about, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(420.0),
         )
@@ -309,7 +475,7 @@ fn nothing(s: &State, p: &Palette) -> El {
 
 /// `room`: a thread fits beside the list, which is `width` wide. `opened`: the thread that is there.
 pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>) -> El {
-    let shown = Shown { room, narrow: width <= WIDE, open: opened };
+    let shown = Shown { room, narrow: width <= WIDE, tight: width <= WIDE_FOR_TWO, open: opened };
     let items = inbox::items(s);
     let head = |text: String| label(text, sans(13.0, 19.5, 500.0), p.ink3.c());
     let in_group = |group: InboxGroup| -> Vec<&InboxItem> {
@@ -344,16 +510,22 @@ pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>
         s.inbox.suggested,
         |s| s.inbox.suggested = !s.inbox.suggested,
     );
-    let later = items.iter().copied().filter(|item| item.later).collect();
+    let later = items.iter().copied().filter(|item| item.later && item.dismissed.is_none()).collect();
     let later = folded("inbox-later", "Later", later, s.inbox.later, |s| s.inbox.later = !s.inbox.later);
     let none = main.is_empty().then(|| match (&s.inbox.now, s.data.loaded) {
         (Some(_), _) => nothing(s, p),
         (None, false) => label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()),
         (None, true) => label("The inbox could not be loaded.", sans(14.0, 21.0, 400.0), p.ink3.c()),
     });
-    let groups = col().w_full().gap(32.0).children(none).children(main).children(suggested).children(later);
+    let groups = if s.inbox.history {
+        history(s, p, &items, shown)
+    } else {
+        col().w_full().gap(32.0).children(none).children(main).children(suggested).children(later)
+    };
     let title = label("Inbox", sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c());
-    let page = col().w_full().max_w(824.0).gap(28.0).child(title).child(groups);
+    let tabs = segmented(p, &[(false, "Open"), (true, "History")], s.inbox.history, inbox::show_history);
+    let top = row().w_full().gap(12.0).items_center().child(title).child(row().grow(1.0)).child(tabs);
+    let page = col().w_full().max_w(824.0).gap(28.0).child(top).child(groups);
     let page = if shown.narrow { page.pt(24.0).px(16.0).pb(48.0) } else { page.pt(48.0).px(32.0).pb(72.0) };
     col()
         .key("inbox-scroll")

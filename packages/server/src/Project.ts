@@ -10,6 +10,7 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
   offerFor,
+  offerOfOtherVendor,
   offersOf,
 } from "@farstep/contract/Credential";
 import {
@@ -140,6 +141,7 @@ import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
@@ -156,12 +158,15 @@ interface Reader {
   readonly role: string;
   /** The owner's choice for it; null: none. */
   readonly model: ModelChoice | null;
+  /** With no choice: a model from another vendor than the one that made the change. */
+  readonly otherVendor: boolean;
   readonly target: ReviewAgents.Target;
 }
 
 const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   role: ReviewAgents.role(agent),
   model: agent.model,
+  otherVendor: agent.otherVendor === true,
   target,
 });
 
@@ -1792,13 +1797,29 @@ This project is shared, so it has no general memory: use only the project scope,
 
       /* ---------- review agents ---------- */
 
+      /**
+       * A model from another vendor than the one that a thread runs on now. A project with no
+       * such model still gets its review, on the model that it would have had.
+       */
+      const modelOfOther = (threadId: ThreadId, standard: ModelChoice | null) =>
+        Effect.gen(function* () {
+          const author = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+          const { listed } = yield* modelsNow;
+          const own = author?.model ?? standard ?? listed[0]?.choice;
+
+          return own === undefined
+            ? standard
+            : (offerOfOtherVendor(listed, own.model)?.choice ?? standard);
+        });
+
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = ({ role, model, target }: Reader) =>
+      const reviewContextNow = ({ role, model, otherVendor, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen = model ?? standard;
+          const chosen =
+            model ?? (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1830,7 +1851,13 @@ This project is shared, so it has no general memory: use only the project scope,
             review: target,
           };
 
-          return context;
+          if (own === null || !ReadyWorkspace.holds(own.repositories, target.repository))
+            return context;
+
+          // The same as for the project's workers, so that all of them share one.
+          const { repositories, setupScript: script, cacheInputs: inputs } = own;
+
+          return { ...context, ready: { repositories, script, inputs } };
         });
 
       const reviewContext = (reader: Reader) =>
@@ -1867,12 +1894,22 @@ This project is shared, so it has no general memory: use only the project scope,
               threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
             ),
           ),
-        send: (reviewer, agent, target, text, requestId) =>
+        send: (reviewer, agent, target, text, requestId, instead) =>
           reviewContext(readerOf(agent, target)).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(reviewer)
-                .send(text, requestId, context, undefined, [], undefined, "review"),
+                .send(
+                  text,
+                  requestId,
+                  context,
+                  undefined,
+                  [],
+                  undefined,
+                  "review",
+                  undefined,
+                  instead,
+                ),
             ),
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
@@ -1886,7 +1923,7 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: [...shots],
             }),
           ),
-        taskOf: (id) => threads.getByName(id).firstUserText(),
+        askedOf: (id) => threads.getByName(id).requests(),
         filesOf,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
@@ -2205,6 +2242,9 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       let pullsLookedAt = 0;
+
+      /** The approvals whose thread was asked if they still hold it. */
+      const looked = new Set<string>();
 
       /** Something happened in this project: what Farstep itself does then, and the automations. */
       const emit = (
@@ -3195,6 +3235,16 @@ This project is shared, so it has no general memory: use only the project scope,
             const parts = { held, queue, records };
             const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
 
+            // A question that a finished thread left behind. The next list has the news.
+            for (const { ask, id, report, state } of all) {
+              if (state !== "WaitingOnYou" || ask?.kind !== "approval") continue;
+
+              if (report?.outcome !== "done" || looked.has(ask.id)) continue;
+
+              looked.add(ask.id);
+              yield* kv.state.waitUntil(threads.getByName(id).closeLeftOver().pipe(Effect.ignore));
+            }
+
             return {
               threads: all.filter(
                 (thread) =>
@@ -3702,28 +3752,16 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
+            // The Api refuses these. Here it would get the context of a worker, which can write.
+            if ((yield* reviews.reviewer(threadId)) !== null)
+              return yield* Effect.die(new Error("a reviewer takes no messages"));
+
             if (sender !== undefined) {
               yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
               yield* notePerson(threadId, sender.author);
             }
 
             if (source === "person") yield* automations.clearChain(threadId);
-
-            const reviewed = yield* readerContextOf(threadId);
-
-            // A question to a reviewer: it stays read-only, on the commit that it reviewed.
-            if (reviewed !== null)
-              return yield* threads
-                .getByName(threadId)
-                .send(
-                  text,
-                  requestId,
-                  yield* reviewContext(reviewed),
-                  undefined,
-                  attachments,
-                  sender?.author,
-                  source,
-                );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 

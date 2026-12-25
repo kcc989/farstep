@@ -414,6 +414,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         let base = row().h(30.0).px(12.0).center().radius(tokens::RADIUS_CONTROL);
         let base = if on { elevate(base.fill(p.raised.c()), p.control) } else { base };
         base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink2.c() }))
+            .key(format!("segment-{text}"))
             .on_press(move |s: &mut State| pick(s, choice))
     });
     row()

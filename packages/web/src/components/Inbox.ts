@@ -2,7 +2,7 @@ import type { AskChoice } from "@farstep/contract/Ask";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { Inbox, InboxGroup, InboxItem } from "@farstep/contract/Inbox";
+import type { Inbox, InboxGroup, InboxItem, InboxPast } from "@farstep/contract/Inbox";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -15,15 +15,18 @@ import {
   AnswerMcpInput,
   DecideAgentEdit,
   GetInbox,
+  ListInboxHistory,
   ListProjects,
   QueueMerge,
   RemindThread,
+  ResumeThread,
   SetInboxLater,
 } from "../client/Rpc.ts";
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { factRows } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
+import { segments } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 /** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
@@ -53,8 +56,11 @@ const InboxMessage = UiSchema.TaggedEnum({
     editId: Schema.String,
     action: Schema.Literals(["apply", "dismiss"]),
   },
+  TriedAgain: { ...Item, threadId: Schema.String },
   FinishedReminder: { ...Item, threadId: Schema.String },
   ClickedLater: { ...Item, later: Schema.Boolean },
+  Dismissed: Item,
+  PickedTab: { tab: Schema.Literals(["open", "history"]) },
   ToggledSuggested: {},
   ToggledLater: {},
   Saved: {},
@@ -122,18 +128,14 @@ const opens =
       ? undefined
       : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId, changes });
 
-/** `label`: for a server that does not say what the button opens. */
-const openButton = (h: H, item: InboxItem, label: string) => {
-  // The thread can be open beside the list already, so its diff is what the press shows.
-  const changes = item.change !== null;
-
-  return h.a
-    .key("open")
+/** The thread can be open beside the list already: then a press goes to its end, or to its diff. */
+const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
+  h.a
+    .key(changes ? "changes" : "open")
     .class("button button-small")
     .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
     .on("click", opens(item, changes), { preventDefault: true })
-    .children(item.opens ?? label);
-};
+    .children(label);
 
 /** The answers to a call from a server that did not write them. */
 const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };
@@ -192,26 +194,24 @@ const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, neve
 
   if (ask === null || threadId === null) return [];
 
-  // A yes is only for what the person can read here.
+  const decide = (decision: "once" | "deny") =>
+    InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
+
+  const { deny, once } = ask.card ?? PLAIN;
+  const no = button(h, deny.label, decide("deny"), deny.says);
+
+  // A yes is only for what the person can read here. A no is safe at once.
   if (!isWhole(ask))
-    return [
-      openButton(h, item, ask.kind === "approval" ? "See all of it" : "Answer in the thread"),
-    ];
+    return ask.kind === "approval"
+      ? [no, openButton(h, item, item.opens ?? "See all of it")]
+      : [openButton(h, item, item.opens ?? "Answer in the thread")];
 
   if (ask.kind === "question")
     return ask.options.map((answer) =>
       button(h, answer, InboxMessage.Answered({ id, version, threadId, inputId: ask.id, answer })),
     );
 
-  const decide = (decision: "once" | "deny") =>
-    InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
-
-  const { deny, once } = ask.card ?? PLAIN;
-
-  return [
-    button(h, deny.label, decide("deny"), deny.says),
-    button(h, once.label, decide("once"), once.says),
-  ];
+  return [no, button(h, once.label, decide("once"), once.says)];
 };
 
 /** What the person can do here. All other items open. */
@@ -230,10 +230,17 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
           .children("Sign in"),
       ];
     case "stopped":
-      return [openButton(h, item, "Open the thread")];
+      return [
+        openButton(h, item, item.opens ?? "Reply in the thread"),
+        ...(item.retry === true && threadId !== null
+          ? [button(h, "Try again", InboxMessage.TriedAgain({ id, version, threadId }))]
+          : []),
+      ];
     case "change":
       return [
-        openButton(h, item, "See the changes"),
+        openButton(h, item, item.opens ?? "See the changes", true),
+        // Something is wrong with it, and the agent corrects it.
+        ...(item.change?.tone === "danger" ? [openButton(h, item, "Reply in the thread")] : []),
         ...(item.change?.ready === true && threadId !== null
           ? [
               button(
@@ -246,7 +253,7 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
       ];
     case "reminder":
       return [
-        openButton(h, item, "Open the thread"),
+        openButton(h, item, item.opens ?? "Open the thread"),
         ...(threadId === null
           ? []
           : [
@@ -294,6 +301,46 @@ const lead = (h: H, item: InboxItem, project: Project | undefined) => {
         .children(icon(h, iconOf(project), 18));
 };
 
+/** What is over has no sign-in to go to: its thread is what is left. */
+const pastHref = (item: InboxItem) =>
+  item.threadId === null ? hrefOf(item) : threadHref(item, item.threadId);
+
+/** Out of the list with no answer. */
+const putAway = (h: H, item: InboxItem) => {
+  const { id, version } = item;
+
+  const put = (name: string, title: string, glyph: "clock" | "close", message: Msg) =>
+    h.button
+      .key(name)
+      .class("icon-button")
+      .attr("type", "button")
+      .attr("title", title)
+      .attr("aria-label", `${name}: ${item.title}`)
+      .on("click", message)
+      .children(icon(h, glyph, 16));
+
+  if (item.later)
+    return button(h, "Put back", InboxMessage.ClickedLater({ id, version, later: false }));
+
+  return h.div.class("inbox-put").children(
+    put(
+      "Later",
+      "Later: for a day, or until it changes",
+      "clock",
+      InboxMessage.ClickedLater({ id, version, later: true }),
+    ),
+    // This one has Dismiss as an answer: it ends the suggestion.
+    item.kind === "edit"
+      ? null
+      : put(
+          "Dismiss",
+          "Dismiss: until there is something new. This answers nothing.",
+          "close",
+          InboxMessage.Dismissed({ id, version }),
+        ),
+  );
+};
+
 const row = (
   h: H,
   item: InboxItem,
@@ -301,8 +348,8 @@ const row = (
   shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
 ) => {
   const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
-  const actions = item.later ? [] : actionsOf(h, item);
-  const { id, version } = item;
+  const actions = item.later && item.dismissed === undefined ? [] : actionsOf(h, item);
+  const { id } = item;
 
   // A chat has one name: it is the title already.
   const from = place === "" || place === item.title ? "" : `${place} · `;
@@ -331,19 +378,63 @@ const row = (
         item.change === null
           ? null
           : changeLine(h, item.asks === undefined ? item.change : { ...item.change, status: "" }),
+        item.dismissed === undefined
+          ? null
+          : h.p.class("inbox-how").children(`You dismissed it. ${item.dismissed.says}`),
         shown.error === null
           ? null
           : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
       ),
+      h.div.class("inbox-actions").children(putAway(h, item), actions),
+    );
+};
+
+/** What an item that is over opens, when that is not only its thread. */
+const PAST_OPENS: Partial<Record<InboxItem["kind"], string>> = {
+  change: "See the changes",
+  edit: "See all suggestions",
+};
+
+/** An item that is over. All of it is in its thread. */
+const pastRow = (
+  h: H,
+  { endedAt, how, id, item }: InboxPast,
+  project: Project | undefined,
+  shown: { readonly open: boolean; readonly now: number },
+) => {
+  const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
+  const from = place === "" || place === item.title ? "" : `${place} · `;
+  const detail = item.ask === null ? null : detailOf(item.ask);
+  const about = item.text ?? item.asks ?? null;
+  const changes = item.kind === "change";
+
+  return h.li
+    .key(id)
+    .class("inbox-item", shown.open && "inbox-open")
+    .children(
+      lead(h, item, project),
+      h.div.class("inbox-text").children(
+        h.div.class("inbox-head").children(
+          h.a
+            .class("inbox-title")
+            .attr("href", pastHref(item))
+            .attr("aria-current", shown.open ? "true" : undefined)
+            .on("click", opens(item), { preventDefault: true })
+            .children(item.title),
+          h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
+        ),
+        about === null ? null : h.p.class("inbox-reason").children(about),
+        detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
+        item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
+        h.p.class("inbox-how").children(how),
+      ),
       h.div.class("inbox-actions").children(
-        h.button
-          .class("icon-button inbox-later")
-          .attr("type", "button")
-          .attr("title", item.later ? "Take back" : "Later: for a day, or until it changes")
-          .attr("aria-label", `${item.later ? "Take back" : "Later"}: ${item.title}`)
-          .on("click", InboxMessage.ClickedLater({ id, version, later: !item.later }))
-          .children(icon(h, item.later ? "back" : "clock", 16)),
-        actions,
+        h.a
+          .key("open")
+          .class("button button-small")
+          .attr("href", changes ? `${pastHref(item)}${CHANGES_HASH}` : pastHref(item))
+          .on("click", opens(item, changes), { preventDefault: true })
+          .children(PAST_OPENS[item.kind] ?? "Open the thread"),
       ),
     );
 };
@@ -394,6 +485,7 @@ export const InboxPage = Html.component({
   }),
   model: Schema.Struct({
     answered: Schema.Array(Answer),
+    tab: Schema.Literals(["open", "history"]),
     suggested: Schema.Boolean,
     later: Schema.Boolean,
     error: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
@@ -403,10 +495,20 @@ export const InboxPage = Html.component({
   queries: {
     inbox: { query: GetInbox, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
+    history: {
+      query: ListInboxHistory,
+      args: ({ model }) => (model.tab === "history" ? {} : undefined),
+    },
   },
 })
   .make({
-    init: () => ({ answered: [], suggested: false, later: false, error: null }),
+    init: () => ({
+      answered: [],
+      tab: "open" as const,
+      suggested: false,
+      later: false,
+      error: null,
+    }),
     update: {
       Opened: ($, { changes, projectId, threadId }) =>
         $.emit(InboxEvents.Beside({ projectId, threadId, changes })),
@@ -446,12 +548,21 @@ export const InboxPage = Html.component({
             action,
           }).pipe(settled(id)),
         ),
+      TriedAgain: ($, { id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          ResumeThread.make({ threadId: ThreadId.make(threadId) }).pipe(settled(id)),
+        ),
       FinishedReminder: ($, { id, threadId, version }) =>
         $.evolve(gone($.model.answered, { id, version })).run(
           RemindThread.make({ threadId: ThreadId.make(threadId), at: null }).pipe(settled(id)),
         ),
       ClickedLater: ($, { id, later, version }) =>
         $.evolve({ error: null }).run(SetInboxLater.make({ id, version, later }).pipe(settled(id))),
+      Dismissed: ($, { id, version }) =>
+        $.evolve({ error: null }).run(
+          SetInboxLater.make({ id, version, later: true, dismiss: true }).pipe(settled(id)),
+        ),
+      PickedTab: ($, { tab }) => $.evolve({ tab }),
       ToggledSuggested: ($) => $.evolve({ suggested: (open) => !open }),
       ToggledLater: ($) => $.evolve({ later: (open) => !open }),
       Saved: ($) => $.model,
@@ -519,6 +630,54 @@ export const InboxPage = Html.component({
           const inGroup = (name: InboxGroup) =>
             items.filter((item) => item.group === name && !item.later);
 
+          if (model.tab === "history") {
+            const dismissed = items
+              .filter((item) => item.dismissed !== undefined)
+              .toSorted((a, b) => (b.dismissed?.at ?? 0) - (a.dismissed?.at ?? 0));
+
+            return h.div.class("inbox-groups").children(
+              dismissed.length === 0
+                ? null
+                : h.section
+                    .key("dismissed")
+                    .children(
+                      h.h2
+                        .class("inbox-label")
+                        .children(`Dismissed, still open · ${dismissed.length}`),
+                      list(dismissed),
+                    ),
+              AsyncResult.match(h.queries.history, {
+                onInitial: () => h.p.class("muted").children("Loading"),
+                onFailure: () => h.p.class("muted").children("The history could not be loaded."),
+                onSuccess: ({ value: past }) =>
+                  past.items.length === 0
+                    ? dismissed.length === 0
+                      ? h.div
+                          .class("inbox-none")
+                          .children(
+                            h.h2.children("No history yet"),
+                            h.p.children(
+                              "What you answer, merge or dismiss shows up here, and what ends without you.",
+                            ),
+                          )
+                      : null
+                    : h.section.key("past").children(
+                        h.h2.class("inbox-label").children("Done"),
+                        h.ul.class("inbox-list").children(
+                          past.items.map((one) =>
+                            pastRow(h, one, projects.get(one.item.projectId), {
+                              open:
+                                one.item.threadId !== null &&
+                                one.item.threadId === h.props.threadId,
+                              now,
+                            }),
+                          ),
+                        ),
+                      ),
+              }),
+            );
+          }
+
           const main = (["waiting", "review"] as const).flatMap((name) => {
             const found = inGroup(name);
 
@@ -546,7 +705,7 @@ export const InboxPage = Html.component({
             folded(
               "later",
               "Later",
-              items.filter((item) => item.later),
+              items.filter((item) => item.later && item.dismissed === undefined),
               model.later,
               InboxMessage.ToggledLater(),
             ),
@@ -554,16 +713,30 @@ export const InboxPage = Html.component({
         },
       });
 
-      return h.section
-        .class("inbox")
-        .children(
-          h.div.class("inbox-page").children(h.h1.class("page-title").children("Inbox"), body),
-        );
+      return h.section.class("inbox").children(
+        h.div.class("inbox-page").children(
+          h.div.class("inbox-top").children(
+            h.h1.class("page-title").children("Inbox"),
+            segments(
+              h,
+              "Show",
+              [
+                ["open", "Open"],
+                ["history", "History"],
+              ],
+              model.tab,
+              (tab) => InboxMessage.PickedTab({ tab }),
+            ),
+          ),
+          body,
+        ),
+      );
     },
   })
   .pipe(
     Component.provide([
       GetInbox.layer,
+      ListInboxHistory.layer,
       ListProjects.layer,
       AnswerMcpInput.layer,
       AnswerApproval.layer,
@@ -572,5 +745,6 @@ export const InboxPage = Html.component({
       DecideAgentEdit.layer,
       SetInboxLater.layer,
       RemindThread.layer,
+      ResumeThread.layer,
     ]),
   );
