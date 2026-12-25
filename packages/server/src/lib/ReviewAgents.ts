@@ -126,6 +126,21 @@ export const retryOf = (stored: Stored | null) =>
 /** What `next` reads of the thread that made the change. */
 type Author = Parameters<typeof waitsWithReport>[0] & Pick<ThreadSummary, "ask">;
 
+/**
+ * The verifier runs a commit that the author replaced with other work. The result would be about
+ * the old commit only, and the new one would wait for it. When only newer work of the base came in,
+ * the run ends first: else a base that moves often would never let one end.
+ */
+const outdated = (
+  agent: Pick<ReviewAgent, "kind">,
+  stored: Stored,
+  change: Pick<Change, "head" | "patch">,
+) =>
+  isVerifier(agent) &&
+  !stored.submitted &&
+  stored.head !== change.head &&
+  (change.patch === null || change.patch !== stored.patch);
+
 const BUSY: ReadonlyArray<ThreadSummary["state"]> = ["Working", "Landing", "Resolved"];
 
 /** What to do next with one agent's review of a thread's change. */
@@ -147,7 +162,7 @@ export const next = (
 
   if (retry !== null) return now >= retry.at ? "start" : "wait";
 
-  if (isRunning(stored, now)) return "wait";
+  if (isRunning(stored, now)) return outdated(agent, stored, change) ? "start" : "wait";
 
   const inLoop = stored.asked !== null;
 
@@ -447,6 +462,9 @@ export const VERIFY_CONTROLS: Controls = {
 /** The folder with the change's diff and the review rules, next to the checkout. */
 export const REVIEW_DIR = "/workspace/farstep-review";
 
+/** Where the verifier has the code before the change. */
+export const BEFORE_DIR = "/tmp/before";
+
 /** A command that puts one file of the default branch in the review folder, when it exists. */
 const fromBase = (file: string, places: ReadonlyArray<string>) =>
   [
@@ -480,8 +498,9 @@ export const checkout = (target: Target, dir: string, base: string) =>
     ...(target.runs === true
       ? [
           "git clean -fdq",
-          "rm -rf /tmp/before && git worktree prune",
           `git merge-base "origin/$B" HEAD > ${REVIEW_DIR}/before.txt`,
+          // What an earlier round built of the code before the change stays: only the files move.
+          `{ [ -e ${BEFORE_DIR}/.git ] && git -C ${BEFORE_DIR} checkout -q --force --detach "$(cat ${REVIEW_DIR}/before.txt)" && git -C ${BEFORE_DIR} clean -fdq; } 2>/dev/null || { rm -rf ${BEFORE_DIR}; git worktree prune; }`,
           Acceptance.readSkills(
             "origin/$B",
             [true, false].map((alone) => Acceptance.skillPath(target.repository.slug, alone)),
@@ -602,6 +621,8 @@ interface Round extends Asked {
   /** What the author said at the end of its last turn. */
   readonly answer: string | null;
   readonly previous: string | null;
+  /** The run before this one was stopped, because its commit is not the newest any more. */
+  readonly cutShort: boolean;
 }
 
 /** The message that starts one run of the verifier. */
@@ -615,6 +636,9 @@ export const runRequest = (
       ? `Check the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`
       : `The author worked on the change "${round.title}" after your last run. Check it again.`,
     `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The acceptance checks are in ${REVIEW_DIR}/scenarios.md, and the change itself is in ${REVIEW_DIR}/change.diff.`,
+    round.cutShort
+      ? "Your run before this one was stopped, because the author pushed this commit meanwhile. What you installed and built is still there. Stop the servers that you started, look at what is new in the change, and use what you know already."
+      : "",
     askedText(round),
     // In the first run the author's own view would only steer the check.
     round.previous === null || round.answer === null

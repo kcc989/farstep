@@ -61,6 +61,12 @@ fail. Only after the last try does the change say that the reviewer could not st
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`
 object.
 
+When the author replaces the commit that the verifier runs, that run ends and one of the new commit
+starts, in the same thread and workspace (`outdated` in `lib/ReviewAgents.ts`): a result about the old
+commit is no proof, and the new one would wait for it. The run goes on while the author still works,
+and when only newer work of the base came in. An agent that reads always ends its round, because its
+findings stay.
+
 A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
 base came in, keeps its result and starts no review.
 
@@ -199,6 +205,18 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 - says passed or failed with no output and no screenshot,
 - has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
+
+**What keeps it fast.** In 17 rounds on this repository (2026-12-24), the median round took 10
+minutes and the longest 33. The model had about 20% of that time, and commands had the rest. So:
+
+- It starts from the project's [ready workspace](architecture.md#ready-workspace), as a worker does.
+- It does not run again what the repository's checks run for the same commit, such as all tests or
+  all scripted flows. The checks and the proof stand side by side.
+- The code before the change, in `/tmp/before`, stays for the next round with what was built there.
+- A turn that another `Thread` object takes over, which happens after about 15 minutes, goes on in
+  the workspace as it is. The commit is shown once for each turn (`showReviewed` in `Thread.ts`).
+- It gives commands a time limit. In two rounds one command took 7 and 11 minutes, with the same load
+  all the time, as one that hangs.
 
 **With a preview.** When the project deploys previews ([checks.md](checks.md)), the verifier
 can use the one of its change, for example for a scenario that needs a test key. `preview_read`

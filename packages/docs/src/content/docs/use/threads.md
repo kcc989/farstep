@@ -11,7 +11,7 @@ Write what you want in the project chat. To start several tasks, put them in one
 
 > Update our dependencies, fix the flaky login test, and tell me why the build got slower last week.
 
-A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one.
+A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one: press the line to read it.
 
 Small questions get an answer in the chat, with no thread.
 

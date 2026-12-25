@@ -2,17 +2,20 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
 import {
   COPY,
   eventsOfLine,
+  findAgyTalk,
   exitMessage,
   findTalk,
   isAuthError,
   parseTurnRead,
   textAfterRestart,
   turnCost,
+  turnReader,
 } from "./Cli.ts";
 
 describe("turn log reads", () => {
@@ -56,6 +59,96 @@ describe("the Antigravity CLI's named result line", () => {
     });
 
     expect(eventsOfLine(line).at(-1)).toMatchObject({ stopReason: "error" });
+  });
+});
+
+/** Lines as version 1.6.4 of the Antigravity CLI writes them. */
+const step = (index: number, state: string, more: Schema.JsonObject) =>
+  JSON.stringify({
+    event: "step_update",
+    step_update: { conversation_id: "c1", step_index: index, state, ...more },
+  });
+
+const says = (index: number, state: string, text: string) =>
+  step(index, state, { step_type: "agent_response", text_delta: text });
+
+const runs = (index: number, state: string, output?: string) =>
+  step(index, state, {
+    step_type: "tool",
+    tool_name: "run_command",
+    tool_info: {
+      name: "run_command",
+      parameters: { CommandLine: "bun test" },
+      output: output ?? "",
+    },
+  });
+
+const ended = JSON.stringify({
+  event: "result",
+  result: { conversation_id: "c1", status: "SUCCESS", response: "Let me look.\nDone.\nMore.\n" },
+});
+
+describe("the steps of the Antigravity CLI", () => {
+  const { Session, Text, TextDelta, ToolCall, ToolResult } = AgentEvent.cases;
+
+  it("shows the text and the calls as they come, and keeps each answer once", () => {
+    const reader = turnReader(true);
+
+    const seen = [
+      JSON.stringify({ event: "init", conversation_id: "c1", init: { model: "m" } }),
+      says(1, "ACTIVE", "Let me "),
+      says(1, "DONE", "look.\n"),
+      runs(2, "ACTIVE"),
+      runs(2, "DONE", "Command exited with code 3.\n\nCommand output:\nbad\r\n"),
+      says(3, "DONE", "Done.\n"),
+      says(4, "DONE", "More.\n"),
+      ended,
+    ].flatMap(reader.read);
+
+    expect(seen.slice(0, -2)).toEqual([
+      Session.make({ sessionId: "c1" }),
+      TextDelta.make({ text: "Let me " }),
+      TextDelta.make({ text: "look.\n" }),
+      Text.make({ text: "Let me look.\n" }),
+      ToolCall.make({ callId: "c1:2", name: "bash", input: '{"command":"bun test"}' }),
+      ToolResult.make({ callId: "c1:2", output: "exit 3\nbad\n", isError: false }),
+      TextDelta.make({ text: "Done.\n" }),
+      Text.make({ text: "Done.\n" }),
+      TextDelta.make({ text: "More.\n" }),
+      Text.make({ text: "More.\n" }),
+      Session.make({ sessionId: "c1" }),
+    ]);
+    expect(seen.slice(-2).map(({ _tag }) => _tag)).toEqual(["Usage", "TurnEnded"]);
+  });
+
+  it("does not let a new reader start in the middle of an answer", () => {
+    const reader = turnReader(true);
+
+    reader.read(says(1, "ACTIVE", "Let me "));
+    expect(reader.midway()).toBe(true);
+    reader.read(says(1, "DONE", "look.\n"));
+    expect(reader.midway()).toBe(false);
+  });
+
+  it("says why a call failed", () => {
+    const line = step(2, "ERROR", {
+      tool_name: "read_file",
+      tool_info: { parameters: { Path: "/a" }, error: { message: "file does not exist" } },
+    });
+
+    expect(eventsOfLine(line)).toEqual([
+      ToolResult.make({ callId: "c1:2", output: "file does not exist", isError: true }),
+    ]);
+  });
+
+  it("ends a command that still ran when the turn ended", () => {
+    const reader = turnReader(true);
+
+    reader.read(runs(2, "ACTIVE"));
+
+    expect(reader.read(ended).filter(AgentEvent.guards.ToolResult)).toMatchObject([
+      { callId: "c1:2", isError: false },
+    ]);
   });
 });
 
@@ -221,4 +314,15 @@ describe("the file of a conversation of Claude Code", () => {
     expect(sh(findTalk("s2", null, here)).ok).toBe(false);
     expect(sh(findTalk("s1", null, there)).ok).toBe(false);
   });
+});
+
+it("finds a conversation of the Antigravity CLI only when its file is there", () => {
+  const dir = mkdtempSync(join(tmpdir(), "farstep-agy-"));
+
+  mkdirSync(join(dir, "antigravity-cli/conversations"), { recursive: true });
+  writeFileSync(join(dir, "antigravity-cli/conversations/c1.db"), "");
+
+  expect(sh(findAgyTalk("c1", null, dir)).ok).toBe(true);
+  expect(sh(findAgyTalk("c2", null, dir)).ok).toBe(false);
+  expect(sh(findAgyTalk("c1", null, join(dir, "none"))).ok).toBe(false);
 });

@@ -302,11 +302,33 @@ export const isAuthError = (error: string) => authPattern.test(error) && !usageP
 
 /**
  * The Antigravity CLI's newer `stream-json` shape: `{"event": "<name>", "<name>": {...}}`.
- * Only its `result` line is known (read on the diag stage, with no sign-in); it holds
- * the whole answer, so a turn works without the other lines.
+ * Read from the real CLI, version 1.6.4. A tool call has a line when it starts (`ACTIVE`) and one
+ * when it ends. The CLI is not pinned, so a turn also works with the `result` line alone, which
+ * holds the whole answer.
  */
 const NamedLine = Schema.Struct({
   event: Schema.String,
+  conversation_id: Schema.optional(Schema.String),
+  step_update: Schema.optional(
+    Schema.Struct({
+      conversation_id: Schema.optional(Schema.String),
+      step_index: Schema.optional(Schema.Number),
+      state: Schema.optional(Schema.String),
+      step_type: Schema.optional(Schema.String),
+      text_delta: Schema.optional(Schema.String),
+      tool_name: Schema.optional(Schema.String),
+      tool_info: Schema.optional(
+        Schema.Struct({
+          parameters: Schema.optional(Schema.JsonObject),
+          output: Schema.optional(Schema.Json),
+          error: Schema.optional(
+            Schema.NullOr(Schema.Struct({ message: Schema.optional(Schema.String) })),
+          ),
+        }),
+      ),
+      subagent_info: Schema.optional(Schema.JsonObject),
+    }),
+  ),
   result: Schema.optional(
     Schema.Struct({
       conversation_id: Schema.optional(Schema.String),
@@ -324,12 +346,52 @@ const NamedLine = Schema.Struct({
   ),
 });
 
+type NamedLine = typeof NamedLine.Type;
+
 const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
+
+const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArray<AgentEvent> => {
+  const text = step.text_delta ?? "";
+
+  if (step.tool_name === undefined)
+    return text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })];
+
+  // The number goes on over the turns of a conversation.
+  const callId = `${step.conversation_id ?? ""}:${step.step_index ?? ""}`;
+  const info = step.tool_info;
+
+  if (step.state === "ACTIVE")
+    return [
+      AgentEvent.cases.ToolCall.make({
+        callId,
+        ...AgyHook.stepOf(step.tool_name, info?.parameters ?? step.subagent_info ?? {}),
+      }),
+    ];
+
+  if (step.state !== "DONE" && step.state !== "ERROR") return [];
+
+  return [
+    AgentEvent.cases.ToolResult.make({
+      callId,
+      output: resultTextOf(
+        info?.error?.message ?? AgyHook.outputOf(step.tool_name, stringOf(info?.output)),
+      ),
+      isError: step.state === "ERROR",
+    }),
+  ];
+};
 
 const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
   Option.match(decodeNamedLine(raw), {
     onNone: () => [],
-    onSome: ({ event, result }): ReadonlyArray<AgentEvent> => {
+    onSome: ({ conversation_id, event, result, step_update }): ReadonlyArray<AgentEvent> => {
+      // Known from the start, so a stopped turn does not lose its conversation. The CLI writes
+      // this line only when it has the conversation.
+      if (event === "init" && (conversation_id ?? "") !== "")
+        return [AgentEvent.cases.Session.make({ sessionId: conversation_id ?? "" })];
+
+      if (event === "step_update" && step_update !== undefined) return eventsOfStep(step_update);
+
       if (event !== "result" || result === undefined) return [];
 
       const failed = result.status === "ERROR" || (result.error ?? "") !== "";
@@ -521,6 +583,87 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
     },
   });
 
+/** What marks the Antigravity CLI's last line of one answer. */
+const ANSWERED = ['"step_type":"agent_response"', '"state":"DONE"'];
+
+/**
+ * Reads the log of one turn. A CLI that writes its answer in pieces (`joins`) gives no whole text to
+ * store after them. The pieces are joined here, and stored when the answer ends.
+ */
+export const turnReader = (joins: boolean) => {
+  let pieces = "";
+  let joined = false;
+  /** The calls with no result yet. */
+  const open = new Set<string>();
+
+  const whole = (): ReadonlyArray<AgentEvent> => {
+    const text = pieces;
+
+    pieces = "";
+
+    if (text.trim() === "") return [];
+
+    joined = true;
+
+    return [AgentEvent.cases.Text.make({ text })];
+  };
+
+  const next = (event: AgentEvent, ends: boolean): ReadonlyArray<AgentEvent> => {
+    if (AgentEvent.guards.TextDelta(event)) {
+      pieces += event.text;
+
+      return [event];
+    }
+
+    if (AgentEvent.guards.Text(event)) {
+      // The last line has all answers of the turn again.
+      if (ends && (joined || pieces !== "")) return whole();
+
+      pieces = "";
+
+      return [event];
+    }
+
+    if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
+
+    if (AgentEvent.guards.ToolResult(event)) open.delete(event.callId);
+
+    if (AgentEvent.guards.TurnEnded(event)) {
+      // The CLI ends a command in the background with itself, and has no line for that.
+      const left = [...open].map((callId) =>
+        AgentEvent.cases.ToolResult.make({
+          callId,
+          output: "It still ran when the turn ended.",
+          isError: false,
+        }),
+      );
+
+      open.clear();
+
+      return [...whole(), ...left, event];
+    }
+
+    return AgentEvent.isAnyOf(["ToolCall", "ToolResult", "Usage"])(event)
+      ? [...whole(), event]
+      : [event];
+  };
+
+  return {
+    read: (raw: string): ReadonlyArray<AgentEvent> => {
+      const events = eventsOfLine(raw);
+
+      if (!joins) return events;
+
+      const ends = events.some(AgentEvent.guards.TurnEnded);
+      const read = events.flatMap((event) => next(event, ends));
+
+      return ANSWERED.every((mark) => raw.includes(mark)) ? [...read, ...whole()] : read;
+    },
+    /** In the middle of an answer: a reader that starts after this line would lose its start. */
+    midway: () => pieces !== "",
+  };
+};
+
 /** What the chat shows when the CLI stopped without a result: its exit and its last words. */
 export const exitMessage = (exit: string, stderr: string) =>
   exit === HUNG_TEXT
@@ -687,6 +830,10 @@ export const AGY_MCP_FILE = "/var/farstep/agy-mcp.json";
  */
 const AGY_MCP_INSTALL = `{ [ ! -f ${AGY_MCP_FILE} ] || for dir in /root/.gemini/config /root/.gemini/antigravity; do mkdir -p "$dir" && cp ${AGY_MCP_FILE} "$dir/mcp_config.json"; done; }`;
 
+/** See `CliSpec.find`. The CLI has a file `conversations/<id>.db` (1.6.4). */
+export const findAgyTalk = (sessionId: string, _at: string | null, root = "/root/.gemini") =>
+  `find ${root} -path '*/conversations/*' -name ${quote(`${sessionId}.*`)} 2>/dev/null | grep -q .`;
+
 const antigravity: CliSpec = {
   provider: "antigravity-subscription",
   // No confirmed agy command or flag for compaction or effort yet.
@@ -695,8 +842,7 @@ const antigravity: CliSpec = {
   joinsPieces: true,
   chat: null,
   runningCost: false,
-  // Nobody checked where it keeps them. A workspace from the image has no turn at all.
-  find: () => "ls /var/farstep/turn-*.jsonl >/dev/null 2>&1",
+  find: findAgyTalk,
   // It has no flag for tool rules: its hook asks the thread before each call (lib/AgyHook.ts).
   command: ({ prompt, model, systemPrompt, sessionId }) => [
     "agy",
@@ -932,12 +1078,12 @@ const cliAdapter =
          * The lines an earlier reader of this turn already took, read again without events:
          * the session ID and the last text are in them, and the report needs the text.
          */
-        const recall = (id: string, before: number) =>
+        const recall = (reader: ReturnType<typeof turnReader>, id: string, before: number) =>
           host
             .sh(`head -n ${before} /var/farstep/turn-${quote(id)}.jsonl 2>/dev/null || true`)
             .pipe(
               Effect.map((out) => {
-                for (const event of out.output.split("\n").flatMap(eventsOfLine)) {
+                for (const event of out.output.split("\n").flatMap(reader.read)) {
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;
 
                   if (AgentEvent.guards.Text(event)) lastText = event.text;
@@ -946,44 +1092,22 @@ const cliAdapter =
               Effect.catch(() => Effect.void),
             );
 
-        // A CLI that writes its answer only in pieces (Gemini lineage) gives no whole text
-        // to store. The pieces are joined here, and stored when the answer's next step comes.
-        let pieces = "";
-
-        const whole = (event: AgentEvent): ReadonlyArray<AgentEvent> => {
-          if (!spec.joinsPieces) return [event];
-
-          if (AgentEvent.guards.TextDelta(event)) {
-            pieces += event.text;
-
-            return [event];
-          }
-
-          if (AgentEvent.guards.Text(event) || pieces === "") {
-            pieces = AgentEvent.guards.Text(event) ? "" : pieces;
-
-            return [event];
-          }
-
-          if (!AgentEvent.isAnyOf(["ToolCall", "ToolResult", "Usage", "TurnEnded"])(event))
-            return [event];
-
-          const text = pieces;
-
-          pieces = "";
-
-          return [AgentEvent.cases.Text.make({ text }), event];
-        };
-
         const tailed: AgentSession["stream"] = Stream.unwrap(
           Effect.gen(function* () {
             const id = turnId;
             const from = yield* host.offset(id);
+            const reader = turnReader(spec.joinsPieces);
             let line = from;
 
-            if (from > 1 && lastText === "") yield* recall(id, from - 1);
+            if (from > 1 && (lastText === "" || spec.joinsPieces))
+              yield* recall(reader, id, from - 1);
 
             return turnLines(host.sh, id, from).pipe(
+              Stream.map((raw) => ({
+                ...raw,
+                events: reader.read(raw.text),
+                midway: reader.midway(),
+              })),
               Stream.tap((raw) => {
                 if (!raw.log) return Effect.void;
 
@@ -991,15 +1115,15 @@ const cliAdapter =
 
                 // Partial text comes many lines a second, and a reader that starts again
                 // loses nothing by reading those lines twice.
-                return raw.text.includes(PARTIAL) ? Effect.void : host.saveOffset(id, line);
+                return raw.midway || raw.text.includes(PARTIAL)
+                  ? Effect.void
+                  : host.saveOffset(id, line);
               }),
-              Stream.mapEffect((raw) => {
-                const events = eventsOfLine(raw.text);
-
+              Stream.mapEffect((raw) =>
                 // The CLI went away without a result line: say what it printed last.
-                return raw.log
-                  ? Effect.succeed(events)
-                  : Effect.forEach(events, (event) =>
+                raw.log
+                  ? Effect.succeed(raw.events)
+                  : Effect.forEach(raw.events, (event) =>
                       AgentEvent.guards.TurnEnded(event) && event.error !== null
                         ? stderrTail(id).pipe(
                             Effect.map((detail) =>
@@ -1010,9 +1134,9 @@ const cliAdapter =
                             ),
                           )
                         : Effect.succeed(event),
-                    );
-              }),
-              Stream.flatMap((events) => Stream.fromIterable(events.flatMap(whole))),
+                    ),
+              ),
+              Stream.flatMap((events) => Stream.fromIterable(events)),
               Stream.tap((event) =>
                 Effect.sync(() => {
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;

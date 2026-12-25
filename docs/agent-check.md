@@ -34,21 +34,16 @@ correct the docs and `not` together.
 
 | Check                                                                | Claude | ChatGPT | Antigravity    | OpenRouter |
 | -------------------------------------------------------------------- | ------ | ------- | -------------- | ---------- |
-| The answer shows while the model writes it                           | yes    | yes     | **no** (1)     | yes        |
+| The answer shows while the model writes it                           | yes    | yes     | yes            | yes        |
 | The whole answer stays in the chat, once                             | yes    | yes     | yes            | yes        |
-| A command shows while it runs, and then its output                   | yes    | yes     | **no** (1)     | yes        |
+| A command shows while it runs, and then its output                   | yes    | yes     | yes            | yes        |
 | Stop ends an answer, and the model stops too                         | yes    | yes     | yes            | yes        |
 | Stop ends the command that runs                                      | yes    | yes     | yes            | yes        |
-| The message after a stopped first answer goes on in the conversation | yes    | yes     | **no** (2)     | yes        |
+| The message after a stopped first answer goes on in the conversation | yes    | yes     | yes            | yes        |
 | A message sent just after Stop, while a command runs, gets an answer | yes    | yes     | yes            | yes        |
 | Ask, Off and Auto for a command                                      | yes    | yes     | yes            | yes        |
 | The tokens of a turn are those of its model calls                    | yes    | yes     | yes            | yes        |
 | Each turn has its own cost in dollars                                | yes    | yes     | no, as it says | yes        |
-
-1. The CLI writes its text and its tool calls as `step_update` lines. `Cli.ts` reads only its `result`
-   line, so the thread shows the answer at the end, and no steps.
-2. The id of the conversation is in the CLI's first line, but `Cli.ts` reads it from the last one,
-   which a stopped turn does not have. After a turn that ended, the id is known.
 
 ## Limits
 
