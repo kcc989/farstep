@@ -234,7 +234,6 @@ button {
   display: flex;
   flex: none;
   margin: 0 -1px;
-  color: var(--primary);
 }
 
 .brand-name {
@@ -7330,7 +7329,6 @@ input.search-input:focus {
   display: flex;
   justify-content: center;
   margin-bottom: -4px;
-  color: var(--primary);
 }
 
 .new-chat-title {
@@ -14146,7 +14144,6 @@ button.ask-choice:hover {
 
 .signin-mark {
   align-self: center;
-  color: var(--primary);
 }
 
 .signin-card h1 {
