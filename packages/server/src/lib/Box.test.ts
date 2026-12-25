@@ -6,7 +6,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { agentUse, CommandTimeout, machineFor, readUse, run, sizeFor } from "./Box.ts";
+import { agentUse, CommandTimeout, keepUp, machineFor, readUse, run, sizeFor } from "./Box.ts";
 
 describe("run", () => {
   it("fails when the workspace never answers", async () => {
@@ -21,6 +21,31 @@ describe("run", () => {
     expect(await Effect.runPromise(failed as Effect.Effect<unknown>)).toBeInstanceOf(
       CommandTimeout,
     );
+  });
+});
+
+describe("keepUp", () => {
+  it("gives a container that runs its idle time again, and leaves a stopped one", async () => {
+    const set: Array<number | bigint> = [];
+
+    const box = (running: boolean) =>
+      // SAFETY: `keepUp` uses only these two of the client.
+      Object.assign({} as Cloudflare.ContainerClient, {
+        running: Effect.succeed(running),
+        setInactivityTimeout: (ms: number | bigint) => Effect.sync(() => void set.push(ms)),
+      });
+
+    // SAFETY: nothing here reaches a container, so no runtime context is needed.
+    const start = (running: boolean) =>
+      Effect.runPromise(keepUp(box(running)) as Effect.Effect<void>);
+
+    await start(false);
+    expect(set).toEqual([]);
+
+    await start(true);
+    expect(set).toHaveLength(1);
+    // Longer than the time between two looks of the thread.
+    expect(Number(set[0])).toBeGreaterThan(5 * 60 * 1000);
   });
 });
 

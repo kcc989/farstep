@@ -282,7 +282,11 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
   (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread
   has it takes the work into its own turn. While something runs in the background, an unused workspace
-  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command,
+  stays up: 6 hours at most when the agent waits for it. After work that was reported as done nobody
+  waits, so then it is 2 hours when it uses the processor, else 30 minutes. The platform forgets a
+  container's idle time when its Durable Object restarts, so the thread sets it again each time it
+  starts (`Box.keepUp`). Claude Code has its own limit for one command in the background: 10 minutes,
+  or the `timeout` that the agent sets, up to 2 hours. A stop ends the command,
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.

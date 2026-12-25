@@ -937,11 +937,17 @@ const program = Effect.gen(function* () {
         "background: a command that is quiet for longer than an unused workspace stays up",
       );
 
+      const alone = yield* sendFrom(threadId, "LEAVE 540");
+
+      // Nobody asks the thread anything, so its object leaves memory and starts again for each
+      // look at the workspace. A question every few seconds would keep it, and the workspace, up.
+      yield* Effect.sleep(10 * MINUTE);
+
       const quiet = yield* hears(
         threadId,
-        yield* sendFrom(threadId, "LEAVE 400"),
+        alone,
         ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
-        9 * MINUTE,
+        2 * MINUTE,
       );
 
       const checks = { normalTurn, afterStop, goesOn, during, quiet };

@@ -679,15 +679,6 @@ const SNAP_EVERY_MS = 5 * 60 * 1000;
 /** A workspace where a command still runs is looked at again after this time. */
 const BUSY_AGAIN_MS = 5 * 60 * 1000;
 
-/** A command that the agent left running keeps an unused workspace up for this long at most. */
-const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
-
-/**
- * The same for one that uses no processor, such as a wait for a build elsewhere. It is shorter,
- * because a server that the agent forgot looks the same.
- */
-const WAITS_MAX_MS = 30 * 60 * 1000;
-
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
@@ -1156,6 +1147,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const state = kv.state;
       const events = yield* PubSub.unbounded<ThreadEvent>();
       const runtime = yield* Effect.context<RuntimeContext>();
+
+      // A command that the agent left in the background can run in it, with no turn to start it again.
+      yield* Box.keepUp(box);
 
       let live: {
         readonly key: string;
@@ -4471,7 +4465,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its end starts the idle time again; this is for a turn that ends in no usual way.
           if (needsBox(current)) return yield* touch;
 
-          const { busy, saved, waits, gone } = yield* Box.use(box);
+          const seen = yield* Box.use(box).pipe(
+            Effect.timeout("1 minute"),
+            Effect.tapError((error) => Effect.logWarning("workspace not read; looks again", error)),
+            Effect.option,
+          );
+
+          /** What still runs keeps the workspace up. A reviewer's result is delivered already. */
+          const stays = (runs: { readonly busy: boolean; readonly waits: boolean }) =>
+            Effect.map(
+              kv.get(BackgroundWork.Left, LEFT),
+              (left) =>
+                current.summary.kind !== "reviewer" &&
+                Date.now() - since <
+                  BackgroundWork.staysFor({ ...runs, awaited: Option.isSome(left) }),
+            );
+
+          // Too busy to answer, for example. With no next look, the platform stops it soon.
+          if (Option.isNone(seen)) {
+            if (yield* stays({ busy: true, waits: true }))
+              yield* idleArm.look(BUSY_AGAIN_MS, since);
+
+            return;
+          }
+
+          const { busy, saved, waits, gone } = seen.value;
 
           // Its process ended, or the workspace stopped and someone started it again.
           if (gone) yield* tellCut(false);
@@ -4480,10 +4498,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (needsBox(yield* meta)) return;
 
-          // So soon after the turn, the load still counts the reviewer's own tests.
-          const works = (busy || waits) && current.summary.kind !== "reviewer";
-
-          if (works && Date.now() - since < (busy ? BUSY_MAX_MS : WAITS_MAX_MS)) {
+          if (yield* stays({ busy, waits })) {
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );

@@ -113,6 +113,32 @@ export const leftAfter = (turn: {
   return { times, id: `${CUT}${times + 1}:${crypto.randomUUID()}` };
 };
 
+const MINUTE = 60 * 1000;
+
+/** The agent waits for something, but it can also be a command that hangs. */
+const WAITED_MAX_MS = 6 * 60 * MINUTE;
+
+/** Something uses the processor, and nobody waits for it. */
+const BUSY_MAX_MS = 2 * 60 * MINUTE;
+
+/** Something runs that nobody waits for and that does nothing: most often a forgotten server. */
+const LEFT_MAX_MS = 30 * MINUTE;
+
+/** How long a workspace with no turn stays up for what still runs in it. */
+export const staysFor = (use: {
+  readonly busy: boolean;
+  /** Something of the agent runs in the background. */
+  readonly waits: boolean;
+  /** The agent goes on when it ends (`leftAfter`). */
+  readonly awaited: boolean;
+}) => {
+  if (use.waits && use.awaited) return WAITED_MAX_MS;
+
+  if (use.busy) return BUSY_MAX_MS;
+
+  return use.waits ? LEFT_MAX_MS : 0;
+};
+
 /** Whether a cut-off may start a turn. */
 export const mayTell = ({ times }: Left) => times < CUTS_LIMIT;
 
@@ -127,9 +153,13 @@ export const cutText = (unused: boolean) =>
   [
     "The workspace stopped after your last turn. That cut off what you left running in the background, so its result will not come.",
     unused
-      ? "Farstep stopped it. With no turn running, a workspace stays up for 30 minutes when its commands use almost no processor, and for 2 hours when they use it."
+      ? "Farstep stopped it. With no turn running, a workspace stays up for 6 hours at most while a command that you wait for runs."
       : "It was not stopped for its idle time. Files written shortly before the stop can be missing.",
     "Check what was done before the stop: logs, files, and what the command changed outside the workspace. Then go on with the task, and run again only what is missing. Take care with a step that costs money or changes something outside.",
-    "If you start something long again, wait for it inside your turn, with one short command after another. Do not end your turn while it runs.",
+    ...(unused
+      ? [
+          "If it hung, find out why before you run it again. If it needs more than 6 hours, run it in parts.",
+        ]
+      : []),
     "If you did not need it any more, such as a server for a test, start nothing and say so in one sentence.",
   ].join("\n\n");

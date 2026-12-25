@@ -20,7 +20,13 @@ const tool = (name, input) => ({
 });
 
 const bash = (command, background) =>
-  tool("Bash", { command, description: "Wait", run_in_background: background });
+  tool("Bash", {
+    command,
+    description: "Wait",
+    run_in_background: background,
+    // Claude Code stops a command in the background after 10 minutes when it gets no time.
+    timeout: background ? 7_200_000 : 120_000,
+  });
 
 const report = (input) => tool("mcp__project__work_report", input);
 

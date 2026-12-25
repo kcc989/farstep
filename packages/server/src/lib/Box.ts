@@ -141,6 +141,19 @@ export const IDLE_MS = 5 * 60 * 1000;
 const PLATFORM_IDLE_MS = 15 * 60 * 1000;
 
 /**
+ * Give a running container its idle time. A Durable Object that restarts (a deploy, or some quiet
+ * minutes) has none, and Cloudflare's docs say that the container then stops soon after the object
+ * goes quiet. So an object that starts must do this, also when it does nothing else with it.
+ */
+export const keepUp = (box: ContainerClient) =>
+  Effect.gen(function* () {
+    if (yield* box.running) yield* box.setInactivityTimeout(PLATFORM_IDLE_MS);
+  }).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.catchCause((cause) => Effect.logWarning("workspace idle timeout not set", cause)),
+  );
+
+/**
  * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
  * round. It is long enough for the save after the turn.
  */
@@ -235,10 +248,7 @@ export const startTimed = (
       );
     }
 
-    // Set on every call: a restarted Durable Object starts without a timeout.
-    yield* box
-      .setInactivityTimeout(PLATFORM_IDLE_MS)
-      .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
+    yield* keepUp(box);
 
     const t2 = Date.now();
 
