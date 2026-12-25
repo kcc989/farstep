@@ -107,6 +107,7 @@ import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
 import * as Inbox from "./lib/Inbox.ts";
+import { isUnread } from "@farstep/contract/Inbox";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -3400,6 +3401,7 @@ This project is shared, so it has no general memory: use only the project scope,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
+                  isUnread(thread, queue) ||
                   thread.state === "WaitingOnYou" ||
                   thread.reminder?.due === true,
               ),

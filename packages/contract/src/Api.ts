@@ -303,7 +303,11 @@ const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
  * thread that needs no workspace, and an unused workspace stops after its idle time.
  */
 const WarmThread = Rpc.make("WarmThread", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** The person saw the answer that came at this time (`unread`). Then no workspace starts. */
+    read: Schema.optionalKey(Schema.Number),
+  },
   success: Schema.Void,
   error: ApiError,
 });

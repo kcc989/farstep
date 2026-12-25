@@ -2,8 +2,8 @@ import type { AgentEdit } from "@farstep/contract/AgentEdit";
 import { openChangeOf } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
-import type { InboxChange, InboxPast } from "@farstep/contract/Inbox";
-import { InboxItem, isForReview, LATER_MS } from "@farstep/contract/Inbox";
+import type { InboxChange, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
+import { InboxItem, isForReview, isUnread, LATER_MS } from "@farstep/contract/Inbox";
 import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import {
@@ -384,6 +384,22 @@ export const itemsOf = (
     })
     .toSorted((a, b) => ORDER[a.group] - ORDER[b.group] || b.at - a.at);
 };
+
+/** The answers that nobody read yet, the newest first. */
+export const unreadOf = (sources: ReadonlyArray<Source>): ReadonlyArray<InboxUnread> =>
+  sources
+    .flatMap(({ merges, projectId, threads }) =>
+      threads
+        .filter((thread) => isUnread(thread, merges.queue))
+        .map((thread) => ({
+          projectId,
+          threadId: thread.id,
+          title: thread.title,
+          text: thread.report?.summary.slice(0, TEXT_LIMIT) || null,
+          at: thread.unread ?? thread.updatedAt,
+        })),
+    )
+    .toSorted((a, b) => b.at - a.at);
 
 /** Threads that work now, also those whose change merges. */
 export const isWorking = (thread: ThreadSummary) =>

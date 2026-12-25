@@ -331,6 +331,8 @@ export const ThreadSummary = Schema.Struct({
   /** Pinned threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
   reminder: Schema.optionalKey(ThreadReminder),
+  /** When the answer came that no person has read yet. Missing: all is read. */
+  unread: Schema.optionalKey(Schema.Number),
   /** Lists show the thread without its changes and pages. */
   attachmentsHidden: Schema.optionalKey(Schema.Boolean),
   /** Owner messages the agent has not taken yet, in order; missing when there are none. */
@@ -350,6 +352,13 @@ export type ThreadSummary = typeof ThreadSummary.Type;
 
 /** Set aside by a person: it needs nobody until its reminder is due. */
 export const isAside = (thread: Pick<ThreadSummary, "reminder">) => thread.reminder?.due === false;
+
+/** The thread without the mark of its unread answer, unless a newer one came after `until`. */
+export const asRead = (thread: ThreadSummary, until: number): ThreadSummary => {
+  const { unread, ...read } = thread;
+
+  return unread === undefined || unread > until ? thread : read;
+};
 
 const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
 

@@ -4951,6 +4951,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       return {
         items,
+        unread: Inbox.unreadOf(sources),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
       };
@@ -5375,6 +5376,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           WarmThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (payload.read !== undefined) return yield* stub.markRead(payload.read);
 
               // A reviewer's workspace starts with its review.
               if (summary.kind === "reviewer") return;

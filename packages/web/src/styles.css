@@ -351,6 +351,12 @@ button.side-row {
   place-items: center;
 }
 
+/* It counts what is there to read, and asks for nothing. */
+.side-count.unread {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
 .side-meta {
   color: var(--side-ink-3);
   font-size: var(--text-meta);
@@ -847,6 +853,7 @@ button.side-row {
 }
 
 /* It counts, and asks for nothing. */
+.rail-tab-count.unread,
 .thread-tabs .rail-tab-count {
   background: var(--sunken);
   color: var(--ink-2);
@@ -4942,6 +4949,10 @@ input.search-input:focus {
   height: 7px;
   border-radius: var(--pill);
   background: var(--signal);
+}
+
+.panel-toggle-dot.unread {
+  background: var(--ink-3);
 }
 
 @media (width <= 1180px) {

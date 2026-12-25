@@ -2,7 +2,7 @@ import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import { openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { isForReview } from "@farstep/contract/Inbox";
+import { isForReview, isUnread } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
   allowedLabel,
@@ -110,13 +110,14 @@ type Msg = typeof PanelMessage.Type;
 
 type H = Html.H<Msg>;
 
-const GROUPS = ["waiting", "review", "working", "idle", "aside"] as const;
+const GROUPS = ["waiting", "review", "unread", "working", "idle", "aside"] as const;
 
 type Group = (typeof GROUPS)[number];
 
 const groupLabel: Record<Group, string> = {
   waiting: "Waiting on you",
   review: "Ready for review",
+  unread: "Unread messages",
   working: "Working",
   idle: "Idle",
   aside: "Reminder set",
@@ -131,17 +132,21 @@ const groupOf = (thread: ThreadSummary, queue: Merges["queue"]): Group => {
 
   if (thread.reminder?.due === true) return "waiting";
 
-  return thread.state === "Working" ||
+  if (
+    thread.state === "Working" ||
     thread.state === "Landing" ||
     queue.some((item) => item.threadId === thread.id)
-    ? "working"
-    : "idle";
+  )
+    return "working";
+
+  return isUnread(thread, queue) ? "unread" : "idle";
 };
 
 /** Merges that broke the default branch, and no thread reverts them yet. */
 const brokenOf = (merges: Merges) =>
   merges.records.filter((record) => isBroken(record) && record.revertThreadId === null);
 
+/** What the person has to do, and what they only have to read. */
 const NEED_YOU: ReadonlySet<Group> = new Set(["waiting", "review"]);
 
 /** How many things in this project wait for the person: the rule of the inbox. */
@@ -152,6 +157,10 @@ export const needYou = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =
       thread.state !== "Resolved" &&
       NEED_YOU.has(groupOf(thread, merges.queue)),
   ).length + brokenOf(merges).length;
+
+/** How many answers in this project nobody has read. They ask for nothing. */
+export const unreadIn = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
+  threads.filter((thread) => thread.kind === "worker" && isUnread(thread, merges.queue)).length;
 
 const saved = Command.match({
   onSuccess: () => PanelMessage.Saved({ error: null }),
@@ -221,7 +230,7 @@ interface Shown {
   readonly renaming: { readonly threadId: string; readonly name: string } | null;
 }
 
-/** What the thread needs from the person, or does now. */
+/** What the thread needs from the person, does now, or said in an answer to read. */
 const lineOf = (thread: ThreadSummary, { held, queue }: Merges) => {
   if (thread.state === "WaitingOnYou") return thread.ask?.text ?? thread.waitingReason;
 
@@ -231,6 +240,7 @@ const lineOf = (thread: ThreadSummary, { held, queue }: Merges) => {
     queue.find((item) => item.threadId === thread.id)?.note ??
     held.find((item) => item.threadId === thread.id)?.reason ??
     thread.doing ??
+    (isUnread(thread, queue) ? thread.report?.summary : null) ??
     null
   );
 };
@@ -776,7 +786,9 @@ export const ThreadsPanel = Html.component({
         );
 
         const broken = brokenOf(merges);
-        const names = model.filter === "waiting" ? (["waiting", "review"] as const) : GROUPS;
+
+        const names =
+          model.filter === "waiting" ? (["waiting", "review", "unread"] as const) : GROUPS;
 
         const parts = names.flatMap((name): ReadonlyArray<View.Content<Msg, never>> => {
           const list = inGroup.get(name) ?? [];

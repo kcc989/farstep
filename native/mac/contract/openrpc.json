@@ -5576,6 +5576,21 @@
                 ],
                 "additionalProperties": false
               },
+              "unread": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
               "attachmentsHidden": {
                 "type": "boolean"
               },
@@ -6800,6 +6815,21 @@
                 ],
                 "additionalProperties": false
               },
+              "unread": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
               "attachmentsHidden": {
                 "type": "boolean"
               },
@@ -7710,6 +7740,56 @@
                   "ref",
                   "threads",
                   "later",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "unread": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "threadId",
+                  "title",
+                  "text",
                   "at"
                 ],
                 "additionalProperties": false
@@ -10874,6 +10954,21 @@
                       ],
                       "additionalProperties": false
                     },
+                    "unread": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
                     "attachmentsHidden": {
                       "type": "boolean"
                     },
@@ -13707,6 +13802,21 @@
                           ],
                           "additionalProperties": false
                         },
+                        "unread": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
                         "attachmentsHidden": {
                           "type": "boolean"
                         },
@@ -16537,6 +16647,21 @@
                         ],
                         "additionalProperties": false
                       },
+                      "unread": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
                       "attachmentsHidden": {
                         "type": "boolean"
                       },
@@ -17324,6 +17449,25 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "read",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -17337,6 +17481,21 @@
         "properties": {
           "threadId": {
             "type": "string"
+          },
+          "read": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
           }
         },
         "required": [
@@ -29625,6 +29784,21 @@
               ],
               "additionalProperties": false
             },
+            "unread": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
             "attachmentsHidden": {
               "type": "boolean"
             },
@@ -34386,6 +34560,21 @@
                   "due"
                 ],
                 "additionalProperties": false
+              },
+              "unread": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
               },
               "attachmentsHidden": {
                 "type": "boolean"

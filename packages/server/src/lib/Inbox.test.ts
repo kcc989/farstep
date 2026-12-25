@@ -285,3 +285,33 @@ it("shows the history of projects and threads that the person can still open", (
   expect(Inbox.historyOf(ended, new Map([["a", []]]))).toEqual([]);
   expect(Inbox.historyOf(ended, new Map())).toEqual([]);
 });
+
+it("lists an unread answer apart from what needs the person, and only when it needs nothing", () => {
+  const report = {
+    outcome: "done" as const,
+    summary: "It works.",
+    branch: null,
+    prUrl: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  const sources = [
+    source("a", [
+      thread("read", "Idle", { report }),
+      thread("old", "Idle", { report, unread: 3 }),
+      thread("new", "Idle", { report, unread: 7 }),
+      // These are in the list already, or not at rest.
+      thread("asks", "WaitingOnYou", { waitingReason: "Which one?", unread: 4 }),
+      thread("done", "ReadyForReview", { changes: [change], unread: 4 }),
+      thread("works", "Working", { unread: 4 }),
+      thread("aside", "Idle", { reminder: { at: 90, due: false }, unread: 4 }),
+      thread("closed", "Resolved", { unread: 4 }),
+    ]),
+  ];
+
+  expect(Inbox.unreadOf(sources).map(({ threadId }) => threadId)).toEqual(["new", "old"]);
+  expect(Inbox.unreadOf(sources)[0]).toMatchObject({ projectId: "a", text: "It works.", at: 7 });
+  expect(items(sources).map(({ threadId }) => threadId)).toEqual(["asks", "done"]);
+});

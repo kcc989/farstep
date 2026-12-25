@@ -2,7 +2,7 @@ import type { AskChoice } from "@farstep/contract/Ask";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { Inbox, InboxGroup, InboxItem, InboxPast } from "@farstep/contract/Inbox";
+import type { Inbox, InboxGroup, InboxItem, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -18,6 +18,7 @@ import {
   ListInboxHistory,
   ListProjects,
   QueueMerge,
+  ReadThread,
   RemindThread,
   ResumeThread,
   SetInboxLater,
@@ -58,6 +59,7 @@ const InboxMessage = UiSchema.TaggedEnum({
   },
   TriedAgain: { ...Item, threadId: Schema.String },
   FinishedReminder: { ...Item, threadId: Schema.String },
+  MarkedRead: { ...Item, threadId: Schema.String, at: Schema.Number },
   ClickedLater: { ...Item, later: Schema.Boolean },
   Dismissed: Item,
   PickedTab: { tab: Schema.Literals(["open", "history"]) },
@@ -114,19 +116,21 @@ const hrefOf = (item: InboxItem) => {
 };
 
 /** Beside the list where there is room; else the link works as any other. */
-const opens =
-  (item: InboxItem, changes = false) =>
+const opensThread =
+  (projectId: string, threadId: string, changes = false) =>
   (press: Html.PointerPayload) =>
-    item.threadId === null ||
-    item.kind === "signin" ||
-    item.kind === "edit" ||
     press.meta ||
     press.ctrl ||
     press.shift ||
     press.alt ||
     !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
       ? undefined
-      : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId, changes });
+      : InboxMessage.Opened({ projectId, threadId, changes });
+
+const opens = (item: InboxItem, changes = false) =>
+  item.threadId === null || item.kind === "signin" || item.kind === "edit"
+    ? () => undefined
+    : opensThread(item.projectId, item.threadId, changes);
 
 /** The thread can be open beside the list already: then a press goes to its end, or to its diff. */
 const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
@@ -290,8 +294,8 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
   }
 };
 
-const lead = (h: H, item: InboxItem, project: Project | undefined) => {
-  if (item.kind === "signin" || item.kind === "broken")
+const lead = (h: H, item: Pick<InboxItem, "kind"> | null, project: Project | undefined) => {
+  if (item?.kind === "signin" || item?.kind === "broken")
     return h.span.class("inbox-lead danger").children(icon(h, "failed", 18, 2));
 
   return project === undefined || project.kind === "conversation"
@@ -386,6 +390,50 @@ const row = (
           : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
       ),
       h.div.class("inbox-actions").children(putAway(h, item), actions),
+    );
+};
+
+/** An unread answer goes from the list at once too, when the person marks it. */
+const unreadKey = ({ at, threadId }: InboxUnread) => ({
+  id: `unread:${threadId}`,
+  version: String(at),
+});
+
+/** An answer to read. It asks for nothing, so its one button only takes it away. */
+const unreadRow = (
+  h: H,
+  unread: InboxUnread,
+  project: Project | undefined,
+  shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
+) => {
+  const { at, projectId, text, threadId, title } = unread;
+  const key = unreadKey(unread);
+
+  return h.li
+    .key(key.id)
+    .class("inbox-item", shown.open && "inbox-open")
+    .children(
+      lead(h, null, project),
+      h.div.class("inbox-text").children(
+        h.div.class("inbox-head").children(
+          h.a
+            .class("inbox-title")
+            .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
+            .attr("aria-current", shown.open ? "true" : undefined)
+            .on("click", opensThread(projectId, threadId), { preventDefault: true })
+            .children(title),
+          h.span
+            .class("inbox-from")
+            .children(`${project === undefined ? "" : `${project.name} · `}${ago(at, shown.now)}`),
+        ),
+        text === null ? null : h.p.class("inbox-reason").children(text),
+        shown.error === null
+          ? null
+          : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
+      ),
+      h.div
+        .class("inbox-actions")
+        .children(button(h, "Mark as read", InboxMessage.MarkedRead({ ...key, threadId, at }))),
     );
 };
 
@@ -556,6 +604,10 @@ export const InboxPage = Html.component({
         $.evolve(gone($.model.answered, { id, version })).run(
           RemindThread.make({ threadId: ThreadId.make(threadId), at: null }).pipe(settled(id)),
         ),
+      MarkedRead: ($, { at, id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          ReadThread.make({ threadId: ThreadId.make(threadId), read: at }).pipe(settled(id)),
+        ),
       ClickedLater: ($, { id, later, version }) =>
         $.evolve({ error: null }).run(SetInboxLater.make({ id, version, later }).pipe(settled(id))),
       Dismissed: ($, { id, version }) =>
@@ -619,13 +671,13 @@ export const InboxPage = Html.component({
         onInitial: () => h.p.class("muted").children("Loading"),
         onFailure: () => h.p.class("muted").children("The inbox could not be loaded."),
         onSuccess: ({ value }) => {
-          const items = value.items.filter(
-            (item) =>
-              !model.answered.some(
-                (done) =>
-                  done.id === item.id && done.version === item.version && now - done.at < ANSWER_MS,
-              ),
-          );
+          const stays = ({ id, version }: { readonly id: string; readonly version: string }) =>
+            !model.answered.some(
+              (done) => done.id === id && done.version === version && now - done.at < ANSWER_MS,
+            );
+
+          const items = value.items.filter(stays);
+          const unread = (value.unread ?? []).filter((one) => stays(unreadKey(one)));
 
           const inGroup = (name: InboxGroup) =>
             items.filter((item) => item.group === name && !item.later);
@@ -694,7 +746,21 @@ export const InboxPage = Html.component({
           });
 
           return h.div.class("inbox-groups").children(
-            main.length === 0 ? nothing(h, value) : main,
+            main.length === 0 && unread.length === 0 ? nothing(h, value) : main,
+            unread.length === 0
+              ? null
+              : h.section.key("unread").children(
+                  h.h2.class("inbox-label").children(`Unread messages · ${unread.length}`),
+                  h.ul.class("inbox-list").children(
+                    unread.map((one) =>
+                      unreadRow(h, one, projects.get(one.projectId), {
+                        open: one.threadId === h.props.threadId,
+                        error: model.error?.id === unreadKey(one).id ? model.error.text : null,
+                        now,
+                      }),
+                    ),
+                  ),
+                ),
             folded(
               "suggested",
               groupTitle.suggested,
@@ -741,6 +807,7 @@ export const InboxPage = Html.component({
       AnswerMcpInput.layer,
       AnswerApproval.layer,
       QueueMerge.layer,
+      ReadThread.layer,
       AnswerBrokenMerge.layer,
       DecideAgentEdit.layer,
       SetInboxLater.layer,

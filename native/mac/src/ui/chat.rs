@@ -240,16 +240,18 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool)
     let pages = page::tabs(s);
     // Pages make the row long: on a narrow panel only the tab on show keeps its name.
     let short = !pages.is_empty() && width < 502.0;
-    let waiting = super::threads::need_you(s);
-    let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
+    let (waiting, unread) = (super::threads::need_you(s), super::threads::unread_in(s));
+    // Gray: to read, and nothing to do.
+    let counts = [(waiting, p.signal.c(), p.sheet.c()), (unread, p.sunken.c(), p.ink2.c())];
+    let tab = |glyph, text: &str, on: bool, counts: &[(usize, rune::Color, rune::Color)]| {
         let t = bar_tab(p, 32.0, on)
             .child(icon(glyph, 15.0, p.ink.c()))
             .children((on || !short).then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink.c())))
-            .children(count.map(|count| {
-                row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.signal.c()).child(label(
+            .children(counts.iter().filter(|(count, ..)| *count > 0).map(|&(count, fill, ink)| {
+                row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(fill).child(label(
                     count.to_string(),
                     sans(tokens::TYPE_MICRO, 17.0, 600.0),
-                    p.sheet.c(),
+                    ink,
                 ))
             }));
         if short { t.help(text) } else { t }
@@ -265,24 +267,24 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool)
         .border_sides([0.0, 0.0, 1.0, if over { 0.0 } else { 1.0 }], p.bar_line.c())
         .border_layout()
         .child(
-            tab(&icons::THREADS, "Threads", !context && !issues && page.is_none(), (waiting > 0).then_some(waiting))
+            tab(&icons::THREADS, "Threads", !context && !issues && page.is_none(), &counts)
                 .key("tab-threads")
                 .on_press(move |s: &mut State| {
                     back(s);
                     crate::context::show_threads(s);
                 }),
         )
-        .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(move |s: &mut State| {
+        .child(tab(&icons::REPORT, "Issues", issues, &[]).key("tab-issues").on_press(move |s: &mut State| {
             back(s);
             crate::issues::show(s);
         }))
-        .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(move |s: &mut State| {
+        .child(tab(&icons::BOOK, "Context", context, &[]).key("tab-context").on_press(move |s: &mut State| {
             back(s);
             crate::context::show(s);
         }))
         .children(pages.iter().map(|known| {
             let id = known.artifact_id.clone();
-            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), None).key(format!("tab-page-{id}")).on_press(
+            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), &[]).key(format!("tab-page-{id}")).on_press(
                 move |s: &mut State| {
                     back(s);
                     page::show(s, id.clone());
@@ -313,13 +315,16 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool)
         })
 }
 
-/// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner.
+/// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner,
+/// a gray one that there is only something to read.
 fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
-    let dot = hidden && super::threads::need_you(s) > 0;
+    let needs = super::threads::need_you(s) > 0;
+    let dot = hidden && (needs || super::threads::unread_in(s) > 0);
     icon_button(p, &icons::PANEL_RIGHT)
         .children(dot.then(|| {
-            el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)
+            let fill = if needs { p.signal.c() } else { p.ink3.c() };
+            el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill).pin(None, Some(7.0), Some(6.0), None)
         }))
         .help(if hidden { "Open the side panel" } else { "Close the side panel" })
         .key("panel-toggle")

@@ -10,7 +10,7 @@ use crate::app::{GENERAL_SCOPE, Route, State, ago};
 use crate::beside::{go, on_side, open_changes, open_thread};
 use crate::generated::contract::{
     AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxChangeTone, InboxGroup, InboxItem,
-    InboxKind, InboxPast, Project, ThreadAsk, ThreadAskKind,
+    InboxKind, InboxPast, InboxUnread, Project, ThreadAsk, ThreadAskKind,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -167,8 +167,14 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
 }
 
 fn lead(p: &Palette, item: &InboxItem, project: Option<&Project>) -> El {
+    if matches!(item.kind, InboxKind::Signin | InboxKind::Broken) {
+        return el().size(18.0, 21.0).center().child(icon(&icons::FAILED_W2, 18.0, p.danger.c()));
+    }
+    place_mark(p, project)
+}
+
+fn place_mark(p: &Palette, project: Option<&Project>) -> El {
     let glyph = match project {
-        _ if matches!(item.kind, InboxKind::Signin | InboxKind::Broken) => icon(&icons::FAILED_W2, 18.0, p.danger.c()),
         None => icon(&icons::GEAR, 18.0, p.ink3.c()),
         Some(project) if is_chat(project) => icon(&icons::THREADS, 18.0, p.ink3.c()),
         Some(project) => project_icon(p, project, 18.0),
@@ -204,20 +210,25 @@ fn detail_of(ask: &ThreadAsk) -> Option<&String> {
 
 /// `.inbox-head`: the title of an item, its place and its time.
 fn head(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, at: f64) -> El {
+    let general = item.project_id == GENERAL_SCOPE;
+    headline(s, p, &item.title, project, general, at)
+}
+
+fn headline(s: &State, p: &Palette, title: &str, project: Option<&Project>, general: bool, at: f64) -> El {
     let place = match project {
-        _ if item.project_id == GENERAL_SCOPE => "All projects",
+        _ if general => "All projects",
         Some(project) => project.name.as_str(),
         None => "",
     };
     let when = ago(at, s.now);
     // A chat has one name: it is the title already.
-    let from = if place.is_empty() || place == item.title { when } else { format!("{place} · {when}") };
+    let from = if place.is_empty() || place == title { when } else { format!("{place} · {when}") };
     row()
         .w_full()
         .gap(8.0)
         .flex_wrap()
         .items_center()
-        .child(label(&item.title, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap())
+        .child(label(title, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap())
         .child(label(from, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
 }
 
@@ -445,6 +456,44 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
     if opened { line.fill(p.sunken.c()) } else { line }
 }
 
+/// An answer to read. It asks for nothing, so its one button only takes it away (`unreadRow`).
+fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
+    let project = s.data.projects.iter().find(|project| project.id == one.project_id);
+    let (id, _) = inbox::unread_key(&one.thread_id, one.at);
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let failed = s.inbox.failed.as_ref().filter(|(failed, _)| *failed == id);
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .gap(3.0)
+        .child(headline(s, p, &one.title, project, false, one.at.0))
+        .children(one.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(failed.map(|(_, reason)| text(reason, p.danger.c())));
+    let main = row().w_full().gap(14.0).items_start().child(place_mark(p, project)).child(words);
+    let (thread_id, at) = (one.thread_id.clone(), one.at);
+    let read = button(p, "Mark as read", false, 32.0)
+        .key(format!("inbox-{id}-read"))
+        .on_press(move |s: &mut State| inbox::read_answer(s, thread_id.clone(), at));
+    let body = if shown.narrow {
+        col().w_full().gap(12.0).child(main).child(row().w_full().pl(32.0).child(read))
+    } else {
+        let main = col().grow(1.0).flex_basis(0.0).min_w(0.0).child(main);
+        row().w_full().gap(14.0).items_center().child(main).child(read)
+    };
+    let (project_id, thread_id, room) = (one.project_id.clone(), one.thread_id.clone(), shown.room);
+    let line = col()
+        .key(format!("inbox-{id}"))
+        .w_full()
+        .py(14.0)
+        .px(12.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .hover_group()
+        .child(body)
+        .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()));
+    if shown.open == Some(one.thread_id.as_str()) { line.fill(p.sunken.c()) } else { line }
+}
+
 fn many(count: f64, what: &str) -> String {
     format!("{count} {what}{}", if count == 1.0 { "" } else { "s" })
 }
@@ -512,7 +561,12 @@ pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>
     );
     let later = items.iter().copied().filter(|item| item.later && item.dismissed.is_none()).collect();
     let later = folded("inbox-later", "Later", later, s.inbox.later, |s| s.inbox.later = !s.inbox.later);
-    let none = main.is_empty().then(|| match (&s.inbox.now, s.data.loaded) {
+    let unread = inbox::unread(s);
+    let to_read = (!unread.is_empty()).then(|| {
+        let title = row().pb(10.0).child(head(format!("Unread messages · {}", unread.len())));
+        col().w_full().child(title).children(unread.iter().map(|one| unread_row(s, p, one, shown)))
+    });
+    let none = (main.is_empty() && to_read.is_none()).then(|| match (&s.inbox.now, s.data.loaded) {
         (Some(_), _) => nothing(s, p),
         (None, false) => label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()),
         (None, true) => label("The inbox could not be loaded.", sans(14.0, 21.0, 400.0), p.ink3.c()),
@@ -520,7 +574,7 @@ pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>
     let groups = if s.inbox.history {
         history(s, p, &items, shown)
     } else {
-        col().w_full().gap(32.0).children(none).children(main).children(suggested).children(later)
+        col().w_full().gap(32.0).children(none).children(main).children(to_read).children(suggested).children(later)
     };
     let title = label("Inbox", sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c());
     let tabs = segmented(p, &[(false, "Open"), (true, "History")], s.inbox.history, inbox::show_history);
