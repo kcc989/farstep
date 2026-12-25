@@ -76,7 +76,8 @@ const NO_WORKSPACE = `# Tools
 This chat has no workspace: you cannot run commands, open repositories or change files here. Use the tools you have, such as web search and connected servers. When something needs a workspace, say so; never act as if you did it.`;
 
 const WORKSPACE = `# Tools
-You have a workspace: a Linux container where you can run commands and keep files while you work. Run independent tool calls at the same time.`;
+You have a workspace: a Linux container where you can run commands and keep files while you work. Run independent tool calls at the same time.
+When a command in the background can take more than 10 minutes, set its \`timeout\` to the longest that the tool allows. Else the tool stops it early.`;
 
 const READ_ONLY = `# Tools
 You have a workspace with the code: a Linux container where you can read and search files under /workspace, with absolute paths. You cannot run commands or change files. Run independent tool calls at the same time.`;

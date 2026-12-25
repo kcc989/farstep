@@ -12,7 +12,13 @@ const bash = (command, background) => ({
   type: "tool_use",
   id: `toolu_${Date.now()}`,
   name: "Bash",
-  input: { command, description: "Wait", run_in_background: background },
+  input: {
+    command,
+    description: "Wait",
+    run_in_background: background,
+    // Claude Code stops a command in the background after 10 minutes when it gets no time.
+    timeout: background ? 7_200_000 : 120_000,
+  },
 });
 
 /** What the model says to all that came after its last words. */

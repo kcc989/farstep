@@ -234,7 +234,8 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   stays up: 6 hours at most when the agent waits for it. After work that was reported as done nobody
   waits, so then it is 2 hours when it uses the processor, else 30 minutes. The platform forgets a
   container's idle time when its Durable Object restarts, so the thread sets it again each time it
-  starts (`Box.keepUp`). A stop ends the command,
+  starts (`Box.keepUp`). Claude Code has its own limit for one command in the background: 10 minutes,
+  or the `timeout` that the agent sets, up to 2 hours. A stop ends the command,
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
