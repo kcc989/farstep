@@ -108,6 +108,13 @@ const FLOWS = {
     shows: "Import a title with a comma",
     size: "1440x1000",
   },
+  // The thread's name in the bar of a reviewer leads up to the thread.
+  "reviewer-up": { scene: "verifier", shows: "Reply to this thread" },
+  "reviewer-up-beside": {
+    scene: "chat",
+    shows: "Import a title with a comma",
+    size: "1440x1000",
+  },
   // A thread with two changes, on the tab of the second one's reviewer: its card and the tab
   // Changes open the change that this reviewer read.
   "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },

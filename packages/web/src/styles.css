@@ -732,6 +732,39 @@ button.side-row {
   white-space: nowrap;
 }
 
+/* On the tab of a reviewer, the thread is a step of the path, and the reviewer is where you are. */
+.thread-up {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.thread-up:hover {
+  color: var(--ink);
+}
+
+.thread-leaf-sep {
+  color: var(--ink-3);
+}
+
+/* The title before it gives way first. Only a name that is long itself is cut. */
+.thread-leaf {
+  overflow: hidden;
+  max-width: 33%;
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The path needs the room of the thread's state here. The thread's own tabs show it. */
+@media (width <= 1180px) {
+  .thread-title-block:has(+ .thread-leaf-sep) .pill {
+    display: none;
+  }
+}
+
 .pill {
   display: inline-flex;
   height: 24px;
@@ -7032,8 +7065,12 @@ input.search-input:focus {
 
   .thread-mobile-sub {
     display: block;
+    overflow: hidden;
+    max-width: 100%;
     color: var(--ink-3);
     font-size: var(--text-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .thread-head .spacer {
@@ -7256,7 +7293,9 @@ input.search-input:focus {
   }
 
   .crumb,
-  .crumb-sep {
+  .crumb-sep,
+  .thread-leaf,
+  .thread-leaf-sep {
     display: none;
   }
 
