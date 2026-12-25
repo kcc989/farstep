@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import { isPushed, syncPush } from "./Push.ts";
 import { notifies } from "./Reading.ts";
 import * as Reveal from "./Reveal.ts";
 import * as Session from "./Session.ts";
@@ -582,7 +583,7 @@ const show = (notification: typeof NotificationSchema.Type) =>
   Effect.sync(() => {
     if (!("Notification" in globalThis) || Notification.permission !== "granted") return;
 
-    if (!notifies(notification.kind)) return;
+    if (!notifies(notification.kind) || isPushed()) return;
 
     if (document.visibilityState === "visible" && document.hasFocus()) return;
 
@@ -597,7 +598,10 @@ const show = (notification: typeof NotificationSchema.Type) =>
     });
   });
 
-/** WaitingOnYou and ReadyForReview events as system notifications; the count since load. */
+/**
+ * WaitingOnYou and ReadyForReview events as system notifications; the count since load. Where the
+ * browser has push, `sw.js` shows them, also while no page is open.
+ */
 export class NotificationFeed extends Query.StreamService<NotificationFeed>()(
   "farstep/NotificationFeed",
   { success: Schema.Number },
@@ -607,7 +611,8 @@ export class NotificationFeed extends Query.StreamService<NotificationFeed>()(
       const client = yield* ApiClient;
 
       return () =>
-        client.WatchNotifications().pipe(
+        Stream.fromEffectDrain(Effect.forkDetach(syncPush)).pipe(
+          Stream.concat(client.WatchNotifications()),
           Stream.tap(show),
           Stream.retry(Schedule.spaced("5 seconds")),
           Stream.orDie,

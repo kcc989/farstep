@@ -61,6 +61,7 @@ import {
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { entryOf } from "../packages/server/src/lib/Changelog.ts";
+import { newPushKey } from "../packages/server/src/lib/WebPush.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -172,6 +173,7 @@ import {
   withChanges,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2449,6 +2451,9 @@ new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui
 </script></body></html>`;
 
 const notifications: Array<Notification> = [];
+
+/** A browser can subscribe with it, but the sample data sends nothing. */
+const pushKey = newPushKey();
 
 /* ---------- Live events ---------- */
 
@@ -6528,6 +6533,13 @@ Bun.serve({
     // Carry the sign-in to another address (here: any).
     if (url.pathname === "/sign-in-code" && request.method === "POST")
       return withCors(Response.json({ code: "dev" }));
+
+    if (url.pathname === PUSH_PATH)
+      return withCors(
+        request.method === "POST"
+          ? new Response(null, { status: 204 })
+          : Response.json({ publicKey: (await pushKey).publicKey }),
+      );
 
     const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
 

@@ -295,7 +295,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -441,6 +441,7 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "rune",
+ "rune-notify",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -1731,6 +1732,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=cd842ba4d8ebfe06e99ce02c7d44a562d170eea7#cd842ba4d8ebfe06e99ce02c7d44a562d170eea7"
 dependencies = [
  "rune-alloc",
+]
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=cd842ba4d8ebfe06e99ce02c7d44a562d170eea7#cd842ba4d8ebfe06e99ce02c7d44a562d170eea7"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]

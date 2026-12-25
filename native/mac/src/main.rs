@@ -44,6 +44,7 @@ mod memory;
 mod merging;
 mod model_menu;
 mod models;
+mod notices;
 mod page;
 mod plugins;
 mod preview;
@@ -410,6 +411,9 @@ fn main() -> std::process::ExitCode {
         transcripts::keep_all(s);
         update::on_quit(s);
     });
+    // While its windows are closed the app stays in the Dock, so that it can still notify.
+    let app = app.keep_running();
+    notices::listen(app.handle());
     match update::first_place() {
         Some(place) => app.window_placement(place),
         None => app,

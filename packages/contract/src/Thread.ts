@@ -828,6 +828,23 @@ export const Notification = Schema.Struct({
 
 export type Notification = typeof Notification.Type;
 
+/**
+ * Notifications while Farstep is closed. GET answers the key that a browser or phone subscribes
+ * with, POST saves where this one gets them. A route and not a call of the `Api` group: only the web
+ * app uses it, and the group has as many calls as TypeScript can check.
+ */
+export const PUSH_PATH = "/push";
+
+export const PushKeyAnswer = Schema.Struct({ publicKey: Schema.String });
+
+/** What the browser's `PushSubscription` holds, and what this device wants to hear of. */
+export const PushSubscriptionBody = Schema.Struct({
+  endpoint: Schema.String,
+  p256dh: Schema.String,
+  auth: Schema.String,
+  kinds: Schema.Array(Notification.fields.kind),
+});
+
 /** A read-only link to one thread. Anyone with the link sees the thread up to `upTo`. */
 export const ThreadShare = Schema.Struct({
   token: Schema.String,
