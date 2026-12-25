@@ -183,6 +183,7 @@ const review = async (item: Case, model: string) => {
         title: item.title,
         answer: null,
         previous: null,
+        cutShort: false,
       },
     );
 
