@@ -32,6 +32,12 @@ export const stagesIn = (prefix: string, names: ReadonlyArray<string>) => {
   return [...new Set(stages)].toSorted();
 };
 
+/** Whether this is the address of a test deployment's server. */
+export const isTestApi = (url: string) =>
+  /^https:\/\/[a-z0-9-]+-api-test-[0-9a-z]{5}-[0-9a-f]{4}-[a-z0-9]+\.[a-z0-9-]+\.workers\.dev$/.test(
+    url,
+  );
+
 /**
  * Whether a resource belongs to this test deployment. The whole stage name must be there: what
  * matches is deleted, and another test deployment differs in a letter or two.
@@ -47,6 +53,8 @@ const Check = Schema.Struct({
     "vault",
     "preview",
     "copies",
+    "rewind",
+    "ready",
     "flow",
     "speed",
     "signin",
@@ -64,7 +72,7 @@ const Check = Schema.Struct({
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
-/** Those that run when none is named. `artifacts` is not here: a model writes pages for minutes. */
+/** Those that run when none is named. `artifacts` and `rewind` are not here: they need a model. */
 const CHECKS: ReadonlyArray<typeof Check.Encoded> = [
   { name: "smoke" },
   { name: "probe", optional: true },

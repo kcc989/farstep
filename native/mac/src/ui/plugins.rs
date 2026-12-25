@@ -1,11 +1,11 @@
 //! Plugins (`Plugins.ts`): everything that adds to what agents can do, of the person or as one
 //! project uses it. A normal page, not a section of Settings.
 
-use rune::{El, PopupMenu, Tx, col, el, row};
+use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
 use super::general::select_box;
-use super::mcp::{events, monogram, short_url, status_text};
+use super::mcp::{monogram, short_url, status_text};
 use super::parts::{icon, label, list_box, page_head, quiet_button, segmented, settings_scroll};
 use super::{edits, mcp, skills};
 use crate::app::{Route, State};
@@ -14,6 +14,7 @@ use crate::generated::contract::{McpConnection, McpConnectionStatus, McpGatewayS
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::plugins::{self, Part};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// The scope picker's row for the person's own page.
@@ -34,10 +35,15 @@ fn scope(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
         let shown = |project: &&Project| project.kind != Some(Some(ProjectKind::Conversation)) || project.id == chosen;
         let mut items = vec![(ALL.to_owned(), "All projects".to_owned())];
         items.extend(s.data.projects.iter().filter(shown).map(|project| (project.id.clone(), project.name.clone())));
-        tx.popup_menu(PopupMenu::picker(items, &chosen), "plugins-scope", move |s: &mut State, picked, _| {
-            let Some(picked) = picked else { return };
-            go(s, Route::Plugins((picked != ALL).then(|| picked.to_owned()), part));
-        });
+        crate::select::open(
+            s,
+            tx,
+            "plugins-scope",
+            Options::new(items, chosen.as_str()),
+            move |s: &mut State, picked| {
+                go(s, Route::Plugins((picked != ALL).then(|| picked.to_owned()), part));
+            },
+        );
     }))
 }
 
@@ -100,13 +106,13 @@ pub fn connection_line(p: &Palette, connection: &McpConnection, status: String, 
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(label(monogram(&connection.name), mono(11.0, 14.0, 600.0).tracking(0.44), p.ink.c()));
+        .child(label(monogram(&connection.name), mono(tokens::TYPE_MICRO, 14.0, 600.0).tracking(0.44), p.ink.c()));
     let name = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(&connection.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-        .child(label(short_url(&connection.url), mono(12.0, 18.0, 400.0), p.ink3.c()).truncate());
+        .child(label(short_url(&connection.url), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate());
     let tint = if signal { p.signal.c() } else { p.ink2.c() };
     row()
         .w_full()
@@ -131,7 +137,7 @@ fn tool_box(p: &Palette, connection_id: &str, tool: &str, on: bool) -> El {
         .gap(8.0)
         .items_center()
         .child(mark)
-        .child(label(tool, mono(12.5, 18.75, 400.0), p.ink.c()))
+        .child(label(tool, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()))
         .key(format!("tool-{tool}"))
         .on_press(move |s: &mut State| plugins::use_tool(s, &id, &name, !on))
 }
@@ -176,8 +182,7 @@ fn uses_row(s: &State, p: &Palette, connection: &McpConnection, chosen: bool, en
         line = line.child(row().min_w(160.0).gap(8.0).justify_end().items_center().children(choose).child(flip));
     }
     let picked = entry.filter(|_| open).map(|entry| tools(p, connection, entry));
-    let listed = (on && active).then(|| events(s, p, &connection.id)).flatten();
-    let under = [picked, listed].into_iter().flatten().map(|part| col().w_full().pl(48.0).child(part));
+    let under = picked.map(|part| col().w_full().pl(48.0).child(part));
     col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0).child(line).children(under)
 }
 

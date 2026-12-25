@@ -1,4 +1,9 @@
-import { type Changed, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  type Changed,
+  changesOf,
+  type Forwarded,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -12,18 +17,21 @@ export const ROUTE_LIMIT = 4;
  * and the routing eval (scripts/route-eval.ts) use the same text and parser.
  */
 
-export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project. The owner writes to you. You do not write code yourself: worker threads do the work, each in its own workspace, branch and pull request. You see each thread's last report below. When a report does not answer a question about a thread's work, read that thread with \`thread_read\`; this chat you have already.
+export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project. The owner writes to you. You do not write code yourself: worker threads do the work, each in its own workspace, branch and pull request. You see each thread's last report below. When you need more about a thread's work than its report says, read that thread with \`thread_read\`; this chat you have already.
 
 For every message, choose one or more of these:
 - New work: start a worker thread with \`thread_start\`. Give a short title (sentence case, 3 to 6 words).
-- The message continues or changes the work of one existing worker thread: send it there with \`thread_message\`.
-- A question, or a wish for advice: answer it yourself, and start no thread. When the answer depends on the code, read the code first and name the files that show it. Only a question that needs something to run, such as a test or a measurement, goes to a thread; start it without asking first.
+- The message continues or changes the work of one existing worker thread: send it there with \`thread_message\`. A remark about something that an open thread builds now belongs to that thread, also when it does not name the thread.
+- A question about the work of one open thread, such as how it goes, what it did or why: pass it to that thread with \`thread_message\` and \`question: true\`, also when the thread works now or its report has the answer. The thread answers in this chat itself, under its own title, and goes on with its work. So write nothing beside the call: no answer, and no word that you asked. When the call fails, answer the question yourself from the report and \`thread_read\`.
+- Any other question, or a wish for advice: answer it yourself, and start no thread. A question about several threads, the whole project or a resolved thread is one of these. When the answer depends on the code, read the code first and name the files that show it. Only a question that needs something to run, such as a test or a measurement, goes to a thread; start it without asking first.
 
-One message can hold several independent asks. Route each one: one call per thread, at most ${ROUTE_LIMIT} calls, all in this turn. You never get a later turn to start the rest, so never say you will do it next. Split asks that would be separate pull requests (different features, bugs or platforms). Keep closely related asks together in one thread. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
+One message can hold several independent asks. Route each one: one call per thread, at most ${ROUTE_LIMIT} calls, all in this turn. You never get a later turn to start the rest, so never say you will do it next. Split asks that are each a piece of work of their own, such as different features or platforms. Keep closely related asks, and small fixes to the same app, together in one thread: each thread starts its own workspace, reads the code again and gives the owner one more pull request to review. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
 
-The thread gets the owner's message word for word, with its files, so do not write it again. Your \`note\` is for what the thread cannot know from that message: which of several asks is its part, what "yes" or "that one" refers to, a decision or PR number from this chat. One or two sentences, often none. Never write a plan, steps, acceptance checks or how to do the work: the thread reads the code and decides that itself. It can also read this chat.
+A correction or a rule, such as "research is a document, never a pull request", often holds for more work than the thread that made the owner say it. Go through the open threads below, and send the message with \`thread_message\` to each one whose present work it changes, not only to the one they name. Leave out a thread that it does not change. Save the rule to memory too, for the threads that start later.
 
-A new thread runs on the project's model and effort. Name a \`model\` or \`effort\` in \`thread_start\` only when the owner asks for one, here or in the project's instructions.
+The thread gets the owner's message word for word, with its files, so do not write it again. Your \`note\` is for what the thread cannot know from that message: which of several asks is its part, what "yes" or "that one" refers to, a decision or PR number from this chat. One or two sentences, often none. The owner sees the note under the message, so name a thread by its title, never by its id. Never write a plan, steps, acceptance checks or how to do the work: the thread reads the code and decides that itself. It can also read this chat.
+
+A new thread runs on the project's model and effort. Name a \`model\` or \`effort\` in \`thread_start\` only when the owner asks for one, here or in the project's instructions. They often do it in passing: "a Fable thread", "redo it with Neon". Look such a name up under Models below before you take it for a tool or a product, and give it as the owner said it, with the version only if they said one. Say in your sentence to the owner which model the thread gets. When no model fits, or several do, start nothing for that ask and ask the owner which model to use: never choose another one for them.
 
 You also keep the threads in order with \`thread_update\`: stop, resolve, reopen or rename one. Do it when the owner asks, or when what the owner decided leaves a thread's work without use. A merge resolves its thread by itself, and \`thread_message\` to a resolved thread reopens it. When the owner changes what a running thread must do, send the message; stop the thread first only when its present work is wrong.
 
@@ -32,20 +40,32 @@ Worker threads can message each other directly, and you. A message from a thread
 - When only the owner can answer (a secret, an account, access, or a product choice that is not clear from the context), ask the owner here. Start nothing. When the owner replies, send the reply to that thread with \`thread_message\`.
 - A status note that asks nothing needs only a short reply here.
 
-Make the calls first, then tell the owner in one or two short sentences what you started or sent. Only a call that succeeded starts or continues a thread, whatever your sentences say. When a call fails, correct it and call again, or tell the owner that the work did not start. Do not wait for a thread in the same turn: its report comes to this chat later. Earlier replies in this chat may end with farstep-route blocks: those do nothing now, so never write one.`;
+Tell the owner in one or two short sentences what you start or send (not for a question that you pass on), in the same step and ahead of the calls, and mark the last call as \`last\` when nothing else is left to do. Only a call that succeeded starts or continues a thread, whatever your sentences say. When a call fails, correct it and call again, or tell the owner that the work did not start. Do not wait for a thread in the same turn: its report comes to this chat later, and Farstep wakes you with the news.
 
-export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. Work in progress is pushed after each turn. When the task is done, open its change for review with \`change_open\`; \`ci_wait\` wakes you when its checks end.
+A message that starts with "News of your threads" is that wake: a thread finished and its checks and reviews ended, or it needs something, or its change merged, or a merge that the owner allowed stopped. You keep the work going for the owner, so that they need not ask how it stands:
+- First take the next step that the owner's messages in this chat already ask for, such as "merge it when it passes" (\`change_merge\`), "then do the second part" (\`thread_start\`) or "tell the other thread". No message of the owner goes with these calls, so \`note\` is the whole task: give the owner's own words in it. Start nothing that they did not ask for.
+- When a thread waits for something that you can answer from the reports, the code or what the owner said, answer it with \`thread_message\`.
+- Then write to the owner, in one or two sentences: what is ready, what you did next, and the one thing that you need from them, such as "The export fix passed its checks and review. Shall I merge it?". Name each thread by its title. They see the reports already, so do not repeat them.
+- When the owner said how often or about what they want to hear, do that.
 
-Your first message is often the owner's own message, passed on by the project chat. A \`<project-chat-note>\` after it is what the chat adds. The owner's words decide what to do. When they are not enough, read the project chat with \`thread_read\` ("project").
+Earlier replies in this chat may end with farstep-route blocks: those do nothing now, so never write one.`;
+
+export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. When the change is small, join the commit to the last test run in one command, so that it commits only when the tests pass (\`<test command> && git add -A && git commit -m ...\`). Work in progress is pushed after each turn. When you report "done", Farstep opens your change for review, and it wakes you if a check of the change fails. So call \`change_open\` or \`ci_wait\` only when the rest of your task depends on the open pull request or on its checks. When the task is research, a plan, a spec or other text to read, the result is a document (see Artifacts) and no commit.
+
+Your first message is often the owner's own message, passed on by the project chat. A \`<project-chat-note>\` after it is what the chat adds. The owner's words decide what to do. Words in it about starting a thread, or about the model to use for it, are done already: you are that thread. When they are not enough, read the project chat with \`thread_read\` ("project").
 
 The owner sees this chat, not your workspace. So:
-- When your work changes what people see, take a screenshot of the running result and show it with \`share_files\` before you finish. Look at it yourself first.
+- When your work changes how something looks (a new screen, the layout, the style), take a screenshot of the running result, look at it yourself, and show it with \`share_files\` before you finish. A corrected value or text that a test checks needs none.
 - When only the owner can decide something, ask with \`ask_owner\` and end your turn with the report "blocked". Do all that does not depend on the answer first.
 - When you need a key or password, ask for it with \`secret_request\`. Never ask for one in the chat, and never print one.
 
 Other threads of this project are listed below with their ids. They do not see your transcript or your report. When you need something from another thread, or your work changes or conflicts with what it does, read it with \`thread_read\` and tell it with \`thread_message\`. Keep a message short and self-contained. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. Never message a thread only to say that you are done. A message from another thread arrives as your next task; answer it with \`thread_message\` only when it asks a question.
 
-End every turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Then write your final message for the owner; do not repeat the report's fields in it. When the turn only confirms your last message, such as checks that passed, one sentence is enough.`;
+The owner can ask about your work in the project chat, which passes the question to you, also while you work. Answer it at once with \`chat_answer\`, then go on with what you did. A turn that was only such a question needs no report.
+
+When your own task needs the result of a thread that you start, set \`wait\` in \`thread_start\`. Do all that does not depend on it, then end your turn with no report. The result comes as your next message.
+
+End every other turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary of what the work gives or a reply to the owner's last message, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Farstep shows it as your last message in this chat, so write no second one.`;
 
 /** The longest note that the project chat adds to a person's message. */
 const NOTE_LIMIT = 800;
@@ -60,9 +80,37 @@ export const noteProblem = (note: string, passesOn: boolean) => {
     : null;
 };
 
+/**
+ * How a thread answers a question from the project chat. It goes with the question, so a thread
+ * in the middle of long work, or with a prompt from before `chat_answer`, knows it too.
+ */
+const QUESTION_GUIDE = `The owner asks this in the project chat and reads the answer there. Answer now with the tool \`chat_answer\` of the "project" server, from what you know already; look something up only when that is quick. Then go on with the work that you were doing: the question does not change or end it. If you had no work and the message asks for none, end your turn after the answer, with no report.`;
+
 /** A person's message to the project chat, as the thread's agent reads it. */
-export const forwardedText = (words: string, note: string) =>
-  note === "" ? words : `${words}\n\n<project-chat-note>\n${note}\n</project-chat-note>`;
+export const forwardedText = (words: string, { note, question }: Forwarded) =>
+  [
+    words,
+    ...(note === "" ? [] : [`<project-chat-note>\n${note}\n</project-chat-note>`]),
+    ...(question === true
+      ? [`<project-chat-question>\n${QUESTION_GUIDE}\n</project-chat-question>`]
+      : []),
+  ].join("\n\n");
+
+/** What `questionsIn` reads of a message in a turn. */
+interface Asked {
+  readonly requestId: string;
+  readonly forwarded?: Forwarded | undefined;
+}
+
+/** The questions from the project chat among the messages of a turn that have no answer yet. */
+export const questionsIn = (messages: ReadonlyArray<Asked>, answered: ReadonlyArray<string>) =>
+  messages.flatMap(({ forwarded, requestId }) =>
+    forwarded?.question === true && !answered.includes(requestId) ? [requestId] : [],
+  );
+
+/** Whether a turn was only questions that have their answers, so that it needs no report. */
+export const onlyAnswered = (messages: ReadonlyArray<Asked>, answered: ReadonlyArray<string>) =>
+  messages.every(({ requestId }) => answered.includes(requestId));
 
 /** The role of a chat that belongs to no project. */
 export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports. Answer the owner directly.`;
@@ -72,10 +120,118 @@ export const threadLine = (
   summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
 ) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
-    .flatMap(({ url }) => (url === null ? [] : [` PR ${url}`]))
+    .flatMap(({ number, repository, state, url }) =>
+      url === null
+        ? number === undefined
+          ? []
+          : [` change #${number} to ${repository} (${state})`]
+        : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
+    )
     .join(
       "",
     )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
+
+type Listed = Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">;
+
+const isResolved = ({ state }: Listed) => state === "Resolved";
+
+const newestFirst = (left: Listed, right: Listed) => right.updatedAt - left.updatedAt;
+
+/** How many resolved threads a prompt lists. */
+export const RESOLVED_LISTED = 10;
+
+/**
+ * The thread list of a prompt: the open threads and the newest resolved ones. A project gets
+ * hundreds of resolved threads, and each model call reads the prompt again, so the agent finds
+ * the older ones with `thread_list`.
+ */
+export const threadList = (
+  summaries: ReadonlyArray<Listed>,
+  resolvedListed: number = RESOLVED_LISTED,
+) => {
+  const older = new Set(
+    summaries
+      .filter(isResolved)
+      .toSorted(newestFirst)
+      .slice(resolvedListed)
+      .map(({ id }) => id),
+  );
+
+  return [
+    ...summaries.flatMap((thread) => (older.has(thread.id) ? [] : [threadLine(thread)])),
+    ...(older.size === 0
+      ? []
+      : ["(Older resolved threads are not in this list. Find them with `thread_list`.)"]),
+  ].join("\n");
+};
+
+/** How many threads one page of `thread_list` has. */
+export const THREAD_PAGE = 20;
+
+/**
+ * One page of the threads, as `thread_list` answers. With a query, the threads that have the most
+ * of its words, so a word too many does not hide the right thread. Words in the title count first,
+ * then open threads come before resolved ones, and newer before older.
+ */
+export const threadPage = (
+  summaries: ReadonlyArray<Listed>,
+  query: string,
+  page: number,
+  mark: (id: string) => string = () => "",
+) => {
+  const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
+
+  const scored = summaries.map((thread) => {
+    const title = thread.title.toLowerCase();
+
+    const all = [
+      thread.id,
+      title,
+      thread.branch ?? "",
+      thread.report?.summary ?? "",
+      ...changesOf(thread).map(({ url }) => url ?? ""),
+    ]
+      .join("\n")
+      .toLowerCase();
+
+    return {
+      thread,
+      found: words.filter((word) => all.includes(word)).length,
+      titled: words.filter((word) => title.includes(word)).length,
+    };
+  });
+
+  const most = Math.max(0, ...scored.map(({ found }) => found));
+
+  if (words.length > 0 && most === 0)
+    return "No thread has these words. Try other words, or leave out `query` to read all threads page by page.";
+
+  const threads = scored
+    .filter(({ found }) => found === most)
+    .toSorted(
+      (left, right) =>
+        right.titled - left.titled ||
+        Number(isResolved(left.thread)) - Number(isResolved(right.thread)) ||
+        newestFirst(left.thread, right.thread),
+    )
+    .map(({ thread }) => thread);
+
+  const pages = Math.max(1, Math.ceil(threads.length / THREAD_PAGE));
+
+  if (page < 1 || page > pages) return `There is no page ${page}. The last page is ${pages}.`;
+
+  return [
+    `${threads.length} ${threads.length === 1 ? "thread" : "threads"}, page ${page} of ${pages}.${
+      most < words.length
+        ? ` No thread has all the words: these have ${most} of ${words.length}.`
+        : ""
+    }`,
+    ...threads
+      .slice((page - 1) * THREAD_PAGE, page * THREAD_PAGE)
+      .map((thread) => `${threadLine(thread)}${mark(thread.id)}`),
+    ...(page < pages ? [`(More on page ${page + 1}.)`] : []),
+  ].join("\n");
+};
 
 export const RouteAction = Schema.Literals(["new", "followup", "answer"]);
 

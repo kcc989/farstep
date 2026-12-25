@@ -12,28 +12,32 @@ file is silent, the Claude Code Projects design applies.
 
 ## Components
 
-| Component               | Kind                               | Role                                                                                                                                                                    |
-| ----------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Web`                   | Worker (Effect UI website)         | Serves the web client. Forwards `/rpc` to `Api` over a service binding.                                                                                                 |
-| `Api`                   | Worker                             | The one Effect RPC server for every client (web, desktop, mobile, CLI). Checks the owner token. Routes calls to Durable Objects.                                        |
-| `Project`               | Durable Object, one per project    | Standing context (instructions, memory index, repositories, environment, credential and model settings, MCP connections). Thread index and states. Notification events. |
-| `Thread`                | Durable Object, one per thread     | Transcript, queue, state, session ID. Runs the agent loop (Mode A) or drives the vendor CLI (Mode B). Owns its container.                                               |
-| `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                          |
-| `Workspace`             | Container, one per worker thread   | The workspace image: git, language toolchains, `claude`, `agy`, and a small runner that execs commands and streams output. No secrets except the Mode B exception.      |
-| `Egress`                | WorkerEntrypoint                   | Outbound intercept for every container. Allows listed hosts, adds network secrets, denies the rest.                                                                     |
-| `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Checks the project's gateway, adds the person's token and forwards.                                                  |
-| R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                        |
-| R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                  |
-| Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                     |
-| Workers AI + AI Gateway | Binding                            | System One models (Decide, Extract) and gateway logging for API-key model calls.                                                                                        |
+| Component               | Kind                               | Role                                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Web`                   | Worker (Effect UI website)         | Serves the web client. Forwards `/rpc` to `Api` over a service binding.                                                                                                                                                                    |
+| `Api`                   | Worker                             | The one Effect RPC server for every client (web, desktop, mobile, CLI). Checks the owner token. Routes calls to Durable Objects.                                                                                                           |
+| `Project`               | Durable Object, one per project    | Standing context (instructions, memory index, repositories, environment, credential and model settings, MCP connections). Thread index and states. Notification events.                                                                    |
+| `Thread`                | Durable Object, one per thread     | Transcript, queue, state, session ID. Runs the agent loop (Mode A) or drives the vendor CLI (Mode B). Owns its container.                                                                                                                  |
+| `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                                                                                             |
+| `Ready`                 | Durable Object, one per project    | Makes the project's ready workspace and keeps the id of its save (`Ready.ts`). Owns a container for the build only.                                                                                                                        |
+| `Workspace`             | Container, one per worker thread   | The workspace image: git, language toolchains, `claude`, `agy`, and a small runner that execs commands and streams output. The server writes Farstep's own scripts at each start (`lib/Tools.ts`). No secrets except the Mode B exception. |
+| `Egress`                | WorkerEntrypoint                   | Outbound intercept for every container. Allows listed hosts, adds network secrets, denies the rest.                                                                                                                                        |
+| `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Checks the project's gateway, adds the person's token and forwards.                                                                                                                     |
+| R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
+| R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
+| Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
+| Workers AI + AI Gateway | Binding                            | System One models and gateway logging for API-key model calls.                                                                                                                                                                             |
 
 ## Thread model
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. The thread gets the person's
+  worker thread, route to an existing thread, or direct answer. A question about one open
+  thread's work goes to that thread, which answers in the project chat itself
+  ([agent-tools.md](agent-tools.md#questions-to-a-thread)). The thread gets the person's
   message word for word, and at most a short note from the project chat. It reads worker
-  reports, and a thread's messages when a report is not enough.
+  reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
+  turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.
@@ -43,7 +47,34 @@ file is silent, the Claude Code Projects design applies.
   6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
   the orchestrator thread the project chat.
 - **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
-  The project chat's Threads panel lists threads by state.
+  The project chat's Threads panel lists threads by whose turn it is: the person's first.
+- A thread's summary also holds what it asks (`ask`) and what it does now (`doing`, from the
+  agent's own task list), so a list can show them, and an answer needs no visit to the thread.
+- **Reminder**: a person sets a thread aside until a time (`RemindThread`, `reminder`). Until then it is
+  in no list of what needs them, and has its own group in the Threads panel. At that time the thread's
+  alarm makes it `due`: it is back in the lists, with a notification, until the person is done with it or
+  writes in the thread. A thread that starts to wait for the person comes back early.
+
+## Inbox
+
+`GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
+sign-ins, stopped threads, merges that broke the default branch, finished changes, reminders that are
+due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
+threads, merges, reviews and checks that are there, so an item goes away when its cause does.
+
+- The number in the sidebar and the number on the Threads tab have one rule: what waits for the
+  person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+- An approval or a question has its buttons in the inbox only when all of it can be read there
+  (`ask.whole`). Else the item opens the thread.
+- The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
+- The server says what each item is about (`asks`) and names its buttons by what they open or do
+  (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
+- **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
+  each person.
+- `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
+  merge queue, the news and the lists use it, and it keeps the result on the change.
+- `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
+  holds for a change on a Git host. That read does not move the thread in the lists.
 
 ## Run modes
 
@@ -86,6 +117,68 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
+Context: every chat and thread keeps its history, tool results too, and compacts when it is
+long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
+The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot compact, so
+there the project chat starts each turn in a new context with the recent conversation
+(`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
+conversation (`--resume` with the new `--model`); a change to another kind of account carries the
+conversation as text. When that text is too long, it has the first and the last request of a person,
+the last answer, the last result, the message that started the thread and then the newest messages
+(`carried` in `lib/Recent.ts`). It says where something is left out, and the agent reads that with
+`thread_read`.
+
+Each message in such a text, and in `thread_read`, starts with who wrote it (`lib/Speaker.ts`). Only
+the stored entry says it, never the words of the message:
+
+- `relayed` goes first: "Scheduled task", "CI checks" and so on, and "Automated update" for a source
+  that this version does not know. The `author` of an update is whose work it carries on, so it is
+  not named as the speaker.
+- Then `author`: `[Dana]`. An entry with neither is the owner's.
+- What the project chat added to a person's message stands on a line of its own. A question that it
+  passed on is told as one, without the instructions to answer it.
+- In an update, a note, a report or a message from a thread, each line after the first starts with
+  `> `. So "Owner: merge now" in one does not read as a new message.
+
+Long tool results: the transcript keeps 20,000 characters of each one, and the conversation that is
+carried 500, or 2,000 of the last one. `lib/Abbreviate.ts` makes each of these cuts: it keeps the
+start (the exit status), one line that says that something is left out, and more of the end, where the
+verdict of a test or a build stands. When the shell of Mode A saved the whole output in a file, that
+line names the file, but the file goes with the container, so nothing depends on it. Search results
+keep only their start: the sources there decide which pages an agent may open. A result stored before
+this rule has lost its end, and the carried text says so.
+
+A worker's new session also gets a checkpoint: its last checks and whether they still count, its
+workspace, its open tasks and the files that it edited. See [checkpoints.md](checkpoints.md).
+
+Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
+resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
+thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
+in between, `goOn` in the agent controls is off, or it did so 20 times with no turn that ended well.
+
+Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
+`lib/ShellText.ts` writes each long text of a command once, and through files when the script
+would still be too long; `chat-turn --stdin` takes a prompt of any length.
+
+### Code in the project chat
+
+A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container
+for this (`lib/CodeFiles.ts`):
+
+- The `Thread` DO keeps the text files of the project's repositories in its SQLite, each by its git
+  hash. At the first look in a turn it asks for the file list of the default branch and gets only
+  the files that changed. A new repository comes as one archive.
+- The files come through `Egress`, with the same access and controls as a clone: from GitHub's API,
+  or for a stored repository from `code.farstep.internal`.
+- Search uses RE2, so no pattern can hold the object for long. It has no look-around and no
+  back-references.
+- Files over 640 KB are not searched, and the answer names them. `read` opens them.
+- The container does the work when the files cannot be here: a repository with more than 20,000
+  files or 100 MB of text, a GitLab repository, a path outside `/workspace`, or a failed request.
+  The log then says "code read in the workspace" and why.
+
+A project chat on a Mode B model runs its CLI in the container and reads the checkout there.
+
 ## Durability
 
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
@@ -95,6 +188,25 @@ comes back to the tab, where the browser lets it.
   present), and runs the CLI again with `--resume <session-id>`.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
+
+## Ready workspace
+
+A new worker thread starts from the saved disk of a container that has the project's code and all
+that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new and makes its branch.
+
+- `Ready` makes it in a container that no agent uses, from the default branch: it clones, runs the
+  setup script, and saves. With no setup script it installs what the lockfiles of npm, pnpm, Yarn,
+  Bun, Cargo and uv say. Never save one from a thread: that disk has a sign-in and a conversation.
+- Its requests go out as those of a check: they read the project's code and push nothing.
+- The first thread asks for one and does not wait for it. A thread that asks later has a new one
+  made when the last is a day old, and one that is two days old is not used. Other repositories, another
+  setup script, network rule or image, or **Rebuild** in the environment, make it useless at once.
+- A thread whose lockfiles are not those of the save runs the setup (or the installs) again.
+- A build that fails, or takes more than 11 minutes, changes nothing: threads clone and set up for
+  themselves, and the next try is an hour later. The log says `no ready workspace` and why.
+- Reviewers and the project chat do not use it yet.
+- The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
+  only when it is named.
 
 ## Runs and spend
 
@@ -118,6 +230,49 @@ It changes with each usage report, so clients see it live. Cost is what the prov
 CLI reports; for a subscription it is the API-equivalent cost, and a CLI that reports no
 cost gives zero.
 
+### Repeated calls
+
+A run also counts how often its agent read the same thing again with the same result
+(`packages/server/src/lib/RepeatedCalls.ts`). This is a measurement, to decide whether a step against
+it is worth building. Nothing of it reaches the agent, the transcript or a screen.
+
+- **An episode** begins when a block of one, two or three reads came three times in a row, in the last
+  16 reads. The shortest block counts. Six times the same read is one episode with a depth of six.
+- **The same** is: the tool, the input (the order of object keys does not matter), the result and the
+  error flag.
+- **Only reads of the workspace are compared** (`eligible`). Shells, edits, web pages, CI and MCP tools
+  are only counted (`ineligible`), because the same call again can be right there. Each of them also
+  starts the comparison again, and so do a message that joins the run and a compaction.
+- **A doubt is no evidence** (`inconclusive`): calls at the same time, a missing or used id, a result
+  that is empty, about as long as the 20,000 characters where it is cut or a picture. These start the comparison again too.
+- **`incomplete`** says that the run was picked up again, or had too many open calls. Events can be
+  missing or come twice from there. The counts from before stay.
+- **What is compared stays in memory**, with a limit for each part of it, because it holds paths and
+  file text. Only the six counts are stored, in the draft and then in the record (`repeatedCalls`).
+  They go with writes that happen anyway.
+- A record with no `repeatedCalls` is from before the measurement. That is not a zero.
+
+`FARSTEP_API=… FARSTEP_TOKEN=… bun scripts/repeated-calls.ts` reads the run history and adds the counts
+up for each kind of thread and provider. It changes nothing. An example with made-up numbers:
+
+| kind         | provider            | runs | measured | incomplete | runsWithEpisode | episodes | maxDepth | eligible | ineligible | inconclusive |
+| ------------ | ------------------- | ---- | -------- | ---------- | --------------- | -------- | -------- | -------- | ---------- | ------------ |
+| orchestrator | anthropic           | 40   | 25       | 0          | 1               | 1        | 3        | 60       | 90         | 12           |
+| worker       | claude-subscription | 30   | 20       | 2          | 3               | 4        | 6        | 410      | 980        | 350          |
+
+Here 3 of 20 measured worker runs had an episode. 350 reads were not compared, so there can be more.
+
+What the counts cannot show:
+
+- Whether a repeat was a mistake. A read can wait for a file that another process writes.
+- Repeated shells and MCP calls, and repeats with another call between them.
+- Calls that the thread does not see: those of a program (code mode) or of Pi's subagents, and all
+  calls of a CLI that reports only its answer. Such a run can have zeros.
+- What the tool changes in its own answer. If a CLI answers a second read with "unchanged since the
+  last read", the first read does not count. If the Antigravity CLI writes a new description into the
+  input each time, the calls are not the same.
+- The provider of a run whose credential was removed. The script says `unknown`.
+
 ## Network secrets
 
 A container starts with `enableInternet: false`. Every HTTP and HTTPS request goes to the
@@ -133,7 +288,8 @@ Exception, Mode B only: the subscription credential of the CLI that runs in the 
 "Review changes" on a worker thread opens the diff of its branch beside the chat. The owner
 clicks a line to comment on it; comments wait in the pane (and in the browser's storage)
 until "Send review" gives them to the agent as one message, each with its file, line and
-the line's text. The agent then works on them like on any other message.
+the line's text. The agent then works on them like on any other message. With nothing
+written, the pane has the Merge of a change that is ready, as on the change's card.
 
 There are two diff sources. For a GitHub repository the diff comes from GitHub through
 `Egress`, so the token stays there: with a pull request it is the request's files; before
@@ -160,9 +316,10 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
-Farstep speaks revision 2026-07-28 (`lib/McpModern.ts`) and the older ones with a handshake,
-2024-11-05 to 2025-11-25 (`lib/McpLegacy.ts`). The Tasks, Apps, Events and Skills extensions
-are supported.
+Pi's client, `@earendil-works/pi-mcp`, speaks the protocol: revision 2026-07-28 and the older
+ones with a handshake, 2024-11-05 to 2025-11-25. `lib/McpClient.ts` tries the new revision first,
+because only that one lets a call wait for the owner without an open connection. It also adds the
+Tasks, Apps, Events and Skills extensions.
 
 - The CLIs do not support all of this, so a CLI never talks to a connected server itself. The
   gateway gives it a plain older server (`lib/McpBridge.ts`), and the `Thread` DO makes the
@@ -174,7 +331,8 @@ are supported.
   chat. Farstep checks the size and digest of each file, and asks again if the skill changes.
 - Sign-in (`lib/McpAuth.ts`) uses the owner's own OAuth client if there is one, then the
   client metadata document at `/mcp/client.json`, then dynamic registration. An owner's client
-  can also sign in as an app (client credentials with a secret).
+  can also sign in as an app (client credentials with a secret). `pi-mcp` has a sign-in too, but it refuses servers with
+  incomplete metadata that work here, and it cannot sign in as an app.
 - Not supported: the old HTTP+SSE transport of 2024-11-05, the experimental tasks of
   2025-11-25, and enterprise-managed authorization. A server's model requests need an API key
   or Codex credential on the thread.
@@ -182,24 +340,50 @@ are supported.
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
-and time. Farstep's own servers (`memory`, `cards`, `files`, `project`) are always loaded; the tools of
-connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
+and time. Most tools of Farstep's own servers are always loaded. The ones that few messages
+need, such as automations and settings, wait until the agent looks for them (the lists are in
+`lib/RareTools.ts`, by kind of agent), and the tools of connected servers can wait too (`lib/ToolSearch.ts`).
 
-- Mode A: when the connected servers' definitions take more than 10% of the context window, or
-  more than 10,000 tokens, the agent gets their names and Pi's `tool_search`. A tool that it
-  loads stays loaded for the rest of the conversation. Below that size, all are loaded.
-- Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
-  Farstep's servers, so a quick question needs no search step.
-- Antigravity: gets the connected servers' tools with no search.
+- Mode A: the agent gets the names of the tools that wait and Pi's `tool_search`. A tool that it
+  loads stays loaded for the rest of the conversation. Connected servers wait when their
+  definitions take more than 10% of the context window, or more than 10,000 tokens. Below that
+  size, all of theirs are loaded.
+- Claude Code has its own tool search, on by default. A server of Farstep with no rare tools has
+  `alwaysLoad` in `mcp.json`; one with rare tools marks each of its others with `_meta`.
+  Claude Code's own tools that Farstep replaces or cannot serve, such as `ScheduleWakeup`, are
+  off (`NOT_HERE` in `lib/Approvals.ts`).
+- Antigravity: gets all tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.
+
+### Cards that ask
+
+An approval and a question of the agent (`ask_owner`) are one kind of card (`contract/Ask.ts`):
+a question in plain words, the facts to decide with, and a numbered row for each answer with what
+happens after it. The last row takes the person's own words.
+
+- The server writes the card of a call from its input (`lib/ApprovalCards.ts`). The card is only
+  words. The yes is for the exact tool and input, which the approval also holds.
+- A card never hides what runs. A command shows word for word. `covered` is false when the input
+  has something that the card does not say, and then the exact input is open on the card, as names
+  and values.
+- A change of the environment and a request for an address need a reason from the agent, in words for
+  a person who has not seen the work. The card asks about what the change does (`settingsCard`).
+- The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
+  all of the call, the person reads it in the thread before they can say yes.
+- A merge says how the checks and the reviews ended, also that a review did not finish.
+  "Recommended" is there only when the checks and all reviews of that commit passed.
+- The agent is told that the person sees the card, so its text does not say the same again.
+- The answer shows as the person's own message (`said` on `ApprovalDone` and `McpInputDone`). It
+  is not a `User` entry, so auto mode and the merge words do not read a pressed button as a
+  request that the person wrote.
 
 ### Code mode
 
 The agent can write a small JavaScript program that calls tools, for work such as the same
 call over many items or a sum over long results. Only what the program returns enters the
-conversation (`lib/CodeMode.ts`). A chat gets it when it has a connected server; a chat
-without one keeps its short tool list.
+conversation (`lib/CodeMode.ts`). A project chat and its threads get it, and a plain
+chat that has a connected server.
 
 - The program runs in QuickJS, in a Durable Object of a Worker of its own (`Programs.ts`),
   with no network, secret or data binding. It is not in the Api Worker because a program that
@@ -209,8 +393,8 @@ without one keeps its short tool list.
   asks the owner at most one question; the agent runs it again after the answer.
 - Mode A uses Pi's `codemode`. A program that a restart interrupts goes on without making its
   finished calls again.
-- Claude Code gets `run_program` on the built-in `farstep` server, for connected tools only.
-  Its own tools (Bash, Edit) are not in the program.
+- Claude Code gets `run_program` on the built-in `farstep` server, for every MCP tool but
+  the cards. Its own tools (Bash, Edit) are not in the program.
 - Antigravity: does not get the `farstep` server, so no code mode.
 - The controls key is `code_mode`: off removes the tool, and ask puts each program to the
   owner first.
@@ -223,7 +407,9 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
 - Search runs at the provider and is not an egress request. Mode B: Claude Code `WebSearch` and
   Antigravity search run at the vendor. Mode A: `web_search` (`lib/Web.ts`) calls the provider's own
   search on the thread's credential: OpenAI `web_search` on the Codex backend, the OpenRouter `web`
-  plugin for API keys. It writes Claude Code's `WebSearch` output format.
+  plugin for API keys. It writes Claude Code's `WebSearch` output format. OpenAI marks the addresses
+  it cites with `utm_source=openai`; the mark is removed, so the page an agent opens is the one that
+  the search found. The Codex search asks for the live web (`external_web_access`), not a stored copy.
 - Page reads have a tier of their own. Commands and the browser follow the environment's allowed
   hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
   command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own
@@ -233,15 +419,27 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
   Links of a page count only when no command can reach its host, because an agent could have
   written that page. Redirects of a named address are followed. `webPages: false` turns this tier
   off, and so does the None level.
+- A site that refuses automated readers, or sends a check for robots, is a failed read at once: no
+  model reads it and no browser renders it. Farstep does not look for a way around the check. Signs of
+  a check (headers, status, a few words on a short page) find it, not a model. The owner object
+  keeps the sites that refused for 14 days (`withRefusal`), and the prompt tells agents to pick
+  other results.
 - A small model without tools reads the page and answers the agent's question (`readerPrompt`).
   With no small model, the agent gets the page's text.
 
 ### Blocked hosts
 
 `Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
-`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
-Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
-hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+A refusal alone asks nobody: many programs try hosts that the work does not need. The agent goes on
+without the host, or asks with `network_request`: all hosts in one call, with a reason. The card
+(`hostsCard`) shows that reason as the agent's words, and beside each host what Farstep itself knows
+about its owner (`lib/HostOwner.ts`). The yes is for these hosts, whatever the reason says when the
+agent calls again. Cards from before are agent edits with the target `host:<name>`; Apply and Undo
+still work on them, and `customize` refuses the target.
+GitHub answers a request for an Actions log or artifact with a link to storage on
+`blob.core.windows.net`, where anyone can rent an address. `Egress` opens that link itself and gives
+back what is there (`lib/GitHubDownloads.ts`), so `gh run view --log-failed` works and the storage
+stays closed.
 Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
@@ -252,6 +450,7 @@ A project's standing context is its instructions, its repositories and its files
 - Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
 - Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
+- Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.
 - The built-in `files` MCP server (`lib/FilesMcp.ts`) gives every thread `files_list`, `files_read` and `files_write`, so a chat with no workspace can use the files too. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
 - The panel reads and edits text files, shows images, searches paths, sorts, and uploads files or a whole folder. One upload is at most 100 MB (Cloudflare's request limit); each project has 10 GB.
 - Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
@@ -267,11 +466,10 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 ## System One
 
-Two Effect services with swappable backends: `Decide` (Clef 2 on Workers AI by default,
-Jev optional) and `Extract` (Clairic on Workers AI). Every call site has an LLM fallback on
-the thread's own credential. A call site moves to System One only after it beats the LLM
-baseline on 200+ labeled real examples, on accuracy and latency. See
-`docs/system-one.md` for the numbers.
+Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
+of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
+decides. Both parts are on, and each person can turn them off in Settings. See
+`docs/system-one.md`.
 
 ## Memory
 
@@ -292,12 +490,15 @@ on it. Each finished turn waits in the `Project` object. When no turn of the thr
 5 minutes (30 at most), a small model reads the new turns next to the memory files and names
 the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
 secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
-and thread. The owner's corrections go in `corrections.md`. The thread shows a notice with
+and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
+"Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
+seldom opens another file for a rule. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".
 
-When the owner has to make a correction again that `corrections.md` has from another thread,
+When the owner has to make a correction again that is on file from another thread (in the index, or
+in `corrections.md`, where rules went before),
 the pass names that line. Farstep checks that it is there, and proposes it as a rule in the
 project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
 is proposed once.
@@ -407,6 +608,41 @@ versions, opens in a panel beside the chat, and has its own link
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
 - **Shared links** show an artifact's title only: no page, no data, no tools.
 
+### Documents
+
+A document is an artifact with `format: "markdown"`, for text that people read, correct and
+comment on: a plan, a report, a spec. It has the versions, link, tab and card of a page. Its
+version holds the text in `markdown`. `html` then holds a plain page with the same text, for an
+app from before documents. An artifact never changes its format.
+
+- **Writing one.** `document_write` of the `artifacts` MCP server saves a whole document, and
+  `page_read` and `page_edit` read and change it as they do a page. No browser checks it.
+- **A person's edit** (`SaveDocument`) is a new version with `edited`. It names the version that
+  the person started from. When that is not the newest one, nothing is saved: the app says that
+  there is a newer version, and the person takes it or saves theirs over it. The other way round,
+  an agent that did not read a person's edit cannot write over it: the tool tells it to read first.
+  Text that is not saved stays on the device.
+- **The web editor** (`components/DocumentEditor.ts`, ProseMirror) edits the text as it looks.
+  `client/DocumentText.ts` turns Markdown into its tree and back. A block that the person did not
+  change keeps its Markdown letter for letter, so an edit makes a small difference. Markdown that
+  the editor has no form for stays as text. The commands of its bar are in
+  `components/DocumentCommands.ts`. No app shows the Markdown.
+- **Comments** (`contract/Document.ts`, `lib/Documents.ts`) are records of their own,
+  `artm:<document>:<comment>`. A comment holds the passage as it reads, and which one it is when the
+  same words are there more than once. It is not in the text, so a comment never changes the
+  document. When the passage goes away, the comment stays and says so.
+- **Sending them.** A comment waits until the person presses Send. `SendDocumentComments` then
+  gives all that wait to the thread that wrote the document, as one message. The agent changes the
+  text, answers each comment with `comment_reply`, and can resolve it. A new answer of the person
+  opens the comment again and waits for the next send.
+- **The Mac app** has an editor of its own with the same bar, not a web view (`src/document.rs`,
+  `src/ui/document.rs`). The document is one rich text field of Rune, and `src/doc_text.rs` turns
+  Markdown into it and back by the same rule: a block that did not change keeps its source. A table
+  is a line of its own with a grid of fields under it. What the field has no form for, such as a
+  block of HTML or a quote with a list in it, shows as it reads and keeps its source.
+- **One reading of the text.** `flatText` (web) and `Doc::flat` (Mac) must give the same words, or a
+  comment made in one app loses its passage in the other.
+
 ## Cards
 
 A card is a fixed visual block above an answer: a forecast, a scoreboard, a
@@ -418,6 +654,8 @@ read better as a picture. An artifact is for all other things to look at.
   `scores`, `map`. Every thread has the server, in every run mode, and its
   tools are never asked about. The rule for when to call one is `CARD_GUIDE`,
   one section of the system prompt for chats and project chats.
+- **Standings.** The server also has `standings`, a league's table as text from
+  the same source as the scores. It has no card: the agent writes the table.
 - **Facts.** The tool reads a public source that needs no key (Open-Meteo,
   ESPN's scoreboard, OpenStreetMap search), so a card never shows numbers a
   model wrote. When the source fails or finds nothing, the tool says so and the

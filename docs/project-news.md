@@ -1,0 +1,51 @@
+# News for the project chat
+
+The owner should not have to ask how the work stands. When a thread ends, `lib/News.ts` in the
+`Project` object gives the project chat's agent a turn. The agent takes the next step that the owner
+asked for already ("merge it when it passes"), and says in one or two sentences what needs them. The
+message to the agent is not shown in the chat; its answer is.
+
+## When
+
+| A thread…                               | The chat hears of it…                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| waits for the owner, failed or crashed  | at once                                                                        |
+| is done, with no open change            | at once                                                                        |
+| is done, with an open change            | when its checks and reviews ended, or after 45 minutes                         |
+| has a failed check                      | after 5 minutes: `SelfWake.follow` wakes the thread first, and it can fix it   |
+| has a change that merged                | at once, also when a person merged it on its Git host, and once for each merge |
+| has a change in the merge queue         | when the queue leaves it to a person                                           |
+| merged, and a review then found a fault | at once: it tells the owner and offers a thread that fixes it                  |
+| had a yes to its merge, and it stopped  | at once, with the reason: it calls `change_merge` again, or says what stops it |
+
+A merge is told by the event `change.merged` (`automations.md`). The owner can have said "when it merges,
+tell the other thread", and then no other turn would come to do it.
+
+"At once" is 10 seconds later, so that threads which end together make one turn.
+
+No news: the same end of a thread again, a thread that a person talks with directly (unless its
+change gets ready), a thread that somebody stopped, a thread that works again, and the threads of an
+open goal, which has a planner of its own (`goals.md`). One end of theirs is news all the same: a
+finished change that waits for the owner's merge, because only the owner moves it on.
+
+## Limits
+
+News can start work, and that work ends in news. So there are at most 12 such turns in an hour (the
+rest wait), and 40 with no message from a person in between. After that the reports in the chat and
+the notifications are all there is, until a person writes.
+
+In a shared project the turn runs for the person whose work the thread does.
+
+## A worker that waits for a thread
+
+A worker that needs the result of a thread it starts says so with `wait` in `thread_start`. Its turn
+then ends with no report, and its state stays Working. When the other thread ends,
+`Project.handBack` gives the worker a turn with the result (`lib/HandBack.ts`), which its chat shows
+as a message from that thread.
+
+- Done or closed: the wait is over. Waits for the owner or stopped: the worker hears it and waits on.
+- The project chat gets no news of a result that needs nobody: no open change, nothing to decide.
+- Each wait counts as one of the 20 times that a thread may wake itself.
+- Stop ends all waits of the stopped worker, so a stopped thread does not start again. The result is
+  then news for the project chat.
+- Without `wait`, a worker hears nothing: most threads that a worker starts are work it hands off.

@@ -137,6 +137,19 @@ export const McpGateway = Schema.Struct({ servers: Schema.Array(McpGatewayServer
 
 export type McpGateway = typeof McpGateway.Type;
 
+/** One argument of an MCP event, as a form asks for it. A person fills in text for every kind. */
+export const McpEventField = Schema.Struct({
+  name: Schema.String,
+  /** What the text becomes. `json`: any JSON, for arguments that are lists or objects. */
+  kind: Schema.Literals(["text", "number", "boolean", "json"]),
+  about: Schema.String,
+  required: Schema.Boolean,
+  /** The values to choose from; empty: any. */
+  options: Schema.Array(Schema.String),
+});
+
+export type McpEventField = typeof McpEventField.Type;
+
 /** An event type from an MCP server (Events extension). */
 export const McpEventType = Schema.Struct({
   name: Schema.String,
@@ -145,11 +158,13 @@ export const McpEventType = Schema.Struct({
   delivery: Schema.Array(Schema.Literals(["poll", "push", "webhook"])),
   /** The subscription arguments' JSON Schema, as JSON. */
   inputSchema: Schema.String,
+  /** The same arguments for a form. */
+  fields: Schema.optionalKey(Schema.Array(McpEventField)),
 });
 
 export type McpEventType = typeof McpEventType.Type;
 
-/** A standing subscription: each event starts a thread with these instructions. */
+/** A subscription from before MCP events were a trigger of automations. */
 export const McpEventSubscription = Schema.Struct({
   id: Schema.String,
   connectionId: McpConnectionId,

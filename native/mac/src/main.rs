@@ -7,24 +7,33 @@
 mod account;
 mod app;
 mod audio;
+mod auto_notice;
 mod automations;
 mod beside;
 mod browser;
 mod cache;
 mod card;
+mod changes;
 mod code;
 mod config;
 mod connect;
 mod context;
+mod cost;
 mod cron;
 mod customize;
 mod deployments;
+mod doc_text;
+mod document;
 mod drafts;
 mod edits;
+mod explain;
 mod export;
+mod fast;
 mod files;
+mod first;
 mod generated;
 mod goals;
+mod inbox;
 mod integrations;
 mod issues;
 mod keys;
@@ -33,22 +42,29 @@ mod mcp_app;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
 mod page;
 mod plugins;
+mod preview;
+mod principles;
 mod projects;
 mod repos;
 mod reveal;
 mod review;
 mod reviews;
 mod rpc;
+mod select;
 mod sizes;
 mod slash;
 mod tasks;
 mod theme;
+mod thread_menu;
+mod thread_window;
 mod transcripts;
 mod ui;
 mod update;
+mod version;
 mod web;
 mod web_view;
 mod window;
@@ -57,7 +73,7 @@ use app::{Route, State};
 use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
-use rune::{AppSpec, MenuItem};
+use rune::{App, AppSpec, MenuItem};
 
 /// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -97,11 +113,19 @@ type Scene = (&'static str, fn(&mut State));
 /// (`native/mac/parity/run.sh`). Each loads the dev Api's sample project.
 const SCENES: &[Scene] = &[
     ("home", |s| open(s, Route::Home)),
+    // No deployment is signed in on this Mac.
+    ("signed-out", |s| {
+        s.data = app::load(&rpc::Client::new(config::api_url(), None), &Route::Home, false);
+        s.route = Route::Home;
+        s.device_notice = Some("Signed out. Sign in with your browser, or paste a token.".into());
+    }),
     ("chat", |s| open(s, Route::Project("proj_farstep".into()))),
     ("sidebar-hidden", |s| {
         open(s, Route::Project("proj_farstep".into()));
         s.sidebar_hidden = true;
     }),
+    // What needs the person, of all projects; and the same with a thread beside it.
+    ("inbox", |s| open(s, Route::Inbox)),
     ("projects", |s| open(s, Route::Projects)),
     ("new-project", |s| {
         open(s, Route::Projects);
@@ -137,6 +161,11 @@ const SCENES: &[Scene] = &[
         review::show_now(s, &app::client(), DiffScope::Turn);
     }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
+    // The page that explains a change, beside the chat of the thread that made both.
+    ("explanation", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "explain-safari-export", None);
+    }),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
@@ -166,8 +195,14 @@ const SCENES: &[Scene] = &[
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
+    ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
+    ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),
+    ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
+    ("setup-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_setup".into()))),
+    ("comment-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_comment".into()))),
     ("models", |s| open_settings(s, Route::Models)),
-    ("usage", |s| open(s, Route::Usage)),
+    ("usage", |s| open_settings(s, Route::Usage)),
+    ("shortcuts", |s| open_settings(s, Route::Shortcuts)),
     // A connect link that waits for a yes.
     ("connect-link", |s| {
         open(s, Route::Home);
@@ -209,6 +244,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
+    // A document beside the thread that wrote it: its text, and the field that edits it.
+    ("document", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
+    ("document-tab", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+    }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
@@ -216,6 +260,13 @@ const SCENES: &[Scene] = &[
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
+    // A thread that restarted and then failed, with the technical text open.
+    ("fault", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
+        s.open_steps.insert("fault-f10".into());
+    }),
+    // A thread that a usage limit stopped: it goes on by itself.
+    ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
     // The project chat with its usage panel open.
@@ -229,10 +280,16 @@ const SCENES: &[Scene] = &[
         let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
         s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
     }),
-    // The sidebar while a new build is ready.
+    // The sidebar and General while a new build of the app is ready.
     ("update", |s| {
-        open(s, Route::Project("proj_farstep".into()));
+        version::show_now(&app::client());
+        open(s, Route::General);
         update::pretend(s);
+    }),
+    // The sidebar and General while the deployment can be updated.
+    ("deployment-update", |s| {
+        version::show_now(&app::client());
+        open(s, Route::General);
     }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
@@ -279,6 +336,22 @@ fn probe(url: &str, token: Option<String>) -> std::process::ExitCode {
     }
 }
 
+/// The fonts, the frame and the keys that all windows of the app have.
+fn with_look(spec: AppSpec<State>) -> App<State> {
+    App::new(AppSpec {
+        fonts: FONTS,
+        families: (tokens::FONT_SANS, tokens::FONT_MONO),
+        on_key: Some(keys::rest),
+        ..spec
+    })
+    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
+    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
+    .font_smoothing(rune::FontSmoothing::Off)
+    .on_key_capture(keys::first)
+    .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if let Some(index) = args.iter().position(|arg| arg == "--probe") {
@@ -307,25 +380,17 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         };
     }
-    let app = rune::App::new(AppSpec {
+    let app = with_look(AppSpec {
         scenes: SCENES,
-        fonts: FONTS,
-        families: (tokens::FONT_SANS, tokens::FONT_MONO),
         setup: Some(app::setup),
         poll: Some(app::poll),
-        on_key: Some(keys::rest),
         ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
     })
-    // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
-    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
-    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
-    .font_smoothing(rune::FontSmoothing::Off)
-    .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
         beside::go(s, Route::General);
-        update::check_now(s);
+        version::look(s);
     }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);

@@ -1,11 +1,14 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import { DEFAULT_SIZE, type WorkspaceSize } from "@farstep/contract/Environment";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
+import { writeTools } from "./Tools.ts";
 
 type ContainerClient = Cloudflare.ContainerClient;
 
@@ -36,6 +39,8 @@ export const EXEC_ENV = {
   CURL_CA_BUNDLE: EGRESS_CA,
   GIT_SSL_CAINFO: EGRESS_CA,
   GIT_TERMINAL_PROMPT: "0",
+  // Cargo's own git code drops the answers of the egress proxy. The git command takes them.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true",
 } satisfies Readonly<Record<string, string>>;
 
 /** A request that an object makes itself has no `host` header, and would arrive as `localhost`. */
@@ -69,6 +74,33 @@ const DISKS: ReadonlyArray<readonly [WorkspaceSize, number]> = [
   ["standard-4", 20],
 ];
 
+/**
+ * What a container starts as: a size that a project can choose, or one of Farstep's own.
+ * - `chat`: a project chat. It reads code and starts threads, and never builds or tests.
+ * - `sign-in`: one vendor CLI, to sign in or to read a plan's usage.
+ * Memory is nearly the whole cost of a container that waits, so these two get less of it.
+ */
+export type Machine = WorkspaceSize | "chat" | "sign-in";
+
+/**
+ * What the platform starts for a size. Cloudflare's own "standard-1", "-2" and "-3" have 1/2, 1
+ * and 2 vCPU. It bills CPU by use and memory by the hour, so more CPU makes the same work faster
+ * at about the same cost. A larger size must never be slower: `sizeFor` picks one for a large save.
+ */
+export const instanceFor = (size: Machine) => {
+  if (size === "standard-1") return { vcpu: 4, memoryMib: 4096, diskMb: 8000 };
+
+  if (size === "chat") return { vcpu: 4, memoryMib: 2048, diskMb: 8000 };
+
+  if (size === "sign-in") return { vcpu: 4, memoryMib: 1024, diskMb: 8000 };
+
+  if (size === "standard-2") return { vcpu: 4, memoryMib: 6144, diskMb: 12_000 };
+
+  if (size === "standard-3") return { vcpu: 4, memoryMib: 8192, diskMb: 16_000 };
+
+  return size;
+};
+
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
 
@@ -83,14 +115,36 @@ export const sizeFor = (wanted: WorkspaceSize, savedBytes: number): WorkspaceSiz
   return fits?.[0] ?? "standard-4";
 };
 
+/** `sizeFor`, with the smaller machine for a project chat on the default size. */
+export const machineFor = (
+  wanted: WorkspaceSize,
+  savedBytes: number,
+  projectChat: boolean,
+): Machine => {
+  const size = sizeFor(wanted, savedBytes);
+
+  return projectChat && size === DEFAULT_SIZE ? "chat" : size;
+};
+
 /**
- * How long a workspace stays up with nothing to do. The platform counts it from when the
- * Durable Object went quiet; with no timeout it stops the container a few seconds after each
- * answer, and the next message pays for a full start, the clones and the setup again. An open
- * chat or a timer keeps the object awake, so the Thread counts the same time itself
- * (Thread.ts, `stopUnused`).
+ * How long a workspace stays up with nothing to do. An open chat or a timer keeps the Durable
+ * Object awake, so the Thread counts this time itself (Thread.ts, `stopUnused`). Opening the chat
+ * starts the workspace again from its save.
  */
-export const IDLE_MS = 15 * 60 * 1000;
+export const IDLE_MS = 5 * 60 * 1000;
+
+/**
+ * When the platform stops a container by itself, counted from when the Durable Object went quiet.
+ * With no timeout it does so a few seconds after each answer. It saves nothing, so it is much
+ * longer than the time between two looks of the Thread.
+ */
+const PLATFORM_IDLE_MS = 15 * 60 * 1000;
+
+/**
+ * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
+ * round. It is long enough for the save after the turn.
+ */
+export const REVIEWED_MS = 2 * 60 * 1000;
 
 const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const TRUSTED_COPY = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
@@ -111,13 +165,18 @@ const TRUST = [
     `cp ${EGRESS_CA} ${TRUSTED_COPY} && ( update-ca-certificates >/dev/null 2>&1 & ) >/dev/null 2>&1; exit 0`,
 ];
 
+/** The workspace did not take Farstep's own scripts, for example because its disk is full. */
+export class ToolsMissing extends Schema.TaggedError<ToolsMissing>()("ToolsMissing", {
+  message: Schema.String,
+}) {}
+
 /** How long each part of a start took, for the speed probe. */
 export interface StartTimes {
   /** Registering the outbound intercepts. */
   readonly armMs: number;
   /** The platform's part: from the start call to a running container. Zero when it ran already. */
   readonly bootMs: number;
-  /** Until the first command ran and the egress CA is trusted. */
+  /** Until the first command ran, the egress CA is trusted and Farstep's scripts are there. */
   readonly trustMs: number;
 }
 
@@ -126,14 +185,14 @@ export interface StartTimes {
  * the egress handler; the MCP host goes to the MCP gateway. Hostname
  * intercepts are registered before the `*` rules so they win.
  */
-export const start = (box: ContainerClient, intercepts: Intercepts, size?: WorkspaceSize) =>
+export const start = (box: ContainerClient, intercepts: Intercepts, size?: Machine) =>
   Effect.map(startTimed(box, intercepts, size), ({ started }) => started);
 
 /** `start`, with the time each part took. */
 export const startTimed = (
   box: ContainerClient,
   intercepts: Intercepts,
-  size: WorkspaceSize = DEFAULT_SIZE,
+  size: Machine = DEFAULT_SIZE,
   /** A saved filesystem (see `snapshot`) to start from in place of the image. */
   snapshotId?: string,
 ) =>
@@ -151,7 +210,7 @@ export const startTimed = (
     const started = !(yield* box.running);
     const t1 = Date.now();
 
-    const plain = { enableInternet: false, instance: size };
+    const plain = { enableInternet: false, instance: instanceFor(size) };
     let restored = false;
 
     if (started && snapshotId === undefined) yield* box.start(plain);
@@ -178,7 +237,7 @@ export const startTimed = (
 
     // Set on every call: a restarted Durable Object starts without a timeout.
     yield* box
-      .setInactivityTimeout(IDLE_MS)
+      .setInactivityTimeout(PLATFORM_IDLE_MS)
       .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
 
     const t2 = Date.now();
@@ -198,6 +257,12 @@ export const startTimed = (
       ),
       Effect.catch((error) => Effect.logWarning("trusting the egress CA failed", error)),
     );
+
+    // On every call too: a container that kept running gets the scripts of a newer server.
+    const tools = yield* run(box, writeTools());
+
+    // No turn can run without them.
+    if (tools.exitCode !== 0) return yield* new ToolsMissing({ message: tools.stderr.trim() });
 
     const times: StartTimes = {
       armMs: t1 - t0,
@@ -230,7 +295,7 @@ const BUSY_LOAD = 0.1;
 
 /** What an unused workspace still has to do, as one line for `readUse`. */
 const USE = [
-  "cut -d' ' -f2 /proc/loadavg",
+  "cut -d' ' -f1 /proc/loadavg",
   `{ [ -f ${SAVED_FILE} ] && [ -z "$(find /workspace /var/farstep/turn-* -newer ${SAVED_FILE} -print -quit 2>/dev/null)" ]; } && echo saved || echo changed`,
 ].join("; ");
 
@@ -242,8 +307,8 @@ export const readUse = (output: string) => {
 };
 
 /**
- * Whether a workspace that no turn uses is still at work (its load over five minutes), and
- * whether its last save has all its files.
+ * Whether a workspace that no turn uses is still at work, and whether its last save has all its
+ * files. The load is of the last minute: that of five minutes would still count the turn.
  */
 export const use = (box: ContainerClient) =>
   Effect.map(run(box, ["sh", "-c", USE]), (out) => readUse(out.stdout));
@@ -269,9 +334,21 @@ export const snapshot = (box: ContainerClient, name: string) =>
 
 const decoder = new TextDecoder();
 
+/**
+ * How long a command of Farstep's own may take. A workspace that hangs answers nothing and gives
+ * no error, so without a limit the thread would wait for ever. A longer step says so itself.
+ */
+export const RUN_LIMIT = Duration.minutes(10);
+
+/** A command got no answer in its time. The command is killed; what it started may go on. */
+export class CommandTimeout extends Schema.TaggedError<CommandTimeout>()("CommandTimeout", {
+  message: Schema.String,
+}) {}
+
 /** Run a command to completion and collect its output. */
 export interface RunOptions {
   readonly stdin?: string;
+  readonly limit?: Duration.Duration;
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -295,11 +372,33 @@ export const run = (box: ContainerClient, cmd: ReadonlyArray<string>, options: R
       stdout: decoder.decode(out.stdout),
       stderr: decoder.decode(out.stderr),
     };
-  }).pipe(Effect.scoped);
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: options.limit ?? RUN_LIMIT,
+      orElse: () =>
+        Effect.fail(
+          new CommandTimeout({
+            message: `no answer after ${Duration.format(options.limit ?? RUN_LIMIT)}`,
+          }),
+        ),
+    }),
+  );
 
 /** Run a shell script with `sh -lc`. */
-export const sh = (box: ContainerClient, script: string, env?: Readonly<Record<string, string>>) =>
-  run(box, ["sh", "-lc", script], env === undefined ? {} : { env });
+export const sh = (
+  box: ContainerClient,
+  script: string,
+  env: Readonly<Record<string, string>> = {},
+  limit: Duration.Duration = RUN_LIMIT,
+) => run(box, ["sh", "-lc", script], { env, limit });
+
+/** Whether the workspace still runs commands. */
+export const answers = (box: ContainerClient) =>
+  run(box, ["true"], { limit: Duration.seconds(15) }).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
 
 /** Single-quote a value for `sh`. */
 export const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;

@@ -6,9 +6,10 @@ use rune::TextEdit;
 use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
-    ListReviews, ListReviewsPayload, ModelChoice, Proof, ProofResult, Review, ReviewAgent, ReviewAgentKind,
-    ReviewComment, ReviewState, SaveReviewAgent, SaveReviewAgentPayload, SendMessage, SendReview, SendReviewPayload,
-    SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload,
+    ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
+    ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
+    SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
+    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -21,6 +22,71 @@ pub const MAX_ROUNDS: u32 = 3;
 
 /// The agent that runs the change (`VERIFIER.id`).
 pub const VERIFIER: &str = "verify";
+
+/// One part of a reviewer's task: Markdown, drawn on its own.
+#[derive(Debug, PartialEq)]
+pub struct BriefPart<'a> {
+    pub heading: Option<&'a str>,
+    pub text: String,
+}
+
+/// The task that Farstep gives a reviewer, as people read it (`Brief`).
+pub struct Brief<'a> {
+    pub title: String,
+    pub parts: Vec<BriefPart<'a>>,
+}
+
+/// The name in a line that is only `<name>`.
+fn tag_in(line: &str) -> Option<&str> {
+    let name = line.strip_prefix('<')?.strip_suffix('>')?;
+    let fits =
+        name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    fits.then_some(name)
+}
+
+/// Takes the message that starts a reviewer apart (`briefOf`): Markdown would hide its tags with
+/// the text after them, so a line "Name:" with a tag under it becomes a heading.
+pub fn brief_of(message: &str) -> Brief<'_> {
+    let (first, rest) = message.trim().split_once("\n\n").unwrap_or((message.trim(), ""));
+    let mut parts = Vec::new();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut heading = None;
+    let mut tag: Option<&str> = None;
+    for line in rest.split('\n') {
+        let name = lines.last().and_then(|name| name.strip_suffix(':'));
+        match (tag, tag_in(line), name) {
+            (None, Some(opened), Some(name)) => {
+                lines.pop();
+                push_part(&mut parts, &mut lines, heading.take());
+                heading = Some(name);
+                tag = Some(opened);
+            }
+            (Some(open), ..) if line.strip_prefix("</").and_then(|end| end.strip_suffix('>')) == Some(open) => {
+                push_part(&mut parts, &mut lines, heading.take());
+                tag = None;
+            }
+            _ => lines.push(line),
+        }
+    }
+    push_part(&mut parts, &mut lines, heading);
+    Brief { title: without_thread(first), parts }
+}
+
+fn push_part<'a>(parts: &mut Vec<BriefPart<'a>>, lines: &mut Vec<&str>, heading: Option<&'a str>) {
+    let text = lines.join("\n").trim().to_owned();
+    lines.clear();
+    if !text.is_empty() {
+        parts.push(BriefPart { heading, text });
+    }
+}
+
+/// The id of a thread says nothing to a person.
+fn without_thread(line: &str) -> String {
+    const NAMED: &str = " of the thread thr_";
+    let Some((before, after)) = line.split_once(NAMED) else { return line.to_owned() };
+    let rest = after.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    format!("{before}{rest}")
+}
 
 /// What the change's card has open.
 #[derive(Default)]
@@ -42,6 +108,8 @@ pub struct Form {
     pub is_new: bool,
     pub name: TextEdit,
     pub instructions: TextEdit,
+    /// Only for the verifier: how to run each repository, as it was and as it is written now.
+    pub notes: Vec<(RunNotes, TextEdit)>,
     pub paths: TextEdit,
     pub model: Option<ModelChoice>,
     pub enabled: bool,
@@ -62,8 +130,8 @@ pub enum News {
     Listed(Vec<Review>),
     /// A change to a finding ended, or a review started: why it failed, and the reviews now.
     Changed(Result<(), String>, Option<Vec<Review>>),
-    /// The agents were saved.
-    Saved(Result<Vec<ReviewAgent>, String>),
+    /// The agents were saved, with what is known about running the project when that changed.
+    Saved(Saved),
 }
 
 pub fn is_running(review: &Review, now: f64) -> bool {
@@ -80,6 +148,12 @@ pub fn open_findings(review: &Review) -> Vec<&Finding> {
         Severity::Low => 2,
     });
     open
+}
+
+/// What the author has to solve before the change is good (`openProblems`).
+pub fn open_problems(review: &Review) -> usize {
+    let high = open_findings(review).into_iter().filter(|finding| finding.severity == Severity::High).count();
+    high + proof_of(review).iter().filter(|item| item.result == ProofResult::Failed).count()
 }
 
 /// The scenarios that the verifier played; empty for an agent that reads.
@@ -107,7 +181,7 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
     match (review.state, open_findings(review).len()) {
         (ReviewState::Running | ReviewState::Failed, _) => "Did not finish".into(),
-        (ReviewState::Skipped, _) => "Skipped: no matching files".into(),
+        (ReviewState::Skipped, _) => review.problem.clone().unwrap_or_else(|| "Skipped: no matching files".into()),
         (ReviewState::Done, _) if review.proof.is_some() => proof_text(proof_of(review)),
         (ReviewState::Done, 0) => "Passed".into(),
         (ReviewState::Done, 1) => "1 open finding".into(),
@@ -115,13 +189,73 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
 }
 
+/// The verifier's result is about another commit than the newest one, `head` (`isOldProof`).
+pub fn is_old_proof(review: &Review, head: Option<&str>) -> bool {
+    !proof_of(review).is_empty() && head.is_some() && review.proof_head.as_deref() != head
+}
+
+/// The newest commit of the thread's change to this repository, when it is known.
+pub fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
+    crate::changes::of(thread).iter().find(|change| change.repository == repository)?.head.clone()
+}
+
+/// The result that a person must know of first.
+pub struct Worst<'a> {
+    pub name: &'a str,
+    pub label: String,
+    pub good: bool,
+    /// How many other reviews ended.
+    pub more: usize,
+}
+
+/// A problem, then a review with no full result, then what is good (`worstResult`).
+pub fn worst_result<'a>(thread: &ThreadSummary, reviews: &'a [Review], now: f64) -> Option<Worst<'a>> {
+    let ended: Vec<&Review> =
+        reviews.iter().filter(|review| !is_running(review, now) && review.state != ReviewState::Skipped).collect();
+    let old = |review: &Review| is_old_proof(review, head_of(thread, &review.repository).as_deref());
+    let rank = |review: &Review| {
+        let blocked = proof_of(review).iter().any(|item| item.result == ProofResult::Blocked);
+        let partial = old(review) || review.state != ReviewState::Done || !open_findings(review).is_empty() || blocked;
+        if open_problems(review) > 0 { 0 } else { 1 + usize::from(!partial) }
+    };
+    let first = ended.iter().min_by_key(|review| rank(review))?;
+    let commit = if old(first) { ", older commit" } else { "" };
+    Some(Worst {
+        name: &first.agent_name,
+        label: format!("{}{commit}", state_text(first, now)),
+        good: rank(first) == 2,
+        more: ended.len() - 1,
+    })
+}
+
+/// What a review that runs does, for a person who may not know of it (`runningText`).
+pub fn running_text(review: &Review) -> String {
+    let does = if review.agent_id == VERIFIER { "testing" } else { "reading" };
+    format!("{} is {does} this change", review.agent_name)
+}
+
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()
 }
 
+/// The reviews of all changes of a project, when the Threads panel could call one of them ready.
+pub fn of_project(client: &Client, project_id: &str, threads: &[ThreadSummary]) -> Vec<Review> {
+    let is_ready =
+        |thread: &ThreadSummary| thread.state == ThreadState::ReadyForReview && crate::changes::has_open(thread);
+    if !threads.iter().any(is_ready) {
+        return Vec::new();
+    }
+    let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: None };
+    client.call::<ListReviews>(&payload).unwrap_or_default()
+}
+
 pub fn agents(client: &Client, project_id: &str) -> Vec<ReviewAgent> {
     client.call::<ListReviewAgents>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
+}
+
+pub fn run_notes(client: &Client, project_id: &str) -> Vec<RunNotes> {
+    client.call::<ListRunNotes>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
 }
 
 /// Applies what a job of the screen on show brought back.
@@ -138,8 +272,11 @@ pub fn take(s: &mut State, news: News) {
         News::Saved(result) => {
             s.review_agents.busy = false;
             match result {
-                Ok(now) => {
+                Ok((now, notes)) => {
                     s.data.review_agents = now;
+                    if let Some(notes) = notes {
+                        s.data.run_notes = notes;
+                    }
                     s.review_agents.form = None;
                 }
                 // What the person wrote stays in its form.
@@ -237,6 +374,12 @@ fn paths_of(text: &str) -> Vec<String> {
 
 pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
     s.review_agents.notice = None;
+    let notes = match agent.and_then(|agent| agent.kind) {
+        Some(ReviewAgentKind::Verify) => {
+            s.data.run_notes.iter().map(|known| (known.clone(), TextEdit::new(known.text.clone()))).collect()
+        }
+        _ => Vec::new(),
+    };
     s.review_agents.form = Some(match agent {
         Some(agent) => Form {
             id: agent.id.clone(),
@@ -244,6 +387,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             is_new: false,
             name: TextEdit::new(agent.name.clone()),
             instructions: TextEdit::new(agent.instructions.clone()),
+            notes,
             paths: TextEdit::new(agent.paths.join(", ")),
             model: agent.model.clone(),
             enabled: agent.enabled,
@@ -255,6 +399,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             is_new: true,
             name: TextEdit::default(),
             instructions: TextEdit::default(),
+            notes,
             paths: TextEdit::default(),
             model: None,
             enabled: true,
@@ -263,7 +408,9 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
     });
 }
 
-fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<Vec<ReviewAgent>, String> + Send + 'static) {
+type Saved = Result<(Vec<ReviewAgent>, Option<Vec<RunNotes>>), String>;
+
+fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Saved + Send + 'static) {
     let Route::ReviewAgents(project_id) = s.route.clone() else { return };
     if s.review_agents.busy {
         return;
@@ -275,11 +422,17 @@ fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<Vec<Revi
     });
 }
 
-fn save_agent(s: &mut State, agent: ReviewAgent) {
+/// Saves an agent, and how to run the repositories where the person wrote it.
+fn save_agent(s: &mut State, agent: ReviewAgent, notes: Vec<(String, String)>) {
     save_agents(s, move |client, project_id| {
-        client
-            .call::<SaveReviewAgent>(&SaveReviewAgentPayload { project_id: project_id.to_owned(), agent })
-            .map_err(|e| error_text(e, "Could not save. Try again."))
+        let failed = |e| error_text(e, "Could not save. Try again.");
+        let mut known = None;
+        for (repository, text) in notes {
+            let payload = SaveRunNotesPayload { project_id: project_id.to_owned(), repository, text };
+            known = Some(client.call::<SaveRunNotes>(&payload).map_err(failed)?);
+        }
+        let payload = SaveReviewAgentPayload { project_id: project_id.to_owned(), agent };
+        client.call::<SaveReviewAgent>(&payload).map(|agents| (agents, known)).map_err(failed)
     });
 }
 
@@ -296,11 +449,17 @@ pub fn save(s: &mut State) {
         paths: paths_of(&form.paths.text),
         model: form.model.clone(),
     };
-    save_agent(s, agent);
+    let written = form
+        .notes
+        .iter()
+        .filter(|(known, edit)| known.text != edit.text)
+        .map(|(known, edit)| (known.repository.clone(), edit.text.clone()))
+        .collect();
+    save_agent(s, agent, written);
 }
 
 pub fn toggle(s: &mut State, agent: &ReviewAgent) {
-    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() });
+    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() }, Vec::new());
 }
 
 pub fn delete(s: &mut State) {
@@ -308,6 +467,37 @@ pub fn delete(s: &mut State) {
     save_agents(s, move |client, project_id| {
         client
             .call::<DeleteReviewAgent>(&DeleteReviewAgentPayload { project_id: project_id.to_owned(), agent_id })
+            .map(|agents| (agents, None))
             .map_err(|e| error_text(e, "It was not deleted. Try again."))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same message as in `ReviewAgent.test.ts`.
+    #[test]
+    fn a_brief_hides_no_text_behind_a_tag() {
+        let message = [
+            "Check the change \"Add import\" of the thread thr_a1b2 in kcc989/notes.",
+            "The commit abc is checked out in /workspace/notes.",
+            "What the author was asked to do:\n<task>\nImport notes:\n<b>\n\n```sh\nbun dev\n</task>",
+            "Your notes:\n<how-to-run>\n- `bun dev`\n</how-to-run>",
+            "Open findings:\n- f1",
+        ]
+        .join("\n\n");
+        let brief = brief_of(&message);
+        let part = |heading, text: &str| BriefPart { heading, text: text.to_owned() };
+        assert_eq!(brief.title, "Check the change \"Add import\" in kcc989/notes.");
+        assert_eq!(
+            brief.parts,
+            [
+                part(None, "The commit abc is checked out in /workspace/notes."),
+                part(Some("What the author was asked to do"), "Import notes:\n<b>\n\n```sh\nbun dev"),
+                part(Some("Your notes"), "- `bun dev`"),
+                part(None, "Open findings:\n- f1"),
+            ]
+        );
+    }
 }

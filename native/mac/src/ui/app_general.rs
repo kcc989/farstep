@@ -1,4 +1,4 @@
-//! Settings > General (`General.ts`): how Farstep looks and works on this Mac, and its updates.
+//! Settings > General (`General.ts`): updates, and how Farstep looks and works on this Mac.
 
 use rune::{Color, El, col, el, row};
 
@@ -8,7 +8,6 @@ use super::parts::{elevate, label};
 use crate::app::{Appearance, State, flip_detail, flip_suggests};
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
-use crate::update::Offer;
 
 /// Sidebar, sheet, line and text of the drawings. They show what each theme looks like, so they
 /// are the same in both.
@@ -51,10 +50,10 @@ fn theme(s: &State, p: &Palette, choice: Appearance, name: &str) -> El {
         Appearance::Light => vec![drawing(LIGHT, 168.0)],
         Appearance::Dark => vec![drawing(DARK, 168.0)],
     };
-    let preview = row().size(168.0, 96.0).radius(12.0).clip_rounded(12.0).children(halves);
+    let preview = row().size(168.0, 96.0).radius(tokens::RADIUS_CARD).clip_rounded(12.0).children(halves);
     let ring = if on { (2.0, p.ink.c()) } else { (1.0, p.line.c()) };
     // The ring stands off the picture, so the picture keeps its place when it is picked.
-    let framed = el().padding(4.0).radius(16.0).border(ring.0, ring.1).child(preview);
+    let framed = el().padding(4.0).radius(tokens::RADIUS_COMPOSER).border(ring.0, ring.1).child(preview);
     let style = sans(13.0, 19.5, if on { 500.0 } else { 400.0 });
     col()
         .key(format!("theme-{name}"))
@@ -119,12 +118,6 @@ pub fn view(s: &State, p: &Palette) -> El {
             ],
         )],
     );
-    let (status, offer) = crate::update::status(s);
-    let offer = offer.map(|offer| match offer {
-        Offer::Check => soft_button(p, "Check for updates").key("update-check").on_press(crate::update::check_now),
-        Offer::Install => primary(p, "Install").key("update-install").on_press(crate::update::restart_now),
-        Offer::Restart => primary(p, "Restart to update").key("update-install").on_press(crate::update::restart_now),
-    });
-    let updates = section(p, "Updates", None, [line(p, None, "Farstep for Mac", &status, offer)]);
-    page("general-page", connect_card(s, p).into_iter().chain([appearance, chats, updates]))
+    let updates = super::version::view(s, p);
+    page("general-page", connect_card(s, p).into_iter().chain([updates, appearance, chats]))
 }

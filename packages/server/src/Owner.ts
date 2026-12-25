@@ -34,13 +34,16 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as DefaultModels from "./lib/DefaultModels.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
+import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
-import { ShadowRecord } from "@farstep/contract/SystemOne";
+import type { FastPart } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
 export const ProjectRef = Schema.Struct({
@@ -135,11 +138,13 @@ const PersonSpend = Schema.Struct({
   costUsd: Schema.Number,
 });
 
+const RefusalList = Schema.Array(Pages.Refusal);
+
 const KEEP_NOTIFICATIONS = 200;
 
 /**
  * The owner: the claimed owner token (hash only), the project list,
- * credential IDs, environments, general memory, notifications and the System One shadow log.
+ * credential IDs, environments, general memory, notifications and what System One decides.
  * One instance, named "owner".
  */
 export default class Owner extends Cloudflare.DurableObject<Owner>()(
@@ -152,6 +157,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
       const notifications = yield* PubSub.unbounded<Notification>();
+
+      const refusals = kv
+        .get(RefusalList, "web:refusals")
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<Pages.Refusal> => [])));
 
       const ids = (key: string) =>
         kv.get(Ids, key).pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
@@ -194,7 +203,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         return spend;
       });
 
-      const trial = kv.get(Schema.Boolean, "trial").pipe(Effect.map(Option.getOrElse(() => false)));
+      const isFast = (part: FastPart) =>
+        kv.get(Schema.Boolean, `fast:${part}`).pipe(Effect.map(Option.getOrElse(() => true)));
+
+      const fastDecisions = Effect.all({ routes: isFast("routes"), results: isFast("results") });
 
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
@@ -307,6 +319,14 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         /** The zone of the device the person used last. */
         noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** Sites that turned the page reader away (Pages.ts), for the agents of all projects. */
+        refusals: () => refusals,
+
+        noteRefusal: (url: string, robots: boolean) =>
+          Effect.flatMap(refusals, (all) =>
+            kv.put(RefusalList, "web:refusals", Pages.withRefusal(all, url, robots, Date.now())),
+          ),
 
         /** What agents need to know of the person they work for, next to the preferences. */
         person: () =>
@@ -774,12 +794,23 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .get(Controls, "controls")
               .pipe(Effect.map(Option.getOrElse((): Controls => ({}))));
 
+            yield* EarlyAllow.open(kv, current);
+
             const next = patchControls(current, patch);
 
             yield* kv.put(Controls, "controls", next);
 
             return next;
           }),
+
+        /** Tools on Allow in Settings since before auto mode checked calls. */
+        earlyAllow: () =>
+          kv.get(Controls, "controls").pipe(
+            Effect.map(Option.getOrElse((): Controls => ({}))),
+            Effect.flatMap((current) => EarlyAllow.open(kv, current)),
+          ),
+
+        closeEarlyAllow: () => EarlyAllow.close(kv),
 
         /** Sealed secret values for the egress handler, which holds the data key. */
         sealedSecrets: (id: EnvironmentId) =>
@@ -832,6 +863,21 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             yield* PubSub.publish(notifications, notification);
           }),
 
+        /** What this person put away in the inbox. */
+        inboxLater: () =>
+          kv.list(Inbox.Later, "later:").pipe(Effect.map((rows) => rows.map(([, item]) => item))),
+
+        setInboxLater: (item: Inbox.Later, on: boolean) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+
+            for (const [key, { until }] of yield* kv.list(Inbox.Later, "later:"))
+              if (until < now) yield* kv.remove(key);
+
+            if (on) yield* kv.put(Inbox.Later, `later:${item.id}`, item);
+            else yield* kv.remove(`later:${item.id}`);
+          }),
+
         recentNotifications: () =>
           kv
             .list(Notification, "note:")
@@ -845,50 +891,19 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
-        /** Whether this person takes part in the System One trial. Off until they turn it on. */
-        trial: () => trial,
+        /** What System One decides for this person. All is on until they turn it off. */
+        fastDecisions: () => fastDecisions,
 
-        /** Turning the trial off also deletes the records it kept. */
-        setTrial: (on: boolean) =>
+        setFastDecision: (part: FastPart, on: boolean) =>
           Effect.gen(function* () {
-            yield* kv.put(Schema.Boolean, "trial", on);
+            yield* kv.put(Schema.Boolean, `fast:${part}`, on);
 
-            if (on) return;
+            // What the trials before this switch kept, with the person's words. Nothing reads it.
+            for (const old of ["shadow:", "tried:", "trial:"])
+              for (const [key] of yield* kv.list(Schema.Json, old)) yield* kv.remove(key);
 
-            for (const [key] of yield* kv.list(ShadowRecord, "shadow:")) yield* kv.remove(key);
+            return yield* fastDecisions;
           }),
-
-        /** A turn that ran while the person turned the trial off leaves no record. */
-        recordShadow: (record: ShadowRecord) =>
-          trial.pipe(
-            Effect.flatMap((on) =>
-              on
-                ? kv.put(
-                    ShadowRecord,
-                    `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-                    record,
-                  )
-                : Effect.void,
-            ),
-          ),
-
-        shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>
-          kv
-            .list(ShadowRecord, `shadow:${kind}:`)
-            .pipe(
-              Effect.map((rows) => rows.slice(-limit).map(([key, record]) => ({ key, record }))),
-            ),
-
-        labelShadow: (key: string, label: Schema.Json) =>
-          kv.get(ShadowRecord, key).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.succeed(false),
-                onSome: (record) =>
-                  kv.put(ShadowRecord, key, { ...record, label }).pipe(Effect.as(true)),
-              }),
-            ),
-          ),
       };
     });
   }),

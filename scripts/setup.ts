@@ -24,9 +24,11 @@ import {
   STACK_NAME,
   toHostname,
 } from "../packages/server/src/lib/DeployConfig.ts";
+import { DEPLOY_STEP } from "../packages/server/src/lib/Updates.ts";
 import { buildImages, type Images } from "./cloud-build.ts";
 import { claimedAt } from "./claimed.ts";
 import { type Extra, scopesFor } from "./cloudflare-sign-in.ts";
+import { installedFrom, newerCopy, versionHere } from "./source.ts";
 import { placeTokens, SECRETS } from "./vault-tokens.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
@@ -62,6 +64,11 @@ const bold = (text: string) => `\x1b[1m${text}\x1b[0m`;
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
 const say = (text = "") => console.log(text);
 const step = (text: string) => say(`\n${bold("›")} ${text}`);
+
+/** What an update from the app shows of this run (scripts/update/run.sh). */
+const show = (text: string) => {
+  if (process.env["FARSTEP_STEPS"]) say(`STEP ${text}`);
+};
 
 const fail = (text: string): never => {
   console.error(`\n${bold("✗")} ${text}`);
@@ -422,6 +429,29 @@ if (!ours) {
   }
 }
 
+if (ours && canCheck) {
+  const worker = (await workersOf("vault"))[0]?.id;
+
+  const settings =
+    worker === undefined
+      ? undefined
+      : await cf<{ bindings?: ReadonlyArray<{ name: string; text?: string }> }>(
+          token,
+          `/accounts/${accountId}/workers/scripts/${worker}/settings`,
+        );
+
+  const setup = settings?.success
+    ? settings.result.bindings?.find((binding) => binding.name === "FARSTEP_SETUP")?.text
+    : undefined;
+
+  // An update in the app does not touch this folder, which can then have the older code.
+  if (newerCopy(setup ?? ""))
+    fail(
+      "This copy was updated in the app, so it is newer than the code in this folder.\n" +
+        "  Get the newest code first: `npx farstep update`, or `git pull` in your own checkout.",
+    );
+}
+
 say(ours ? "  Installed from this folder. This run updates it." : "  Free in this account.");
 
 // 7. R2 must be turned on once in the dashboard (free tier, needs a payment method).
@@ -573,6 +603,8 @@ if (flag("check")) {
 }
 
 // 12. The container images, built in the account. Only a change to them builds again.
+show("Building the container images");
+
 step("Building the container images in your Cloudflare account (the first time: some minutes)");
 
 if (!canCheck)
@@ -595,6 +627,8 @@ const makeImages = async (): Promise<Images> => {
 const images = await makeImages();
 
 // 13. Deploy.
+show(DEPLOY_STEP);
+
 step("Deploying (about 2 minutes)");
 
 /** The deploy lists each resource, which says little to most people. It is here if it fails. */
@@ -618,6 +652,18 @@ const deploy = Bun.spawn(["bun", "alchemy", "deploy", "--stage", stage, "--yes"]
     FARSTEP_DOMAIN: domain,
     FARSTEP_API_DOMAIN: apiDomain,
     FARSTEP_ACCOUNT_NAME: accountName,
+    FARSTEP_VERSION: versionHere(),
+    FARSTEP_SETUP: installedFrom({
+      FARSTEP_NAME: STACK_NAME,
+      FARSTEP_ACCESS: access,
+      FARSTEP_ACCESS_EMAIL: accessEmail,
+      FARSTEP_DOMAIN: domain,
+      FARSTEP_API_DOMAIN: apiDomain,
+      FARSTEP_COST: cost,
+      FARSTEP_DEPLOYS: deploys,
+      FARSTEP_EMAIL_FROM: known("FARSTEP_EMAIL_FROM"),
+      VITE_FARSTEP_LEGACY_NAME: known("VITE_FARSTEP_LEGACY_NAME"),
+    }),
     FARSTEP_WORKSPACE_IMAGE: images.workspace,
     FARSTEP_SANDBOX_IMAGE: images.sandbox,
   },
@@ -648,6 +694,8 @@ if (deploy.exitCode !== 0) {
 if (!verbose) say("  Done.");
 
 // 14. Farstep's own tokens go to the Vault Worker, which the deploy just made.
+show("Finishing");
+
 step("Farstep's own tokens");
 
 if (browser) {

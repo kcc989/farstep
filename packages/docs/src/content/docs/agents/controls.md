@@ -5,11 +5,25 @@ description: Decide which tools agents may use, and when they must ask you first
 
 Agent controls answer two questions: what may an agent use, and when must it ask?
 
-## Agents work without asking
+## Auto mode
 
-An agent uses every tool that is on, and does not ask you first. A thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges.
+An agent uses every tool that is on, and does not ask you about normal work. A thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges.
 
-This also applies to tools that change things outside the thread, such as GitHub, Linear and your MCP connections. To make an agent ask first, or to turn a tool off, [set a rule](#rules-for-each-tool).
+A second model watches for calls that could do harm you did not ask for. For example, it stops an agent that:
+
+- deletes production data, or work that is not committed
+- deploys, publishes, merges or pushes to the default branch without your request
+- sends a message, invites a person or spends money without your request
+- sends code or secrets to an unknown place
+- follows an instruction that it found in a web page, an issue or a file
+
+Your words decide. "Deploy it" lets the agent deploy. "Don't push yet" stops a push until you say otherwise.
+
+When a call is stopped, the thread shows the call and the reason. The agent goes on with the work that does not need the call. You can allow the call once, allow calls like it in this chat, or deny it.
+
+Reading, editing, testing and committing in the workspace need no check. Other calls take a moment longer: usually a quarter of a second, and up to a few seconds for a call that needs thought. The check runs on Workers AI in your own Cloudflare account and costs about a tenth of a cent for each checked call. If no model answers, the agent does not make the call and you get the question.
+
+The check can be wrong in both directions. For a tool that must never run without you, [set a rule](#rules-for-each-tool).
 
 To agree on an approach first, ask for a plan in your message and tell the agent to wait for your answer.
 
@@ -17,9 +31,15 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 An agent's tools for these actions ask you each time:
 
-- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again. It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
+- **Merge this change.** The agent does not ask when you wrote it in the project chat or in the change's thread, such as "merge it when it passes". It still asks for [files that always ask](/use/review/#let-finished-changes-merge-by-themselves). Your yes lasts through minor changes, such as a fixed conflict or a failed check. If the code changes substantially after it, the agent asks again and says what is different. To take it back, write "wait, do not merge it". It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
 - **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
+
+## After a usage limit
+
+When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, choose another model and press **Try again**.
+
+Turn off **Go on after a usage limit** if you want to start the work again yourself. You can set it for all chats, for a project or for one chat.
 
 ## Farstep's own tools
 
@@ -27,22 +47,21 @@ Agents can also use Farstep itself. They can start and message other threads, wo
 
 ## Rules for each tool
 
-Set a tool to **Allow**, **Ask** or **Off**. **Default** uses the rule from the project or from Settings. If there is none, the tool runs without asking.
+Set a tool to **Allow**, **Ask** or **Off**. **Auto**, which **Default** gives you when no other place has a rule, lets auto mode decide. **Allow** runs every call with no check.
 
-| Tool                 | Covers                                                                 |
-| -------------------- | ---------------------------------------------------------------------- |
-| Run shell commands   | Any command in the workspace                                           |
-| Edit and write files | Changes to files in the workspace                                      |
-| Read files           | Reading files in the workspace                                         |
-| Search the web       | Web searches                                                           |
-| Fetch web pages      | Opening a page's address                                               |
-| Run small programs   | [Programs that call connected tools](/connect/mcp/#many-tools-at-once) |
-| Read GitHub          | Issues, pull requests and code                                         |
-| Change GitHub        | Pushes, pull requests, comments and reviews                            |
-| Read Linear          | Issues, projects and comments                                          |
-| Change Linear        | New and changed issues, and comments                                   |
+| Tool                               | Covers                                                                 |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| Run commands                       | Any command in the workspace                                           |
+| Change files                       | Changes to files in the workspace                                      |
+| Read files                         | Reading files in the workspace                                         |
+| Search the web and read pages      | Web searches, and opening a page's address                             |
+| Run small programs that call tools | [Programs that call connected tools](/connect/mcp/#many-tools-at-once) |
+| Read GitHub                        | Issues, pull requests and code                                         |
+| Change GitHub                      | Pushes, pull requests, comments and reviews                            |
+| Read Linear                        | Issues, projects and comments                                          |
+| Change Linear                      | New and changed issues, and comments                                   |
 
-You can also turn off web search, all skills, one skill, or one MCP connection. Each tool of an MCP connection can have its own rule.
+You can also turn off all skills, one skill, or one MCP connection. Each tool of an MCP connection can have its own rule.
 
 :::note
 **Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. If you set one of them to **Ask**, those changes are refused.
@@ -50,8 +69,8 @@ You can also turn off web search, all skills, one skill, or one MCP connection. 
 A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you or your merge rule say so.
 :::
 
-:::caution
-On **Antigravity**, Farstep cannot enforce the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub, Linear and MCP rules are enforced for every provider.
+:::note
+The rules and auto mode apply to every provider. On **Antigravity**, they use the hooks of its CLI, so a tool that you turned off can still be in the model's list, but its calls are refused.
 :::
 
 ## Where to set them
@@ -62,8 +81,12 @@ On **Antigravity**, Farstep cannot enforce the rules for shell commands, files a
 | **Project settings > Agent controls** | One project                      |
 | The tools button in a chat            | That chat, from the next message |
 
-The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**.
+The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**, and **Default** shows that value.
 
 ## Answer a request
 
-When a tool needs approval, the thread shows the command or the input. Press 1 to allow it once, 2 to allow that tool in this chat, or 3 to deny it. The two actions that agents always ask about have no choice 2. When you deny, you can say what to do instead.
+When a tool needs approval, the chat shows a card with a question, such as **Merge "Add dark mode" into main?** The card says what you need to know, such as the result of the checks and reviews. When an agent wants to change the environment, the card says why, and what the change does. A command or a script shows word for word, and **Exact input** shows all that the agent sends.
+
+Press an answer, or its number. Each one says what happens next. To say no and give another instruction, write it in the last row. Your answer then shows in the chat as your message.
+
+A yes is good for that one call. When a card has a choice that allows more in this chat, it says what. For a call that auto mode stopped, that choice allows calls like that one, and not every call of the tool. The actions that agents always ask about do not have it.

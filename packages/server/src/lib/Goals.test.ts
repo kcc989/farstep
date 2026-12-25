@@ -1,7 +1,12 @@
 import type { GoalDraft } from "@farstep/contract/Goal";
 import { GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Issue } from "@farstep/contract/Issue";
-import type { ThreadSummary, WorkerReport } from "@farstep/contract/Thread";
+import {
+  changesOf,
+  type ThreadSummary,
+  withChanges,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import * as Goals from "./Goals.ts";
 import { waitingReasonOf } from "./Report.ts";
@@ -122,11 +127,34 @@ it("closes finished work without a change, and waits for a merge of the rest", (
   expect(next(active, [taken(1)], [open])).toBe("wait");
 });
 
-it("gives a merge on GitHub time to close its issue", () => {
+it("takes work whose pull request was closed without a merge as not done", () => {
+  const url = "https://github.com/acme/app/pull/1";
+  const report = reported("done");
+  const open = thread(1, { state: "Idle", report, prUrl: url });
+
+  const closed = withChanges(
+    open,
+    changesOf(open).map((change) => ({ ...change, state: "closed" })),
+  );
+
+  expect(next({ ...active, ended: { thr_1: "run_1" } }, [taken(1)], [closed])).toBe("plan");
+});
+
+it("closes the issue of a resolved thread when its work is merged, and plans again when not", () => {
   const gone = thread(1, { state: "Resolved", prUrl: "https://github.com/acme/app/pull/1" });
 
-  expect(next(active, [taken(1)], [gone], 60_000)).toBe("wait");
-  expect(next(active, [taken(1)], [gone], HOUR)).toBe("plan");
+  const merged = withChanges(
+    gone,
+    changesOf(gone).map((change) => ({ ...change, state: "merged" })),
+  );
+
+  expect(next(active, [taken(1)], [merged])).toBe("close iss_1");
+  expect(next(active, [taken(1)], [gone])).toBe("plan");
+});
+
+it("takes /goal in the project chat as a request for a goal", () => {
+  expect(Goals.asRequest("/goal import notes")).toBe("Goal: import notes");
+  expect(Goals.asRequest("What does /goal do?")).toBe("What does /goal do?");
 });
 
 it("lets the planner look at a failure once, and asks a person after the second", () => {

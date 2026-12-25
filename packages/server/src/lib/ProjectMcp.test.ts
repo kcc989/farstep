@@ -2,12 +2,15 @@ import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { MergeAllowed } from "@farstep/contract/Merge";
+import { type Review, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
+import { noChecks } from "./Checks.ts";
 import { sumUp } from "./GitHubCi.ts";
+import { NO_PROOF } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
@@ -111,7 +114,31 @@ const ENVIRONMENT: Environment = {
   ],
 };
 
-const setup = (caller: Caller, off = false) => {
+/** The verifier at work on the change of `thr_pr`. */
+const RUNNING: Review = {
+  id: "thr_pr:verify:acme/app",
+  agentId: VERIFIER.id,
+  agentName: VERIFIER.name,
+  threadId: ThreadId.make("thr_pr"),
+  reviewerId: ThreadId.make("thr_reviewer"),
+  repository: "acme/app",
+  head: SHA,
+  state: "running",
+  summary: "",
+  problem: null,
+  findings: [],
+  rounds: 0,
+  startedAt: Date.now(),
+  endedAt: null,
+};
+
+const setup = (
+  caller: Caller,
+  off = false,
+  words: string | null = null,
+  problem = "The merge rule asks each time.",
+) => {
+  const ran: Array<Review> = [];
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -140,9 +167,10 @@ const setup = (caller: Caller, off = false) => {
   const threads = Effect.succeed([
     thread("thr_chat", "orchestrator"),
     thread("thr_a", "worker"),
+    { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
     withChanges(thread("thr_two", "worker"), [
-      { ...STORED, repository: "notes", url: null },
+      { ...STORED, repository: "notes", url: null, number: 12 },
       { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
     ]),
   ]);
@@ -175,7 +203,11 @@ const setup = (caller: Caller, off = false) => {
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
-    mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    asked: () => Effect.succeed(words),
+    mergeProblem: () => Effect.succeed(problem),
+    changedSince: () => Effect.succeed(null),
+    mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
+    goalAsks: () => Effect.succeed(false),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
         landed.push(
@@ -184,9 +216,17 @@ const setup = (caller: Caller, off = false) => {
 
         return null;
       }),
+    stopMerge: (id) => Effect.sync(() => (landed.includes(`${id} acme/app ${SHA}`) ? 1 : 0)),
     mergePull: () => unused,
-    reviews: () => Effect.succeed([]),
-    checks: () => unused,
+    reviews: () => Effect.sync(() => ran),
+    reviewAgents: Effect.succeed(caller.reviews === true ? [VERIFIER] : []),
+    requestReview: () =>
+      Effect.sync(() => {
+        ran.push(RUNNING);
+
+        return { starts: "now" };
+      }),
+    checks: (repository, sha) => Effect.succeed(noChecks(repository, sha)),
     pipeline: () => unused,
     pipelineLog: () => unused,
     startPipeline: () => unused,
@@ -238,10 +278,19 @@ const setup = (caller: Caller, off = false) => {
       setAutomation: () => unused,
       deleteAutomation: () => unused,
       automationRuns: () => unused,
+      mcpEvents: () => unused,
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
-      approve: () => unused,
+      allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
+      approve: (_tool, input, about) =>
+        Effect.sync(() => {
+          acts.push(`ask ${input}`);
+
+          return about === undefined || !about.facts[0]?.text.includes("yes")
+            ? { ok: false, message: "Asked." }
+            : { ok: true };
+        }),
       ask: () => unused,
       react: () => unused,
       share: (paths) =>
@@ -249,7 +298,12 @@ const setup = (caller: Caller, off = false) => {
     },
     edits: { customize: () => unused, read: () => unused, list: unused },
     threads,
-    act: (id, action) => Effect.sync(() => void acts.push(`${action} ${id}`)),
+    act: (id, action) =>
+      Effect.sync(() => {
+        acts.push(`${action} ${id}`);
+
+        return action === "stop" ? ["Also do\nthe Mac app"] : [];
+      }),
     rename: (id, title) => Effect.sync(() => void acts.push(`rename ${id} ${title}`)),
     start: (title, _task, wanted) =>
       Effect.sync(() => {
@@ -261,7 +315,13 @@ const setup = (caller: Caller, off = false) => {
       }),
     conversation: (id, before) =>
       Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
-    message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
+    message: (to, _text, question) =>
+      Effect.sync(() => {
+        if (question) acts.push(`ask ${to}`);
+
+        return to === "thr_a" ? null : "no such thread";
+      }),
+    answerChat: (text) => Effect.sync(() => void acts.push(`answer ${text}`)).pipe(Effect.as(null)),
     issues: Effect.sync(() => issues),
     createIssue: (draft, goalId) =>
       Effect.sync(() => {
@@ -319,6 +379,20 @@ it("tells the agent at once when a thread did not start", async () => {
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
 });
 
+it("lets the project chat ask a thread, and only a worker answer there", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  await chat.call("thread_message", { to: "thr_a", question: true });
+  expect(chat.acts).toEqual(["ask thr_a"]);
+  expect((await chat.call("chat_answer", { text: "Fine." })).isError).toBe(true);
+
+  await worker.call("thread_message", { to: "thr_a", text: "Hi", question: true });
+  expect((await worker.call("chat_answer", { text: " " })).isError).toBe(true);
+  await worker.call("chat_answer", { text: "The web part is done." });
+  expect(worker.acts).toEqual(["answer The web part is done."]);
+});
+
 it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {
   const worker = setup({ threadId: "thr_a", kind: "worker" });
   const report = { outcome: "done", summary: "Fixed." };
@@ -362,6 +436,11 @@ it("lets only the project chat stop, resolve, reopen and rename threads", async 
   );
   expect((await chat.call("thread_update", { threadId: "thr_a" })).isError).toBe(true);
 
+  // The stop ends the turn, and what waits starts the next one: that is no pause.
+  expect(
+    (await chat.call("thread_update", { threadId: "thr_busy", action: "stop" })).text,
+  ).toContain('it goes on now with what waited there: "Also do the Mac app"');
+
   const worker = setup({ threadId: "thr_a", kind: "worker" });
 
   expect(
@@ -378,6 +457,17 @@ it("passes on the model and effort only for the project chat", async () => {
   await worker.call("thread_start", wanted);
   expect(chat.started).toEqual(["Fix login opus high"]);
   expect(worker.started).toEqual(["Fix login"]);
+});
+
+it("tells a worker that its thread's result comes back, only when it waits for it", async () => {
+  const task = { title: "Fix login", task: "Do it." };
+  const waits = setup({ threadId: "thr_a", kind: "worker" });
+  const leaves = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await waits.call("thread_start", { ...task, wait: true })).text).toContain(
+    "comes to you as your next message",
+  );
+  expect((await leaves.call("thread_start", task)).text).toContain("reports to the project chat");
 });
 
 it("reads what was written in another thread, in pieces", async () => {
@@ -480,6 +570,56 @@ it("merges only after the owner approved exactly the commit that has green check
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
   expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+
+  // The change is in the queue now: the owner gets no second card about it.
+  expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
+  expect([approvals.length, landed.length]).toEqual([2, 1]);
+});
+
+it("has a tool for a review only when a review agent is on", async () => {
+  for (const kind of ["worker", "orchestrator"] as const) {
+    const none = setup({ threadId: "thr_a", kind });
+    const some = setup({ threadId: "thr_a", kind, reviews: true });
+
+    expect((await none.call("change_review", { change: "thr_pr" })).text).toContain("No tool");
+    expect((await some.call("change_review", { change: "thr_pr" })).text).toContain(
+      "still running",
+    );
+    expect(some.approvals).toEqual([]);
+  }
+});
+
+it("gets missing proof from the verifier, and asks the owner only when there is none", async () => {
+  const caller: Caller = { threadId: "thr_a", kind: "worker" };
+  const on = setup({ ...caller, reviews: true }, false, null, NO_PROOF);
+
+  expect((await on.call("change_merge", { change: "thr_pr" })).text).toContain("needs proof");
+  expect(on.approvals).toEqual([]);
+
+  const none = setup(caller, false, null, NO_PROOF);
+
+  await none.call("change_merge", { change: "thr_pr" });
+  expect(none.approvals).toHaveLength(1);
+});
+
+it("merges with no card when the owner asked for it in words", async () => {
+  const { approvals, call, landed } = setup(
+    { threadId: "thr_a", kind: "worker" },
+    false,
+    "merge it when it passes",
+  );
+
+  const said = await call("change_merge", { change: "acme/app#9" });
+
+  expect(said.text).toContain("merge it when it passes");
+  expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+  expect(approvals).toEqual([]);
+
+  // "Wait after all" takes it out and asks nothing.
+  const stopped = await call("change_merge", { change: "acme/app#9", stop: true });
+
+  expect(stopped.text).toContain("out of the merge queue");
+  expect(landed).toHaveLength(1);
 });
 
 it("asks which change is meant when a thread has several", async () => {
@@ -488,7 +628,16 @@ it("asks which change is meant when a thread has several", async () => {
 
   expect(vague.isError).toBe(true);
   expect(vague.text).toContain("thr_two:notes, acme/app#10");
-  expect((await call("change_list", {})).text).toContain("thr_two:notes");
+  expect((await call("change_list", {})).text).toContain("thr_two:notes #12");
+});
+
+it("finds a change stored in Farstep by its number", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  for (const change of ["#12", "notes#12"])
+    expect((await call("change_read", { change })).text).toContain("(change request #12, open)");
+
+  expect(await call("change_read", { change: "#7" })).toMatchObject({ isError: true });
 });
 
 it("reads one state from many checks", () => {
@@ -515,6 +664,35 @@ it("adds variables whose values read back as they were", () => {
     Object.entries(values).map(([name, value]) => ({ name, value })),
   );
   expect(changed(ENVIRONMENT, { setVariables: { BOTH: `'"` } })).toContain("quotes");
+});
+
+it("asks once for all blocked hosts, and opens them only after a yes", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "chat" });
+  const hosts = ["files.example.org", "api.example.org", "github.com"];
+  const input = '{"hosts":["api.example.org","files.example.org"],"environment":"Default"}';
+
+  await call("network_request", { hosts, reason: "The invoices are there." });
+  expect(acts).toEqual([`ask ${input}`]);
+
+  await call("network_request", { hosts, reason: "In other words, with a yes." });
+  expect(acts.slice(1)).toEqual([`ask ${input}`, "allow api.example.org files.example.org"]);
+
+  for (const wrong of [["*.example.com"], ["https://a.dev/"], []])
+    await call("network_request", { hosts: wrong, reason: "yes" });
+
+  await call("network_request", { hosts });
+  await call("network_request", { hosts: ["github.com"], reason: "yes" });
+  expect(acts).toHaveLength(3);
+});
+
+it("asks for a change of the environment only with a reason", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await call("settings_update", { setupScript: "ls" })).text).toContain("Give a reason");
+  expect(acts).toEqual([]);
+
+  await call("settings_update", { setupScript: "ls", reason: "Threads start sooner." });
+  expect(acts).toEqual(['ask {"environment":"Default","setupScript":"ls"}']);
 });
 
 it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {

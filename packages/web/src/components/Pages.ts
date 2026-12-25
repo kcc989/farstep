@@ -12,7 +12,7 @@ import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
 import { AwaitChatTitle } from "../client/ChatTitle.ts";
@@ -30,7 +30,8 @@ import {
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { stagedFiles } from "./Attachments.ts";
+import { FilesNear } from "../client/FilesNear.ts";
+import { dropHint, stagedFiles } from "./Attachments.ts";
 import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
 import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
 import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
@@ -53,7 +54,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { ThreadPage } from "./ThreadPage.ts";
+import { ThreadPage, untilLoaded } from "./Lazy.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -120,6 +121,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** Files are dragged somewhere over the window, or no more. */
+  DraggedFiles: { here: Schema.Boolean },
   /** Voice input: words for the draft, or why there are none. */
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
@@ -136,6 +139,8 @@ export const NewChatPage = Html.component({
     slashClosed: Schema.Boolean,
     files: Schema.Array(StagedFile),
     dragging: Schema.Boolean,
+    /** Files are dragged somewhere over the window. */
+    filesNear: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     /** The picked model as "credentialId|model"; null until a pick or a saved one. */
     picked: Schema.NullOr(Schema.String),
@@ -190,6 +195,7 @@ export const NewChatPage = Html.component({
       slashClosed: false,
       files: [],
       dragging: false,
+      filesNear: false,
       error: null,
       picked: readNewChatModel(),
       onboarding: readOnboarding(),
@@ -250,6 +256,7 @@ export const NewChatPage = Html.component({
           UnstageFile.make({ file }).pipe(Command.asNoop),
         ),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+      DraggedFiles: ($, { here }) => $.evolve({ filesNear: here }),
       Dictated: ($, { text, error }) =>
         $.evolve({ draft: (draft) => withHeard(draft, text), error }),
       LoadedSetup: ($) => {
@@ -310,7 +317,15 @@ export const NewChatPage = Html.component({
 
       const hasNone = model.draft === "/" && customizations !== null && rows.length === 0;
 
-      return h.section.class("page new-chat").children(
+      // A file dropped anywhere on the page goes to the message box, which says so (`dropHint`).
+      const page = h.section
+        .class("page new-chat")
+        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+        .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
+        .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
+        .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }));
+
+      return page.children(
         model.onboarding === "seen"
           ? setupCard(h, {
               credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
@@ -329,11 +344,8 @@ export const NewChatPage = Html.component({
           .on("submit", submit, { preventDefault: true })
           .children(
             h.div
-              .class("composer", model.dragging && "composer-over")
-              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-              .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
-              .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
-              .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
+              .class("composer")
+              .onMount(FilesNear().pipe(Mount.map((here) => NewChatMessage.DraggedFiles({ here }))))
               .children(
                 hasNone && !model.slashClosed
                   ? h.p
@@ -347,7 +359,7 @@ export const NewChatPage = Html.component({
                 rows.length === 0
                   ? null
                   : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
-                stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
+                stagedFiles(h, "", model.files, (file) => NewChatMessage.RemovedFile({ file })),
                 h.div.class("composer-row").children(
                   PlusMenu(h, {
                     key: "plus",
@@ -409,6 +421,7 @@ export const NewChatPage = Html.component({
                     .disabled(model.draft.trim() === "" && model.files.length === 0)
                     .children(icon(h, "arrowUp", 16, 2.4)),
                 ),
+                dropHint(h, model),
               ),
             h.div.class("composer-foot").children(
               model.error === null
@@ -623,6 +636,7 @@ export const ChatPage = Html.component({
         );
 
       return ThreadPage(h, {
+        fallback: untilLoaded(h),
         key: model.threadId,
         props: {
           projectId: h.props.projectId,
@@ -773,12 +787,25 @@ export const ProjectsPage = Html.component({
 
 const ProjectMessage = UiSchema.TaggedEnum({
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  DeletedThread: { threadId: Schema.String },
 });
 
 const ProjectEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the chat. */
   Beside: { projectId: Schema.String, threadId: Schema.String },
+  Deleted: { threadId: Schema.String },
 });
+
+const projectChat = (h: Html.H<typeof ProjectMessage.Type>, project: Project) =>
+  ThreadPage(h, {
+    fallback: untilLoaded(h),
+    key: project.orchestratorId,
+    props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId) },
+    onEmit: {
+      Beside: ({ projectId, threadId }) => ProjectMessage.OpenedBeside({ projectId, threadId }),
+      Deleted: ({ threadId }) => ProjectMessage.DeletedThread({ threadId }),
+    },
+  });
 
 export const ProjectPage = Html.component({
   name: "ProjectPage",
@@ -791,6 +818,8 @@ export const ProjectPage = Html.component({
       query: GetProject,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
+    // The sidebar has these already: a project that opens for the first time shows its chat at once.
+    projects: { query: ListProjects, args: () => ({}) },
   },
 })
   .make({
@@ -798,21 +827,23 @@ export const ProjectPage = Html.component({
     update: {
       OpenedBeside: ($, { projectId, threadId }) =>
         $.emit(ProjectEvents.Beside({ projectId, threadId })),
+      DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },
     view: (h) =>
       AsyncResult.match(h.queries.project, {
-        onInitial: () => h.div.class("thread-loading").children("Loading project"),
+        onInitial: () => {
+          const listed = AsyncResult.getOrElse(
+            h.queries.projects,
+            (): ReadonlyArray<Project> => [],
+          ).find((project) => project.id === h.props.projectId);
+
+          return listed === undefined
+            ? h.div.class("thread-loading").children("Loading project")
+            : projectChat(h, listed);
+        },
         onFailure: () =>
           h.div.class("thread-loading").children("This project could not be loaded."),
-        onSuccess: ({ value }) =>
-          ThreadPage(h, {
-            key: value.orchestratorId,
-            props: { projectId: value.id, threadId: ThreadId.make(value.orchestratorId) },
-            onEmit: {
-              Beside: ({ projectId, threadId }) =>
-                ProjectMessage.OpenedBeside({ projectId, threadId }),
-            },
-          }),
+        onSuccess: ({ value }) => projectChat(h, value),
       }),
   })
-  .pipe(Component.provide(GetProject.layer));
+  .pipe(Component.provide([GetProject.layer, ListProjects.layer]));

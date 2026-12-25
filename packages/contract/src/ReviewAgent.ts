@@ -78,21 +78,35 @@ export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
 /** Acceptance checks: Markdown files on the default branch, one scenario for each `##` heading. */
 export const ACCEPTANCE_DIR = ".farstep/acceptance";
 
-/**
- * The verifier. Every project has this one agent, off until the owner turns it on: it can be
- * edited and turned off, not deleted.
- */
+/** Skills with this name say how a project is run and checked, for its people and every agent. */
+export const VERIFY_SKILL = "verify";
+
+/** The verifier. Every project has this one agent, on at first: it can be edited and turned off, not deleted. */
 export const VERIFIER: ReviewAgent = {
   id: "verify",
   kind: "verify",
   name: "Verifier",
   instructions:
-    "Start the app the way the README says, use it like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
-  enabled: false,
+    "Use the app like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
+  enabled: true,
   fix: true,
   paths: [],
   model: null,
 };
+
+/** What a project knows about running one of its repositories. */
+export const RunNotes = Schema.Struct({
+  repository: Schema.String,
+  /** How to build, start and use it; empty: nothing is known yet. */
+  text: Schema.String,
+  /** The owner wrote it, so the verifier does not change it. */
+  byOwner: Schema.Boolean,
+  updatedAt: Schema.Number,
+});
+
+export type RunNotes = typeof RunNotes.Type;
+
+export const RUN_NOTES_LIMIT = 6000;
 
 export const isVerifier = (agent: Pick<ReviewAgent, "kind">) => agent.kind === "verify";
 
@@ -155,7 +169,7 @@ export const Review = Schema.Struct({
   head: Schema.String,
   state: Schema.Literals(["running", "done", "failed", "skipped"]),
   summary: Schema.String,
-  /** Why there is no result, for state "failed". */
+  /** Why there is no result, for the states "failed" and "skipped". */
   problem: Schema.NullOr(Schema.String),
   findings: Schema.Array(Finding),
   /** Only for the verifier: its last result, one entry for each scenario. */
@@ -249,13 +263,118 @@ export const reviewLabel = (review: Review, now: number) => {
 
   if (review.state === "failed") return "Did not finish";
 
-  if (review.state === "skipped") return "Skipped: no matching files";
+  if (review.state === "skipped") return review.problem ?? "Skipped: no matching files";
 
   if (review.proof !== undefined) return proofCount(review.proof);
 
   const open = openFindings(review).length;
 
   return open === 0 ? "Passed" : `${open} open ${open === 1 ? "finding" : "findings"}`;
+};
+
+/** The verifier's result is about another commit than the newest one, `head`. */
+export const isOldProof = (review: Pick<Review, "proof" | "proofHead">, head: string | null) =>
+  (review.proof ?? []).length > 0 && head !== null && review.proofHead !== head;
+
+/**
+ * The result that a person must know of first, for the chip that stands in for the change's card:
+ * a problem, then a review with no full result, then what is good. `more` counts the other
+ * results. Null: no review ended.
+ */
+export const worstResult = (
+  reviews: ReadonlyArray<Review>,
+  headOf: (repository: string) => string | null,
+  now: number,
+) => {
+  const ended = reviews
+    .values()
+    .filter((review) => !isRunning(review, now) && review.state !== "skipped")
+    .map((review) => {
+      const old = isOldProof(review, headOf(review.repository));
+
+      const partial =
+        old ||
+        review.state !== "done" ||
+        openFindings(review).length > 0 ||
+        (review.proof ?? []).some((item) => item.result === "blocked");
+
+      return {
+        name: review.agentName,
+        label: `${reviewLabel(review, now)}${old ? ", older commit" : ""}`,
+        rank: openProblems(review) > 0 ? 0 : partial ? 1 : 2,
+      };
+    })
+    .toArray()
+    .toSorted((a, b) => a.rank - b.rank);
+
+  const [first] = ended;
+
+  return first === undefined
+    ? null
+    : {
+        name: first.name,
+        label: first.label,
+        good: first.rank === 2,
+        more: ended.length - 1,
+      };
+};
+
+/**
+ * A review that runs, for a person who may not know that the project has review agents: what
+ * works on the change now, and what it does.
+ */
+export const runningText = (review: Pick<Review, "agentId" | "agentName">) =>
+  `${review.agentName} is ${review.agentId === VERIFIER.id ? "testing" : "reading"} this change`;
+
+/** The task that Farstep gives a reviewer, as people read it. */
+export interface Brief {
+  /** What the reviewer does, in one line. */
+  readonly title: string;
+  /** Markdown, each part on its own: a code block that one leaves open does not reach the next. */
+  readonly parts: ReadonlyArray<{ readonly heading: string | null; readonly text: string }>;
+}
+
+const OPENS = /^<([a-z][a-z-]*)>$/;
+
+/**
+ * Takes the message that starts a reviewer apart. The agent needs its tags, which Markdown would
+ * hide with the text after them: a line "Name:" with a tag under it becomes a heading here.
+ */
+export const briefOf = (message: string): Brief => {
+  const [first = "", ...rest] = message.trim().split("\n\n");
+  const parts: Array<{ heading: string | null; text: string }> = [];
+  let lines: Array<string> = [];
+  let heading: string | null = null;
+  let tag: string | null = null;
+
+  const end = () => {
+    const text = lines.join("\n").trim();
+
+    if (text !== "") parts.push({ heading, text });
+
+    lines = [];
+    heading = null;
+  };
+
+  for (const line of rest.join("\n\n").split("\n")) {
+    const opened: string | undefined = tag === null ? OPENS.exec(line)?.[1] : undefined;
+    const name = lines.at(-1);
+
+    if (opened !== undefined && name?.endsWith(":") === true) {
+      lines.pop();
+      end();
+      heading = name.slice(0, -1);
+      tag = opened;
+    } else if (tag !== null && line === `</${tag}>`) {
+      end();
+      tag = null;
+    } else lines.push(line);
+  }
+
+  end();
+
+  // The id says nothing to a person.
+  return { title: first.replace(/ of the thread thr_\w+/, ""), parts };
 };
 
 /** Findings as line comments, to show in the review pane or to send to an agent. */
@@ -268,8 +387,11 @@ export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray
     text: `${finding.title}\n${finding.explanation}`.slice(0, 4000),
   }));
 
-/** Why an agent may not merge this change now, or null. The owner always may. */
-export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): string | null => {
+/**
+ * Why an agent may not merge this change now, or null. The owner always may. A review that still
+ * runs is no reason: the merge queue waits for it.
+ */
+export const mergeProblem = (reviews: ReadonlyArray<Review>): string | null => {
   const high = reviews.flatMap((review) =>
     openHigh(review).map((finding) => `- ${finding.path}:${finding.line} ${finding.title}`),
   );
@@ -279,11 +401,8 @@ export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): strin
 
   const failed = reviews.flatMap((review) => failedProof(review).map((item) => `- ${item.title}`));
 
-  if (failed.length > 0)
-    return `These scenarios failed when the change was run:\n${failed.join("\n")}\nFix the change and end your turn; the verifier then runs them again. The owner can still merge in the app.`;
-
-  return reviews.some((review) => isRunning(review, now))
-    ? "A review of this change still runs. End your turn and try again after it, for example with wake_me."
+  return failed.length > 0
+    ? `These scenarios failed when the change was run:\n${failed.join("\n")}\nFix the change and end your turn; the verifier then runs them again. The owner can still merge in the app.`
     : null;
 };
 

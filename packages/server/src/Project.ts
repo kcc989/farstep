@@ -5,7 +5,13 @@ import {
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
-import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
+import type { ExplainSettings } from "@farstep/contract/Explain";
+import {
+  EMPTY_MODEL_SETTINGS,
+  type ModelChoice,
+  offerFor,
+  offersOf,
+} from "@farstep/contract/Credential";
 import {
   Automation,
   type AutomationDraft,
@@ -46,6 +52,8 @@ import {
   ArtifactId,
   type ArtifactTool,
   type ArtifactToolGrant,
+  type CommentChange,
+  type DocumentComment,
   parseArtifactTools,
 } from "@farstep/contract/Artifact";
 import { AgentEdit, AUTOMATION_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
@@ -63,8 +71,8 @@ import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
-import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
-import type { MergeAllowed, MergeGrant, MergeRule } from "@farstep/contract/Merge";
+import { type Finding, openProblems, type ReviewAgent } from "@farstep/contract/ReviewAgent";
+import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
@@ -90,11 +98,15 @@ import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Documents from "./lib/Documents.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
@@ -113,11 +125,18 @@ import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
+import * as Principles from "./lib/Principles.ts";
+import type { PrinciplesFile } from "@farstep/contract/Principles";
+import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
+import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as MergeSeen from "./lib/MergeSeen.ts";
+import * as HandBack from "./lib/HandBack.ts";
+import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
@@ -131,15 +150,29 @@ import * as Team from "./lib/Team.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
-/** Runs one MCP event subscription's tick; set once the events host exists. */
-interface EventRunner {
-  run: (subscriptionId: string) => Effect.Effect<void, never, RuntimeContext>;
+/** Moves the reviews of one thread's change on; set once the reviews exist. */
+/** A thread that reads the change of another one: what it is told, its model and the commit. */
+interface Reader {
+  readonly role: string;
+  /** The owner's choice for it; null: none. */
+  readonly model: ModelChoice | null;
+  readonly target: ReviewAgents.Target;
 }
 
-/** Moves the reviews of one thread's change on; set once the reviews exist. */
+const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
+  role: ReviewAgents.role(agent),
+  model: agent.model,
+  target,
+});
+
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** The worker that waits for a thread, and what it heard of it last (lib/HandBack.ts). */
+const Awaited = Schema.Struct({ by: ThreadId, told: Schema.NullOr(Schema.String) });
+
+const awaitedKey = (threadId: string) => `awaited:${threadId}`;
 
 /** In a failure that the merge queue deals with, so that no second agent starts on it. */
 const TAKEN_BACK =
@@ -150,9 +183,16 @@ interface MergeRunner {
   run: Effect.Effect<void, never, RuntimeContext>;
 }
 
+/** Tells the project chat the news of its threads; set once the news exist. */
+interface NewsRunner {
+  run: Effect.Effect<void, never, RuntimeContext>;
+}
+
 /** Takes the next steps of the project's goal; set once the goals exist. */
 interface GoalRunner {
   run: Effect.Effect<void, never, RuntimeContext>;
+  /** What a person allowed for the merges of the active goal that this thread works for. */
+  grant: MergeQueue.Deps["goalGrant"];
 }
 
 /** What makes an issue: people give a title and a description, the planner of a goal the rest. */
@@ -160,10 +200,19 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
   readonly criteria?: ReadonlyArray<string> | undefined;
 };
 
+interface MergeNews {
+  stopped: MergeQueue.Deps["stopped"];
+  /** `merge` names the merge, which can be told more than once. */
+  merged: (threadId: ThreadId, merge: string) => Effect.Effect<void, never, RuntimeContext>;
+  found: MergeQueue.Deps["stopped"];
+}
+
 /** Runs what an automation or its timer starts; set once the automations exist. */
 interface AutomationRunner {
   tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   fire: (job: Automations.Job) => Effect.Effect<void, never, RuntimeContext>;
+  /** The timer of a subscription to an MCP event. */
+  mcpTick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** When each recent message from one thread was sent. */
@@ -184,8 +233,19 @@ const PROJECT_START_LIMIT = 10;
 
 /** The threads that the project chat started or continued for one message, in order. */
 const TurnRoutes = Schema.Array(
-  Schema.Struct({ requestId: Schema.String, decision: Routing.RouteDecision }),
+  Schema.Struct({
+    requestId: Schema.String,
+    decision: Routing.RouteDecision,
+  }),
 );
+
+/** What System One said about a message, from before the project chat did anything with it. */
+const SmallRoute = Schema.Struct({
+  /** Null: it was not sure. */
+  route: Schema.NullOr(SystemOne.Route),
+  /** The title of a new thread. */
+  title: Schema.NullOr(Schema.String),
+});
 
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
@@ -250,6 +310,8 @@ const newId = (prefix: string) =>
 const linearReplyFor = (
   previous: ThreadSummary | null,
   next: ThreadSummary,
+  /** The agent's own answer: the report can still be about the work before a follow-up. */
+  said: string | null,
 ): { readonly type: Linear.ActivityType; readonly body: string } | null => {
   // Only the end of a turn: not a merge, a resolve or a repeat of the same state.
   if (previous !== null && previous.state !== "Working") return null;
@@ -269,7 +331,7 @@ const linearReplyFor = (
 
   return {
     type: report.outcome === "failed" ? "error" : "response",
-    body: [report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
+    body: [said ?? report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
       .filter((part) => part !== "")
       .join("\n\n"),
   };
@@ -320,6 +382,10 @@ export type ProjectPatch = {
   ]?: ProjectInfo[K];
 };
 
+/** How often a look at the threads asks the Git hosts about their pull requests, and how many. */
+const PULLS_LOOK_MS = 2 * 60_000;
+const PULLS_LOOK_LIMIT = 50;
+
 /** How far each of a thread's changes is, to see that one moved. */
 const standOf = (summary: ThreadSummary) =>
   changesOf(summary)
@@ -349,20 +415,30 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const threads = yield* Thread;
 
     /** Every path that a change touches; null when not all could be read. */
-    const filesOf = (id: ThreadId, repository: string) =>
+    const diffOf = (id: ThreadId, repository: string) =>
       threads
         .getByName(id)
         .diff(repository)
         .pipe(
-          Effect.map(({ diff }) =>
-            diff === null || diff.truncated
-              ? null
-              : diff.files.flatMap((file) =>
-                  file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-                ),
-          ),
+          Effect.map(({ diff }) => (diff === null || diff.truncated ? null : diff.files)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+
+    const filesOf = (id: ThreadId, repository: string) =>
+      Effect.map(
+        diffOf(id, repository),
+        (files) =>
+          files?.flatMap((file) =>
+            file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+          ) ?? null,
+      );
+
+    /** The checks of a commit, read by the thread that made it. Null: not now. */
+    const checksAt = (id: ThreadId, repository: string, commit: string) =>
+      threads
+        .getByName(id)
+        .commitChecks(repository, commit)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
 
     /** A resolved thread runs nothing: a message to it would wait there for ever. */
     const openFor = (target: ThreadSummary) =>
@@ -618,7 +694,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           return {
             connection: found.connection,
-            server: yield* McpConnections.serverWith(target.url, target.token),
+            server: McpConnections.serverWith(target.url, target.token),
           };
         });
 
@@ -646,6 +722,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const artifacts = ArtifactStore.make(kv);
       const artifactData = ArtifactData.make(kv);
+      const comments = Documents.make(kv);
+
+      const explanations = Explanations.make(kv, (guide) =>
+        Effect.andThen(kv.remove(`reviewer:${guide}`), threads.getByName(guide).erase()),
+      );
 
       /**
        * Save a version of a page, with a card in the thread that made it. A tool that the new
@@ -663,6 +744,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           const { summary } = saved;
           const thread = threads.getByName(threadId);
+
+          yield* explanations.saved(summary, block.html);
 
           yield* artifactTools.prune(summary.id, summary.tools);
 
@@ -683,6 +766,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             artifactId: summary.id,
             title: summary.title,
             version: summary.version,
+            ...(summary.format === undefined ? undefined : { format: summary.format }),
           };
 
           yield* thread.note(
@@ -721,7 +805,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           ),
         );
 
-      /** Save a page for a tool call, and say what a browser made of it. */
+      /** Save a page or a document for a tool call, and say what a browser made of a page. */
       const saveAndOpen = (threadId: string, block: Artifacts.ArtifactBlock) =>
         Effect.gen(function* () {
           const all = yield* summaries;
@@ -733,7 +817,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           if ("refused" in saved) return { ok: false, text: saved.refused };
 
-          if (!saved.changed) return { ok: true, text: "The page is the same as before." };
+          if (!saved.changed) return { ok: true, text: "It is the same as before." };
+
+          if (block.markdown !== undefined)
+            return { ok: true, text: `Saved version ${saved.summary.version}.` };
 
           const views = yield* openPage(block.id, block.html);
 
@@ -781,7 +868,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           yield* thread.ask(
             `page:${id}:${version ?? newId("cut")}`,
             Artifacts.repairRequest(id, version, problems),
-            `${notice} The agent corrects it.`,
+            // The words of the browser are for the agent. People see the page that it corrects.
+            null,
           );
         });
 
@@ -789,11 +877,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const artifactPrompt = Effect.all([artifacts.list, info]).pipe(
         Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
-            { key: "artifacts", text: Artifacts.ARTIFACT_GUIDE },
-            // A plain chat has no side panel.
-            ...(project.kind === "conversation"
-              ? []
-              : [{ key: "artifact-tabs", text: Artifacts.ARTIFACT_TAB_GUIDE }]),
+            { key: "artifacts", text: Artifacts.ARTIFACT_PROMPT },
             { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
           ];
 
@@ -1052,7 +1136,6 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** Hosts that this object asked about, or found asked before. */
-      const hostsAsked = new Set<string>();
 
       /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
       const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
@@ -1125,12 +1208,7 @@ This project is shared, so it has no general memory: use only the project scope,
       );
 
       const reportsPrompt = summaries.pipe(
-        Effect.map((all) =>
-          all
-            .filter((summary) => summary.kind === "worker")
-            .map(Routing.threadLine)
-            .join("\n"),
-        ),
+        Effect.map((all) => Routing.threadList(all.filter((summary) => summary.kind === "worker"))),
       );
 
       /** The space's credentials that can run a turn now. */
@@ -1145,14 +1223,18 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.catchCause(() => Effect.succeed([])),
       );
 
-      /** The models that the owner can use now, in the order of their list. */
-      const offersNow = Effect.all(
+      /** The models that the owner can use now: those of their list, in its order, and all. */
+      const modelsNow = Effect.all(
         [workingCredentials, owner.modelSettings(), owner.defaultLists()],
         { concurrency: 3 },
       ).pipe(
-        Effect.map(([working, settings, lists]) =>
-          offersOf({ ...settings, defaults: DefaultModels.defaultsOf(lists) }, working),
-        ),
+        Effect.map(([working, settings, lists]): ThreadSetup.Models => ({
+          listed: offersOf({ ...settings, defaults: DefaultModels.defaultsOf(lists) }, working),
+          all: offersOf(
+            { ...EMPTY_MODEL_SETTINGS, defaults: DefaultModels.everyModel(lists) },
+            working,
+          ),
+        })),
       );
 
       /**
@@ -1162,7 +1244,7 @@ This project is shared, so it has no general memory: use only the project scope,
        */
       const runsOn = (chosen: ModelChoice | null, use: ModelRoute.Use) =>
         Effect.gen(function* () {
-          const choice = chosen ?? (yield* offersNow)[0]?.choice ?? null;
+          const choice = chosen ?? (yield* modelsNow).listed[0]?.choice ?? null;
 
           if (choice === null) return null;
 
@@ -1186,7 +1268,7 @@ This project is shared, so it has no general memory: use only the project scope,
             environment,
             mem,
             preferences,
-            trial,
+            fast,
             art,
             linearToken,
             reports,
@@ -1195,6 +1277,8 @@ This project is shared, so it has no general memory: use only the project scope,
             layers,
             model,
             person,
+            refusals,
+            models,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -1202,7 +1286,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 : owner.environment(project.environmentId),
               memoryPrompt,
               owner.preferences(),
-              owner.trial(),
+              owner.fastDecisions(),
               artifactPrompt,
               linearAuth,
               reportsPrompt,
@@ -1215,17 +1299,23 @@ This project is shared, so it has no general memory: use only the project scope,
                 project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
               ),
               personOf(author),
+              owner.refusals(),
+              kind === "orchestrator" && project.kind !== "conversation"
+                ? modelsNow
+                : Effect.succeed(null),
             ],
             { concurrency: "unbounded" },
           );
 
           const prefs = preferencesPrompt(preferences);
+          const refusing = { key: "refusing", text: Pages.refusalGuide(refusals, Date.now()) };
 
           const environmentContext = {
             timeZone: person?.timeZone ?? null,
             commit: person?.commit ?? DEFAULT_COMMIT,
             size: environment?.size ?? DEFAULT_SIZE,
-            trial: trial ? spaceName : null,
+            // A shared project belongs to no one person whose switch could count.
+            fast: inTeam() || !(fast.routes || fast.results) ? null : spaceName,
             space: spaceName,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -1327,6 +1417,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 { key: "customize", text: AgentEdits.GUIDE },
                 { key: "mcp", text: mcpPrompt },
                 pageTools,
+                refusing,
                 ...art.list,
               ],
               model,
@@ -1367,11 +1458,17 @@ This project is shared, so it has no general memory: use only the project scope,
                   ? ""
                   : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
+            {
+              key: "reviews",
+              text: repos === "" ? "" : ReviewAgents.guide(yield* reviews.agents),
+            },
+            ...(models === null ? [] : [{ key: "models", text: ThreadSetup.modelGuide(models) }]),
             ...art.guide,
             ...mem,
             { key: "customize", text: AgentEdits.GUIDE },
             { key: "mcp", text: mcpPrompt },
             pageTools,
+            refusing,
             ...fileContext,
             ...art.list,
             {
@@ -1398,6 +1495,9 @@ This project is shared, so it has no general memory: use only the project scope,
             ...environmentContext,
             claude,
             controls: layers,
+            // Like the Claude Code Projects coordinator: each turn starts from the recent
+            // conversation, the thread list and memory, never from its whole history.
+            freshTurns: kind === "orchestrator",
           };
 
           return context;
@@ -1429,7 +1529,7 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewers,
           ([, { id }]) =>
             Effect.gen(function* () {
-              const reviewed = yield* reviews.contextOf(id);
+              const reviewed = yield* readerContextOf(id);
 
               // Also when its change is gone: no thread keeps a sign-in of the sharer.
               yield* threads
@@ -1437,7 +1537,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .joinTeam(
                   reviewed === null
                     ? yield* contextNow("worker")
-                    : yield* reviewContextNow(reviewed.agent, reviewed.target),
+                    : yield* reviewContextNow(reviewed),
                 );
             }),
           { concurrency: 4, discard: true },
@@ -1472,6 +1572,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
+          if (next.reminder?.due === true && previous?.reminder?.due !== true)
+            return yield* tell({
+              id: newId("ntf"),
+              // Clients know only these two kinds, and this one says that it is the person's turn.
+              kind: "WaitingOnYou",
+              projectId: next.projectId,
+              threadId: next.id,
+              title: next.title,
+              body: "You asked to be reminded.",
+              at: Date.now(),
+            });
+
           if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
@@ -1529,6 +1641,41 @@ This project is shared, so it has no general memory: use only the project scope,
           );
         });
 
+      /** Give a thread's result to the worker that waits for it. False when none does. */
+      const handBack = (next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const key = awaitedKey(next.id);
+          const link = Option.getOrNull(yield* kv.get(Awaited, key));
+
+          if (link === null) return false;
+
+          const stopped = next.state === "Idle" && (yield* threads.getByName(next.id).atRest());
+          const found = HandBack.handBackOf(next, stopped);
+
+          if (found === null || found.mark === link.told) return false;
+
+          const heard = yield* threads.getByName(link.by).handedBack(
+            next.id,
+            `${HandBack.HAND_BACK}${next.id}:${next.updatedAt}`,
+            HandBack.handBackText(next, found),
+            Entry.cases.Message.make({
+              id: "",
+              at: 0,
+              direction: "in",
+              threadId: next.id,
+              title: next.title,
+              text: found.text,
+            }),
+            found.final,
+            yield* contextOfThread(link.by, yield* authorOf(link.by)),
+          );
+
+          if (found.final || !heard) yield* kv.remove(key);
+          else yield* kv.put(Awaited, key, { ...link, told: found.mark });
+
+          return heard;
+        });
+
       /* ---------- test keys for previews ---------- */
 
       const previewKeyList = kv.list(PreviewKeys.StoredKey, "preview-key:").pipe(
@@ -1568,7 +1715,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (sessionId === null) return;
 
-          const reply = linearReplyFor(previous, next);
+          if (linearReplyFor(previous, next, null) === null) return;
+
+          const said = yield* threads
+            .getByName(next.id)
+            .saidLately()
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          const reply = linearReplyFor(previous, next, said);
 
           if (reply === null) return;
 
@@ -1639,10 +1793,12 @@ This project is shared, so it has no general memory: use only the project scope,
       /* ---------- review agents ---------- */
 
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = (agent: ReviewAgent, target: ReviewAgents.Target) =>
+      const reviewContextNow = ({ role, model, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const chosen = agent.model ?? modelOf(project, "worker");
+          const standard = modelOf(project, "worker");
+
+          const chosen = model ?? standard;
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1653,7 +1809,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const context: TurnContext = {
             sections: [
-              { key: "role", text: ReviewAgents.role(agent) },
+              { key: "role", text: role },
               ...(inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : []),
               {
                 key: "project",
@@ -1667,7 +1823,7 @@ This project is shared, so it has no general memory: use only the project scope,
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
-            trial: null,
+            fast: null,
             space: spaceName,
             cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
@@ -1677,8 +1833,8 @@ This project is shared, so it has no general memory: use only the project scope,
           return context;
         });
 
-      const reviewContext = (agent: ReviewAgent, target: ReviewAgents.Target) =>
-        Effect.andThen(settleMove, reviewContextNow(agent, target));
+      const reviewContext = (reader: Reader) =>
+        Effect.andThen(settleMove, reviewContextNow(reader));
 
       // The callback is made before the reviews that it runs, so it reads them here.
       const reviewRunner: ReviewRunner = { run: () => Effect.void };
@@ -1690,9 +1846,19 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      /** The project is deleted now: its threads end one after the other, and none gets a review. */
+      let closing = false;
+
+      const reviewedThread = (id: string) =>
+        Effect.suspend(() =>
+          closing
+            ? Effect.succeed(null)
+            : kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        );
+
       const reviews = Reviews.make({
         kv,
-        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        thread: reviewedThread,
         repositories: info.pipe(Effect.map((project) => project.repositories)),
         newThreadId: () => ThreadId.make(newId("thr")),
         open: (id, title) =>
@@ -1702,7 +1868,7 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
           ),
         send: (reviewer, agent, target, text, requestId) =>
-          reviewContext(agent, target).pipe(
+          reviewContext(readerOf(agent, target)).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(reviewer)
@@ -1711,6 +1877,15 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        tell: (reviewer, text, shots) =>
+          threads.getByName(reviewer).note(
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text,
+              attachments: [...shots],
+            }),
+          ),
         taskOf: (id) => threads.getByName(id).firstUserText(),
         filesOf,
         finished: (review) =>
@@ -1719,19 +1894,46 @@ This project is shared, so it has no general memory: use only the project scope,
               Option.match({
                 onNone: () => Effect.void,
                 onSome: (author) =>
-                  Effect.andThen(
-                    emit(Events.ofReview(review, author)),
-                    merges.reviewEnded(author.id),
-                  ),
+                  Effect.gen(function* () {
+                    yield* emit(Events.ofReview(review, author));
+                    yield* merges.reviewEnded(author.id);
+
+                    const change = changesOf(author).find(
+                      (item) => item.repository === review.repository,
+                    );
+
+                    // No thread repairs a change that is merged, so a person has to hear of it.
+                    if (change?.state === "merged" && openProblems(review) > 0)
+                      yield* mergeNews.found(author.id);
+
+                    if (change === undefined || change.url === null) return;
+
+                    const key = Reviews.commentKey(review.id);
+                    const before = Option.getOrNull(yield* kv.get(Schema.Number, key));
+
+                    const id = yield* threads
+                      .getByName(author.id)
+                      .commentReview(review, change.url, before);
+
+                    if (id !== null && id !== before) yield* kv.put(Schema.Number, key, id);
+                  }),
               }),
             ),
           ),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
+        retry: ({ id, threadId }, after) =>
+          reviewTick.schedule(`retry:${id}`, { after, payload: { threadId } }).pipe(Effect.orDie),
       });
 
-      reviewRunner.run = reviews.advance;
+      /** What a reviewer's thread needs for its next turn; null: it reviews no open change. */
+      const readerContextOf = (id: string) =>
+        reviews
+          .contextOf(id)
+          .pipe(Effect.map((found) => found && readerOf(found.agent, found.target)));
+
+      reviewRunner.run = (id) => reviews.advance(id);
 
       /* ---------- the merge queue ---------- */
 
@@ -1745,6 +1947,16 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      // The news is made after the queue that it reads.
+      const mergeNews: MergeNews = {
+        stopped: () => Effect.void,
+        merged: () => Effect.void,
+        found: () => Effect.void,
+      };
+
+      // The queue is made before the goals that it asks, so it reads them here.
+      const goalRunner: GoalRunner = { run: Effect.void, grant: () => Effect.succeed(null) };
+
       const merges = MergeQueue.make({
         kv,
         now: () => Date.now(),
@@ -1754,13 +1966,35 @@ This project is shared, so it has no general memory: use only the project scope,
         changesOf: MergeQueue.openChanges,
         filesOf,
         reviews: reviews.standing,
+        goalGrant: (id) => goalRunner.grant(id),
         start: (id, ticket) =>
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
           ),
+        diffOf,
+        saidSince: (id, since) => threads.getByName(id).saidSince(since),
+        substantial: (threadId, compared) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+
+            const run: AutoMode.RunModel<never> = (model, body) =>
+              Effect.tryPromise(() =>
+                // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                binding.run(model as Parameters<typeof binding.run>[0], body, {
+                  gateway: { id },
+                }),
+              );
+
+            const task = (yield* threads.getByName(threadId).firstUserText()) ?? "";
+
+            return yield* MergeSeen.substantial(run, { ...compared, task });
+          }),
+        stopped: (id) => mergeNews.stopped(id),
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        checks: checksAt,
         checksAfter: (record) =>
           Effect.gen(function* () {
             const repo = (yield* info).repositories.find((item) => item.slug === record.repository);
@@ -1789,12 +2023,60 @@ This project is shared, so it has no general memory: use only the project scope,
 
       mergeRunner.run = merges.advance;
 
+      /**
+       * A person said yes to a merge: every chat with an open card about it has its answer.
+       * `asker` is the chat whose card they pressed. With `asSeen` the change may merge
+       * with its problems, so its own thread gets no turn that could add work nobody saw.
+       */
+      const answerCards = (
+        threadId: ThreadId,
+        repository: string | null,
+        {
+          asker,
+          asSeen = false,
+          forGoal = false,
+        }: {
+          readonly asker?: ThreadId;
+          readonly asSeen?: boolean;
+          readonly forGoal?: boolean;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const waiting = (yield* summaries)
+            .filter((thread) => thread.state === "WaitingOnYou")
+            .map((thread) => thread.id);
+
+          const chats = new Set([(yield* info).orchestratorId, threadId, ...waiting]);
+
+          if (asker !== undefined) chats.add(asker);
+
+          yield* Effect.forEach(
+            chats,
+            (chat) =>
+              threads
+                .getByName(chat)
+                .mergeAnswered(
+                  threadId,
+                  repository,
+                  !asSeen || chat !== threadId,
+                  forGoal && chat === asker,
+                )
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("project: a merge card stays open", cause),
+                  ),
+                ),
+            { concurrency: "unbounded", discard: true },
+          );
+        });
+
       /* ---------- events and automations ---------- */
 
       // The callbacks are made before the automations that they run, so they read them here.
       const automationRunner: AutomationRunner = {
         tick: () => Effect.void,
         fire: () => Effect.void,
+        mcpTick: () => Effect.void,
       };
 
       // The name is from before automations: timers that wait now were set under it.
@@ -1811,6 +2093,37 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* automationRunner.fire(job);
         }),
       );
+
+      const mcpTick = yield* Alchemy.makeCallback(
+        "mcpEvents",
+        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
+          yield* automationRunner.mcpTick(payload.subscriptionId);
+        }),
+      );
+
+      const mcpEvents = McpEvents.make({
+        kv,
+        signed: (id) =>
+          signed(id).pipe(
+            Effect.map(({ server }) => server),
+            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
+          ),
+        allowed: (id) => Effect.map(reachById(id), (found) => found !== null),
+        address: (id) =>
+          Effect.gen(function* () {
+            const origin = Option.getOrNull(yield* kv.get(Schema.String, "public-origin"));
+
+            return origin === null
+              ? null
+              : `${origin}${McpEvents.PATH}${encodeURIComponent((yield* info).id)}/${id}`;
+          }),
+        schedule: (subscriptionId, afterMs) =>
+          mcpTick
+            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
+            .pipe(Effect.orDie),
+        cancel: (subscriptionId) => mcpTick.cancel(subscriptionId).pipe(Effect.orDie),
+        emit: (draft) => emit(draft),
+      });
 
       const automations = Automations.make({
         kv,
@@ -1868,10 +2181,13 @@ This project is shared, so it has no general memory: use only the project scope,
             ? tick.cancel(id)
             : tick.schedule(id, { ...schedule, payload: { taskId: id } })
           ).pipe(Effect.orDie),
+        mcp: mcpEvents,
       });
 
       automationRunner.tick = automations.tick;
       automationRunner.fire = automations.fire;
+      // The list first: it takes over the subscriptions from before automations had them.
+      automationRunner.mcpTick = (id) => Effect.andThen(automations.list, mcpEvents.tick(id));
 
       /** Webhooks of a GitHub repository go to the projects that the first space lists for it. */
       const noteGithub = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) =>
@@ -1888,6 +2204,8 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* noteGithub([], githubOf((yield* info).repositories));
       });
 
+      let pullsLookedAt = 0;
+
       /** Something happened in this project: what Farstep itself does then, and the automations. */
       const emit = (
         draft: EventDraft,
@@ -1895,6 +2213,10 @@ This project is shared, so it has no general memory: use only the project scope,
       ): Effect.Effect<void, never, RuntimeContext> =>
         Effect.gen(function* () {
           yield* noteGithubOnce;
+
+          // Ahead of the check below: a run that broke off after it would lose the news.
+          if (draft.name === "change.merged" && draft.threadId !== null)
+            yield* mergeNews.merged(draft.threadId, draft.key);
 
           if (!(yield* automations.emit(draft, chain))) return;
 
@@ -1917,6 +2239,15 @@ This project is shared, so it has no general memory: use only the project scope,
       const issues = kv
         .list(Issue, "issue:")
         .pipe(Effect.map((rows) => rows.map(([, issue]) => issue)));
+
+      /** Issues and stored changes count together. A number is never used again, also after a delete. */
+      const nextNumber = Effect.gen(function* () {
+        const number = Option.getOrElse(yield* kv.get(Schema.Number, "issue-count"), () => 0) + 1;
+
+        yield* kv.put(Schema.Number, "issue-count", number);
+
+        return number;
+      });
 
       const issueOf = (id: IssueId) =>
         kv.get(Issue, `issue:${id}`).pipe(Effect.map(Option.getOrNull));
@@ -2019,18 +2350,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
         // Read before this pass writes: a line it adds now was not said before.
         const repeats = exchanges.some((item) => item.person.trim() !== "")
-          ? Learn.repeatsIn(
-              known.find((file) => file.path === Learn.CORRECTIONS)?.content ?? null,
-              found.again,
-              thread.id,
-            )
+          ? Learn.repeatsIn(known, found.again, thread.id)
           : [];
 
         const author = MemoryRepo.threadAuthor(thread.title, thread.id);
         const stamp = Learn.stampOf(Date.now(), thread.id);
         const saved: Array<string> = [];
 
-        for (const change of found.changes) {
+        for (const change of Learn.placed(found.changes, exchanges)) {
           let lessons: ReadonlyArray<string> = [];
 
           const commit = yield* repo.change(
@@ -2217,23 +2544,12 @@ This project is shared, so it has no general memory: use only the project scope,
                   Effect.logWarning(`memory: no pass over ${scope}`, cause).pipe(Effect.as(null)),
                 ),
                 Effect.map((found) => ({
-                  scope,
                   lessons: found?.lessons ?? null,
                   repeats: found?.repeats ?? [],
                 })),
               ),
             { concurrency: 2 },
           );
-
-          for (const { scope, lessons } of results)
-            if (lessons !== null && lessons.length > 0)
-              yield* threads.getByName(thread.id).note(
-                Entry.cases.Notice.make({
-                  id: "",
-                  at: 0,
-                  text: Learn.noticeOf(scope, lessons),
-                }),
-              );
 
           const repeats = results.flatMap((result) => result.repeats);
 
@@ -2265,56 +2581,6 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
-      /* MCP events: each event starts work, like an automation. */
-      // The callback is made before the events host that it runs, so it reads it here.
-      const eventRunner: EventRunner = { run: () => Effect.void };
-
-      const eventTick = yield* Alchemy.makeCallback(
-        "mcpEvents",
-        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
-          yield* eventRunner.run(payload.subscriptionId);
-        }),
-      );
-
-      const events = McpEvents.make({
-        kv,
-        signed: (id) =>
-          signed(id).pipe(
-            Effect.map(({ connection, server }) => ({ server, name: connection.name })),
-            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
-          ),
-        schedule: (subscriptionId, afterMs) =>
-          eventTick
-            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
-            .pipe(Effect.ignore),
-        cancel: (subscriptionId) => eventTick.cancel(subscriptionId).pipe(Effect.ignore),
-        deliver: (subscription, title, task) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-            const requestId = `evt:${subscription.id}:${newId("e")}`;
-
-            if (project.kind === "conversation") {
-              yield* threads
-                .getByName(project.orchestratorId)
-                .send(
-                  task,
-                  requestId,
-                  yield* contextFor("orchestrator"),
-                  undefined,
-                  [],
-                  undefined,
-                  "event",
-                );
-
-              return;
-            }
-
-            yield* startWorker(title, task, requestId, "event");
-          }).pipe(Effect.ignore),
-      });
-
-      eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
-
       /** The thread whose agent asks to start one, or why it may not. */
       const starterOf = (from: string) =>
         Effect.gen(function* () {
@@ -2334,12 +2600,13 @@ This project is shared, so it has no general memory: use only the project scope,
           if (wanted.model === undefined && wanted.effort === undefined)
             return { ok: true as const, setup: { model: null, effort: null } };
 
-          const offers = yield* offersNow;
+          const models = yield* modelsNow;
+          const usual = modelOf(yield* info, "worker");
 
           return ThreadSetup.choose(
             wanted,
-            offers,
-            offerFor(offers, modelOf(yield* info, "worker")),
+            models,
+            offerFor(models.listed, usual) ?? offerFor(models.all, usual),
           );
         });
 
@@ -2353,6 +2620,8 @@ This project is shared, so it has no general memory: use only the project scope,
         decision: Routing.RouteDecision,
         note: string,
         wanted: ThreadSetup.Wanted = {},
+        /** The owner asks about the thread's work: the thread answers in the project chat. */
+        question = false,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -2371,7 +2640,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (!chosen.ok) return refused(chosen.reason);
 
           const task = passesOn ? asked.words : note;
-          const forwarded = passesOn ? { note } : undefined;
+          const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
 
           const target =
             decision.threadId === null
@@ -2383,7 +2652,21 @@ This project is shared, so it has no general memory: use only the project scope,
           if (decision.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${decision.threadId}`);
 
-          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
+          if (question && target !== undefined) {
+            const why =
+              target.state === "Resolved"
+                ? "the thread is resolved, and a question does not reopen it"
+                : (yield* threads.getByName(target.id).canAnswer())
+                  ? null
+                  : "the thread cannot read a message before its present step or turn ends";
+
+            if (why !== null)
+              return refused(`${why}. Answer the owner yourself, from its report and thread_read`);
+          }
+
+          // The model too: the same work on two models is two threads.
+          const work = [decision.threadId ?? decision.title, note, chosen.setup.named ?? []].flat();
+          const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -2441,8 +2724,34 @@ This project is shared, so it has no general memory: use only the project scope,
             requestId,
           );
 
-          return { ok: true as const, id: thread.id, title: thread.title };
+          return {
+            ok: true as const,
+            id: thread.id,
+            title: thread.title,
+            model: chosen.setup.named,
+          };
         });
+
+      /** The title of a thread that no agent names: a small model's, or the first line. */
+      const threadTitle = (message: string) =>
+        Effect.gen(function* () {
+          const prompt = {
+            system: ChatTitle.TITLE_SYSTEM,
+            user: ChatTitle.titlePrompt(message),
+            maxTokens: 64,
+          };
+
+          const ids = yield* owner.credentialIds();
+
+          return (
+            (yield* SmallModel.ask(credentials, ids, null, prompt, ChatTitle.cleanTitle)) ??
+            (yield* SmallModel.askWorkersAi(ai, prompt, ChatTitle.cleanTitle))
+          );
+        }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.map((title) => title ?? titleOf(message)),
+        );
 
       /** The times under `key` within the last hour. */
       const lastHour = (key: string, now: number) =>
@@ -2509,8 +2818,6 @@ This project is shared, so it has no general memory: use only the project scope,
       /* ---------- goals ---------- */
 
       // The callback is made before the goals that it runs, so it reads them here.
-      const goalRunner: GoalRunner = { run: Effect.void };
-
       const goalTick = yield* Alchemy.makeCallback(
         "goal",
         Effect.fn(function* () {
@@ -2587,6 +2894,7 @@ This project is shared, so it has no general memory: use only the project scope,
               at: Date.now(),
             });
           }),
+        mergesChanged: merges.goalChanged,
         stopThread: (id) => threads.getByName(id).stop(null).pipe(Effect.asVoid),
         reviewedBy: (reviewer) => reviews.reviewed(reviewer),
         later: (name, afterMs) =>
@@ -2597,6 +2905,69 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       goalRunner.run = goals.advance;
+
+      goalRunner.grant = (id) =>
+        Effect.map(goals.mergesOf(id), (given) => (given === "ask" ? null : given));
+
+      /* ---------- news of the threads, for the project chat ---------- */
+
+      // The callback is made before the news that it tells, so it reads them here.
+      const newsRunner: NewsRunner = { run: Effect.void };
+
+      const newsTick = yield* Alchemy.makeCallback(
+        "news",
+        Effect.fn(function* () {
+          yield* newsRunner.run;
+        }),
+      );
+
+      const news = News.make({
+        kv,
+        now: () => Date.now(),
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        lookedAfter: (id) =>
+          Effect.gen(function* () {
+            return (yield* goals.holds(id)) || (yield* isChecker(id));
+          }),
+        checks: checksAt,
+        reviews: reviews.standing,
+        foundInMerged: (id) =>
+          Effect.gen(function* () {
+            const thread = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${id}`));
+
+            const merged = new Set(
+              (thread === null ? [] : changesOf(thread)).flatMap((change) =>
+                change.state === "merged" ? [change.repository] : [],
+              ),
+            );
+
+            const bad = (yield* reviews.list(id)).filter(
+              (review) => merged.has(review.repository) && openProblems(review) > 0,
+            );
+
+            return bad.length === 0 ? null : ReviewAgents.describe(bad, Date.now());
+          }),
+        merging: merges.standing,
+        authorOf,
+        wake: (requestId, text, author) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("thread", requestId, text, null, yield* contextFor("orchestrator", author));
+          }),
+        later: (after) =>
+          newsTick
+            // `progress`: a look that plans the next one is not a failed try, so no backoff.
+            .schedule("look", { after, payload: null, progress: Date.now() })
+            .pipe(Effect.orDie),
+      });
+
+      newsRunner.run = news.look;
+      mergeNews.stopped = news.stopped;
+      mergeNews.merged = news.merged;
+      mergeNews.found = news.found;
 
       /** Whether this thread is the project chat, which plans the goal. */
       const isChat = (threadId: string) =>
@@ -2816,6 +3187,31 @@ This project is shared, so it has no general memory: use only the project scope,
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
 
+        /** What this project has for the inbox of its people. */
+        inbox: () =>
+          Effect.gen(function* () {
+            const all = yield* summaries;
+            const { held, queue, records } = yield* merges.state;
+            const parts = { held, queue, records };
+            const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
+
+            return {
+              threads: all.filter(
+                (thread) =>
+                  shown.has(thread.id) ||
+                  thread.state === "WaitingOnYou" ||
+                  thread.reminder?.due === true,
+              ),
+              working: all.filter(Inbox.isWorking).length,
+              merges: parts,
+              edits: (yield* agentEdits).filter((edit) => edit.state === "proposed"),
+              reviews:
+                shown.size === 0
+                  ? []
+                  : (yield* reviews.list(null)).filter((review) => shown.has(review.threadId)),
+            };
+          }),
+
         /** Another part of Farstep saw something happen in this project. */
         emit: (draft: EventDraft) => emit(draft),
 
@@ -2912,6 +3308,45 @@ This project is shared, so it has no general memory: use only the project scope,
               threadId: thread.id,
               facts: { ...draft.facts, from: "team" },
             });
+
+            // Merged, closed or opened again there: the thread reads it for itself.
+            if (draft.name !== "change.updated")
+              yield* threads.getByName(thread.id).lookAtPulls(true);
+          }),
+
+        /**
+         * Someone looks at the threads: let those with an open pull request ask its host what
+         * became of it. Not every host has a webhook, and a delivery can get lost.
+         */
+        lookAtPulls: () =>
+          Effect.gen(function* () {
+            if (Date.now() - pullsLookedAt < PULLS_LOOK_MS) return;
+
+            pullsLookedAt = Date.now();
+
+            const open = (yield* summaries)
+              .filter(
+                (item) =>
+                  item.kind === "worker" &&
+                  item.state !== "Resolved" &&
+                  changesOf(item).some((change) => change.state === "open" && change.url !== null),
+              )
+              .toSorted((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, PULLS_LOOK_LIMIT);
+
+            yield* Effect.forEach(
+              open,
+              (item) =>
+                threads
+                  .getByName(item.id)
+                  .lookAtPulls(false)
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("pull requests not read", cause),
+                    ),
+                  ),
+              { concurrency: 4, discard: true },
+            );
           }),
 
         previewKeys: () => previewKeyList,
@@ -3041,6 +3476,11 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* kv.remove(`thread:${threadId}`);
 
             yield* merges.forget(threadId);
+            yield* news.threadGone(threadId);
+
+            if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
+
+            yield* kv.remove(awaitedKey(threadId));
 
             if (gone !== undefined) yield* goals.threadGone(gone);
           }),
@@ -3069,6 +3509,11 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
+
+            // The thread that waited goes on from a result that needs nobody else.
+            if (!(yield* handBack(next)) || next.state !== "Idle")
+              yield* news.threadChanged(previous, next);
+
             yield* reviews.authorChanged(previous, next);
             yield* merges.threadChanged(next);
 
@@ -3093,14 +3538,64 @@ This project is shared, so it has no general memory: use only the project scope,
         grantMerges: (grant: MergeGrant | null) => merges.giveGrant(grant),
 
         queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
-          merges.queue(threadId, repository, allowed),
+          Effect.gen(function* () {
+            const problem = yield* merges.queue(threadId, repository, allowed);
+
+            // A rule can still leave the change to the person.
+            if (problem === null && !MergeAllowed.guards.Rule(allowed))
+              yield* answerCards(threadId, repository);
+
+            return problem;
+          }),
+
+        /**
+         * A yes on the card of the chat `asker`. With `forGoal` it holds for the other changes
+         * of the goal too. A string is why the queue does not take it.
+         */
+        approveMerge: (
+          asked: MergeQueue.MergeAsked,
+          asker: ThreadId,
+          forGoal: { readonly by: Author | null } | null = null,
+        ) =>
+          Effect.gen(function* () {
+            if (forGoal !== null) yield* goals.allowMerges(asked.threadId, forGoal.by);
+
+            const problem = yield* merges.approve(asked);
+
+            if (problem === null)
+              yield* answerCards(asked.threadId, asked.repository, {
+                asker,
+                forGoal: forGoal !== null,
+              });
+
+            return problem;
+          }),
+
+        mergeAllowed: (threadId: ThreadId, repository: string) =>
+          merges.allowed(threadId, repository),
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
 
-        leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
+        goalAsks: (threadId: ThreadId) =>
+          Effect.map(goals.mergesOf(threadId), (given) => given === "ask"),
 
-        mergePressed: (threadId: ThreadId, by: Author | null) => merges.pressed(threadId, by),
+        mergeNeedsCard: (threadId: ThreadId, repository: string) =>
+          merges.needsCard(threadId, repository),
+
+        mergeChanged: (threadId: ThreadId, repository: string) =>
+          merges.changedSince(threadId, repository),
+
+        leaveQueue: (threadId: ThreadId, byAgent = false) => merges.leave(threadId, byAgent),
+
+        pressMerge: (threadId: ThreadId, by: Author | null) =>
+          Effect.gen(function* () {
+            const problem = yield* merges.press(threadId, by);
+
+            if (problem === null) yield* answerCards(threadId, null, { asSeen: true });
+
+            return problem;
+          }),
 
         mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
           merges.mayMerge(threadId, repository, ticket),
@@ -3108,7 +3603,7 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeEnded: (
           threadId: ThreadId,
           repository: string,
-          ticket: string | null,
+          ticket: string,
           head: string,
           result: MergeQueue.MergeResult,
         ) => merges.ended(threadId, repository, ticket, head, result),
@@ -3122,6 +3617,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** The change that this thread runs to prove it, or null. */
         changeRunBy: (threadId: string) => reviews.runBy(threadId),
+
+        /** An agent asks for a review of a thread's change. */
+        requestReview: (threadId: ThreadId) => reviews.request(threadId),
 
         startReview: (threadId: ThreadId, agentId: string | null) =>
           reviews.startNow(threadId, agentId),
@@ -3140,10 +3638,26 @@ This project is shared, so it has no general memory: use only the project scope,
 
         saveReviewAgent: (agent: ReviewAgent) => reviews.saveAgent(agent),
 
+        runNotes: () => reviews.runNotes,
+
+        saveRunNotes: (repository: string, text: string) => reviews.saveRunNotes(repository, text),
+
         deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
 
         /** Remove the reviews of one thread, or all, with their reviewer threads. */
-        dropReviews: (threadId: ThreadId | null) => reviews.drop(threadId),
+        /** Null: of all threads, because the project is deleted. */
+        dropReviews: (threadId: ThreadId | null) =>
+          Effect.suspend(() => {
+            if (threadId === null) closing = true;
+
+            return Effect.andThen(reviews.drop(threadId), explanations.drop(threadId));
+          }),
+
+        explanations: (threadId: ThreadId | null) => explanations.list(threadId),
+
+        explainSettings: () => explanations.settings,
+
+        saveExplainSettings: (settings: ExplainSettings) => explanations.saveSettings(settings),
 
         /**
          * A Linear mention or delegation: a new worker thread, or in a conversation,
@@ -3195,7 +3709,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (source === "person") yield* automations.clearChain(threadId);
 
-            const reviewed = yield* reviews.contextOf(threadId);
+            const reviewed = yield* readerContextOf(threadId);
 
             // A question to a reviewer: it stays read-only, on the commit that it reviewed.
             if (reviewed !== null)
@@ -3204,7 +3718,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .send(
                   text,
                   requestId,
-                  yield* reviewContext(reviewed.agent, reviewed.target),
+                  yield* reviewContext(reviewed),
                   undefined,
                   attachments,
                   sender?.author,
@@ -3229,42 +3743,77 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
-         * The project chat finished with a message. With the System One trial on, compare its
-         * first route with System One's, which picks one action per message. It changes nothing.
+         * A person wrote to the project chat. System One looks where the message goes, among the
+         * project's threads, and it goes there as if the chat had sent it. Null: the project
+         * chat decides.
          */
-        shadowRoute: (from: string, turnRequestId: string, message: string) =>
+        routeAlone: (
+          from: string,
+          turnRequestId: string,
+          message: string,
+          before: ReadonlyArray<SystemOne.Said>,
+        ) =>
           Effect.gen(function* () {
             const project = yield* info;
 
-            if (from !== project.orchestratorId || project.kind === "conversation") return;
+            if (from !== project.orchestratorId || project.kind === "conversation") return null;
 
-            const key = `routes:${turnRequestId}`;
-            const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
+            const key = `small:${turnRequestId}`;
+            const kept = Option.getOrNull(yield* kv.get(SmallRoute, key));
 
-            yield* kv.remove(key);
+            const look = Effect.gen(function* () {
+              const workers = (yield* summaries).filter(({ kind }) => kind === "worker");
 
-            if (!(yield* owner.trial())) return;
+              const route = yield* SystemOne.route(
+                SystemOne.runOn(ai),
+                message,
+                workers.map(({ id, title, state, report }) => ({
+                  id,
+                  title,
+                  state,
+                  summary: report?.summary.slice(0, 300) ?? "",
+                })),
+                before,
+              );
 
-            // System One chooses among the threads there were before this message.
-            const started = yield* Effect.forEach(routes, (route) =>
-              kv
-                .get(ThreadId, `starting:${route.requestId}`)
-                .pipe(Effect.map(Option.getOrUndefined)),
+              const found = {
+                route,
+                title: route?.action === "new" ? yield* threadTitle(message) : null,
+              };
+
+              yield* kv.put(SmallRoute, key, found);
+
+              return found;
+            });
+
+            // Asked again after a crash, it gives the same answer: the message goes there once.
+            const { route, title } = kept ?? (yield* look);
+
+            if (route === null) return null;
+
+            const sent = yield* routeFromChat(
+              {
+                action: route.action === "new" ? "new" : "followup",
+                threadId: route.threadId,
+                title,
+                task: null,
+                confidence: null,
+              },
+              "",
+              {},
+              route.action === "ask",
             );
 
-            const briefs = (yield* summaries)
-              .filter((summary) => summary.kind === "worker" && !started.includes(summary.id))
-              .map((summary) => ({
-                id: summary.id,
-                title: summary.title,
-                state: summary.state,
-                summary: summary.report?.summary.slice(0, 300) ?? "",
-              }));
+            return sent.ok ? `“${sent.title}” (${sent.id})` : null;
+          }),
 
-            const first = routes[0]?.decision ?? Routing.ANSWER;
-            const shadow = yield* SystemOne.shadowRoute(ai, message, briefs, first);
+        /** The project chat is done with a message, so nothing asks again where it went. */
+        forgetRoutes: (from: string, turnRequestId: string) =>
+          Effect.gen(function* () {
+            if (from !== (yield* info).orchestratorId) return;
 
-            yield* owner.recordShadow(shadow).pipe(Effect.ignore);
+            yield* kv.remove(`routes:${turnRequestId}`);
+            yield* kv.remove(`small:${turnRequestId}`);
           }),
 
         /**
@@ -3272,7 +3821,7 @@ This project is shared, so it has no general memory: use only the project scope,
          * turn; both transcripts show it. "project" names the project chat. A sender may send
          * RELAY_LIMIT messages an hour, so two threads cannot keep each other busy forever.
          */
-        relay: (from: string, to: string, text: string, requestId: string) =>
+        relay: (from: string, to: string, text: string, requestId: string, question = false) =>
           Effect.gen(function* () {
             const project = yield* info;
             const all = yield* summaries;
@@ -3288,6 +3837,8 @@ This project is shared, so it has no general memory: use only the project scope,
               const sent = yield* routeFromChat(
                 { ...Routing.ANSWER, action: "followup", threadId: to, task },
                 task,
+                {},
+                question,
               );
 
               return sent.ok ? null : sent.reason;
@@ -3386,6 +3937,54 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
+         * A worker answers the questions that the project chat passed to it. The answer shows in
+         * that chat as a message from the thread, and starts no turn there. One question takes
+         * one answer, so an agent cannot fill the chat. A string is why it was not shown.
+         */
+        answerChat: (from: string, text: string) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const sender = (yield* summaries).find(
+              (summary) => summary.id === from && summary.kind === "worker",
+            );
+
+            if (sender === undefined) return "the caller is not a worker thread of this project";
+
+            const worker = threads.getByName(sender.id);
+            const open = yield* worker.openQuestions();
+            const newest = open.at(-1);
+
+            if (newest === undefined)
+              return "no question from the project chat waits for an answer. Put it in your report";
+
+            const said = { id: "", at: 0, text: text.slice(0, RELAY_TEXT_LIMIT) };
+            const key = `answer:${newest}`;
+
+            yield* threads.getByName(project.orchestratorId).note(
+              Entry.cases.Message.make({
+                ...said,
+                direction: "in",
+                threadId: sender.id,
+                title: sender.title,
+              }),
+              key,
+            );
+            yield* worker.note(
+              Entry.cases.Message.make({
+                ...said,
+                direction: "out",
+                threadId: project.orchestratorId,
+                title: project.name,
+              }),
+              key,
+            );
+            yield* worker.answered(open);
+
+            return null;
+          }),
+
+        /**
          * An agent starts a worker thread (the `project` tool server). The same title and
          * task from one thread is the same thread. Starts by workers are limited by thread
          * and by project, so agents that start each other stop.
@@ -3426,7 +4025,9 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* automations.chainOf(sender.id),
             );
 
-            yield* threads.getByName(sender.id).note(
+            const starter = threads.getByName(sender.id);
+
+            yield* starter.note(
               Entry.cases.Routed.make({
                 id: "",
                 at: 0,
@@ -3437,7 +4038,28 @@ This project is shared, so it has no general memory: use only the project scope,
               requestId,
             );
 
-            return { ok: true as const, id: summary.id, title: summary.title };
+            if (wanted.wait !== true)
+              return { ok: true as const, id: summary.id, title: summary.title };
+
+            const noWait = yield* starter.awaitThread(summary.id);
+
+            if (noWait === null) {
+              yield* kv.put(Awaited, awaitedKey(summary.id), { by: sender.id, told: null });
+              // The same start again can find a thread that ended already.
+              yield* handBack(
+                Option.getOrElse(
+                  yield* kv.get(ThreadSummary, `thread:${summary.id}`),
+                  () => summary,
+                ),
+              );
+            }
+
+            return {
+              ok: true as const,
+              id: summary.id,
+              title: summary.title,
+              ...(noWait === null ? undefined : { noWait }),
+            };
           }),
 
         /**
@@ -3602,9 +4224,64 @@ This project is shared, so it has no general memory: use only the project scope,
 
         automations: () => automations.list,
 
+        /** The connections whose events an automation can wait for. */
+        eventServers: () =>
+          Effect.map(reach, (all) =>
+            all.flatMap(({ connection }) =>
+              connection.status === "active"
+                ? [{ connectionId: connection.id, name: connection.name }]
+                : [],
+            ),
+          ),
+
         /** Create (id null) or change one. A string is why not; null: the id names none. */
-        saveAutomation: (id: AutomationId | null, draft: AutomationDraft) =>
-          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true)),
+        saveAutomation: (id: AutomationId | null, draft: AutomationDraft, routine?: string) =>
+          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true, routine)),
+
+        /** What a person said to the principles files. With `ask`, whether it is time to offer them. */
+        principles: () =>
+          Effect.gen(function* () {
+            const answered = Option.getOrNull(yield* kv.get(Principles.Answered, "principles"));
+            const all = yield* summaries;
+            const threadId = answered?.threadId ?? null;
+
+            return {
+              ask: answered === null && Principles.isTimeToOffer(all),
+              threadId: all.some((item) => item.id === threadId) ? threadId : null,
+            };
+          }),
+
+        answerPrinciples: (answer: "no" | "have") =>
+          kv.put(Principles.Answered, "principles", { answer, threadId: null }),
+
+        /** Start the thread that drafts them, or give the one that does. Null: no repository. */
+        draftPrinciples: (present: ReadonlyArray<PrinciplesFile>, author?: Author) =>
+          Effect.gen(function* () {
+            const [repo] = (yield* info).repositories;
+
+            if (repo === undefined) return null;
+
+            const answered = Option.getOrNull(yield* kv.get(Principles.Answered, "principles"));
+
+            if (
+              answered !== null &&
+              (yield* summaries).some((item) => item.id === answered.threadId)
+            )
+              return answered.threadId;
+
+            const { id } = yield* startWorker(
+              Principles.DRAFT_TITLE,
+              Principles.draftTask(repo.slug, present),
+              `principles:${answered?.threadId ?? "first"}`,
+              "person",
+              [],
+              author,
+            );
+
+            yield* kv.put(Principles.Answered, "principles", { answer: "draft", threadId: id });
+
+            return id;
+          }),
 
         /**
          * An agent makes or changes one. Work that an automation started cannot turn on another:
@@ -3728,6 +4405,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         issues: () => issues.pipe(Effect.map(sortIssues)),
 
+        /** For a change to a repository stored in Farstep, which has no host to number it. */
+        nextNumber: () => nextNumber,
+
         /** Create (id null) or change an issue. Null when the id names no issue. */
         saveIssue: (
           id: IssueId | null,
@@ -3763,15 +4443,9 @@ This project is shared, so it has no general memory: use only the project scope,
                     updatedAt: now,
                   });
 
-            // Numbers are never used again, also after a delete.
-            const number =
-              Option.getOrElse(yield* kv.get(Schema.Number, "issue-count"), () => 0) + 1;
-
-            yield* kv.put(Schema.Number, "issue-count", number);
-
             const issue = yield* saveIssue({
               id: IssueId.make(newId("iss")),
-              number,
+              number: yield* nextNumber,
               title: draft.title,
               body: draft.body,
               ...plan,
@@ -3886,6 +4560,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(Run, Runs.runKey(run), run);
             yield* goals.runEnded(run);
+            yield* news.runEnded(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;
@@ -4009,35 +4684,6 @@ This project is shared, so it has no general memory: use only the project scope,
 
         addAgentEdit,
 
-        /**
-         * Ask the owner about a host that was blocked, with a card in the thread and the project
-         * chat: once for each host, and not again after a no.
-         */
-        askForHost: (edit: AgentEdit, host: string) =>
-          Effect.gen(function* () {
-            if (hostsAsked.has(host)) return;
-
-            // Before the first read: requests to one host come many at a time.
-            hostsAsked.add(host);
-
-            const edits = yield* agentEdits;
-
-            if (edits.some((item) => item.target === edit.target && item.state !== "applied"))
-              return;
-
-            const now = Date.now();
-            const asked = yield* lastHour("hosts-asked", now);
-
-            if (asked.length >= AgentEdits.HOST_LIMIT) {
-              hostsAsked.delete(host);
-
-              return;
-            }
-
-            yield* kv.put(RelayLog, "hosts-asked", { at: [...asked, now] });
-            yield* recordEdit(edit, { before: null, after: host }, `Blocked: ${host}`);
-          }),
-
         /** Addresses that a person, a search or a page named: agents may read them (Pages.ts). */
         notePages: (urls: ReadonlyArray<string>) => notePages(urls),
 
@@ -4122,13 +4768,17 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return view === null
               ? null
-              : { ...view, tools: yield* artifactTools.states(id, view.summary.tools) };
+              : {
+                  ...view,
+                  tools: yield* artifactTools.states(id, view.summary.tools),
+                };
           }),
 
         deleteArtifact: (id: ArtifactId) =>
           Effect.gen(function* () {
             yield* artifacts.remove(id);
             yield* artifactData.clear(id);
+            yield* comments.clear(id);
             yield* artifactTools.clear(id);
             yield* kv.remove(`artfix:${id}`);
             yield* saveTab(id, null);
@@ -4192,6 +4842,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   artifactId: id,
                   title: page.title,
                   version: page.version,
+                  ...(page.format === undefined ? undefined : { format: page.format }),
                   tab: {
                     change: tab === null ? "removed" : "added",
                     name: shown.name,
@@ -4213,17 +4864,85 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** The page as it is now, for an agent. Null: no such artifact. */
         artifactPage: (id: string) =>
-          artifacts.view(ArtifactId.make(id), null).pipe(
-            Effect.map((view) =>
-              view === null
-                ? null
-                : {
-                    title: view.current.title,
-                    version: view.current.version,
-                    html: view.current.html,
-                  },
-            ),
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(id), null);
+
+            if (view === null) return null;
+
+            const { title, version, html, markdown } = view.current;
+
+            return markdown === undefined
+              ? { title, version, html }
+              : {
+                  title,
+                  version,
+                  html,
+                  markdown,
+                  comments: Documents.commentsText(yield* comments.list(id)),
+                };
+          }),
+
+        /**
+         * An agent saves a whole document. When a person edited it, the agent must have read
+         * their version, so that their words do not disappear unseen.
+         */
+        writeDocument: (
+          threadId: string,
+          block: Artifacts.ArtifactBlock,
+          read: number | undefined,
+        ) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(block.id), null);
+
+            if (view?.current.edited !== undefined && read !== view.current.version)
+              return {
+                ok: false,
+                text: `Nothing was saved: the owner edited ${block.id} (version ${view.current.version}). Read it with page_read, keep their changes, and give version ${view.current.version} in the call, or change parts of it with page_edit.`,
+              };
+
+            return yield* saveAndOpen(threadId, block);
+          }),
+
+        /** An agent answers a comment on a document. */
+        replyToComment: (id: string, reply: ArtifactsMcp.CommentReply) =>
+          Effect.gen(function* () {
+            const changed = yield* comments.change(id, (list) =>
+              Documents.agentReply(
+                list,
+                reply.comment,
+                reply.text,
+                reply.resolve === true,
+                Date.now(),
+              ),
+            );
+
+            return "error" in changed
+              ? { ok: false, text: changed.error }
+              : { ok: true, text: reply.resolve === true ? "Answered and resolved." : "Answered." };
+          }),
+
+        /** A person saves their edit of a document. Null: no such document. */
+        editDocument: (
+          id: ArtifactId,
+          markdown: string,
+          base: number,
+          author: Author | undefined,
+        ) => artifacts.edit(id, markdown, base, author),
+
+        documentComments: (id: ArtifactId) => comments.list(id),
+
+        changeComment: (id: ArtifactId, change: CommentChange, author: Author | undefined) =>
+          comments.change(id, (list) =>
+            Documents.changeComments(list, change, Documents.stamp(Date.now(), author)),
           ),
+
+        /** The agent has got these comments. */
+        commentsSent: (id: ArtifactId, sent: ReadonlyArray<DocumentComment>) =>
+          Effect.gen(function* () {
+            yield* comments.change(id, (list) => ({ comments: Documents.markSent(list, sent) }));
+
+            return yield* comments.list(id);
+          }),
 
         /** An agent looks at a page. */
         openArtifact: (id: string) =>
@@ -4231,6 +4950,9 @@ This project is shared, so it has no general memory: use only the project scope,
             const view = yield* artifacts.view(ArtifactId.make(id), null);
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            if (view.current.markdown !== undefined)
+              return { ok: false, text: Artifacts.wrongKind(id, true) };
 
             const views = yield* openPage(id, view.current.html);
 
@@ -4245,6 +4967,9 @@ This project is shared, so it has no general memory: use only the project scope,
             const view = yield* artifacts.view(ArtifactId.make(id), null);
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            if (view.current.markdown !== undefined)
+              return { ok: false, text: Artifacts.wrongKind(id, true) };
 
             const views = yield* openPage(id, view.current.html, {
               steps: request.steps ?? [],
@@ -4283,9 +5008,19 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (view === null) return { ok: false, text: Artifacts.noPage(id) };
 
-            const edited = Artifacts.editPage(view.current.html, change.edits);
+            const { html, markdown } = view.current;
+            const edited = Artifacts.editPage(markdown ?? html, change.edits);
 
             if ("error" in edited) return { ok: false, text: edited.error };
+
+            if (markdown !== undefined)
+              return yield* saveAndOpen(threadId, {
+                id,
+                title: change.title?.trim() || view.current.title,
+                html: "",
+                markdown: edited.html,
+                tools: [],
+              });
 
             return yield* saveAndOpen(threadId, {
               id,
@@ -4410,38 +5145,40 @@ This project is shared, so it has no general memory: use only the project scope,
               );
           }),
 
-        mcpEventTypes: (id: McpConnectionId) => events.list(id),
+        mcpEventTypes: (id: McpConnectionId) => mcpEvents.list(id),
 
-        mcpSubscriptions: () => events.subscriptions,
-
-        mcpSubscribe: (
-          id: McpConnectionId,
-          event: string,
-          argumentsJson: string,
-          instructions: string,
-          publicBase: string | null,
-        ) =>
+        /** The same for an agent, which knows the server by its name. A string is why not. */
+        mcpEventsOf: (name: string) =>
           Effect.gen(function* () {
-            const project = yield* info;
+            const found = yield* reachByName(name);
 
-            return yield* events.subscribe(
-              id,
-              event,
-              argumentsJson,
-              instructions,
-              publicBase,
-              project.id,
+            if (found === null) {
+              const names = (yield* reach).map((item) => item.connection.name);
+
+              return `This project uses no server named ${name}. It uses: ${names.join(", ") || "none"}.`;
+            }
+
+            const connectionId = found.connection.id;
+
+            return yield* mcpEvents.list(connectionId).pipe(
+              Effect.map((types) => ({ connectionId, types })),
+              Effect.catchTag("McpEventsError", (cause) => Effect.succeed(cause.message)),
             );
           }),
 
-        mcpUnsubscribe: (subscriptionId: string) => events.unsubscribe(subscriptionId),
+        /** Where servers on the internet reach this deployment, from a request of a person. */
+        noteOrigin: (origin: string) =>
+          Effect.gen(function* () {
+            if (Option.getOrNull(yield* kv.get(Schema.String, "public-origin")) !== origin)
+              yield* kv.put(Schema.String, "public-origin", origin);
+          }),
 
         /** A webhook delivery from an MCP server, already routed by subscription id. */
         mcpWebhook: (
           subscriptionId: string,
           headers: { readonly id: string; readonly timestamp: string; readonly signature: string },
           body: string,
-        ) => events.webhook(subscriptionId, headers, body),
+        ) => Effect.andThen(automations.list, mcpEvents.webhook(subscriptionId, headers, body)),
 
         /** This project's layer: for one kind of thread, or (null) what both kinds share. */
         controls: (kind: ThreadSummary["kind"] | null) =>
@@ -4458,7 +5195,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
         setControls: ({ effort, ...patch }: ControlsPatch) =>
           Effect.gen(function* () {
-            const next = patchControls(yield* controls, patch);
+            const current = yield* controls;
+
+            yield* EarlyAllow.open(kv, current);
+
+            const next = patchControls(current, patch);
 
             // Clients made before each had its own effort set one for both.
             if (effort !== undefined)
@@ -4472,6 +5213,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return next;
           }),
+
+        /** Tools on Allow in this project since before auto mode checked calls. */
+        earlyAllow: () => Effect.flatMap(controls, (current) => EarlyAllow.open(kv, current)),
+
+        closeEarlyAllow: () => EarlyAllow.close(kv),
 
         // Routed when it is picked: a pick from before stays on the credential it had.
         setThreadModel: (threadId: ThreadId, choice: ModelChoice | null) =>

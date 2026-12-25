@@ -15,8 +15,10 @@ on:
       - packages/web/src/ui/Icons.ts
       - packages/web/public/logos/**
       - scripts/native-gen.ts
+      - scripts/contract-check.ts
       - scripts/mac-flows.ts
       - .github/workflows/native-mac.yml
+      - "!native/mac/**/*.md"
   push:
     branches: [main]
     paths:
@@ -49,6 +51,9 @@ jobs:
         working-directory: native/mac
     steps:
       - uses: actions/checkout@v5
+        with:
+          # With the commit of main that a pull request goes on, to compare the contract with.
+          fetch-depth: 2
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -64,6 +69,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Generated contract and tokens are current
         run: bun scripts/native-gen.ts --check
+        working-directory: .
+      - name: Apps and deployments of other versions still work
+        if: github.event_name == 'pull_request'
+        run: bun scripts/contract-check.ts HEAD^1
         working-directory: .
       - name: Format
         run: cargo fmt --check

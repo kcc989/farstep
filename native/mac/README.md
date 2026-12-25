@@ -97,9 +97,10 @@ says. The build then installs by itself (`src/update.rs`):
 - when the app quits;
 - when nobody has touched the Mac for 15 minutes and nothing is open that a restart would
   lose. The app opens again behind the other windows, on the same chat;
-- at once, with **Update** at the bottom of the sidebar, which shows while a build is ready.
+- at once, from **Update Farstep** at the bottom of the sidebar. It opens Settings > General > Updates,
+  the one place for the app and the deployment (`src/ui/version.rs`).
 
-Opened from its disk image, the app can't replace itself. The sidebar then shows **Install**: it
+Opened from its disk image, the app can't replace itself. The sidebar then shows **Install Farstep**: it
 puts the app in Applications (never over a newer build), ejects the image and opens the app there.
 
 **Check for Updates…** in the Farstep menu, or the button on Settings > General, looks at once.
@@ -112,6 +113,9 @@ Self-hosted servers: the release bucket is also public at
 https://pub-e168cc3b072647f4b76d030549553fb8.r2.dev (`latest.json`, then the zip it names).
 Anyone can download the signed app there. A server whose own `/mac/latest.json` has nothing
 makes the app update from that feed instead.
+
+A deployment can be older or newer than the app: [docs/versions.md](../../docs/versions.md)
+(`src/version.rs`). An admin can update the deployment on Settings > General.
 
 Connect link: `farstep://connect?api=<url>&web=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
@@ -183,6 +187,9 @@ Review changes opens it. Comments that are not sent stay in `reviews.json`.
 `parity/flows/review-pane.json` is its scripted check against the dev Api; `--scene review` and
 `--scene review-turn` render it.
 
+Search (⌘K, `src/layer.rs`) finds the threads of all projects: it asks for them when it opens.
+`parity/flows/search.json` is its scripted check.
+
 Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
@@ -194,12 +201,34 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+`parity/flows/running-review.json` presses the chip of a review that runs, and
+`parity/flows/review-result.json` the chip that says how they ended.
 `parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
 
-Merging: the merge rule and a grant are in Project settings, the merge queue is at the top of the
-Threads panel, and a change has Merge when ready (`src/merging.rs`, `src/ui/merging.rs`).
+Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on the change's card
+and in the review pane opens the page in place of the rail (`--scene explanation`), or asks the
+thread for one.
+
+Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, not in a web view: one
+rich text field, a field for each cell of a table, a bar with the formats, and the comments under
+the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
+saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
+check, and `--scene document` renders one beside its thread.
+
+Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
+`src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.
+The Threads panel has groups by whose turn it is, and the merge queue stands on the rows of its
+threads (`src/ui/threads.rs`). `parity/flows/inbox.json` and `parity/flows/threads.json` are the
+scripted checks; they answer an approval and put a change in the queue.
+
+A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `src/ui/thread_menu.rs`,
+`parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
+(`src/thread_window.rs`): `--window thread-<id>` draws that one.
+
+Merging: the merge rule and a grant are in Project settings, and a change has Merge
+(`src/merging.rs`, `src/ui/merging.rs`).
 `parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
 ends the grant. `--scene chat` and `--scene change` render the rest.
 
@@ -259,8 +288,8 @@ What still differs:
   Models and keeps the last pick in config.json (`newChatModel`).
 - Settings > Models is one ordered list of models (`models.rs`), as on the web, but it is
   sorted with buttons only, not by dragging. Every model picker offers that list.
-- Threads: approval cards (Allow once, Allow in this chat, Deny) and the waiting banner,
-  with Sign in again opening the browser, work as on the web.
+- Chats: the card for an approval or a question (`src/ui/ask.rs`, `--scene approval`, `question`,
+  `merge-ask`, `tool-ask`; flow `ask`) and the waiting banner, with Sign in again opening the browser, work as on the web.
 - Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the
   same sheet as the web (create, copy, update and turn off the link; export Markdown,
   Markdown with tools or JSON through the save dialog). The Api does not know the web app's

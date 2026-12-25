@@ -86,3 +86,35 @@ it("gives a running turn each message once, and ends it after the last answer", 
   // The first answer is not the end of the turn.
   expect(lines.map((line) => eventsOfLine(line).length)).toEqual([0, 1]);
 }, 20_000);
+
+it("takes a prompt from stdin that is too long for an argument", async () => {
+  const long = "x".repeat(200_000);
+
+  spawnSync(process.execPath, [script, "--stdin", "t2", "", process.execPath, cli], {
+    env,
+    encoding: "utf8",
+    input: long,
+  });
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t2.exit")); tries++)
+    await sleep(100);
+
+  const line = readFileSync(join(dir, "turn-t2.jsonl"), "utf8").trim();
+
+  expect(JSON.parse(line).result).toBe(long);
+}, 20_000);
+
+it("goes on in a copy of a conversation that ends at a message", async () => {
+  const says = `process.stdin.once("data", () => console.log(JSON.stringify({ type: "result", result: process.argv.slice(2).join(" ") })))`;
+  const args = join(dir, "args.cjs");
+
+  writeFileSync(args, says);
+  run("t3", "go", "s1@u1", process.execPath, args);
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t3.exit")); tries++)
+    await sleep(100);
+
+  const line = readFileSync(join(dir, "turn-t3.jsonl"), "utf8").trim();
+
+  expect(JSON.parse(line).result).toBe("--resume s1 --fork-session --resume-session-at u1");
+}, 20_000);

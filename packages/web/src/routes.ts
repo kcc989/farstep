@@ -4,6 +4,8 @@ import { Route } from "effect/ui";
 /** Every page of the app. Build links with `href`, never by hand. */
 export const AppRoute = Route.union({
   Home: Route.make("/"),
+  /** What needs the person, of all projects. */
+  Inbox: Route.make("/inbox"),
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
@@ -34,6 +36,7 @@ export const AppRoute = Route.union({
     params: { projectId: Schema.String, tab: Schema.String },
   }),
   Usage: Route.make("/settings/usage"),
+  Shortcuts: Route.make("/settings/shortcuts"),
   Runs: Route.make("/settings/runs"),
   Tools: Route.make("/settings/tools"),
   /** Tools and Team, by the addresses of the pages they took in. */
@@ -82,6 +85,9 @@ export const AppRoute = Route.union({
 
 export type AppRoute = typeof AppRoute.Type;
 
+/** After the address of a thread: its changes are open beside the chat. */
+export const CHANGES_HASH = "#changes";
+
 /**
  * The parts of a project's settings, in the order the window lists them. The window has an
  * address for each one, and stands over the page it was opened on.
@@ -114,7 +120,9 @@ export const SettingsSection = Schema.Literals([
   "preferences",
   "models",
   "tools",
+  "shortcuts",
   "account",
+  "usage",
   "team",
 ]);
 
@@ -149,7 +157,9 @@ const settingsPlaces: ReadonlyArray<
   [guards.Tools, place("tools")],
   [guards.Integrations, place("tools")],
   [guards.Controls, place("tools")],
+  [guards.Shortcuts, place("shortcuts")],
   [guards.Account, place("account")],
+  [guards.Usage, place("usage")],
   [guards.Team, place("team")],
   [guards.People, place("team")],
   [guards.Organization, place("team")],
@@ -183,6 +193,7 @@ export const pluginsOf = (
 /** Which part of the app a route belongs to: picks the sidebar's mode and its selected row. */
 export const Section = Schema.Literals([
   "home",
+  "inbox",
   "projects",
   "chat",
   "newProject",
@@ -197,7 +208,6 @@ export const Section = Schema.Literals([
   "deploys",
   "automations",
   "projectControls",
-  "usage",
   "runs",
   "artifact",
   "none",
@@ -213,6 +223,7 @@ export const focusOf = (
 ): { projectId: string | null; threadId: string | null; section: Section } =>
   AppRoute.match(route, {
     Home: () => ({ projectId: null, threadId: null, section: "home" as const }),
+    Inbox: () => ({ projectId: null, threadId: null, section: "inbox" as const }),
     Projects: () => ({ projectId: null, threadId: null, section: "projects" as const }),
     Chat: ({ params }) => ({
       projectId: params.projectId,
@@ -253,7 +264,8 @@ export const focusOf = (
     }),
     Preferences: () => nowhere,
     Models: () => nowhere,
-    Usage: () => ({ projectId: null, threadId: null, section: "usage" as const }),
+    Usage: () => nowhere,
+    Shortcuts: () => nowhere,
     Runs: () => ({ projectId: null, threadId: null, section: "runs" as const }),
     Integrations: () => nowhere,
     NotFound: () => ({ projectId: null, threadId: null, section: "none" as const }),

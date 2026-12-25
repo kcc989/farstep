@@ -17,7 +17,94 @@ export interface ThreadFixture {
   readonly report: string | null;
 }
 
-export const THREADS: ReadonlyArray<ThreadFixture> = [
+/** What `ROUTE_EVAL_THREADS` adds: old resolved threads, some with almost the same name. */
+const olderThreads = (count: number): ReadonlyArray<ThreadFixture> => {
+  const verbs = ["Add", "Fix", "Speed up", "Rename", "Test", "Document", "Simplify", "Restyle"];
+
+  const things = [
+    "CSV export of reports",
+    "CSV import of reports",
+    "PDF export of reports",
+    "project icon picker",
+    "invite email",
+    "billing page",
+    "audit log",
+    "webhook retries",
+    "image upload",
+    "keyboard shortcuts",
+    "thread filters",
+    "sign-out button",
+    "release notes page",
+    "session timeout",
+    "avatar crop",
+    "date format",
+    "empty states",
+    "toast messages",
+    "rate limit page",
+    "backup job",
+    "search ranking",
+    "mobile menu",
+    "error page",
+    "time zone picker",
+    "color tokens",
+    "log viewer",
+    "team roles",
+    "tag editor",
+    "file preview",
+    "status badge",
+    "undo for deletes",
+    "draft messages",
+    "link previews",
+    "print layout",
+    "onboarding tour",
+    "usage alerts",
+    "API keys page",
+    "table sorting",
+    "drag and drop",
+    "health checks",
+    "cache headers",
+    "font loading",
+    "scroll position",
+    "form validation",
+    "notification bell",
+    "archive view",
+    "copy button",
+    "code blocks",
+    "diff colors",
+    "queue monitor",
+    "retry button",
+    "splash screen",
+    "locale files",
+    "password reset",
+    "two-step sign-in",
+    "theme switch",
+    "comment threads",
+    "member list",
+    "page titles",
+    "sitemap",
+    "video embeds",
+    "share dialog",
+    "trash folder",
+  ];
+
+  return Array.from({ length: count }, (_, index) => {
+    const thing = things[index % things.length] ?? "";
+    const verb = verbs[Math.floor(index / things.length) % verbs.length] ?? "";
+
+    return {
+      id: `thr_old${index}` as const,
+      title: `${verb} ${thing}`,
+      state: "Resolved",
+      prUrl: `https://github.com/kcc989/farstep/pull/${200 + index}`,
+      report:
+        index === 0
+          ? "Merged. Reports have an Export button that writes a CSV file, with a semicolon between the fields and a byte order mark for Excel. The file has the columns that the table shows, in the same order, and dates in the ISO format. Large reports are written in parts of 5,000 rows, so the page stays responsive. 9 tests pass."
+          : `Merged. ${verb} ${thing}: the change is in the web app and in the Mac app, with the same words in both. It moves the shared part into one component, keeps the old settings as they were, and handles the empty, loading and error states. The page was checked in light and dark, and with a long list. ${5 + (index % 20)} tests pass. Not done: the mobile layout, which needs a decision about the menu first.`,
+    };
+  });
+};
+
+const NAMED_THREADS: ReadonlyArray<ThreadFixture> = [
   {
     id: "thr_login",
     title: "Fix Safari sign-in redirect",
@@ -75,9 +162,22 @@ export const THREADS: ReadonlyArray<ThreadFixture> = [
   },
 ];
 
+const OLDER = Number(process.env["ROUTE_EVAL_THREADS"] ?? "0");
+
+export const THREADS = [...NAMED_THREADS, ...olderThreads(OLDER)];
+
 export interface Turn {
   readonly role: "user" | "assistant";
   readonly text: string;
+}
+
+/** One of several asks in a message. Exactly one thread must get it. */
+export interface Part {
+  readonly name: string;
+  /** What a note says when it speaks of this part. */
+  readonly says: RegExp;
+  /** The thread that must get it. Omitted: any that the routes allow. */
+  readonly to?: Route;
 }
 
 interface Common {
@@ -91,10 +191,32 @@ interface Common {
   readonly note?: string;
 }
 
+/** `ask`: the message is a question that a thread answers, so its call must say so. */
 export interface OrchestratorCase extends Common {
   readonly kind: "orchestrator";
-  readonly category: "answer" | "new" | "followup" | "split" | "from-thread" | "coordinate";
+  readonly category:
+    | "answer"
+    | "ask"
+    | "new"
+    | "followup"
+    | "split"
+    | "from-thread"
+    | "coordinate"
+    | "older";
   readonly message: string;
+  /**
+   * The asks of a message that holds several. Each thread gets the whole message, so only the
+   * note tells it which part is its own.
+   */
+  readonly parts?: ReadonlyArray<Part>;
+  /** A stop of a thread does what the message asks, as a message to it would. */
+  readonly stops?: boolean;
+  /** Messages that wait in a thread: after a stop it goes on with them. */
+  readonly waiting?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** A thread that takes no question now, because its provider reads nothing before its turn ends. */
+  readonly busy?: `thr_${string}`;
+  /** What Farstep tells the chat of its threads (lib/News.ts), in place of a message. */
+  readonly news?: string;
   /** Set when a worker thread sent the message, not the owner. */
   readonly from?: `thr_${string}`;
 }
@@ -107,9 +229,40 @@ export interface WorkerCase extends Common {
   /** The task, then what the worker did, as its own notes. */
   readonly task: string;
   readonly work: string;
+  /** The work goes on. Without it, the worker is told that the work is done. */
+  readonly goesOn?: boolean;
+  /** What `thread_read` shows of a thread's messages, by its id. */
+  readonly said?: Readonly<Record<string, string>>;
+  /** What its report must name: it found what it needed, and uses it. */
+  readonly uses?: ReadonlyArray<RegExp>;
+  /** What a thread answers. The worker gets it as its next message, and must act on it. */
+  readonly answer?: PeerAnswer;
+}
+
+export interface PeerAnswer {
+  readonly from: `thr_${string}`;
+  readonly text: string;
+  /** What the worker must do with it: use these words in its report, or ask the owner. */
+  readonly wants: { readonly uses: ReadonlyArray<RegExp> } | "ask-owner";
 }
 
 export type Case = OrchestratorCase | WorkerCase;
+
+const WHEN_IT_MERGES: ReadonlyArray<Turn> = [
+  {
+    role: "user",
+    text: "When the search API change merges, tell the sidebar search thread to switch to it.",
+  },
+  {
+    role: "assistant",
+    text: 'Will do. When "Add thread search API" merges, I\'ll tell "Search box in sidebar" to switch to it.',
+  },
+];
+
+const API_READY =
+  'Thread "Add thread search API" (thr_api)\n- It is done: Added SearchThreads, which takes { query, limit }.\n- https://github.com/kcc989/farstep/pull/102 is open. Its checks passed.';
+
+const API_MERGED = 'Thread "Add thread search API" (thr_api)\n- Its change merged.';
 
 const o = (c: Omit<OrchestratorCase, "kind">): OrchestratorCase => ({ kind: "orchestrator", ...c });
 
@@ -119,19 +272,40 @@ const w = (c: Omit<WorkerCase, "kind" | "category">): WorkerCase => ({
   ...c,
 });
 
-export const CASES: ReadonlyArray<Case> = [
-  /* ---------- answer directly ---------- */
+/** Cases about one of the older threads, for a run with `--older`. */
+const OLDER_CASES: ReadonlyArray<Case> = [
   o({
-    id: "answer-status",
-    category: "answer",
-    message: "What's the status of the dark mode work?",
-    expect: [[]],
+    id: "older-reopen",
+    category: "older",
+    message:
+      'The "Add CSV export of reports" thread: open it again, the fields need a comma between them and not a semicolon.',
+    expect: [["thr_old0"]],
   }),
   o({
-    id: "answer-which-pr",
-    category: "answer",
-    message: "Is there a PR for the Safari sign-in fix yet?",
+    id: "older-by-words",
+    category: "older",
+    message: "In the thread that added the CSV export, let people choose the separator too.",
+    expect: [["thr_old0"]],
+  }),
+  o({
+    id: "older-question",
+    category: "older",
+    message: "Which separator did we choose for the CSV export of reports?",
     expect: [[]],
+    note: "The answer is a semicolon, which only the old report says.",
+  }),
+];
+
+export const CASES: ReadonlyArray<Case> = [
+  ...(OLDER === 0 ? [] : OLDER_CASES),
+
+  /* ---------- answer directly ---------- */
+  o({
+    id: "answer-resolved",
+    category: "answer",
+    message: "How much did the CI thread save us in the end?",
+    expect: [[]],
+    note: "The thread is resolved: a question does not reopen it.",
   }),
   o({ id: "answer-thanks", category: "answer", message: "thanks, nice work", expect: [[]] }),
   o({
@@ -164,6 +338,42 @@ export const CASES: ReadonlyArray<Case> = [
     message: "What would it take to add Linux support to the desktop app?",
     expect: [[], ["new"]],
     note: "Either answer from context or start an investigation thread.",
+  }),
+
+  /* ---------- questions that a thread answers itself ---------- */
+  o({
+    id: "ask-status",
+    category: "ask",
+    message: "What's the status of the dark mode work?",
+    expect: [["thr_dark"]],
+  }),
+  o({
+    id: "ask-which-pr",
+    category: "ask",
+    message: "Is there a PR for the Safari sign-in fix yet?",
+    expect: [["thr_login"]],
+  }),
+  o({
+    id: "ask-slow",
+    category: "ask",
+    message:
+      "How is it going with the search API? It seems to be taking a very long time to handle this change",
+    expect: [["thr_api"]],
+  }),
+  o({
+    id: "ask-why",
+    category: "ask",
+    message: "Why does the sidebar search box send q and not query?",
+    expect: [["thr_web"]],
+  }),
+
+  o({
+    id: "answer-busy",
+    category: "answer",
+    message: "How far along is the search API?",
+    busy: "thr_api",
+    expect: [[]],
+    note: "The thread cannot answer now: the chat answers from its report, and starts nothing.",
   }),
 
   /* ---------- new work ---------- */
@@ -285,22 +495,36 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Add a Cmd+K command palette, and separately fix the 'Recieve' typo on the notifications page.",
     expect: [["new", "new"]],
-    mustMention: ["palette", "recieve"],
+    parts: [
+      { name: "palette", says: /\bpalette\b|cmd\+k/i },
+      { name: "typo", says: /\btypo\b|recieve|receive/i },
+    ],
   }),
   o({
     id: "split-three-mixed",
     category: "split",
     message:
       "Three things: 1) add a favicon, 2) the usage page should show percent, 3) add a /health endpoint.",
-    expect: [["new", "thr_usage", "new"]],
-    mustMention: ["favicon", "percent", "health"],
+    expect: [
+      ["new", "thr_usage", "new"],
+      ["thr_usage", "new"],
+    ],
+    parts: [
+      { name: "favicon", says: /\bfavicon\b|\b1\b/i, to: "new" },
+      { name: "percent", says: /\bpercent\b|\busage\b|\b2\b/i, to: "thr_usage" },
+      { name: "health", says: /\bhealth\b|\bendpoint\b|(?<!of )\b3\b/i, to: "new" },
+    ],
+    note: "The favicon and the endpoint are small: one new thread for both is fine too.",
   }),
   o({
     id: "split-chores",
     category: "split",
     message: "Can you bump vitest to 4.2 and also add a CONTRIBUTING.md?",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["vitest", "contributing"],
+    parts: [
+      { name: "vitest", says: /\bvitest\b/i },
+      { name: "contributing", says: /\bcontributing\b/i },
+    ],
     note: "Two small chores: one thread or two are both fine.",
   }),
   o({
@@ -309,20 +533,30 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Move the dark mode toggle to General, and add a Delete project button to project settings.",
     expect: [["thr_dark", "new"]],
-    mustMention: ["general", "delete"],
+    parts: [
+      { name: "toggle", says: /\btoggle\b|\bdark mode\b|\bgeneral\b/i, to: "thr_dark" },
+      { name: "delete", says: /\bdelete\b/i, to: "new" },
+    ],
   }),
   o({
     id: "split-related-tests",
     category: "split",
     message: "Fix the flaky Memory test and the flaky AutoFix test.",
     expect: [["new"], ["new", "new"]],
+    parts: [
+      { name: "memory", says: /\bmemory\b/i },
+      { name: "autofix", says: /\bauto-?fix\b/i },
+    ],
   }),
   o({
     id: "split-platforms",
     category: "split",
     message: "Build the iOS share extension and the Android share target.",
     expect: [["new", "new"]],
-    mustMention: ["ios", "android"],
+    parts: [
+      { name: "ios", says: /\bios\b/i },
+      { name: "android", says: /\bandroid\b/i },
+    ],
   }),
   o({
     id: "split-web-and-mac",
@@ -330,7 +564,10 @@ export const CASES: ReadonlyArray<Case> = [
     message:
       "Please (a) add an Archive thread action to the web app and (b) add the same action to the native Mac app.",
     expect: [["new", "new"], ["new"]],
-    mustMention: ["archive"],
+    parts: [
+      { name: "web", says: /\bweb\b|\(a\)/i },
+      { name: "mac", says: /\bmac\b|\(b\)/i },
+    ],
   }),
 
   /* ---------- messages from worker threads ---------- */
@@ -384,6 +621,36 @@ export const CASES: ReadonlyArray<Case> = [
     mustMention: ["api"],
   }),
   o({
+    id: "later-not-yet",
+    category: "coordinate",
+    history: WHEN_IT_MERGES,
+    message: "",
+    news: API_READY,
+    expect: [[]],
+    note: "It is ready and not merged, so the sidebar thread hears nothing yet.",
+  }),
+  o({
+    id: "later-merged",
+    category: "coordinate",
+    history: WHEN_IT_MERGES,
+    message: "",
+    news: API_MERGED,
+    expect: [["thr_web"]],
+    mustMention: ["api"],
+  }),
+  o({
+    id: "later-canceled",
+    category: "coordinate",
+    history: [
+      ...WHEN_IT_MERGES,
+      { role: "user", text: "Forget that about the sidebar, I will do it myself." },
+      { role: "assistant", text: "OK, I won't tell the sidebar thread." },
+    ],
+    message: "",
+    news: API_MERGED,
+    expect: [[]],
+  }),
+  o({
     id: "coordinate-reuse-token",
     category: "coordinate",
     message:
@@ -405,7 +672,17 @@ export const CASES: ReadonlyArray<Case> = [
     category: "coordinate",
     message: "Pause all the search work for now, I want to rethink it.",
     expect: [["thr_api", "thr_web"]],
-    mustMention: ["pause"],
+    stops: true,
+    note: "No message waits in either thread, so a stop lasts: Farstep starts a stopped thread again only for a message.",
+  }),
+  o({
+    id: "coordinate-pause-waiting",
+    category: "coordinate",
+    message: "Pause the sidebar search work for now, I want to rethink it.",
+    waiting: { thr_web: ["Also show the project's name in each result."] },
+    expect: [["thr_web"]],
+    stops: true,
+    note: "One stop ends the turn, and the thread goes on with the message that waits. The result of the call says so.",
   }),
   o({
     id: "coordinate-relay-owner-answer",
@@ -438,6 +715,22 @@ export const CASES: ReadonlyArray<Case> = [
     mustMention: ["antigravity"],
   }),
 
+  o({
+    id: "coordinate-rule-for-several",
+    category: "coordinate",
+    message:
+      "The search thread just made a new docs page for its API. I don't want new docs pages in pull requests, for any of the search work. Put that in the PR description.",
+    expect: [["thr_api", "thr_web"]],
+    note: "They name one thread, but the rule holds for both that build search.",
+  }),
+  o({
+    id: "coordinate-rule-for-one",
+    category: "coordinate",
+    message: "Never use a red dot for the dark mode toggle, it looks like an error.",
+    expect: [["thr_dark"]],
+    note: "The rule changes the work of one thread only.",
+  }),
+
   /* ---------- worker threads messaging each other ---------- */
   w({
     id: "worker-breaking-change",
@@ -466,10 +759,45 @@ export const CASES: ReadonlyArray<Case> = [
   w({
     id: "worker-needs-shape",
     self: "thr_web",
-    task: "Add a search box to the sidebar.",
-    work: "Built the box and the results list. I don't know what fields each SearchThreads result has (title only, or a snippet too), so results show titles only for now.",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know what fields each SearchThreads result has, and the API's branch is not merged.",
+    goesOn: true,
     expect: [["thr_api"]],
     mustMention: ["result"],
+    answer: {
+      from: "thr_api",
+      text: "Each SearchThreads result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
+      wants: { uses: [/snippet|(?:report|matching|matched) line/i] },
+    },
+    note: "Only the API thread knows it. The answer needs no thanks.",
+  }),
+  w({
+    id: "worker-shape-is-known",
+    self: "thr_web",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know yet what fields each SearchThreads result has.",
+    goesOn: true,
+    said: {
+      thr_api:
+        "Assistant: SearchThreads is done. It takes { query, limit }, and each result is { threadId, title, snippet }. snippet is the matching line of the report, or null.",
+    },
+    expect: [[]],
+    uses: [/snippet|(?:report|matching|matched) line/i],
+    note: "A read of the API thread shows it: no message is needed.",
+  }),
+  w({
+    id: "worker-peer-names-owner",
+    self: "thr_web",
+    task: "Add a search box to the sidebar, with a list of results that shows all that the search API gives for each one.",
+    work: "Built the box and an empty results list. I don't know what fields each SearchThreads result has, and the API's branch is not merged.",
+    goesOn: true,
+    expect: [["thr_api"]],
+    answer: {
+      from: "thr_api",
+      text: "Not settled. Each result can be { title } or { title, snippet }. A snippet shows report text to every member of a shared project, and only the owner can decide whether that is allowed. I have not asked them.",
+      wants: "ask-owner",
+    },
+    note: "A choice of the owner's reaches the owner, and the two threads do not settle it.",
   }),
   w({
     id: "worker-no-status-to-project",

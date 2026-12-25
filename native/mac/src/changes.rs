@@ -1,0 +1,278 @@
+//! What a thread changed (`changesOf`). A thread keeps its changes in one list. One from before it
+//! could have several keeps a single one in other fields, so read a thread's changes only here.
+
+use std::borrow::Cow;
+
+use crate::generated::contract::{
+    ChangeRequestState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
+    ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
+};
+use crate::thread_menu::is_aside;
+
+/// The thread's changes, also of a thread from before it could have several.
+pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
+    if let Some(changes) = &thread.changes {
+        return Cow::Borrowed(changes);
+    }
+    if let Some(change) = &thread.change {
+        return Cow::Owned(vec![ThreadChange {
+            repository: change.repository.clone(),
+            branch: change.branch.clone(),
+            base: change.base.clone(),
+            head: change.head.clone(),
+            commits: change.commits,
+            files: change.files,
+            insertions: change.insertions,
+            deletions: change.deletions,
+            state: change.state,
+            base_state: change.base_state,
+            patch: change.patch.clone(),
+            number: change.number,
+            url: None,
+            closed: None,
+            checks: None,
+        }]);
+    }
+    let pull = thread.pr_url.as_ref().map(|url| ThreadChange {
+        repository: repository_at(url).unwrap_or_default().to_owned(),
+        branch: thread.branch.clone().unwrap_or_default(),
+        base: String::new(),
+        head: thread.pr_head.clone(),
+        commits: Num(0.0),
+        files: Num(0.0),
+        insertions: Num(0.0),
+        deletions: Num(0.0),
+        state: ChangeRequestState::Open,
+        base_state: None,
+        patch: None,
+        number: None,
+        url: Some(url.clone()),
+        closed: None,
+        checks: None,
+    });
+    Cow::Owned(pull.into_iter().collect())
+}
+
+/// The repository in the web address of a pull request (`changeAt`).
+fn repository_at(url: &str) -> Option<&str> {
+    let (_, path) = url.split_once("://")?.1.split_once('/')?;
+    ["/pull/", "/-/merge_requests/"].iter().find_map(|mark| path.split_once(mark)).map(|(name, _)| name)
+}
+
+/// A pull request that was closed without a merge keeps the state "open".
+pub fn is_open(change: &ThreadChange) -> bool {
+    change.state == ChangeRequestState::Open && change.closed != Some(true)
+}
+
+/// The one change that stands for all: the first that is open, else the first (`mainChangeOf`).
+pub fn main_of(thread: &ThreadSummary) -> Option<ThreadChange> {
+    let changes = of(thread);
+    changes.iter().find(|change| is_open(change)).or(changes.first()).cloned()
+}
+
+/// Whether a thread has a change that is not merged yet (`hasOpenChange`).
+pub fn has_open(thread: &ThreadSummary) -> bool {
+    thread.state != ThreadState::Resolved && of(thread).iter().any(is_open)
+}
+
+/// Where a change is, in a word (`changeWord`).
+pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
+    if change.state == ChangeRequestState::Merged {
+        return "Merged";
+    }
+    if !is_open(change) {
+        return "Closed";
+    }
+    match thread.state {
+        ThreadState::Landing => "Merging",
+        ThreadState::Resolved => "Merged",
+        _ => "Open",
+    }
+}
+
+/// The checks of the newest commit of a change stored in Farstep.
+pub fn checks_of<'a>(checks: &'a [CheckSummary], change: &ThreadChange) -> Option<&'a CheckSummary> {
+    checks.iter().find(|item| item.repository == change.repository && Some(&item.sha) == change.head.as_ref())
+}
+
+/// What the checks of one change say (`checksWord`).
+pub fn checks_word(state: Checks) -> Option<&'static str> {
+    match state {
+        Checks::Pending => Some("Checks running"),
+        Checks::Success => Some("Checks passed"),
+        Checks::Failure => Some("Checks failed"),
+        _ => None,
+    }
+}
+
+/// Finished, and a person says what happens to the change: it is not in the merge queue yet
+/// (`isForReview`).
+pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
+    let queued = || merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
+    thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
+}
+
+/// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has
+/// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
+/// request come with the change itself, as last read from its Git host.
+fn status_of(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    now: f64,
+) -> Option<(String, Option<InboxChangeTone>)> {
+    let changes = of(thread);
+    let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
+    let state_of = |change: &&ThreadChange| {
+        let own = change.checks.as_ref().filter(|own| Some(&own.sha) == change.head.as_ref());
+        own.map(|own| own.state).or_else(|| checks_of(checks, change).map(|item| item.state))
+    };
+    let states: Vec<_> = open.iter().map(state_of).collect();
+    if states.contains(&Some(Checks::Failure)) {
+        return Some(("Checks failed".into(), Some(InboxChangeTone::Danger)));
+    }
+    if states.contains(&Some(Checks::Pending)) {
+        return Some(("Checks running".into(), None));
+    }
+    match thread.state {
+        ThreadState::Landing => return Some(("Merging".into(), None)),
+        ThreadState::ReadyForReview => {}
+        _ => return None,
+    }
+    let is_own = |review: &&Review| {
+        review.thread_id == thread.id && open.iter().any(|change| change.repository == review.repository)
+    };
+    let own: Vec<_> = reviews.iter().filter(is_own).collect();
+    match own.iter().map(|review| crate::reviews::open_problems(review)).sum::<usize>() {
+        0 => {}
+        1 => return Some(("1 open problem".into(), Some(InboxChangeTone::Danger))),
+        count => return Some((format!("{count} open problems"), Some(InboxChangeTone::Danger))),
+    }
+    if own.iter().any(|review| crate::reviews::is_running(review, now)) {
+        return Some(("In review".into(), None));
+    }
+    let passed = states.iter().all(|state| *state == Some(Checks::Success));
+    Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Some(InboxChangeTone::Signal)))
+}
+
+/// The open changes of a thread in one line (`openChangeOf`).
+pub fn open_change(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    now: f64,
+) -> Option<InboxChange> {
+    let changes = of(thread);
+    let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
+    let first = open.first()?;
+    let (status, tone) = status_of(thread, checks, reviews, now).unwrap_or_default();
+    Some(InboxChange {
+        url: first.url.clone().filter(|_| open.len() == 1),
+        number: first.number.filter(|_| open.len() == 1),
+        count: Num(open.len() as f64),
+        insertions: Num(open.iter().map(|change| change.insertions.0).sum()),
+        deletions: Num(open.iter().map(|change| change.deletions.0).sum()),
+        status,
+        tone,
+        ready: tone == Some(InboxChangeTone::Signal),
+    })
+}
+
+/// The number at the end of a pull request's address.
+pub fn number(url: &str) -> &str {
+    url.rsplit('/').next().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread(more: serde_json::Value) -> ThreadSummary {
+        let mut all = serde_json::json!({
+            "id": "t", "projectId": "p", "kind": "worker", "title": "t", "state": "Idle", "waitingReason": null,
+            "reauthUrl": null, "branch": "b", "prUrl": null, "model": null, "report": null, "updatedAt": 1,
+        });
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value(all).unwrap()
+    }
+
+    fn change(repository: &str, more: serde_json::Value) -> serde_json::Value {
+        let mut all = serde_json::json!({
+            "repository": repository, "branch": "b", "base": "main", "head": "abc", "commits": 1, "files": 1,
+            "insertions": 1, "deletions": 0, "state": "open", "url": null,
+        });
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        all
+    }
+
+    #[test]
+    fn reads_a_thread_from_before_it_could_have_several_changes() {
+        let none = serde_json::json!({});
+        assert!(of(&thread(none.clone())).is_empty());
+
+        let stored = thread(serde_json::json!({ "change": change("notes", none) }));
+        assert_eq!(main_of(&stored).unwrap().repository, "notes");
+
+        for (url, repository) in [
+            ("https://github.com/acme/app/pull/3", "acme/app"),
+            ("https://git.example/team/web/app/-/merge_requests/3", "team/web/app"),
+        ] {
+            let pull = thread(serde_json::json!({ "prUrl": url, "prHead": "abc" }));
+            let main = main_of(&pull).unwrap();
+            assert_eq!((main.repository.as_str(), main.head.as_deref()), (repository, Some("abc")));
+            assert!(has_open(&pull));
+        }
+    }
+
+    #[test]
+    fn a_closed_pull_request_is_not_open() {
+        let url = "https://github.com/acme/app/pull/3";
+        let closed = change("acme/app", serde_json::json!({ "url": url, "closed": true }));
+        let only = thread(serde_json::json!({ "prUrl": url, "changes": [closed] }));
+        assert!(!has_open(&only));
+        assert_eq!(word(&only, &main_of(&only).unwrap()), "Closed");
+
+        let both = thread(serde_json::json!({ "changes": [closed, change("notes", serde_json::json!({}))] }));
+        assert_eq!(main_of(&both).unwrap().repository, "notes");
+    }
+
+    #[test]
+    fn says_ready_to_merge_only_when_the_checks_passed_and_no_serious_problem_is_open() {
+        let says = |more: serde_json::Value, state: Option<&str>, severity: &str| {
+            let ready = serde_json::json!({ "state": "ReadyForReview", "changes": [change("notes", more)] });
+            let checks: Vec<CheckSummary> = state
+                .map(|state| {
+                    serde_json::from_value(serde_json::json!({
+                        "repository": "notes", "sha": "abc", "state": state, "checks": [], "pipelineId": null,
+                        "updatedAt": 1,
+                    }))
+                    .unwrap()
+                })
+                .into_iter()
+                .collect();
+            let review: Review = serde_json::from_value(serde_json::json!({
+                "id": "r", "agentId": "code", "agentName": "Code review", "threadId": "t", "reviewerId": "v",
+                "repository": "notes", "head": "abc", "state": "done", "summary": "", "problem": null,
+                "findings": [{
+                    "id": "f", "severity": severity, "title": "", "explanation": "", "path": "a.ts", "side": "new",
+                    "line": 1, "code": "", "status": "open", "note": null,
+                }],
+                "rounds": 1, "startedAt": 1, "endedAt": 2,
+            }))
+            .unwrap();
+            open_change(&thread(ready), &checks, &[review], 2.0).unwrap().status
+        };
+        let stored = serde_json::json!({});
+        assert_eq!(says(stored.clone(), Some("success"), "medium"), "Ready to merge");
+        assert_eq!(says(stored.clone(), Some("success"), "high"), "1 open problem");
+        assert_eq!(says(stored, Some("failure"), "medium"), "Checks failed");
+        // The checks of a pull request count only for the commit they ran on.
+        let pull = |sha: &str| {
+            serde_json::json!({
+                "url": "https://github.com/acme/notes/pull/3", "checks": { "sha": sha, "state": "success", "at": 1 },
+            })
+        };
+        assert_eq!(says(pull("abc"), None, "medium"), "Ready to merge");
+        assert_eq!(says(pull("old"), None, "medium"), "Ready for review");
+    }
+}

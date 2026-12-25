@@ -40,6 +40,37 @@ export const commandScript = (command: string, asked?: number) =>
     `exit $code`,
   ].join("\n");
 
+const LEFT_OUT =
+  /\n\n\[\d+ bytes left out here\. The whole output is in (\/tmp\/command-\w+)\]\n\n/g;
+
+/** What decoding puts in the place of a byte that is no text: three bytes for each one. */
+const NOT_TEXT = /\uFFFD/g;
+
+/**
+ * The two parts of a `commandText` whose middle `commandScript` left out, and the file that it
+ * names. Only a line at the place where the script writes it counts: a command can print one too.
+ */
+export const leftOutIn = (text: string) => {
+  const status = /^exit \d+\n/.exec(text)?.[0].length;
+
+  if (status === undefined) return null;
+
+  for (const found of text.matchAll(LEFT_OUT)) {
+    const head = text.slice(status, found.index);
+    const bytes = new TextEncoder().encode(head).length;
+    const added = (head.match(NOT_TEXT)?.length ?? 0) * 2;
+
+    if (bytes >= OUTPUT.first && bytes - added <= OUTPUT.first)
+      return {
+        before: text.slice(0, found.index),
+        after: text.slice(found.index + found[0].length),
+        log: found[1] ?? null,
+      };
+  }
+
+  return null;
+};
+
 export const commandText = (
   out: { readonly exitCode: number; readonly output: string },
   asked?: number,
@@ -93,10 +124,45 @@ if last < len(lines) or start > 1:
     [path, String(Math.round(offset)), String(Math.round(limit))],
   );
 
+/** What `readScript` says of a folder, for files that are not in a workspace. */
+export const folderText = (path: string, names: ReadonlyArray<string>) =>
+  [`${path} is a folder:`, ...names.slice(0, 300)].join("\n");
+
+/** What `readScript` says of a text file, for files that are not in a workspace. */
+export const readText = (text: string, offset = 1, limit: number = READ.lines) => {
+  const start = Math.max(1, Math.round(offset));
+  const lines = text.split("\n");
+
+  if (lines.at(-1) === "") lines.pop();
+
+  const shown: Array<string> = [];
+  let size = 0;
+
+  for (const whole of lines.slice(start - 1, start - 1 + Math.max(1, Math.round(limit)))) {
+    const line =
+      whole.length > READ.lineLength ? `${whole.slice(0, READ.lineLength)} [line cut]` : whole;
+
+    size += line.length + 8;
+
+    if (size > READ.characters && shown.length > 0) break;
+
+    shown.push(`${String(start + shown.length).padStart(6)}\t${line}`);
+  }
+
+  const last = start - 1 + shown.length;
+  const body = shown.length === 0 ? "(no lines here)" : shown.join("\n");
+
+  if (last >= lines.length && start === 1) return `${body}\n`;
+
+  const more = last < lines.length ? ` Read on with offset ${last + 1}.` : "";
+
+  return `${body}\n\n[Lines ${start} to ${last} of ${lines.length}.${more}]\n`;
+};
+
 const GLOB = /\*\*\/|\*\*|\*|\?|\{[^{}]*\}|[^*?{}]+|[{}]/g;
 
 /** A glob as an extended regular expression. With no slash it fits a name at any depth. */
-const globPattern = (glob: string): string =>
+export const globPattern = (glob: string): string =>
   [...(glob.includes("/") ? glob.replace(/^\.?\//, "") : `**/${glob}`).matchAll(GLOB)]
     .map(([part]) => {
       if (part === "**/") return "(.*/)?";
@@ -175,12 +241,15 @@ const IMAGES: ReadonlyMap<string, string> = new Map([
 export const imageTypeOf = (path: string) =>
   IMAGES.get(path.split(".").at(-1)?.toLowerCase() ?? "") ?? null;
 
+export const tooLarge = (path: string, limit: number) =>
+  `${path} is larger than ${limit / 1_000_000} MB. Make a smaller picture first.`;
+
 /** The bytes of a picture as base64. */
 export const imageScript = (path: string) =>
   [
     `F=${quote(path)}`,
     `[ -f "$F" ] || { echo "There is no file $F."; exit 1; }`,
-    `[ "$(wc -c < "$F")" -le ${IMAGE_INLINE_BYTES} ] || { echo "$F is larger than ${IMAGE_INLINE_BYTES / 1_000_000} MB. Make a smaller picture first."; exit 1; }`,
+    `[ "$(wc -c < "$F")" -le ${IMAGE_INLINE_BYTES} ] || { echo "${tooLarge("$F", IMAGE_INLINE_BYTES)}"; exit 1; }`,
     `base64 -w0 -- "$F"`,
   ].join("\n");
 

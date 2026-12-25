@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "./Environment.ts";
-import { DEFAULT_POLICY, type NetworkPolicy, requestAllowed, worthAsking } from "./Network.ts";
+import { DEFAULT_POLICY, type NetworkPolicy, requestAllowed } from "./Network.ts";
 
 describe("environment variables", () => {
   it("reads .env lines, quotes and comments", () => {
@@ -78,13 +78,5 @@ describe("network access", () => {
 
   it("Full allows any host", () => {
     expect(sends({ ...DEFAULT_POLICY, network: "full" }, "example.org")).toBe(true);
-  });
-
-  it("asks about hosts that an agent wants, not about reports and parts of a page", () => {
-    expect(worthAsking("api.example.org", null)).toBe(true);
-    expect(worthAsking("example.org", "document")).toBe(true);
-    expect(worthAsking("ads.example.org", "script")).toBe(false);
-    expect(worthAsking("o1.ingest.sentry.io", null)).toBe(false);
-    expect(worthAsking("10.0.0.1", null)).toBe(false);
   });
 });

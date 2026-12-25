@@ -4,15 +4,15 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { AttachmentUrl, type StagedFile } from "../client/Attachments.ts";
+import { attachmentOf, AttachmentUrl, isStored, type StagedFile } from "../client/Attachments.ts";
 import { DownloadFile } from "../client/Files.ts";
 import { formatBytes } from "../ui/Files.ts";
 import { icon } from "../ui/Icons.ts";
+import { fileView } from "./FileView.ts";
 
 /**
- * Files and images on a message: images as thumbnails (opened full size in a
- * new tab), other files as chips that download. Staged files show the same
- * way in the composer, each with a remove button.
+ * Files and images on a message: images as thumbnails, other files as chips. A press opens the
+ * file over the app. Staged files show the same way in the composer, each with a remove button.
  */
 
 const isImage = (contentType: string) => IMAGE_TYPES.includes(contentType);
@@ -39,56 +39,115 @@ const AttachmentImage = Html.component({
     update: {},
     view: (h) =>
       AsyncResult.match(h.queries.url, {
-        onInitial: () =>
-          h.span
-            .class("attach-thumb attach-thumb-wait")
-            .attr("aria-label", h.props.attachment.name),
+        onInitial: () => h.span.class("attach-wait"),
         onFailure: () =>
           h.span
-            .class("attach-thumb attach-thumb-wait")
+            .class("attach-wait")
             .attr("title", `${h.props.attachment.name} could not load`)
             .children(icon(h, "file", 18)),
         onSuccess: ({ value }) =>
-          h.a
-            .class("attach-thumb")
-            .attr("href", value)
-            .attr("target", "_blank")
-            .attr("rel", "noopener")
-            .attr("title", h.props.attachment.name)
-            .children(h.img.attr("src", value).attr("alt", h.props.attachment.name)),
+          h.img.attr("src", value).attr("alt", h.props.attachment.name).attr("draggable", "false"),
       }),
   })
   .pipe(Component.provide([AttachmentUrl.layer]));
 
-const FileMessage = UiSchema.TaggedEnum({ Clicked: {}, Done: {} });
+const ItemMessage = UiSchema.TaggedEnum({
+  Opened: {},
+  Closed: {},
+  ClickedDownload: {},
+  Downloaded: {},
+});
 
-const AttachmentFile = Html.component({
-  name: "AttachmentFile",
+/** The file over the app: a modal of the browser, so that nothing around the message clips it. */
+const preview = (h: Html.H<typeof ItemMessage.Type>, projectId: string, attachment: Attachment) => {
+  const image = isImage(attachment.contentType);
+
+  return h.dialog
+    .class("file-preview")
+    .attr("aria-label", attachment.name)
+    .modal(true)
+    .on("cancel", ItemMessage.Closed())
+    .children(
+      h.div.class("file-preview-sheet", image && "file-preview-picture").children(
+        h.div.class("file-preview-head").children(
+          h.span.class("file-preview-name").children(attachment.name),
+          h.span.class("file-preview-size").children(formatBytes(attachment.size)),
+          isStored(attachment)
+            ? h.button
+                .class("icon-button")
+                .attr("type", "button")
+                .attr("aria-label", `Download ${attachment.name}`)
+                .attr("title", "Download")
+                .on("click", ItemMessage.ClickedDownload())
+                .children(icon(h, "download", 17))
+            : null,
+          h.button
+            .class("icon-button")
+            .attr("type", "button")
+            .attr("aria-label", "Close")
+            .attr("title", "Close")
+            .on("click", ItemMessage.Closed())
+            .children(icon(h, "close", 17)),
+        ),
+        h.div
+          .class("file-preview-body")
+          .children(
+            image
+              ? AttachmentImage(h, { key: "image", props: { projectId, attachment } })
+              : fileView(h, projectId, { ...attachment, pinned: false, updatedAt: 0 }, false),
+          ),
+      ),
+      // Escape presses the scrim (`Shortcuts.ts`). It comes last: the first button gets the focus.
+      h.button
+        .class("sheet-scrim")
+        .attr("type", "button")
+        .attr("tabindex", "-1")
+        .attr("aria-label", "Close")
+        .on("click", ItemMessage.Closed()),
+    );
+};
+
+const AttachmentItem = Html.component({
+  name: "AttachmentItem",
   props: Props,
-  model: Schema.Struct({}),
-  message: FileMessage,
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: ItemMessage,
 }).make({
-  init: () => ({}),
+  init: () => ({ open: false }),
   update: {
-    Clicked: ($) =>
+    Opened: ($) => $.evolve({ open: true }),
+    Closed: ($) => $.evolve({ open: false }),
+    ClickedDownload: ($) =>
       $.run(
         DownloadFile.make({ projectId: $.props.projectId, path: $.props.attachment.path }).pipe(
-          Command.map(() => FileMessage.Done()),
+          Command.map(() => ItemMessage.Downloaded()),
         ),
       ),
-    Done: ($) => $.model,
+    Downloaded: ($) => $.model,
   },
-  view: (h) =>
-    h.button
-      .class("attach-chip")
-      .attr("type", "button")
-      .attr("title", `Download ${h.props.attachment.name}`)
-      .on("click", FileMessage.Clicked())
-      .children(
-        icon(h, "file", 15),
-        h.span.class("attach-chip-name").children(h.props.attachment.name),
-        h.span.class("attach-chip-size").children(formatBytes(h.props.attachment.size)),
-      ),
+  view: (h, model) => {
+    const { projectId, attachment } = h.props;
+    const image = isImage(attachment.contentType);
+
+    return h.div.class("attach-item").children(
+      h.button
+        .class(image ? "attach-thumb" : "attach-chip")
+        .attr("type", "button")
+        .attr("title", attachment.name)
+        .attr("aria-label", `Open ${attachment.name}`)
+        .on("click", ItemMessage.Opened())
+        .children(
+          image
+            ? AttachmentImage(h, { key: "thumb", props: h.props })
+            : [
+                icon(h, "file", 15),
+                h.span.class("attach-chip-name").children(attachment.name),
+                h.span.class("attach-chip-size").children(formatBytes(attachment.size)),
+              ],
+        ),
+      model.open ? preview(h, projectId, attachment) : null,
+    );
+  },
 });
 
 /** The attachments of a sent message. */
@@ -103,15 +162,14 @@ export const messageAttachments = <M>(
         .class("attach-list")
         .children(
           attachments.map((attachment) =>
-            isImage(attachment.contentType)
-              ? AttachmentImage(h, { key: attachment.path, props: { projectId, attachment } })
-              : AttachmentFile(h, { key: attachment.path, props: { projectId, attachment } }),
+            AttachmentItem(h, { key: attachment.path, props: { projectId, attachment } }),
           ),
         );
 
 /** Files waiting in the composer. With no `remove`, they show without a remove button. */
 export const stagedFiles = <M>(
   h: Html.H<M>,
+  projectId: string,
   files: ReadonlyArray<StagedFile>,
   remove?: (file: StagedFile) => M,
 ) =>
@@ -121,20 +179,12 @@ export const stagedFiles = <M>(
         files.map((file) =>
           h.div
             .key(file.id)
-            .class("attach-staged-item", file.preview !== null && "attach-staged-image")
+            .class("attach-staged-item")
             .children(
-              file.preview === null
-                ? h.span
-                    .class("attach-chip")
-                    .children(
-                      icon(h, "file", 15),
-                      h.span.class("attach-chip-name").children(file.name),
-                      h.span.class("attach-chip-size").children(formatBytes(file.size)),
-                    )
-                : h.span
-                    .class("attach-thumb")
-                    .attr("title", file.name)
-                    .children(h.img.attr("src", file.preview).attr("alt", file.name)),
+              AttachmentItem(h, {
+                key: `staged-${file.id}`,
+                props: { projectId, attachment: attachmentOf(file) },
+              }),
               remove === undefined
                 ? null
                 : h.button
@@ -146,3 +196,21 @@ export const stagedFiles = <M>(
             ),
         ),
       );
+
+/**
+ * While files are dragged over the window, the message box says that they go there; `dragging`
+ * says that a drop now adds them.
+ */
+export const dropHint = <M>(
+  h: Html.H<M>,
+  { dragging, filesNear }: { readonly dragging: boolean; readonly filesNear: boolean },
+) =>
+  dragging || filesNear
+    ? h.div
+        .class("drop-hint", dragging && "drop-hint-over")
+        .attr("aria-hidden", "true")
+        .children(
+          icon(h, "plus", 16, 2),
+          dragging ? "Drop to add to your message" : "Drop files here to add them",
+        )
+    : null;

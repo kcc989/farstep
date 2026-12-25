@@ -4,16 +4,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { MCP_HOST } from "./Box.ts";
 import type { Verdict } from "./Approvals.ts";
 import type * as Kv from "./Kv.ts";
-import type * as Mcp from "./Mcp.ts";
-import * as Legacy from "./McpLegacy.ts";
-import * as Modern from "./McpModern.ts";
+import * as Mcp from "./Mcp.ts";
+import * as Client from "./McpClient.ts";
 import * as Skills from "./McpSkills.ts";
 
 /**
@@ -163,7 +161,7 @@ const textOfBlob = (blob: string | Uint8Array) =>
 
 /** Open input requests in a thread's storage. */
 export const openInputs = (kv: Effect.Success<typeof Kv.make>) =>
-  kv.list(PendingInput, "mcpin:").pipe(Effect.map((rows) => rows.length));
+  kv.list(PendingInput, "mcpin:").pipe(Effect.map((rows) => rows.map(([, input]) => input)));
 
 export class McpThreadError extends Schema.TaggedError<McpThreadError>()("McpThreadError", {
   message: Schema.String,
@@ -177,9 +175,9 @@ const newId = (prefix: string) =>
 /** One server's prompts, resources and templates, for the composer. */
 export interface Catalog {
   readonly server: string;
-  readonly prompts: ReadonlyArray<Modern.Prompt>;
-  readonly resources: ReadonlyArray<Modern.Resource>;
-  readonly templates: ReadonlyArray<Modern.ResourceTemplate>;
+  readonly prompts: ReadonlyArray<Client.Prompt>;
+  readonly resources: ReadonlyArray<Client.Resource>;
+  readonly templates: ReadonlyArray<Client.ResourceTemplate>;
 }
 
 /** `@server:uri` mentions of the given servers in a message, at most 5. */
@@ -199,7 +197,7 @@ export const mentionsOf = (text: string, servers: ReadonlyArray<string>) => {
   return found;
 };
 
-const LOUD = new Set<Modern.LogLevel>(["warning", "error", "critical", "alert", "emergency"]);
+const LOUD = new Set<Client.LogLevel>(["warning", "error", "critical", "alert", "emergency"]);
 
 const CATALOG_MS = 60_000;
 const CATALOG_MAX_MS = 60 * 60 * 1000;
@@ -217,7 +215,8 @@ export interface Host<R> {
   readonly enqueue: (
     requestId: string,
     text: string,
-    shown: Entry,
+    /** What the chat shows of it. Null: nothing. */
+    shown: Entry | null,
   ) => Effect.Effect<void, never, R>;
   /** Whether the page of an App may call this tool of its server now, by the chat's controls. */
   readonly gateApp: (
@@ -236,26 +235,26 @@ export interface Host<R> {
   >;
   /** Run an approved sampling request on the thread's own credential and model. */
   readonly sample: (
-    request: Modern.SamplingRequest,
+    request: Client.SamplingRequest,
   ) => Effect.Effect<{ readonly text: string; readonly model: string }, McpThreadError, R>;
   /** A server's tool list changed: the next turn should list tools again. */
   readonly toolsChanged: Effect.Effect<void, never, R>;
 }
 
 /** Gets the whole CallToolResult when a call finishes at once (for the CLI bridge). */
-export type ResultSink = (result: Modern.JsonObject) => void;
+export type ResultSink = (result: Client.JsonObject) => void;
 
 /** Characters of a result the model reads, and that a program (code mode) can work through. */
 const RESULT_LIMIT = 60_000;
 
 const PROGRAM_RESULT_LIMIT = 400_000;
 
-const resultText = (name: string, tool: ToolInfo, result: Modern.JsonObject, program: boolean) => {
-  const { isError, text } = Modern.textOfResult(result);
+const resultText = (name: string, tool: ToolInfo, result: Client.JsonObject, program: boolean) => {
+  const { isError, text } = Client.textOfResult(result);
 
   if (program) return `${isError ? "error: " : ""}${text.slice(0, PROGRAM_RESULT_LIMIT)}`;
 
-  return `${isError ? "error: " : ""}${text.slice(0, RESULT_LIMIT)}${Modern.appResourceOf(tool["_meta"]) === null ? "" : `\n(The ${name} app for this result is shown to the owner.)`}`;
+  return `${isError ? "error: " : ""}${text.slice(0, RESULT_LIMIT)}${Client.appResourceOf(tool["_meta"]) === null ? "" : `\n(The ${name} app for this result is shown to the owner.)`}`;
 };
 
 const waitingText = (name: string, tool: ToolInfo) =>
@@ -285,18 +284,8 @@ const ReplyError = Schema.Struct({
 
 const failed = (cause: { readonly message: string }) => fail(cause.message);
 
-const legacyRead = (uri: string) => (session: Legacy.Session) =>
-  Legacy.readResource(session, uri).pipe(
-    Effect.flatMap((result) =>
-      Modern.decodeReadResult(result).pipe(Effect.mapError(Legacy.unexpected)),
-    ),
-  );
-
 export const make = <R>(host: Host<R>) => {
   const { kv } = host;
-
-  /** Whether a server speaks 2026-07-28, once known for sure. */
-  const modernCache = new Map<string, boolean>();
 
   /** Servers that offer skills. */
   const skillServers = new Set<string>();
@@ -304,27 +293,34 @@ export const make = <R>(host: Host<R>) => {
   /** Prompts and resources per server, until a list_changed or their time passes. */
   const catalogCache = new Map<string, { readonly until: number; readonly value: Catalog }>();
 
-  /** The open session per older server. */
-  const sessions = new Map<string, Legacy.Session>();
+  /** The open connection per server. */
+  const connections = new Map<string, Client.Connection>();
 
   /** Late calls that run in this object now, and the answers that open streams wait for. */
   const running = new Set<string>();
-  const waiting = new Map<string, Deferred.Deferred<Modern.JsonObject>>();
+  const waiting = new Map<string, Deferred.Deferred<Client.JsonObject>>();
 
   /** Notices streamed during a request, handled by `flush` once it ends. */
-  const notices: Array<{ readonly server: string; readonly notice: Modern.Notice }> = [];
+  const notices: Array<{ readonly server: string; readonly notice: Client.Notice }> = [];
 
   const shownLogs: Array<string> = [];
 
-  const serverOf = (name: string) =>
-    host.fetcher.pipe(
-      Effect.map((fetcher): Modern.Server => ({
-        client: HttpClient.make((request) => fetcher.fetch(request)),
+  const opened = (name: string) =>
+    Effect.gen(function* () {
+      const fetcher = yield* host.fetcher.pipe(Effect.mapError(failed));
+
+      const connection = yield* Client.open({
         url: `http://${MCP_HOST}/${encodeURIComponent(name)}`,
-        onNotice: (notice) => Effect.sync(() => notices.push({ server: name, notice })),
-      })),
-      Effect.mapError((cause) => fail(cause.message)),
-    );
+        fetch: Mcp.fetchBy(fetcher),
+        onNotice: (notice) => void notices.push({ server: name, notice }),
+      });
+
+      if (Client.offers(connection, Client.SKILLS)) skillServers.add(name);
+
+      connections.set(name, connection);
+
+      return connection;
+    });
 
   /** Act on streamed notices: loud logs go in the transcript, list changes drop caches. */
   const flush = Effect.gen(function* () {
@@ -353,64 +349,33 @@ export const make = <R>(host: Host<R>) => {
     if (tools) yield* host.toolsChanged;
   });
 
-  const isModern = (name: string) =>
-    Effect.gen(function* () {
-      const cached = modernCache.get(name);
-
-      if (cached !== undefined) return cached;
-
-      const discovered = yield* Modern.discover(yield* serverOf(name));
-      const found = discovered !== null;
-
-      if (discovered?.extensions.includes(Modern.SKILLS)) skillServers.add(name);
-
-      // A server that did not answer may be down, not old: that is known once it opens a session.
-      if (found) modernCache.set(name, true);
-
-      return found;
-    });
-
-  /** Use an older server's session: the open one, or a new one when there is none or it ended. */
-  const withLegacy = <A>(
+  /** Use a server's connection: the open one, or a new one when there is none or its session ended. */
+  const using = <A, E extends { readonly message: string }, R2>(
     name: string,
-    use: (session: Legacy.Session) => Effect.Effect<A, Legacy.LegacyError>,
+    use: (connection: Client.Connection) => Effect.Effect<A, E | Client.McpClientError, R2>,
   ) =>
     Effect.gen(function* () {
-      const opened = Effect.gen(function* () {
-        const session = yield* Legacy.open(yield* serverOf(name));
+      const known = connections.get(name);
 
-        sessions.set(name, session);
-        modernCache.set(name, false);
-
-        return session;
-      });
-
-      const known = sessions.get(name);
-
-      if (known === undefined) return yield* use(yield* opened);
+      if (known === undefined) return yield* use(yield* opened(name));
 
       return yield* use(known).pipe(
-        Effect.catchTag("LegacyError", (error) => {
-          if (!Legacy.isGone(known, error)) return Effect.fail(error);
+        Effect.catch((error) => {
+          if (!(error instanceof Client.McpClientError) || !error.gone) return Effect.fail(error);
 
-          if (sessions.get(name) === known) sessions.delete(name);
+          if (connections.get(name) === known) connections.delete(name);
 
-          return Effect.flatMap(opened, use);
+          return Effect.flatMap(opened(name), use);
         }),
       );
     });
 
-  /** One read from a server, by whichever protocol it speaks. */
-  const either = <A>(
+  const ask = <A>(
     name: string,
-    modern: (server: Modern.Server) => Effect.Effect<A, Modern.McpModernError>,
-    legacy: (session: Legacy.Session) => Effect.Effect<A, Legacy.LegacyError>,
-  ) =>
-    Effect.gen(function* () {
-      return (yield* isModern(name))
-        ? yield* modern(yield* serverOf(name)).pipe(Effect.mapError(failed))
-        : yield* withLegacy(name, legacy).pipe(Effect.mapError(failed));
-    });
+    use: (connection: Client.Connection) => Effect.Effect<A, Client.McpClientError>,
+  ) => using(name, use).pipe(Effect.mapError(failed));
+
+  const isModern = (name: string) => ask(name, ({ modern }) => Effect.succeed(modern));
 
   /** The approved skill whose folder a file is in, if any. */
   const heldFor = (name: string, uri: string) =>
@@ -428,11 +393,7 @@ export const make = <R>(host: Host<R>) => {
   /** A resource's contents as the server gave them. A file of an approved skill is checked. */
   const contentsOf = (name: string, uri: string) =>
     Effect.gen(function* () {
-      const { contents } = yield* either(
-        name,
-        (server) => Modern.readResource(server, uri),
-        legacyRead(uri),
-      );
+      const { contents } = yield* ask(name, (connection) => Client.readResource(connection, uri));
 
       const held = skillServers.has(name) ? yield* heldFor(name, uri) : null;
 
@@ -458,7 +419,7 @@ export const make = <R>(host: Host<R>) => {
   /** Tools of one server, from whichever protocol it speaks. */
   const listTools = (name: string) =>
     Effect.gen(function* () {
-      const tools = yield* either(name, Modern.listTools, Legacy.listTools);
+      const tools = yield* ask(name, Client.listTools);
       const allowed = yield* host.allowed(name);
 
       const own = tools
@@ -467,7 +428,7 @@ export const make = <R>(host: Host<R>) => {
 
       if (!skillServers.has(name) || own.some((tool) => tool.name === Skills.TOOL)) return own;
 
-      const skills = yield* Modern.listSkills(yield* serverOf(name)).pipe(
+      const skills = yield* ask(name, Client.listSkills).pipe(
         Effect.orElseSucceed((): ReadonlyArray<Skills.Skill> => []),
       );
 
@@ -491,11 +452,11 @@ export const make = <R>(host: Host<R>) => {
   const showApp = (
     name: string,
     tool: ToolInfo,
-    args: Modern.JsonObject,
-    result: Modern.JsonObject,
+    args: Client.JsonObject,
+    result: Client.JsonObject,
   ) =>
     Effect.gen(function* () {
-      const uri = Modern.appResourceOf(tool["_meta"]);
+      const uri = Client.appResourceOf(tool["_meta"]);
 
       if (uri === null || !uri.startsWith("ui://")) return;
 
@@ -542,11 +503,11 @@ export const make = <R>(host: Host<R>) => {
    * answered here without the owner. `asked` is false when nothing needs the
    * owner; `presets` then holds the answers to send at once.
    */
-  const askOwner = (pending: PendingInput, requests: Modern.InputRequests) =>
+  const askOwner = (pending: PendingInput, requests: Client.InputRequests) =>
     Effect.gen(function* () {
       const shown: Array<(typeof Entry.cases.McpInput.Type)["requests"][number]> = [];
-      const presets: Record<string, Modern.JsonObject> = {};
-      const sampling: Record<string, Modern.JsonObject> = {};
+      const presets: Record<string, Client.JsonObject> = {};
+      const sampling: Record<string, Client.JsonObject> = {};
 
       for (const [key, request] of Object.entries(requests)) {
         if (request.method === "roots/list") {
@@ -557,7 +518,7 @@ export const make = <R>(host: Host<R>) => {
         }
 
         if (request.method === "sampling/createMessage") {
-          const params = Schema.decodeUnknownOption(Modern.SamplingRequest)(request.params);
+          const params = Schema.decodeUnknownOption(Client.SamplingRequest)(request.params);
 
           if (Option.isNone(params) || request.params === undefined) continue;
 
@@ -567,7 +528,7 @@ export const make = <R>(host: Host<R>) => {
           shown.push({
             key,
             mode: "sampling",
-            message: `${pending.server} asks to run a prompt on this thread's model (up to ${params.value.maxTokens ?? 1024} tokens): ${last === undefined ? "" : Modern.textOfSamplingContent(last.content).slice(0, 600)}`,
+            message: `${pending.server} asks to run a prompt on this thread's model (up to ${params.value.maxTokens ?? 1024} tokens): ${last === undefined ? "" : Client.textOfSamplingContent(last.content).slice(0, 600)}`,
             url: null,
             schema: null,
           });
@@ -625,7 +586,7 @@ export const make = <R>(host: Host<R>) => {
       return { asked: true, presets };
     });
 
-  const track = (name: string, tool: ToolInfo, args: Modern.JsonObject, task: Modern.Task) =>
+  const track = (name: string, tool: ToolInfo, args: Client.JsonObject, task: Client.Task) =>
     Effect.gen(function* () {
       yield* kv.put(TrackedTask, `mcptask:${task.taskId}`, {
         taskId: task.taskId,
@@ -639,12 +600,19 @@ export const make = <R>(host: Host<R>) => {
       yield* host.schedulePoll(Math.max(5_000, task.pollIntervalMs ?? POLL_MS));
     });
 
+  const callAgain = (
+    name: string,
+    tool: ToolInfo,
+    args: Client.JsonObject,
+    retry: { readonly inputResponses: Client.JsonObject; readonly requestState: string | null },
+  ) => ask(name, (connection) => Client.callTool(connection, tool, args, { retry }));
+
   /** What a modern call came back as, turned into text for the model now. */
   const settle = (
     name: string,
     tool: ToolInfo,
-    args: Modern.JsonObject,
-    outcome: Modern.CallOutcome,
+    args: Client.JsonObject,
+    outcome: Client.CallOutcome,
     rounds: number,
     program: boolean,
     sink?: ResultSink,
@@ -663,10 +631,10 @@ export const make = <R>(host: Host<R>) => {
           // State only: the server asks for an immediate retry.
           if (rounds >= MAX_INPUT_ROUNDS) return `error: ${name} kept asking for a retry.`;
 
-          const retried = yield* Modern.callTool(yield* serverOf(name), tool, args, {
+          const retried = yield* callAgain(name, tool, args, {
             inputResponses: {},
             requestState: outcome.requestState,
-          }).pipe(Effect.mapError((cause) => fail(cause.message)));
+          });
 
           return yield* settle(name, tool, args, retried, rounds + 1, program, sink);
         }
@@ -693,24 +661,23 @@ export const make = <R>(host: Host<R>) => {
 
         if (rounds >= MAX_INPUT_ROUNDS) return `error: ${name} kept asking for input.`;
 
-        const answered = yield* Modern.callTool(yield* serverOf(name), tool, args, {
+        const answered = yield* callAgain(name, tool, args, {
           inputResponses: asked.presets,
           requestState: outcome.requestState,
-        }).pipe(Effect.mapError((cause) => fail(cause.message)));
+        });
 
         return yield* settle(name, tool, args, answered, rounds + 1, program, sink);
       }
 
       // A task: poll briefly in place, then hand it to the background poller.
-      const server = yield* serverOf(name);
       const deadline = Date.now() + INLINE_TASK_MS;
       let task = outcome.task;
 
       while (task.status === "working" && Date.now() < deadline) {
         yield* Effect.sleep(Math.min(Math.max(task.pollIntervalMs ?? 2_000, 1_000), 5_000));
-        task = yield* Modern.getTask(server, task.taskId).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
-        );
+        const { taskId } = task;
+
+        task = yield* ask(name, (connection) => Client.getTask(connection, taskId));
       }
 
       if (task.status === "completed") {
@@ -747,7 +714,11 @@ export const make = <R>(host: Host<R>) => {
 
         if (asked.asked) return later(waitingText(name, tool), program);
 
-        yield* Modern.updateTask(server, task.taskId, asked.presets).pipe(Effect.ignore);
+        const { taskId } = task;
+
+        yield* ask(name, (connection) => Client.updateTask(connection, taskId, asked.presets)).pipe(
+          Effect.ignore,
+        );
         yield* kv.put(TrackedTask, `mcptask:${task.taskId}`, {
           taskId: task.taskId,
           server: name,
@@ -769,37 +740,33 @@ export const make = <R>(host: Host<R>) => {
     host.enqueue(
       requestId,
       `Result of the ${name} tool ${tool.name}, which was waiting:\n${text}`,
-      Entry.cases.Notice.make({
-        id: "",
-        at: 0,
-        text: `${name} finished ${tool.name}. Sent the result to the agent.`,
-      }),
+      null,
     );
 
   /** A CreateMessageResult once the owner approved, else an error the server can read. */
-  const samplingResponse = (action: string, params: Modern.JsonObject) =>
+  const samplingResponse = (action: string, params: Client.JsonObject) =>
     Effect.gen(function* () {
-      const declined: Modern.JsonObject = {
+      const declined: Client.JsonObject = {
         error: { code: -1, message: "The owner declined the sampling request." },
       };
 
       if (action !== "accept") return declined;
 
-      const request = Schema.decodeUnknownOption(Modern.SamplingRequest)(params);
+      const request = Schema.decodeUnknownOption(Client.SamplingRequest)(params);
 
       if (Option.isNone(request)) return declined;
 
       const sampled = yield* host.sample(request.value).pipe(Effect.result);
 
       if (Result.isFailure(sampled)) {
-        const refused: Modern.JsonObject = {
+        const refused: Client.JsonObject = {
           error: { code: -32603, message: sampled.failure.message },
         };
 
         return refused;
       }
 
-      const result: Modern.JsonObject = {
+      const result: Client.JsonObject = {
         role: "assistant",
         content: { type: "text", text: sampled.success.text },
         model: sampled.success.model,
@@ -902,7 +869,7 @@ export const make = <R>(host: Host<R>) => {
   const legacyCall = (
     name: string,
     tool: ToolInfo,
-    args: Modern.JsonObject,
+    args: Client.JsonObject,
     program: boolean,
     sink?: ResultSink,
     rounds = 0,
@@ -924,10 +891,10 @@ export const make = <R>(host: Host<R>) => {
         rounds,
       });
 
-      const onRequest: Legacy.ServerRequestHandler = (method, params) =>
+      const onRequest: Client.ServerRequestHandler = (method, params) =>
         Effect.gen(function* () {
           const input = pending("stream");
-          const answered = yield* Deferred.make<Modern.JsonObject>();
+          const answered = yield* Deferred.make<Client.JsonObject>();
 
           waiting.set(input.id, answered);
           inputs.push(input.id);
@@ -957,13 +924,19 @@ export const make = <R>(host: Host<R>) => {
           const error = Schema.decodeUnknownOption(ReplyError)(reply.value);
 
           return Option.isSome(error) ? { error: error.value.error } : { result: reply.value };
-        }).pipe(Effect.provideContext(context));
+        }).pipe(Effect.runPromiseWith(context));
 
-      const run = withLegacy(name, (session) =>
-        Legacy.callTool(session, tool.name, args, onRequest),
+      const run = using(name, (connection) =>
+        Client.callTool(connection, tool, args, { onRequest }),
       ).pipe(
-        Effect.flatMap((result) =>
+        Effect.flatMap((outcome) =>
           Effect.gen(function* () {
+            // The server may speak the new revision since it dropped its session.
+            if (outcome.kind !== "complete")
+              return yield* settle(name, tool, args, outcome, rounds, program, sink);
+
+            const { result } = outcome;
+
             if (!program) yield* showApp(name, tool, args, result);
 
             sink?.(result);
@@ -971,9 +944,9 @@ export const make = <R>(host: Host<R>) => {
             return resultText(name, tool, result, program);
           }),
         ),
-        Effect.catchTag("LegacyError", (error) =>
+        Effect.catchTag("McpClientError", (error) =>
           Effect.gen(function* () {
-            const urls = rounds < MAX_INPUT_ROUNDS ? Legacy.urlElicitationsOf(error) : [];
+            const urls = rounds < MAX_INPUT_ROUNDS ? Client.urlElicitationsOf(error) : [];
 
             if (urls.length === 0) return `error: ${error.message}`;
 
@@ -1012,7 +985,7 @@ export const make = <R>(host: Host<R>) => {
     );
 
   /** Load a skill or one of its files. The owner approves each skill first, once per chat. */
-  const loadSkill = (name: string, tool: ToolInfo, args: Modern.JsonObject, program: boolean) =>
+  const loadSkill = (name: string, tool: ToolInfo, args: Client.JsonObject, program: boolean) =>
     Effect.gen(function* () {
       const uri = Predicate.isString(args["uri"]) ? args["uri"] : "";
       const held = yield* heldFor(name, uri);
@@ -1023,9 +996,7 @@ export const make = <R>(host: Host<R>) => {
           : yield* skillText(name, uri);
       }
 
-      const skill = yield* Modern.getSkill(yield* serverOf(name), uri).pipe(
-        Effect.mapError(failed),
-      );
+      const skill = yield* ask(name, (connection) => Client.getSkill(connection, uri));
 
       const problem = skill.uri === uri ? Skills.problemOf(skill) : "the server gave another skill";
 
@@ -1070,7 +1041,7 @@ export const make = <R>(host: Host<R>) => {
   const call = (
     name: string,
     tool: ToolInfo,
-    args: Modern.JsonObject,
+    args: Client.JsonObject,
     program: boolean,
     sink?: ResultSink,
   ) =>
@@ -1078,9 +1049,7 @@ export const make = <R>(host: Host<R>) => {
       if (tool["_meta"]?.[SKILL_MARK] === true) return yield* loadSkill(name, tool, args, program);
 
       if (yield* isModern(name)) {
-        const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
-        );
+        const outcome = yield* ask(name, (connection) => Client.callTool(connection, tool, args));
 
         return yield* settle(name, tool, args, outcome, 0, program, sink);
       }
@@ -1098,29 +1067,20 @@ export const make = <R>(host: Host<R>) => {
       // The server may say how long its lists stay fresh; the shortest one counts.
       const ttl = { ms: Number.POSITIVE_INFINITY };
 
-      const fresh = (server: Modern.Server): Modern.Server => ({
-        ...server,
-        onTtl: (ms) => {
-          ttl.ms = Math.min(ttl.ms, ms);
-        },
-      });
+      const onTtl = (ms: number) => {
+        ttl.ms = Math.min(ttl.ms, ms);
+      };
 
       const [prompts, resources, templates] = yield* Effect.all(
         [
-          either(name, (server) => Modern.listPrompts(fresh(server)), Legacy.listPrompts).pipe(
-            empty<Modern.Prompt>(),
+          ask(name, (it) => Client.listPrompts(it, onTtl)).pipe(empty<Client.Prompt>()),
+          ask(name, (it) => Client.listResources(it, onTtl)).pipe(empty<Client.Resource>()),
+          ask(name, (it) => Client.listResourceTemplates(it, onTtl)).pipe(
+            empty<Client.ResourceTemplate>(),
           ),
-          either(name, (server) => Modern.listResources(fresh(server)), Legacy.listResources).pipe(
-            empty<Modern.Resource>(),
-          ),
-          either(
-            name,
-            (server) => Modern.listResourceTemplates(fresh(server)),
-            Legacy.listResourceTemplates,
-          ).pipe(empty<Modern.ResourceTemplate>()),
         ],
-        // One after the other for the first, which opens an older server's session.
-        { concurrency: modernCache.has(name) ? 3 : 1 },
+        // One after the other for the first, which connects.
+        { concurrency: connections.has(name) ? 3 : 1 },
       );
 
       const value: Catalog = { server: name, prompts, resources, templates };
@@ -1151,32 +1111,21 @@ export const make = <R>(host: Host<R>) => {
   /** A prompt's messages as text, to put in the composer. */
   const prompt = (name: string, promptName: string, args: Readonly<Record<string, string>>) =>
     Effect.gen(function* () {
-      const result = yield* either(
-        name,
-        (server) => Modern.getPrompt(server, promptName, args),
-        (session) =>
-          Legacy.getPrompt(session, promptName, args).pipe(
-            Effect.flatMap((found) =>
-              Modern.decodePromptResult(found).pipe(Effect.mapError(Legacy.unexpected)),
-            ),
-          ),
+      const result = yield* ask(name, (connection) =>
+        Client.getPrompt(connection, promptName, args),
       );
 
-      return Modern.textOfPrompt(result);
+      return Client.textOfPrompt(result);
     }).pipe(Effect.tap(() => flush));
 
   /** Suggestions for a prompt argument or template variable. */
   const complete = (
     name: string,
-    ref: Modern.CompletionRef,
+    ref: Client.CompletionRef,
     argument: { readonly name: string; readonly value: string },
     context: Readonly<Record<string, string>>,
   ) =>
-    either(
-      name,
-      (server) => Modern.complete(server, ref, argument, context),
-      (session) => Legacy.complete(session, ref, argument, context),
-    ).pipe(
+    ask(name, (connection) => Client.complete(connection, ref, argument, context)).pipe(
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
       Effect.tap(() => flush),
     );
@@ -1291,7 +1240,7 @@ export const make = <R>(host: Host<R>) => {
           if (sampling !== undefined)
             return [key, yield* samplingResponse(reply.action, sampling)] as const;
 
-          const elicit: Modern.JsonObject =
+          const elicit: Client.JsonObject =
             reply.content === undefined
               ? { action: reply.action }
               : { action: reply.action, content: reply.content };
@@ -1300,7 +1249,7 @@ export const make = <R>(host: Host<R>) => {
         }),
       );
 
-      const responses: Modern.JsonObject = { ...pending.presets, ...Object.fromEntries(given) };
+      const responses: Client.JsonObject = { ...pending.presets, ...Object.fromEntries(given) };
 
       if (pending.kind === "skill") {
         yield* close;
@@ -1345,7 +1294,7 @@ export const make = <R>(host: Host<R>) => {
         // Without an open call (this object restarted), the poller tells the agent.
         if (answered === undefined) yield* host.schedulePoll(1_000);
         else {
-          const reply: Modern.JsonObject = { action: "cancel" };
+          const reply: Client.JsonObject = { action: "cancel" };
 
           yield* Deferred.succeed(answered, Object.fromEntries(given)[STREAM_KEY] ?? reply);
         }
@@ -1353,11 +1302,11 @@ export const make = <R>(host: Host<R>) => {
         return;
       }
 
-      const server = yield* serverOf(pending.server);
+      const { taskId } = pending;
 
-      if (pending.kind === "task" && pending.taskId !== null) {
-        yield* Modern.updateTask(server, pending.taskId, responses).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
+      if (pending.kind === "task" && taskId !== null) {
+        yield* ask(pending.server, (connection) =>
+          Client.updateTask(connection, taskId, responses),
         );
         yield* close;
 
@@ -1398,7 +1347,7 @@ export const make = <R>(host: Host<R>) => {
         return;
       }
 
-      const outcome = yield* Modern.callTool(server, pending.tool, pending.args, {
+      const outcome = yield* callAgain(pending.server, pending.tool, pending.args, {
         inputResponses: responses,
         requestState: pending.requestState,
       }).pipe(Effect.result);
@@ -1428,14 +1377,9 @@ export const make = <R>(host: Host<R>) => {
     let next = Number.POSITIVE_INFINITY;
 
     for (const [key, tracked] of tasks) {
-      const outcome = yield* serverOf(tracked.server).pipe(
-        Effect.flatMap((server) =>
-          Modern.getTask(server, tracked.taskId).pipe(
-            Effect.mapError((cause) => fail(cause.message)),
-          ),
-        ),
-        Effect.result,
-      );
+      const outcome = yield* ask(tracked.server, (connection) =>
+        Client.getTask(connection, tracked.taskId),
+      ).pipe(Effect.result);
 
       if (Result.isFailure(outcome)) {
         if (Date.now() - tracked.startedAt > TASK_LIMIT_MS) {
@@ -1487,14 +1431,9 @@ export const make = <R>(host: Host<R>) => {
         );
 
         if (!asked.asked) {
-          yield* serverOf(tracked.server).pipe(
-            Effect.flatMap((server) =>
-              Modern.updateTask(server, tracked.taskId, asked.presets).pipe(
-                Effect.mapError((cause) => fail(cause.message)),
-              ),
-            ),
-            Effect.ignore,
-          );
+          yield* ask(tracked.server, (connection) =>
+            Client.updateTask(connection, tracked.taskId, asked.presets),
+          ).pipe(Effect.ignore);
           yield* kv.put(TrackedTask, key, { ...tracked, seen: "working" });
           next = Math.min(next, 5_000);
         }
@@ -1557,7 +1496,7 @@ export const make = <R>(host: Host<R>) => {
   const appRequest = (
     appId: string,
     method: "tools/call" | "resources/read",
-    params: Modern.JsonObject,
+    params: Client.JsonObject,
   ) =>
     Effect.gen(function* () {
       const stored = yield* kv.get(StoredApp, `mcpapp:${appId}`);
@@ -1565,12 +1504,11 @@ export const make = <R>(host: Host<R>) => {
       if (Option.isNone(stored)) return yield* fail("no such app");
 
       const name = stored.value.server;
-      const modern = yield* isModern(name);
 
       if (method === "resources/read") {
         const uri = Predicate.isString(params["uri"]) ? params["uri"] : "";
 
-        return { contents: yield* contentsOf(name, uri) } satisfies Modern.JsonObject;
+        return { contents: yield* contentsOf(name, uri) } satisfies Client.JsonObject;
       }
 
       const toolName = Predicate.isString(params["name"]) ? params["name"] : "";
@@ -1591,26 +1529,18 @@ export const make = <R>(host: Host<R>) => {
         return {
           content: [{ type: "text", text: verdict.message }],
           isError: true,
-        } satisfies Modern.JsonObject;
+        } satisfies Client.JsonObject;
       }
 
-      if (!modern) {
-        // An App's own call has no turn to wait for the owner in: input requests are refused.
-        return yield* withLegacy(name, (session) => Legacy.callTool(session, toolName, args)).pipe(
-          Effect.mapError(failed),
-        );
-      }
-
-      const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
-        Effect.mapError((cause) => fail(cause.message)),
-      );
+      // An App's own call has no turn to wait for the owner in: input requests are refused.
+      const outcome = yield* ask(name, (connection) => Client.callTool(connection, tool, args));
 
       // Apps get plain results only: input and tasks go through the agent's own calls.
       if (outcome.kind !== "complete") {
         return {
           content: [{ type: "text", text: `${toolName} needs the agent; ask in the thread.` }],
           isError: true,
-        } satisfies Modern.JsonObject;
+        } satisfies Client.JsonObject;
       }
 
       return outcome.result;
@@ -1621,12 +1551,12 @@ export const make = <R>(host: Host<R>) => {
     call: (
       name: string,
       tool: ToolInfo,
-      args: Modern.JsonObject,
+      args: Client.JsonObject,
       program = false,
       sink?: ResultSink,
     ) => call(name, tool, args, program, sink).pipe(Effect.tap(() => flush)),
     /** A call for a CLI, whose own wait has a limit: a slow one is delivered later. */
-    callSoon: (name: string, tool: ToolInfo, args: Modern.JsonObject, sink: ResultSink) =>
+    callSoon: (name: string, tool: ToolInfo, args: Client.JsonObject, sink: ResultSink) =>
       detached(
         name,
         tool,

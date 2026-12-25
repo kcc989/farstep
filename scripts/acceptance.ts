@@ -10,8 +10,11 @@
  *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
+ *   … bun scripts/acceptance.ts ready
+ *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
+ *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
@@ -31,6 +34,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@farstep/contract/Ids";
+import { isRunning, reviewLabel } from "@farstep/contract/ReviewAgent";
 import {
   changesOf,
   Entry,
@@ -41,7 +45,7 @@ import {
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
-import { SeedProject } from "./test-stage.ts";
+import { isTestApi, SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
@@ -244,6 +248,10 @@ const askCloudflare = async (path: string, init: RequestInit, bearer: string) =>
 
 /** An answer as `vaultProbe` prints it. */
 const words = (text: string) => text.replace(/\s+/g, " ").slice(0, 300);
+
+/** All that the agent wrote in these entries. */
+const spoken = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry) => (Entry.guards.Assistant(entry) ? [entry.text] : [])).join("\n");
 
 const settled = (state: ThreadSummary["state"]) =>
   state === "ReadyForReview" ||
@@ -498,7 +506,12 @@ const program = Effect.gen(function* () {
           }
 
           // Kill only once the turn is under way.
-          yield* nextEntry(routed.threadId, 0, 5 * MINUTE);
+          yield* nextEntry(
+            routed.threadId,
+            0,
+            5 * MINUTE,
+            (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
+          );
           yield* Effect.sleep("5 seconds");
           yield* client.KillContainer({ threadId: routed.threadId });
 
@@ -677,6 +690,102 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "rewind": {
+      // A rewind keeps what the agent saw, not only what the chat shows: the number is
+      // only in the result of a tool. What came from the chosen message on must be gone.
+      const project = yield* client.CreateProject({
+        name: `acceptance-rewind-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+      });
+
+      const settings = yield* client.GetModelSettings({});
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("rewind needs a model: store a key first.");
+
+      const model = {
+        credentialId: credential.id,
+        model: pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+      };
+
+      yield* client.UpdateProject({ projectId: project.id, model });
+
+      const say = (threadId: ThreadId, text: string) =>
+        Effect.gen(function* () {
+          const before = yield* lastAt(threadId);
+
+          yield* Effect.all([untilSettled(threadId, 6 * MINUTE), send(threadId, text)], {
+            concurrency: "unbounded",
+          });
+
+          const entries = (yield* transcript(threadId)).filter(({ at }) => at > before);
+
+          for (const entry of entries) console.log(`  ${JSON.stringify(entry).slice(0, 700)}`);
+
+          return entries;
+        });
+
+      const question =
+        "Run no command for this. Which number did the command print, and which code word did I tell you? Write unknown for one that you do not know.";
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `rewind-${Date.now().toString(36)}`,
+      });
+
+      // A worker: a chat has no shell.
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: "Run one command",
+        body: "Run this command one time in the shell, exactly as it is, and read the number that it prints: od -An -N4 -tu4 /dev/urandom. I will ask you for that number later. Do not tell it now: in your answer and your report, write only that you have it. Change no files.",
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("rewind: no thread started.");
+
+      const first = yield* askUntil(
+        transcript(threadId),
+        (entries) => {
+          const state = entries.filter(Entry.guards.StateChanged).at(-1)?.state;
+
+          return state !== undefined && settled(state) && entries.some(Entry.guards.ToolResult);
+        },
+        8 * MINUTE,
+      );
+
+      for (const entry of first) console.log(`  ${JSON.stringify(entry).slice(0, 700)}`);
+
+      const second = yield* say(threadId, "The code word is PELICAN. Answer only: noted");
+      const taken = second.find(Entry.guards.User);
+
+      const numbers = first.flatMap((entry) =>
+        Entry.guards.ToolResult(entry) ? (entry.output.match(/\b\d{6,10}\b/g) ?? []) : [],
+      );
+
+      if (taken === undefined) throw new Error("rewind: the second message is not in the chat.");
+
+      yield* client.RewindThread({ threadId, entryId: taken.id });
+      console.log("rewind: the same chat after a rewind");
+
+      const back = spoken(yield* say(threadId, question));
+      const knows = (text: string) => numbers.some((number) => text.includes(number));
+
+      const checks = {
+        numberOnlyInTheTool: numbers.length > 0 && !knows(spoken(first)),
+        knowsTheNumber: knows(back),
+        dropsLater: back !== "" && !back.includes("PELICAN"),
+      };
+
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
     case "live": {
       // A watcher that is open before the message must get the turn's entries as they
       // are written, not on its next connection. With no credential the turn ends in a notice.
@@ -836,6 +945,7 @@ const program = Effect.gen(function* () {
           }
 
           const threads = client.ListThreads({ projectId: project.id });
+          const reviews = client.ListReviews({ projectId: project.id, threadId: null });
 
           for (const message of task.messages) {
             yield* send(project.orchestratorId, message);
@@ -846,7 +956,13 @@ const program = Effect.gen(function* () {
 
             while (quiet < 6 && Date.now() < until) {
               yield* Effect.sleep("5 seconds");
-              quiet = (yield* threads).some(({ state }) => state === "Working") ? 0 : quiet + 1;
+
+              // The verifier looks at each change by itself, and its answer can wake the thread.
+              const busy =
+                (yield* threads).some(({ state }) => state === "Working") ||
+                (yield* reviews).some((review) => isRunning(review, Date.now()));
+
+              quiet = busy ? 0 : quiet + 1;
             }
           }
 
@@ -868,6 +984,26 @@ const program = Effect.gen(function* () {
             console.log(
               `${task.id}: ${thread.kind} "${thread.title}" ${thread.state}, ${thread.spend?.outputTokens ?? 0} tokens out, $${(thread.spend?.costUsd ?? 0).toFixed(4)}`,
             );
+          }
+
+          for (const review of yield* reviews) {
+            const thread = yield* client.WatchThread({ threadId: review.reviewerId }).pipe(
+              Stream.filter(ThreadEvent.guards.Summary),
+              Stream.map((event) => event.thread),
+              Stream.runHead,
+              Effect.flatMap(Effect.fromOption),
+            );
+
+            const text = transcriptText(thread, yield* transcript(thread.id));
+
+            writeFileSync(`${folder}/${review.agentId}.md`, text);
+            console.log(`::group::${task.id}/${review.agentId}\n${text}\n::endgroup::`);
+            console.log(
+              `${task.id}: ${review.agentName}: ${reviewLabel(review, Date.now())}, $${(thread.spend?.costUsd ?? 0).toFixed(4)}\n${review.summary}`,
+            );
+
+            for (const item of review.proof ?? [])
+              console.log(`  ${item.result}: ${item.title}\n    ${item.notes}`);
           }
         }).pipe(
           Effect.catch((error) =>
@@ -1275,11 +1411,12 @@ const program = Effect.gen(function* () {
     }
 
     case "signin": {
-      // Four sign-ins on one credential, as a person retrying would do them:
+      // Sign-ins on one credential, as a person retrying would do them:
       // A (browser) is left waiting for its code; B pastes a token and must be stored, not
-      // taken by A; A must end as replaced; C (browser) gets a code that cannot be valid
-      // and must come back with Anthropic's rejection, not wait forever. C leaves the next
-      // sign-in started ahead, so D (browser, after a pause) must get its page at once.
+      // taken by A; A must end as replaced. A new browser sign-in is closed at its page; C
+      // (browser) must go on with it. C gets a code that cannot be valid and must come back
+      // with Anthropic's rejection, not wait forever. C leaves the next sign-in started ahead,
+      // so D (browser, after a pause) must get its page at once.
       const started = Date.now();
       /** Milliseconds from a sign-in's start to its page, and from its answer to its result. */
       const timing = new Map<string, { begin: number; link: number; sent: number; end: number }>();
@@ -1369,6 +1506,16 @@ const program = Effect.gen(function* () {
       );
 
       const replaced = yield* Fiber.join(first);
+      const paged = yield* Deferred.make<AuthSessionId>();
+
+      const closed = yield* Effect.forkChild(
+        signIn("closed", { provider, label: "probe", credentialId }, null, paged),
+      );
+
+      yield* Deferred.await(paged).pipe(Effect.timeout(4 * MINUTE));
+      yield* Effect.sleep(500);
+      yield* Fiber.interrupt(closed);
+      yield* Effect.sleep(1000);
 
       const code = yield* signIn(
         "C",
@@ -1401,9 +1548,10 @@ const program = Effect.gen(function* () {
         codeRejected: code.startsWith("failed") && /OAuth|code/i.test(code),
         retryRejected: again.startsWith("failed") && /OAuth|code/i.test(again),
         retryPageAtOnce: (ms("D")?.toPage ?? 99_999) < 1500,
-        // A was cut off with no code sent: C must go on with A's CLI run, as after a deploy.
+        // It was cut off with no code sent: C must go on with its CLI run, as after a deploy.
         // C's run took a code, so D must get a new one.
-        joinedRunLeftOpen: pages.get("A") !== undefined && pages.get("A") === pages.get("C"),
+        joinedRunLeftOpen:
+          pages.get("closed") !== undefined && pages.get("closed") === pages.get("C"),
         newRunAfterAnswer: pages.get("D") !== undefined && pages.get("D") !== pages.get("C"),
       };
 
@@ -2056,8 +2204,8 @@ process.exit(1);
 
     case "copies": {
       // Threads on their own copies of a stored repository, in real workspaces with the agent left
-      // out (ProbeWork): clone, push, checks on a copy, merge, newer work taken in, a merge while
-      // checks run, and a merge that conflicts.
+      // out (ProbeWork): clone, push, checks on a copy, merge, newer work taken in, a merge that
+      // waits for its checks, and a merge that conflicts.
       const project = yield* newProject(`acceptance-copies-${Date.now()}`);
       const name = `copies-${Date.now().toString(36)}`;
       const at = { projectId: project.id, repository: name };
@@ -2139,7 +2287,7 @@ process.exit(1);
 
       const again = yield* work("Add b", { "b.txt": "b, second turn" }, b.threadId);
 
-      const slow = ciFile('if [ "$FARSTEP_BRANCH" = main ]; then echo main; else sleep 240; fi');
+      const slow = ciFile('if [ "$FARSTEP_BRANCH" = main ]; then echo main; else sleep 45; fi');
 
       const [c, d] = yield* Effect.all(
         [
@@ -2152,7 +2300,7 @@ process.exit(1);
       yield* until(pipelineOn(c.change?.branch), (item) => item?.state === "running");
 
       const landedC = yield* land(c.threadId);
-      const cut = yield* pipelineOn(c.change?.branch);
+      const waited = yield* pipelineOn(c.change?.branch);
 
       yield* client.LandThread({ threadId: d.threadId });
 
@@ -2165,7 +2313,7 @@ process.exit(1);
 
       const sentBack = (yield* transcript(d.threadId)).some(
         (entry) =>
-          Entry.guards.Notice(entry) && entry.text.includes("The agent fixes the conflicts"),
+          Entry.guards.Notice(entry) && entry.text.includes("The change conflicts with newer work"),
       );
 
       const landedB = yield* land(b.threadId);
@@ -2286,7 +2434,7 @@ process.exit(1);
         merged: landedA && landedB && landedC,
         othersToldBehind: behind?.change?.baseState === "behind",
         tookInNewerWork: again.files.includes("a.txt") && again.change?.baseState === "current",
-        checksEndedAtMerge: cut?.state === "cancelled",
+        waitedForChecks: waited?.state === "success",
         conflictSentBack: conflict?.change?.baseState === "conflict" && sentBack,
         onlyMainInRepository: held[0] === "origin/main",
         mainHasAll: held[1] === ".farstep/ci.ts,README.md,a.txt,b.txt" && held[2] === "c",
@@ -2294,7 +2442,60 @@ process.exit(1);
 
       const pass = Object.values(checks).every(Boolean);
 
-      console.log(JSON.stringify({ held, checked, cut, queued, ...checks, pass }));
+      console.log(JSON.stringify({ held, checked, waited, queued, ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "ready": {
+      // New threads start from the project's ready workspace, with the packages in place. The agent
+      // is left out (ProbeWork). A thread cannot tell what git ignores, so each one turns that
+      // off for the commands of the packages: they are then files of its change.
+      const project = yield* newProject(`acceptance-ready-${Date.now()}`);
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `ready-${Date.now().toString(36)}`,
+        importUrl: "https://github.com/kcc989/farstep",
+      });
+
+      const seen = "/*\n!/node_modules\n/node_modules/*\n!/node_modules/.bin\n";
+
+      const start = (title: string) =>
+        client
+          .ProbeWork({
+            projectId: project.id,
+            threadId: null,
+            title,
+            files: { ".gitignore": seen },
+          })
+          .pipe(
+            Effect.map(({ readyMs, change, defaultBranchOpen }) => ({
+              readyMs,
+              files: change?.files ?? 0,
+              defaultBranchOpen,
+            })),
+            Effect.tap((done) =>
+              Effect.sync(() => console.log(JSON.stringify({ title, ...done }))),
+            ),
+          );
+
+      // The first one starts without it, and asks for one.
+      const first = yield* start("First");
+      let next = first;
+
+      for (let index = 1; index <= 6 && next.files <= 1; index += 1) {
+        yield* Effect.sleep("60 seconds");
+        next = yield* start(`Next ${index}`);
+      }
+
+      const pass = first.files === 1 && next.files > 1 && !next.defaultBranchOpen;
+
+      console.log(JSON.stringify({ firstMs: first.readyMs, readyMs: next.readyMs, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 
@@ -2516,6 +2717,7 @@ process.exit(1);
       if (threadId === null) throw new Error("fix: no thread started.");
 
       const over = Date.now() + 35 * MINUTE;
+      const maxUsd = Number(process.env["FARSTEP_FIX_USD"] ?? "2");
       let told = 0;
       let shown = 0;
       let patch = "";
@@ -2546,7 +2748,10 @@ process.exit(1);
           ({ id }) => id === threadId,
         );
 
-        const late = Date.now() > over;
+        const usd = thread?.spend?.costUsd ?? 0;
+        const late = Date.now() > over || usd > maxUsd;
+
+        if (late) yield* client.StopThread({ threadId });
 
         if (!late && (thread === undefined || !settled(thread.state))) continue;
 
@@ -2569,7 +2774,7 @@ process.exit(1);
         }
 
         console.log(
-          JSON.stringify({ state: thread?.state, late, lines: patch.split("\n").length }),
+          JSON.stringify({ state: thread?.state, late, usd, lines: patch.split("\n").length }),
         );
         break;
       }
@@ -2581,9 +2786,32 @@ process.exit(1);
       return;
     }
 
+    case "clear": {
+      // Cloudflare lets a container run on after its Worker and its application are deleted.
+      // Only the object that started it can stop it, and deleting its project or account does.
+      if (!isTestApi(apiUrl)) throw new Error(`clear: ${apiUrl} is not a test deployment.`);
+
+      const removals = [
+        ...(yield* client.ListProjects()).map(({ id }) => client.DeleteProject({ projectId: id })),
+        ...(yield* client.ListCredentials()).map(({ id }) =>
+          client.DeleteCredential({ credentialId: id }),
+        ),
+      ];
+
+      const [, failed] = yield* Effect.partition(removals, (removal) => removal, {
+        concurrency: 4,
+      }).pipe(Effect.timeout(2 * MINUTE));
+
+      console.log(`clear: ${removals.length - failed.length} of ${removals.length} deleted`);
+
+      if (failed.length > 0) throw new Error(`clear: ${String(failed[0])}`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

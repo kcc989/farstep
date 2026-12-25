@@ -40,7 +40,7 @@ export const parsePath = (pathname: string) => {
   return { environmentId: match[1] ?? "", key: match[2] ?? "", part };
 };
 
-const LOCKFILES = [
+export const LOCKFILES = [
   "package-lock.json",
   "npm-shrinkwrap.json",
   "bun.lock",
@@ -80,6 +80,20 @@ const PRUNE = [
   .map((path) => `-path ${path}`)
   .join(" -o ");
 
+/** A setup script that waits for something, such as an answer or a server, never ends. */
+export const SETUP_MINUTES = 30;
+
+/** In the output when the script was stopped, because its own exit code can be 124 too. */
+export const SETUP_STOPPED = "farstep: setup stopped, too slow";
+
+/** The step that runs the script. `timeout` leaves alone what a script in time leaves behind. */
+const RUN = [
+  "setup_from=$(date +%s)",
+  `timeout -k 10 ${SETUP_MINUTES * 60} bash /var/farstep/setup.sh </dev/null || {`,
+  `  code=$?; [ $(( $(date +%s) - setup_from )) -lt ${SETUP_MINUTES * 60} ] || echo ${quote(SETUP_STOPPED)} >&2`,
+  "  exit $code; }",
+];
+
 export interface SetupOptions {
   /** The project's environment. Without one nothing is cached. */
   readonly environmentId: string | null;
@@ -97,18 +111,18 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
 
   const write = `printf %s ${quote(options.script)} > /var/farstep/setup.sh`;
 
-  if (options.environmentId === null) return [write, "bash /var/farstep/setup.sh"];
+  if (options.environmentId === null) return [write, ...RUN];
 
   const base = `http://${SNAPSHOT_HOST}/${options.environmentId}`;
 
   return [
     write,
     `SNAP=${quote(base)}`,
-    // The image part: the OS, Node, the vendor CLIs and Farstep's own tools.
+    // The image part: the OS, Node and the vendor CLIs.
     "KEY=$( { printf %s " +
       quote(options.inputs) +
       "; cat /var/farstep/setup.sh /etc/debian_version; node --version; " +
-      "ls -l --time-style=+%s /usr/local/lib/node_modules /root/.local/bin /opt/farstep/bin; " +
+      "ls -l --time-style=+%s /usr/local/lib/node_modules /root/.local/bin; " +
       `for d in /workspace/*/; do (cd "$d" && cat ${LOCKFILES} 2>/dev/null) || true; done; } | sha256sum | cut -c1-32)`,
     'restore() { n=$(curl -fsS "$SNAP/$KEY/manifest") || return 1; ' +
       'i=0; while [ "$i" -lt "$n" ]; do curl -fsS "$SNAP/$KEY/$i" || return 1; i=$((i+1)); done; }',
@@ -117,9 +131,8 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
     '  echo "farstep: setup cache $KEY restored" >&2',
     "else",
     "  touch /var/farstep/setup-start",
-    "  started=$(date +%s)",
-    "  bash /var/farstep/setup.sh",
-    "  if [ $(( $(date +%s) - started )) -le " + String(CACHE_SECONDS) + " ]; then",
+    ...RUN.map((line) => `  ${line}`),
+    "  if [ $(( $(date +%s) - setup_from )) -le " + String(CACHE_SECONDS) + " ]; then",
     // `set -e` does not apply inside an if condition, so the steps are chained with &&.
     "    save() {",
     "      rm -f /tmp/farstep-snap* &&",

@@ -12,6 +12,8 @@ Only a person loosens the rule or gives a grant. The server enforces this:
   needs a person's sign-in. No agent, automation or page has a tool for them.
 - An agent can ask with `merge_grant`. The tool is in `ALWAYS_ASKED`, so the person answers a card
   each time, and "allow in this chat" is not offered. The card shows the end time.
+- The owner's own words in a chat ("merge it when it passes") allow a merge too, see
+  [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.
 - `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
   requests, releases, runs of checks, and branches other than the default one, in the project's own
   repositories. A merge, a push to the default branch and every request that is not on the
@@ -24,6 +26,10 @@ Only a person loosens the rule or gives a grant. The server enforces this:
   thread's own branch, also when the chat's controls are stricter. It allows nothing else.
 - A push that changes a file in `.github/workflows` waits for the owner's yes, for exactly that
   commit (see [github.md](github.md)).
+
+- On the card for a change of a [goal](goals.md#merges), a person can also allow the other merges of
+  that goal. It is a grant for the threads of the goal, with no end time: it holds while the goal is
+  active (`grantOf` in `lib/MergeQueue.ts`).
 
 ## The rule
 
@@ -41,6 +47,40 @@ own. The default is `ask`, as before. With `auto`, a change merges by itself whe
 If not all files of a change can be read, it asks. A grant takes the place of the mode and of the
 size limit and of proof, but a scenario that failed still stops it. The paths that always ask still ask, unless the grant includes them.
 
+## Words and cards
+
+With the rule `ask`, an agent calls `change_merge` as soon as the owner wants the merge, also while
+checks run: the queue waits for them. One of two things allows it:
+
+- **The owner's words**, in the project chat, in the thread that made the change, or in the chat
+  that asks. `lib/MergeWords.ts` puts the last messages of these chats in one order of time, so a
+  "wait" in one of them ends a "merge it" in another. It gives them and the change to a second model. It must answer with the exact words of the owner that ask for this merge,
+  and the server looks for them in a message that a person wrote. What an agent, an automation or a
+  file says does not count. Open cards about the change are closed then.
+- **A yes on a card**, when the words do not settle it.
+
+It is always a card when:
+
+- the change touches a path that always asks, or its files cannot all be read,
+- a person took this commit out of the merge queue, or no thread of the project made the change,
+- the owner said no on a card about it and nothing newer asks for the merge,
+- the owner wrote a message in one of these chats that its agent did not read yet,
+- no model answers.
+
+Both hold until the change is merged or is substantially different (see [A yes lasts](#a-yes-lasts)).
+
+When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
+change out of the queue. New words put it back.
+
+A yes and the queue are one thing, wherever the person says it:
+
+- A yes on a card puts the change in the queue at once (`AnswerApproval` calls `approveMerge`). The
+  agent hears that it need not call `change_merge` again. When the change is not as the card said, the
+  agent calls again, and that asks anew.
+- **Merge** in the Threads panel, in the inbox or on the thread answers the open cards about the change,
+  in every chat of the project that waits for the person (`answerCards`).
+- `change_merge` for a change that a person put in the queue already asks nothing.
+
 ## The queue
 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives the change at the front a ticket, and the
@@ -48,14 +88,46 @@ change's thread does the merge (`lib/MergeTicket.ts`):
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
-3. Ask the project once more (`MayMerge`). A grant that ended stops the merge here.
+3. Ask the project once more (`MayMerge`). A grant that ended, or a new serious finding, stops the merge here.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
 
 A conflict or a failed check goes to the change's own thread. After its repair the change goes on,
-up to three times; then a person looks at it. An approval of an agent's `change_merge` holds only
-for the work that the person saw, so a repair asks again.
+up to three times; then a person looks at it.
 
-Merge on a card still merges at once, with no queue. "Merge when ready" uses the queue.
+### A yes lasts
+
+A person's yes to a merge (words, a card or a button) means "merge it", not "merge this commit":
+
+- **It lasts until the change is substantially different.** `lib/MergeSeen.ts` keeps the added and
+  removed lines of the change at the yes and compares them with those of each new commit. Newer work
+  of the base is not in these lines, so with nothing else new no model is asked. Else a second model,
+  not the agent that wrote the code, says if the difference is minor (fitting in newer work, a fix for
+  a check, a small correction) or substantial. The measure is always the commit of the yes, so many
+  small steps cannot add up unseen.
+- **It asks again**, and says in one line what is different, when the model finds a substantial
+  difference or gives no answer, when a file that always asks is different, or when the lines cannot
+  be compared or are too many. Then only words from after the new work, a card or a button count.
+- **It does not wait for a review that still runs.** Reviews take minutes, start again after each
+  repair, and the base moves on meanwhile. The checks must pass. A serious finding in this commit
+  that is there before the merge stops it, also in the last question (`MayMerge`). The agent repairs
+  it and the yes goes on; when it does not, the change is left to the person.
+- **It never stops in silence.** When the queue leaves such a change to the person, the project chat
+  hears why at once (`stopped` in [project-news.md](project-news.md)).
+
+A rule or a grant looks at no single change, so these merges still wait for their reviews.
+
+There is no other way to merge a thread's change: the buttons, `/land`, an agent's `change_merge`, the
+rule and a grant all put it in the queue. Only a change that no thread made merges by itself
+(`mergePull`).
+
+**Merge** on a thread's page (`LandThread`) is for a person who sees the checks and reviews there. If
+its checks failed already, a review has an open finding, or the host refused the last try, that does
+not stop the merge: the ticket is `asIs`. It skips steps 1 and 2, does not wait for another merge,
+and lets the host merge it later when the host's own rules allow. After a repair the change is new,
+so it has to pass as usual. **Merge** in the inbox and the Threads panel (`QueueMerge`) never does
+this, because the row does not show what is wrong.
+
+A pull request with no checks waits two minutes after its last push, because checks can show up late.
 
 ## After a merge
 
@@ -64,12 +136,14 @@ watches the default branch after it, up to an hour. When its checks or deploy fa
 
 - A merge that no person looked at gets a thread that finds the cause and reverts it, if the rule or
   a grant still allows merges. That revert goes through the queue too.
-- Any other merge shows **Revert** in the Threads panel.
+- Any other merge shows **Revert the merge** in the inbox and **Revert** in the Threads panel.
 - Other merges with no question wait until the default branch passes again, or until a person
   presses **Go on without a revert**.
 
 ## Limits
 
+- The comparison with an earlier yes does not see a new picture or other binary file under the same
+  name, because the host shows no lines of it.
 - The rule is about merges. GitHub runs a workflow from any branch as soon as it is pushed, and that
   workflow gets the secrets of the repository. Keep a secret that matters in a GitHub environment
   that only the default branch can use. `.github/**` always asks at first, but only before a merge.

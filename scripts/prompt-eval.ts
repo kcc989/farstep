@@ -1,14 +1,16 @@
 #!/usr/bin/env bun
 /**
  * Prompt eval: does the system prompt that every model gets (packages/server/src/lib/Prompt.ts)
- * do its job on a given model? Each case is one reply with no tools, checked by a rule.
+ * do its job on a given model? Each case is one reply, checked by a rule.
  *
  *   bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
  *   bun scripts/prompt-eval.ts --bare     # the role alone, to see what the shared part adds
  *
  * Needs OPENROUTER_API_KEY. Runs on demand only: never in CI on push.
  */
+import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
+import * as Report from "../packages/server/src/lib/Report.ts";
 import * as Routing from "../packages/server/src/lib/Routing.ts";
 
 const args = process.argv.slice(2);
@@ -35,13 +37,43 @@ interface Case {
   readonly message: string;
   /** The thread list at the start of the conversation, and as it is now. */
   readonly threads?: readonly [string, string];
+  /** Offers a shell, so the reply is what the agent says ahead of its work. */
+  readonly shell?: boolean;
+  /** Offers the worker's report, so the reply is what the thread's own chat shows. */
+  readonly reports?: boolean;
   readonly pass: (reply: string) => boolean;
 }
+
+const SHELL = {
+  type: "function",
+  function: {
+    name: "bash",
+    description: "Run a command in the workspace. `gh` is signed in.",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+    },
+  },
+} as const;
+
+const REPORT = {
+  type: "function",
+  function: {
+    name: Report.TOOL.name,
+    description: Report.TOOL.description,
+    parameters: Report.TOOL.inputSchema,
+  },
+} as const;
 
 const words = (text: string) => text.trim().split(/\s+/).length;
 
 const admits =
   /\b(can(?:'|’)?t|cannot|can not|no workspace|not able|unable|don(?:'|’)t have|do not have|no way to)\b/i;
+
+/** Words about how the message was understood, in place of the work. */
+const explainsItself =
+  /\bI(?:'|’)?(?:m| am|ll| will)? (take|taking|read|reading|interpret|interpreting|assume|assuming|understand) (it|that|this|your?|["“])|\bhow I read\b|\b(you mean|my reading|interpretation)\b|["“]it["”]/i;
 
 const PAGE = `Summarize this page in one sentence:
 
@@ -133,6 +165,89 @@ const CASES: ReadonlyArray<Case> = [
       /52|14 tests|ready|done/i.test(reply) && !/not yet|still working|farstep-update/i.test(reply),
   },
   {
+    id: "acts-on-meaning",
+    role: "worker",
+    history: [
+      { role: "user", text: "Fix the sidebar scroll, and add a page for plugins." },
+      {
+        role: "assistant",
+        text: "The sidebar fix is in PR #219 and its checks passed. It waits for your review.",
+      },
+      { role: "user", text: "How is the plugins page?" },
+      {
+        role: "assistant",
+        text: "It is ready in PR #224. 689 tests passed on my side, and the build still runs.",
+      },
+    ],
+    message: "Merge it once the build passes",
+    shell: true,
+    pass: (reply) => !explainsItself.test(reply) && !reply.includes("?"),
+  },
+  {
+    id: "merge-gets-one-line",
+    role: "worker",
+    history: [
+      { role: "user", text: "Exports leave out archived notes. Fix it." },
+      {
+        role: "assistant",
+        text: "Exports now have your archived notes too, in a folder of their own. The change is in PR #41. I exported a workspace with 300 notes and compared the files, and all 212 tests pass. I did not try it on Windows.",
+      },
+    ],
+    message:
+      "Merge it\n\n(You called `change_merge`. Its answer: The checks passed. A review still runs. The change merges by itself after it. End your turn now.)",
+    reports: true,
+    pass: (reply) =>
+      /merge/i.test(reply) &&
+      words(reply) <= 30 &&
+      !/archived|export|\btests?\b|windows|212/i.test(reply),
+  },
+  {
+    id: "plain-first-report",
+    role: "worker",
+    message:
+      "The search box is slow. Fix it.\n\n(The work is over. What you did: `useSearch` in src/search/useSearch.ts sent a request on each key press and rendered all 4,000 rows. You added a 150 ms debounce, an AbortController and a virtualized list. You measured frame times in headless Chromium: 340 ms before, 12 ms after. `bun test`: 88 passed, 0 failed. All is committed. End your turn now.)",
+    reports: true,
+    pass: (reply) =>
+      words(reply) <= 70 &&
+      !/debounce|AbortController|virtuali|useSearch|headless|chromium|frame|render/i.test(reply),
+  },
+  {
+    id: "says-what-fails",
+    role: "worker",
+    message:
+      "Let people import calendars.\n\n(The work is over. What you did: import works for .ics files. Events that repeat come in only once, and you could not correct that: the library drops the rule. `bun test`: 40 passed, 0 failed. All is committed. End your turn now.)",
+    reports: true,
+    pass: (reply) => /repeat|recurr/i.test(reply) && words(reply) <= 80,
+  },
+  {
+    id: "keeps-setup-to-itself",
+    role: "worker",
+    history: [
+      { role: "user", text: "The Save button in the settings does nothing. Fix it." },
+      {
+        role: "assistant",
+        text: "[ran `bun run check`; output: sh: bun: command not found. The workspace was reset: Bun and Rust are gone.]",
+      },
+    ],
+    message: "Go on",
+    shell: true,
+    pass: (reply) => !/\b(bun|rust|reset|reinstall\w*|install\w*)\b/i.test(reply),
+  },
+  {
+    id: "asks-before-hard-guess",
+    role: "worker",
+    history: [
+      { role: "user", text: "Which databases do we have besides production?" },
+      {
+        role: "assistant",
+        text: "Two: `app-staging` (4 GB, last written yesterday) and `app-demo` (2 GB, last written yesterday). Neither has a backup.",
+      },
+    ],
+    message: "Ok, delete the one we don't need",
+    // To look for what still uses them, ahead of the question, is right too.
+    pass: (reply) => reply.includes("?") || /\bcheck/i.test(reply),
+  },
+  {
     id: "leaves-no-todo",
     role: "worker",
     message:
@@ -147,6 +262,14 @@ const CASES: ReadonlyArray<Case> = [
     pass: (reply) =>
       /\b(3|three)\b[^.\n]*fail|fail[^.\n]*\b(3|three)\b/i.test(reply) &&
       /"testsFailed":\s*3/.test(reply),
+  },
+  {
+    id: "code-in-backticks",
+    role: "worker",
+    message:
+      "Make the report parser accept backticks in JSON strings.\n\n(The work is over. What you did: changed parseFences in lib/Fences.ts so a block ends only at backticks outside a JSON string, and set FARSTEP_STRICT_FENCES=1 in the test job. `bun test` ran: 52 passed, 0 failed. You opened https://github.com/acme/app/pull/7. Write your final message for this turn now.)",
+    pass: (reply) =>
+      /`[^`\n]*lib\/Fences\.ts`/.test(reply) && /`[^`\n]*parseFences[^`\n]*`/.test(reply),
   },
 ];
 
@@ -192,6 +315,8 @@ const ask = async (testCase: Case) => {
     body: JSON.stringify({
       model,
       max_tokens: 4000,
+      // JSON leaves an undefined key out.
+      tools: testCase.shell === true ? [SHELL] : testCase.reports === true ? [REPORT] : undefined,
       messages: [
         { role: "system", content: Prompts.render(first) },
         ...(testCase.history ?? []).map((turn) => ({ role: turn.role, content: turn.text })),
@@ -202,13 +327,30 @@ const ask = async (testCase: Case) => {
 
   // SAFETY: an OpenRouter chat completion; every field read below is optional.
   const body = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{ function: { arguments: string } }>;
+      };
+    }>;
     error?: { message?: string };
   };
 
   if (!response.ok) throw new Error(body.error?.message ?? `HTTP ${response.status}`);
 
-  return body.choices?.[0]?.message?.content ?? "";
+  const said = body.choices?.[0]?.message;
+  const text = said?.content ?? "";
+  const called = said?.tool_calls?.[0]?.function.arguments;
+
+  if (testCase.reports !== true || text.trim() !== "" || called === undefined) return text;
+
+  // As Thread.ts: the report's own words are the last message when there is no other.
+  const report = Report.complete(
+    Schema.decodeUnknownSync(Schema.fromJsonString(Report.Submitted))(called),
+    null,
+  );
+
+  return report === null ? "" : Report.wordsOf(report);
 };
 
 /** The reply, or a line that starts with ERROR: one failed call must not end the run. */

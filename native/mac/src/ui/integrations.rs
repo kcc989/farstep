@@ -2,7 +2,7 @@
 //! and the Linear app agents act as, and the Cloudflare account projects deploy to. Pages that they
 //! serve open in the browser.
 
-use rune::{El, PopupMenu, Tx, col, row};
+use rune::{El, Tx, col, row};
 
 use super::flat::{
     bad, buttons, copy_row, danger, dialog, field, input, line, note, press_if, primary, rows, segments, soft_button,
@@ -23,6 +23,7 @@ use crate::integrations::{
     Service, close_linear_form, close_service, connect_cloudflare, connect_linear, disconnect_cloudflare,
     forget_github, forget_linear, moved_linear, refresh_github, save_linear, set_linear_project, start_github,
 };
+use crate::select::Options;
 use crate::theme::sans;
 
 /// Linear's form for a new OAuth application.
@@ -36,7 +37,7 @@ fn opens(element: El, url: String) -> El {
 }
 
 /// `.button` that leaves the app: its text, then the external mark.
-fn external(p: &Palette, text: &str, primary: bool, url: String) -> El {
+pub fn external(p: &Palette, text: &str, primary: bool, url: String) -> El {
     let (ink, fill) = if primary { (p.on_ink.c(), p.ink.c()) } else { (p.ink.c(), p.bubble.c()) };
     let body = row().h(32.0).px(14.0).gap(6.0).center().radius(tokens::RADIUS_BUTTON).fill(fill);
     opens(body.child(label(text, sans(13.0, 16.0, 500.0), ink)).child(icon(&icons::EXTERNAL, 14.0, ink)), url)
@@ -321,10 +322,8 @@ fn pick_linear_project(s: &mut State, tx: &mut Tx) {
     let selected = status.project_id.clone().unwrap_or_default();
     let mut items = vec![(String::new(), "The first project".to_owned())];
     items.extend(s.data.projects.iter().map(|project| (project.id.clone(), project.name.clone())));
-    tx.popup_menu(PopupMenu::picker(items, &selected), "linear-project", |s: &mut State, picked, _| {
-        if let Some(id) = picked {
-            set_linear_project(s, (!id.is_empty()).then(|| id.to_owned()));
-        }
+    crate::select::open(s, tx, "linear-project", Options::new(items, selected), |s: &mut State, picked| {
+        set_linear_project(s, (!picked.is_empty()).then(|| picked.to_owned()));
     });
 }
 
@@ -379,7 +378,7 @@ fn linear(s: &State, p: &Palette, room: f32) -> Option<El> {
     };
     let heading = at.map(|at| {
         let name = ["Create the app in Linear", "Paste its keys", "Approve it"][at - 1];
-        label(name, sans(15.0, 22.5, 600.0), p.ink.c())
+        label(name, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c())
     });
     let children = [
         at.map(|at| steps(p, at, 3)),

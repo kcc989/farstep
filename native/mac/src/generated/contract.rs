@@ -447,6 +447,27 @@ pub struct ChangeRequest {
     pub base_state: Option<ChangeRequestBaseState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadChangeChecksState {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadChangeChecks {
+    pub sha: String,
+    pub state: ThreadChangeChecksState,
+    pub at: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -465,8 +486,14 @@ pub struct ThreadChange {
     pub base_state: Option<ChangeRequestBaseState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<ThreadChangeChecks>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -517,6 +544,12 @@ pub struct ThreadSpend {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadReminder {
+    pub at: Num,
+    pub due: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub path: String,
     pub name: String,
@@ -540,6 +573,82 @@ pub struct WaitingMessage {
     pub attachments: Vec<Attachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadAskKind {
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "input")]
+    Input,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCardLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AskFactTone {
+    #[serde(rename = "plain")]
+    Plain,
+    #[serde(rename = "good")]
+    Good,
+    #[serde(rename = "bad")]
+    Bad,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskFact {
+    #[serde(default)]
+    pub label: Option<String>,
+    pub text: String,
+    pub tone: AskFactTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskChoice {
+    pub label: String,
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCard {
+    pub question: String,
+    #[serde(default)]
+    pub link: Option<AskCardLink>,
+    pub facts: Vec<AskFact>,
+    #[serde(default)]
+    pub code: Option<String>,
+    pub covered: bool,
+    pub once: AskChoice,
+    #[serde(default)]
+    pub always: Option<AskChoice>,
+    pub deny: AskChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadAsk {
+    pub kind: ThreadAskKind,
+    pub id: String,
+    pub text: String,
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub whole: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<AskCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<AskChoice>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -579,7 +688,115 @@ pub struct ThreadSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<ThreadReminder>,
+    #[serde(rename = "attachmentsHidden", default, skip_serializing_if = "Option::is_none")]
+    pub attachments_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<Vec<WaitingMessage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<ThreadAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxGroup {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "suggested")]
+    Suggested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxKind {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "signin")]
+    Signin,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "broken")]
+    Broken,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "edit")]
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxChangeTone {
+    #[serde(rename = "danger")]
+    Danger,
+    #[serde(rename = "signal")]
+    Signal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxChange {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<Num>,
+    pub count: Num,
+    pub insertions: Num,
+    pub deletions: Num,
+    pub status: String,
+    #[serde(default)]
+    pub tone: Option<InboxChangeTone>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub id: String,
+    pub version: String,
+    pub group: InboxGroup,
+    pub kind: InboxKind,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merges: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub ask: Option<ThreadAsk>,
+    #[serde(default)]
+    pub change: Option<InboxChange>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub r#ref: Option<String>,
+    pub threads: Num,
+    pub later: bool,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Inbox {
+    pub items: Vec<InboxItem>,
+    pub working: Num,
+    #[serde(rename = "workingProjects")]
+    pub working_projects: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetInboxLaterPayload {
+    pub id: String,
+    pub version: String,
+    pub later: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -591,6 +808,8 @@ pub struct WatchThreadPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forwarded {
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -626,6 +845,14 @@ pub enum EntryMessageDirection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactFormat {
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "markdown")]
+    Markdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ArtifactTabChangeChange {
     #[serde(rename = "added")]
     Added,
@@ -648,6 +875,17 @@ pub struct AgentEditRef {
     pub edit_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fault {
+    pub title: String,
+    pub hint: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub retry: bool,
+    #[serde(rename = "resetsAt", default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<Num>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpInputRequestMode {
     #[serde(rename = "form")]
@@ -667,6 +905,8 @@ pub struct McpInputRequest {
     pub url: Option<String>,
     #[serde(default)]
     pub schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<AskChoice>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -703,6 +943,8 @@ pub enum Entry {
         author: Option<Author>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unanswered: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relayed: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forwarded: Option<Forwarded>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -785,6 +1027,8 @@ pub enum Entry {
         title: String,
         version: Num,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<ArtifactFormat>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         tab: Option<ArtifactTabChange>,
     },
     #[serde(rename = "Notice")]
@@ -794,6 +1038,8 @@ pub enum Entry {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edit: Option<AgentEditRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fault: Option<Fault>,
     },
     #[serde(rename = "McpInput")]
     McpInput {
@@ -812,6 +1058,8 @@ pub enum Entry {
         #[serde(rename = "inputId")]
         input_id: String,
         action: EntryMcpInputDoneAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
     },
     #[serde(rename = "Approval")]
     Approval {
@@ -821,6 +1069,10 @@ pub enum Entry {
         approval_id: String,
         tool: String,
         input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<AskCard>,
     },
     #[serde(rename = "ApprovalDone")]
     ApprovalDone {
@@ -829,6 +1081,8 @@ pub enum Entry {
         #[serde(rename = "approvalId")]
         approval_id: String,
         decision: EntryApprovalDoneDecision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
     },
     #[serde(rename = "McpApp")]
     McpApp {
@@ -928,6 +1182,21 @@ pub struct StarThreadPayload {
     pub starred: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemindThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HideAttachmentsPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub hidden: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MergeRuleMode {
     #[serde(rename = "ask")]
@@ -996,6 +1265,8 @@ pub enum MergeAllowed {
         #[serde(default)]
         by: Option<Author>,
         until: Num,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<bool>,
     },
 }
 
@@ -1167,18 +1438,6 @@ pub struct GetChecksPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum CheckSummaryState {
-    #[serde(rename = "none")]
-    None,
-    #[serde(rename = "pending")]
-    Pending,
-    #[serde(rename = "success")]
-    Success,
-    #[serde(rename = "failure")]
-    Failure,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CheckState {
     #[serde(rename = "pending")]
     Pending,
@@ -1202,7 +1461,7 @@ pub struct Check {
 pub struct CheckSummary {
     pub repository: String,
     pub sha: String,
-    pub state: CheckSummaryState,
+    pub state: ThreadChangeChecksState,
     pub checks: Vec<Check>,
     #[serde(rename = "pipelineId", default)]
     pub pipeline_id: Option<String>,
@@ -1963,6 +2222,81 @@ pub struct DeleteReviewAgentPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunNotes {
+    pub repository: String,
+    pub text: String,
+    #[serde(rename = "byOwner")]
+    pub by_owner: bool,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveRunNotesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExplanationState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplanationPage {
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub version: Num,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Explanation {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub repository: String,
+    #[serde(rename = "guideId")]
+    pub guide_id: String,
+    pub head: String,
+    pub state: ExplanationState,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub page: Option<ExplanationPage>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplainChangePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub repository: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplainSettings {
+    pub auto: bool,
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveExplainSettingsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub settings: ExplainSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetThreadModelPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -2034,6 +2368,8 @@ pub struct Controls {
     pub effort: Option<Effort>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
+    #[serde(rename = "goOn", default, skip_serializing_if = "Option::is_none")]
+    pub go_on: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2069,6 +2405,8 @@ pub struct ControlsPatch {
     pub effort: Option<Option<Effort>>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub web_search: Option<Option<bool>>,
+    #[serde(rename = "goOn", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub go_on: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub skills: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2087,6 +2425,27 @@ pub struct SetControlsPayload {
     #[serde(rename = "threadId", default)]
     pub thread_id: Option<String>,
     pub patch: ControlsPatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutoNotice {
+    pub tools: Vec<String>,
+    pub everywhere: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutoNoticeAnswer {
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "keep")]
+    Keep,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerAutoNoticePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub answer: AutoNoticeAnswer,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2428,6 +2787,17 @@ pub struct ToolCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeatedCalls {
+    pub eligible: Num,
+    pub episodes: Num,
+    #[serde(rename = "maxDepth")]
+    pub max_depth: Num,
+    pub ineligible: Num,
+    pub inconclusive: Num,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -2469,6 +2839,8 @@ pub struct Run {
     pub tools: Vec<ToolCount>,
     #[serde(rename = "toolErrors")]
     pub tool_errors: Num,
+    #[serde(rename = "repeatedCalls", default, skip_serializing_if = "Option::is_none")]
+    pub repeated_calls: Option<RepeatedCalls>,
     #[serde(rename = "firstEntryId")]
     pub first_entry_id: Num,
     #[serde(rename = "lastEntryId")]
@@ -2535,6 +2907,8 @@ pub struct ArtifactSummary {
     pub project_id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ArtifactFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ArtifactTool>>,
     pub version: Num,
     #[serde(rename = "threadId")]
@@ -2556,14 +2930,24 @@ pub struct GetArtifactPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactVersionEdited {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactVersion {
     #[serde(rename = "artifactId")]
     pub artifact_id: String,
     pub version: Num,
     pub title: String,
     pub html: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
     #[serde(rename = "threadId")]
     pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<ArtifactVersionEdited>,
     pub at: Num,
 }
 
@@ -2617,6 +3001,127 @@ pub struct SetArtifactTabPayload {
     pub tab: Option<SetArtifactTabPayloadTab>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDocumentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub markdown: String,
+    pub base: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDocumentSuccess {
+    pub saved: bool,
+    pub summary: ArtifactSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentReply {
+    pub by: ReactionBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+    pub text: String,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentComment {
+    pub id: String,
+    pub quote: String,
+    pub nth: Num,
+    pub text: String,
+    pub version: Num,
+    pub at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+    pub replies: Vec<DocumentReply>,
+    pub waiting: bool,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV0Op {
+    #[serde(rename = "add")]
+    Add,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV0 {
+    pub op: CommentChangeV0Op,
+    pub quote: String,
+    pub nth: Num,
+    pub text: String,
+    pub version: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV1Op {
+    #[serde(rename = "reply")]
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV1 {
+    pub op: CommentChangeV1Op,
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV2Op {
+    #[serde(rename = "resolve")]
+    Resolve,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV2 {
+    pub op: CommentChangeV2Op,
+    pub id: String,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CommentChangeV3Op {
+    #[serde(rename = "delete")]
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentChangeV3 {
+    pub op: CommentChangeV3Op,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CommentChange {
+    V0(CommentChangeV0),
+    V1(CommentChangeV1),
+    V2(CommentChangeV2),
+    V3(CommentChangeV3),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeDocumentCommentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub change: CommentChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendDocumentCommentsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ArtifactDataRequestV0Op {
     #[serde(rename = "get")]
@@ -2642,15 +3147,9 @@ pub struct ArtifactDataRequestV1 {
     pub json: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ArtifactDataRequestV2Op {
-    #[serde(rename = "delete")]
-    Delete,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactDataRequestV2 {
-    pub op: ArtifactDataRequestV2Op,
+    pub op: CommentChangeV3Op,
     pub key: String,
 }
 
@@ -2904,6 +3403,16 @@ pub struct Filter {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpSource {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    pub server: String,
+    pub event: String,
+    #[serde(rename = "argumentsJson")]
+    pub arguments_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum Trigger {
     #[serde(rename = "Schedule")]
@@ -2913,7 +3422,12 @@ pub enum Trigger {
         time_zone: String,
     },
     #[serde(rename = "Event")]
-    Event { event: String, r#where: Vec<Filter> },
+    Event {
+        event: String,
+        r#where: Vec<Filter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mcp: Option<McpSource>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2956,6 +3470,8 @@ pub struct Automation {
     pub last_thread_id: Option<String>,
     #[serde(rename = "lastError", default)]
     pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2976,10 +3492,28 @@ pub struct AutomationDraft {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationListServers {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationList {
     pub automations: Vec<Automation>,
     pub events: Vec<EventKind>,
     pub ideas: Vec<AutomationDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub servers: Option<Vec<AutomationListServers>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: String,
+    pub about: String,
+    pub draft: AutomationDraft,
+    #[serde(rename = "needsSetup")]
+    pub needs_setup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2989,6 +3523,8 @@ pub struct SaveAutomationPayload {
     #[serde(rename = "automationId", default)]
     pub automation_id: Option<String>,
     pub draft: AutomationDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub routine: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3045,6 +3581,8 @@ pub struct ProjectEvent {
     pub facts: std::collections::BTreeMap<String, String>,
     pub at: Num,
     pub chain: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3263,6 +3801,8 @@ pub struct Goal {
     pub spent_usd: Num,
     #[serde(rename = "workedMs")]
     pub worked_ms: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merges: Option<bool>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(rename = "updatedAt")]
@@ -3293,6 +3833,8 @@ pub enum GoalAction {
     Finish,
     #[serde(rename = "dismiss")]
     Dismiss,
+    #[serde(rename = "ask")]
+    Ask,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3302,6 +3844,48 @@ pub struct ActOnGoalPayload {
     #[serde(rename = "goalId")]
     pub goal_id: String,
     pub action: GoalAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetPrinciplesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub files: Option<Option<bool>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrinciplesFile {
+    #[serde(rename = "PRODUCT.md")]
+    PRODUCTMd,
+    #[serde(rename = "DESIGN.md")]
+    DESIGNMd,
+    #[serde(rename = "SECURITY.md")]
+    SECURITYMd,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Principles {
+    pub offer: bool,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub present: Option<Option<Vec<PrinciplesFile>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PrinciplesAnswer {
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "no")]
+    No,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerPrinciplesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub answer: PrinciplesAnswer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3755,6 +4339,90 @@ pub struct ConnectCloudflareCostPayload {
     pub token: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateKind {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "better")]
+    Better,
+    #[serde(rename = "fixed")]
+    Fixed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateChange {
+    pub title: String,
+    pub at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub kind: Option<Option<UpdateKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub text: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateState {
+    #[serde(rename = "approve")]
+    Approve,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateRun {
+    pub state: UpdateState,
+    pub version: String,
+    pub code: String,
+    pub url: String,
+    pub steps: Vec<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "finishedAt", default)]
+    pub finished_at: Option<Num>,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpdateSignIn {
+    #[serde(rename = "each")]
+    Each,
+    #[serde(rename = "next")]
+    Next,
+    #[serde(rename = "kept")]
+    Kept,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeploymentUpdate {
+    #[serde(default)]
+    pub version: Option<String>,
+    pub changes: Vec<UpdateChange>,
+    pub more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub recent: Option<Option<Vec<UpdateChange>>>,
+    #[serde(rename = "checkedAt", default)]
+    pub checked_at: Option<Num>,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub run: Option<UpdateRun>,
+    #[serde(rename = "signIn", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub sign_in: Option<Option<UpdateSignIn>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub calm: Option<Option<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeepUpdateSignInPayload {
+    pub keep: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpInputAnswerContent {
@@ -3951,6 +4619,27 @@ pub enum McpEventTypeDelivery {
     Webhook,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum McpEventFieldKind {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "number")]
+    Number,
+    #[serde(rename = "boolean")]
+    Boolean,
+    #[serde(rename = "json")]
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpEventField {
+    pub name: String,
+    pub kind: McpEventFieldKind,
+    pub about: String,
+    pub required: bool,
+    pub options: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpEventType {
     pub name: String,
@@ -3960,6 +4649,8 @@ pub struct McpEventType {
     pub delivery: Vec<McpEventTypeDelivery>,
     #[serde(rename = "inputSchema")]
     pub input_schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<McpEventField>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4031,51 +4722,23 @@ pub struct Notification {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetShadowPayload {
-    pub on: bool,
+pub struct FastDecisions {
+    pub routes: bool,
+    pub results: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ListShadowPayloadKind {
-    #[serde(rename = "extract")]
-    Extract,
-    #[serde(rename = "decide")]
-    Decide,
+pub enum FastPart {
+    #[serde(rename = "routes")]
+    Routes,
+    #[serde(rename = "results")]
+    Results,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ListShadowPayload {
-    pub kind: ListShadowPayloadKind,
-    pub limit: Num,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ShadowRecord {
-    pub kind: ListShadowPayloadKind,
-    pub at: Num,
-    pub input: String,
-    pub baseline: serde_json::Value,
-    #[serde(rename = "systemOne", default)]
-    pub system_one: Option<serde_json::Value>,
-    #[serde(rename = "systemOneError", default)]
-    pub system_one_error: Option<String>,
-    #[serde(rename = "systemOneMs")]
-    pub system_one_ms: Num,
-    pub adopted: bool,
-    #[serde(default)]
-    pub label: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ShadowEntry {
-    pub key: String,
-    pub record: ShadowRecord,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LabelShadowPayload {
-    pub key: String,
-    pub label: serde_json::Value,
+pub struct SetFastDecisionPayload {
+    pub part: FastPart,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4339,6 +5002,33 @@ impl Rpc for ListThreads {
     type Success = Vec<ThreadSummary>;
 }
 
+/// The `ListAllThreads` RPC.
+pub struct ListAllThreads;
+
+impl Rpc for ListAllThreads {
+    const TAG: &'static str = "ListAllThreads";
+    type Payload = ();
+    type Success = Vec<ThreadSummary>;
+}
+
+/// The `GetInbox` RPC.
+pub struct GetInbox;
+
+impl Rpc for GetInbox {
+    const TAG: &'static str = "GetInbox";
+    type Payload = ();
+    type Success = Inbox;
+}
+
+/// The `SetInboxLater` RPC.
+pub struct SetInboxLater;
+
+impl Rpc for SetInboxLater {
+    const TAG: &'static str = "SetInboxLater";
+    type Payload = SetInboxLaterPayload;
+    type Success = ();
+}
+
 /// The `WatchThread` RPC.
 pub struct WatchThread;
 
@@ -4445,6 +5135,24 @@ pub struct StarThread;
 impl Rpc for StarThread {
     const TAG: &'static str = "StarThread";
     type Payload = StarThreadPayload;
+    type Success = ();
+}
+
+/// The `RemindThread` RPC.
+pub struct RemindThread;
+
+impl Rpc for RemindThread {
+    const TAG: &'static str = "RemindThread";
+    type Payload = RemindThreadPayload;
+    type Success = ();
+}
+
+/// The `HideAttachments` RPC.
+pub struct HideAttachments;
+
+impl Rpc for HideAttachments {
+    const TAG: &'static str = "HideAttachments";
+    type Payload = HideAttachmentsPayload;
     type Success = ();
 }
 
@@ -4863,6 +5571,66 @@ impl Rpc for DeleteReviewAgent {
     type Success = Vec<ReviewAgent>;
 }
 
+pub type ListRunNotesPayload = GetProjectPayload;
+
+/// The `ListRunNotes` RPC.
+pub struct ListRunNotes;
+
+impl Rpc for ListRunNotes {
+    const TAG: &'static str = "ListRunNotes";
+    type Payload = ListRunNotesPayload;
+    type Success = Vec<RunNotes>;
+}
+
+/// The `SaveRunNotes` RPC.
+pub struct SaveRunNotes;
+
+impl Rpc for SaveRunNotes {
+    const TAG: &'static str = "SaveRunNotes";
+    type Payload = SaveRunNotesPayload;
+    type Success = Vec<RunNotes>;
+}
+
+pub type ListExplanationsPayload = ListReviewsPayload;
+
+/// The `ListExplanations` RPC.
+pub struct ListExplanations;
+
+impl Rpc for ListExplanations {
+    const TAG: &'static str = "ListExplanations";
+    type Payload = ListExplanationsPayload;
+    type Success = Vec<Explanation>;
+}
+
+/// The `ExplainChange` RPC.
+pub struct ExplainChange;
+
+impl Rpc for ExplainChange {
+    const TAG: &'static str = "ExplainChange";
+    type Payload = ExplainChangePayload;
+    type Success = ();
+}
+
+pub type GetExplainSettingsPayload = GetProjectPayload;
+
+/// The `GetExplainSettings` RPC.
+pub struct GetExplainSettings;
+
+impl Rpc for GetExplainSettings {
+    const TAG: &'static str = "GetExplainSettings";
+    type Payload = GetExplainSettingsPayload;
+    type Success = ExplainSettings;
+}
+
+/// The `SaveExplainSettings` RPC.
+pub struct SaveExplainSettings;
+
+impl Rpc for SaveExplainSettings {
+    const TAG: &'static str = "SaveExplainSettings";
+    type Payload = SaveExplainSettingsPayload;
+    type Success = ExplainSettings;
+}
+
 pub type SetAutoFixPayload = QueueMergePayload;
 
 /// The `SetAutoFix` RPC.
@@ -4950,6 +5718,26 @@ impl Rpc for SetControls {
     const TAG: &'static str = "SetControls";
     type Payload = SetControlsPayload;
     type Success = ControlsView;
+}
+
+pub type GetAutoNoticePayload = GetProjectPayload;
+
+/// The `GetAutoNotice` RPC.
+pub struct GetAutoNotice;
+
+impl Rpc for GetAutoNotice {
+    const TAG: &'static str = "GetAutoNotice";
+    type Payload = GetAutoNoticePayload;
+    type Success = AutoNotice;
+}
+
+/// The `AnswerAutoNotice` RPC.
+pub struct AnswerAutoNotice;
+
+impl Rpc for AnswerAutoNotice {
+    const TAG: &'static str = "AnswerAutoNotice";
+    type Payload = AnswerAutoNoticePayload;
+    type Success = AutoNotice;
 }
 
 /// The `AnswerApproval` RPC.
@@ -5202,6 +5990,44 @@ impl Rpc for SetArtifactTab {
     type Success = Project;
 }
 
+/// The `SaveDocument` RPC.
+pub struct SaveDocument;
+
+impl Rpc for SaveDocument {
+    const TAG: &'static str = "SaveDocument";
+    type Payload = SaveDocumentPayload;
+    type Success = SaveDocumentSuccess;
+}
+
+pub type ListDocumentCommentsPayload = DeleteArtifactPayload;
+
+/// The `ListDocumentComments` RPC.
+pub struct ListDocumentComments;
+
+impl Rpc for ListDocumentComments {
+    const TAG: &'static str = "ListDocumentComments";
+    type Payload = ListDocumentCommentsPayload;
+    type Success = Vec<DocumentComment>;
+}
+
+/// The `ChangeDocumentComment` RPC.
+pub struct ChangeDocumentComment;
+
+impl Rpc for ChangeDocumentComment {
+    const TAG: &'static str = "ChangeDocumentComment";
+    type Payload = ChangeDocumentCommentPayload;
+    type Success = Vec<DocumentComment>;
+}
+
+/// The `SendDocumentComments` RPC.
+pub struct SendDocumentComments;
+
+impl Rpc for SendDocumentComments {
+    const TAG: &'static str = "SendDocumentComments";
+    type Payload = SendDocumentCommentsPayload;
+    type Success = Vec<DocumentComment>;
+}
+
 /// The `ArtifactData` RPC.
 pub struct ArtifactData;
 
@@ -5307,6 +6133,17 @@ impl Rpc for ListAutomations {
     const TAG: &'static str = "ListAutomations";
     type Payload = ListAutomationsPayload;
     type Success = AutomationList;
+}
+
+pub type ListRoutinesPayload = GetProjectPayload;
+
+/// The `ListRoutines` RPC.
+pub struct ListRoutines;
+
+impl Rpc for ListRoutines {
+    const TAG: &'static str = "ListRoutines";
+    type Payload = ListRoutinesPayload;
+    type Success = Vec<Routine>;
 }
 
 /// The `SaveAutomation` RPC.
@@ -5503,6 +6340,24 @@ impl Rpc for ActOnGoal {
     const TAG: &'static str = "ActOnGoal";
     type Payload = ActOnGoalPayload;
     type Success = Option<Goal>;
+}
+
+/// The `GetPrinciples` RPC.
+pub struct GetPrinciples;
+
+impl Rpc for GetPrinciples {
+    const TAG: &'static str = "GetPrinciples";
+    type Payload = GetPrinciplesPayload;
+    type Success = Principles;
+}
+
+/// The `AnswerPrinciples` RPC.
+pub struct AnswerPrinciples;
+
+impl Rpc for AnswerPrinciples {
+    const TAG: &'static str = "AnswerPrinciples";
+    type Payload = AnswerPrinciplesPayload;
+    type Success = Principles;
 }
 
 /// The `ListCredentials` RPC.
@@ -5896,6 +6751,48 @@ impl Rpc for DisconnectCloudflareCost {
     type Success = CloudflareCost;
 }
 
+pub type GetUpdatePayload = ListPlanUsagePayload;
+
+/// The `GetUpdate` RPC.
+pub struct GetUpdate;
+
+impl Rpc for GetUpdate {
+    const TAG: &'static str = "GetUpdate";
+    type Payload = GetUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
+pub type StartUpdatePayload = EmptyPayload;
+
+/// The `StartUpdate` RPC.
+pub struct StartUpdate;
+
+impl Rpc for StartUpdate {
+    const TAG: &'static str = "StartUpdate";
+    type Payload = StartUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
+/// The `KeepUpdateSignIn` RPC.
+pub struct KeepUpdateSignIn;
+
+impl Rpc for KeepUpdateSignIn {
+    const TAG: &'static str = "KeepUpdateSignIn";
+    type Payload = KeepUpdateSignInPayload;
+    type Success = DeploymentUpdate;
+}
+
+pub type CancelUpdatePayload = EmptyPayload;
+
+/// The `CancelUpdate` RPC.
+pub struct CancelUpdate;
+
+impl Rpc for CancelUpdate {
+    const TAG: &'static str = "CancelUpdate";
+    type Payload = CancelUpdatePayload;
+    type Success = DeploymentUpdate;
+}
+
 /// The `AnswerMcpInput` RPC.
 pub struct AnswerMcpInput;
 
@@ -6021,40 +6918,22 @@ impl Rpc for ListNotifications {
     type Success = Vec<Notification>;
 }
 
-/// The `GetShadow` RPC.
-pub struct GetShadow;
+/// The `GetFastDecisions` RPC.
+pub struct GetFastDecisions;
 
-impl Rpc for GetShadow {
-    const TAG: &'static str = "GetShadow";
+impl Rpc for GetFastDecisions {
+    const TAG: &'static str = "GetFastDecisions";
     type Payload = ();
-    type Success = bool;
+    type Success = FastDecisions;
 }
 
-/// The `SetShadow` RPC.
-pub struct SetShadow;
+/// The `SetFastDecision` RPC.
+pub struct SetFastDecision;
 
-impl Rpc for SetShadow {
-    const TAG: &'static str = "SetShadow";
-    type Payload = SetShadowPayload;
-    type Success = ();
-}
-
-/// The `ListShadow` RPC.
-pub struct ListShadow;
-
-impl Rpc for ListShadow {
-    const TAG: &'static str = "ListShadow";
-    type Payload = ListShadowPayload;
-    type Success = Vec<ShadowEntry>;
-}
-
-/// The `LabelShadow` RPC.
-pub struct LabelShadow;
-
-impl Rpc for LabelShadow {
-    const TAG: &'static str = "LabelShadow";
-    type Payload = LabelShadowPayload;
-    type Success = ();
+impl Rpc for SetFastDecision {
+    const TAG: &'static str = "SetFastDecision";
+    type Payload = SetFastDecisionPayload;
+    type Success = FastDecisions;
 }
 
 /// The `GetMe` RPC.

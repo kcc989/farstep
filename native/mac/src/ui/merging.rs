@@ -1,25 +1,24 @@
-//! Merging (`Merging.ts`): the rule and the grant in Project settings, and the queue in the Threads
-//! panel.
+//! Merging (`Merging.ts`): the rule and the grant in Project settings, and the buttons on a change.
+//! The queue shows in the Threads panel (`threads.rs`).
 
-use rune::{El, PopupMenu, Tx, col, el, row, text_input};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::controls::switch;
 use super::flat;
 use super::general::{field_box, select_box};
-use super::parts::{button, icon, label, segmented, setting_head};
-use crate::app::{State, ago};
-use crate::beside::open_thread;
+use super::parts::{button, elevate, icon, label, segmented, setting_head};
+use crate::app::State;
 use crate::generated::contract::{
-    AnswerBrokenMergePayloadAnswer, ChangeRequestState, MergeAllowed, MergeGrant, MergeRecord, MergeRecordAfter,
-    MergeRule, MergeRuleMode, QueuedMergeState, ThreadState, ThreadSummary,
+    MergeAllowed, MergeGrant, MergeRule, MergeRuleMode, Merges, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
-fn clock_of(at: f64) -> String {
+pub fn clock_of(at: f64) -> String {
     let zone = jiff::tz::TimeZone::system();
     let Ok(stamp) = jiff::Timestamp::from_millisecond(at as i64) else { return String::new() };
     let time = stamp.to_zoned_datetime(zone.clone());
@@ -27,7 +26,7 @@ fn clock_of(at: f64) -> String {
     time.strftime(if today { "%-I:%M %p" } else { "%a %-I:%M %p" }).to_string()
 }
 
-fn grant_text(grant: &MergeGrant) -> String {
+pub fn grant_text(grant: &MergeGrant) -> String {
     let by = grant.by.as_ref().map(|by| format!(", allowed by {}", by.name)).unwrap_or_default();
     let all = if grant.all_paths { ". Also the files that always ask." } else { "" };
     format!("Merges without asking until {}{by}{all}", clock_of(grant.until.0))
@@ -51,7 +50,7 @@ pub fn grant_asked(tool: &str, input: &str) -> Option<String> {
     ))
 }
 
-fn waits(s: &State, element: El) -> El {
+pub fn waits(s: &State, element: El) -> El {
     if s.merging.busy { element.opacity(0.45) } else { element }
 }
 
@@ -63,10 +62,8 @@ fn scope_menu(s: &mut State, tx: &mut Tx) {
     let names = slugs.iter().map(|slug| (slug.clone(), slug.clone()));
     let items = std::iter::once((String::new(), "All repositories".to_owned())).chain(names);
     let selected = s.merging.scope.clone().unwrap_or_default();
-    tx.popup_menu(PopupMenu::picker(items, &selected), "merge-scope", |s: &mut State, picked, _| {
-        if let Some(slug) = picked {
-            merging::pick_scope(s, (!slug.is_empty()).then(|| slug.to_string()));
-        }
+    crate::select::open(s, tx, "merge-scope", Options::new(items, selected), |s: &mut State, picked| {
+        merging::pick_scope(s, (!picked.is_empty()).then(|| picked.to_owned()));
     });
 }
 
@@ -202,184 +199,102 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
 
 /* ---------- A thread's change ---------- */
 
-/// Whether one of the thread's changes is not merged yet (`changesOf`). An old thread has only the
-/// address of its pull request.
-fn has_open_change(thread: &ThreadSummary) -> bool {
-    match (&thread.changes, &thread.change) {
-        (Some(changes), _) => changes.iter().any(|change| change.state == ChangeRequestState::Open),
-        (None, Some(change)) => change.state == ChangeRequestState::Open,
-        (None, None) => thread.pr_url.is_some(),
-    }
+/// Whether a person can merge the thread's changes now. After a merge that did not work, the thread
+/// waits for the person, who can try it again.
+fn can_merge(merges: &Merges, thread: &ThreadSummary) -> bool {
+    let rests = match thread.state {
+        ThreadState::ReadyForReview => true,
+        ThreadState::WaitingOnYou => merges.held.iter().any(|kept| kept.thread_id == thread.id),
+        _ => false,
+    };
+    rests && crate::changes::has_open(thread)
 }
 
-/// "Merge when ready" on the change of a thread at rest, or the way out of the queue.
-pub fn when_ready(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let waiting = s.data.merges.as_ref()?.queue.iter().find(|entry| entry.thread_id == thread.id);
-    let ready = thread.state == ThreadState::ReadyForReview && has_open_change(thread);
-    if waiting.is_none() && !ready {
+fn merge_label(thread: &ThreadSummary) -> &'static str {
+    let open = crate::changes::of(thread).iter().filter(|change| crate::changes::is_open(change)).count();
+    if open > 1 { "Merge all" } else { "Merge" }
+}
+
+/// "Merge" at the foot of the review pane, for a change that can go in the queue.
+pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let merges = s.data.merges.as_ref()?;
+    if !can_merge(merges, thread) || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
+        return None;
+    }
+    let id = thread.id.clone();
+    let right = s.right;
+    Some(waits(s, button(p, merge_label(thread), true, 36.0)).key(s.at("review-merge")).on_press(
+        move |s: &mut State| {
+            // The chat and the change's card say how the merge goes, so the pane gives the room back.
+            crate::beside::on_side(s, right, crate::review::close);
+            merging::merge(s, id.clone());
+        },
+    ))
+}
+
+/// "Merge" on the change of a thread at rest, or how its merge goes and the way out of the queue
+/// (`MergeButton`).
+fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> Option<(Option<String>, El)> {
+    let merges = s.data.merges.as_ref()?;
+    let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
+    if waiting.is_none() && !can_merge(merges, thread) {
         return None;
     }
     let (id, on) = (thread.id.clone(), waiting.is_none());
-    let text = if on { "Merge when ready" } else { "Take out of the queue" };
-    let act = waits(s, button(p, text, on, 36.0))
-        .key("merge-when-ready")
-        .on_press(move |s: &mut State| merging::queue(s, id.clone(), on));
+    let text = if on { merge_label(thread) } else { "Take out of the queue" };
+    let act = waits(s, button(p, text, on, 36.0)).key(key).on_press(move |s: &mut State| {
+        if on {
+            merging::merge(s, id.clone());
+        } else {
+            merging::queue(s, id.clone(), false);
+        }
+    });
+    Some((waiting.map(|entry| entry.note.clone()), act))
+}
+
+/// Merge on the card of a change.
+pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned())?;
     Some(
         col()
             .w_full()
             .gap(6.0)
-            .children(waiting.map(|entry| flat::note(p, entry.note.clone())))
+            .children(note.map(|note| flat::note(p, note)))
             .child(row().child(act))
             .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text))),
     )
 }
 
-/* ---------- The Threads panel ---------- */
+/// `.merge-chip`: Merge over the message box, for a thread beside a chat.
+pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, s.at("merge-chip"))?;
+    let says = |text: &str, ink: rune::Color| {
+        let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), ink).shrink().min_w(0.0).truncate();
+        let pill = row().h(36.0).px(14.0).min_w(0.0).shrink().items_center().radius(tokens::RADIUS_PILL);
+        elevate(pill.fill(p.raised.c()).child(words), p.lift)
+    };
+    Some(
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .items_center()
+            .children(note.map(|note| says(&note, p.ink2.c())))
+            .child(elevate(act.radius(tokens::RADIUS_PILL), p.lift))
+            .children(s.merging.notice.as_ref().map(|text| says(text, p.danger.c()))),
+    )
+}
 
 /// What allowed a merge (`allowedLabel`).
-fn allowed(by: &MergeAllowed) -> String {
+pub fn allowed(by: &MergeAllowed) -> String {
     match by {
         MergeAllowed::Person { by: None } => "Merged by hand".into(),
         MergeAllowed::Person { by: Some(by) } => format!("Merged by {}", by.name),
         MergeAllowed::Approval { .. } => "Approved in the chat".into(),
         MergeAllowed::Rule => "Allowed by the merge rule".into(),
+        MergeAllowed::Grant { by: None, goal: Some(true), .. } => "Allowed for its goal".into(),
+        MergeAllowed::Grant { by: Some(by), goal: Some(true), .. } => format!("Allowed for its goal by {}", by.name),
         MergeAllowed::Grant { by: None, .. } => "Allowed by a time grant".into(),
         MergeAllowed::Grant { by: Some(by), .. } => format!("Allowed by the time grant of {}", by.name),
     }
-}
-
-/// `.merge-item`: a glyph, the thread's name over a note, and what can be done.
-fn item(s: &State, p: &Palette, key: String, room: bool, glyph: El, thread: (&str, &str), note: &str) -> (El, El) {
-    let project_id = s.route.project_id().unwrap_or_default().to_owned();
-    let (thread_id, title) = (thread.0.to_owned(), thread.1);
-    let text = col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .gap(1.0)
-        .child(
-            row()
-                .w_full()
-                .child(label(title, sans(13.0, 19.5, 400.0), p.ink.c()).truncate())
-                .key(format!("{key}-open"))
-                .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone())),
-        )
-        .child(label(note, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap());
-    (row().key(key).w_full().gap(9.0).items_start().child(el().size(15.0, 20.0).center().child(glyph)), text)
-}
-
-fn part(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
-    let head = label(title, sans(tokens::TYPE_META, tokens::TYPE_META * 1.5, 500.0), p.ink3.c());
-    (!rows.is_empty()).then(|| col().w_full().gap(8.0).child(head).children(rows))
-}
-
-fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
-    let note = format!("{} failed after this merged. The queue waits.", record.repository);
-    let glyph = icon(&icons::FAILED, 15.0, p.danger.c());
-    let key = format!("broken-{}", record.id);
-    let (line, text) = item(s, p, key.clone(), room, glyph, (&record.thread_id, &record.title), &note);
-    let act = |text: &str, name: &str, answer: AnswerBrokenMergePayloadAnswer| {
-        let id = record.id.clone();
-        waits(s, button(p, text, false, 32.0))
-            .key(format!("{key}-{name}"))
-            .on_press(move |s: &mut State| merging::answer(s, id.clone(), answer))
-    };
-    let first = match &record.revert_thread_id {
-        None => act("Revert", "revert", AnswerBrokenMergePayloadAnswer::Revert),
-        Some(thread_id) => {
-            let (project_id, thread_id) = (s.route.project_id().unwrap_or_default().to_owned(), thread_id.clone());
-            button(p, "See the revert", false, 32.0)
-                .key(format!("{key}-see"))
-                .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
-        }
-    };
-    let go_on = act("Go on without a revert", "dismiss", AnswerBrokenMergePayloadAnswer::Dismiss);
-    line.child(text.child(row().pt(6.0).gap(8.0).child(first).child(go_on)))
-}
-
-/// At the top of the Threads panel: a grant, what broke, what asks, the queue and the last merges.
-pub fn panel(s: &State, p: &Palette, room: bool) -> Option<El> {
-    let merges = s.data.merges.as_ref()?;
-    if merges.grant.is_none() && merges.held.is_empty() && merges.queue.is_empty() && merges.records.is_empty() {
-        return None;
-    }
-    let grant = merges.grant.as_ref().map(|grant| {
-        row()
-            .w_full()
-            .py(8.0)
-            .px(10.0)
-            .gap(10.0)
-            .items_center()
-            .radius(tokens::RADIUS_CONTROL)
-            .fill(p.sunken.c())
-            .child(icon(&icons::CLOCK, 15.0, p.ink2.c()))
-            .child(label(grant_text(grant), sans(13.0, 19.5, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0))
-            .child(waits(s, button(p, "End now", false, 32.0)).key("panel-grant-end").on_press(merging::end_grant))
-    });
-    let queued = |text: &str, key: &str, thread_id: &str, on: bool| {
-        let id = thread_id.to_owned();
-        waits(s, button(p, text, false, 32.0))
-            .key(format!("{key}-act"))
-            .on_press(move |s: &mut State| merging::queue(s, id.clone(), on))
-    };
-    let broken = merges.records.iter().filter(|record| merging::is_broken(record));
-    let broken: Vec<El> = broken.map(|record| broken_row(s, p, record, room)).collect();
-    let held = merges.held.iter().map(|held| {
-        let title =
-            s.data.threads.iter().find(|thread| thread.id == held.thread_id).map_or(&held.repository, |t| &t.title);
-        let key = format!("held-{}-{}", held.thread_id, held.repository);
-        let dot = el().size(8.0, 8.0).radius(999.0).fill(p.signal.c());
-        let (line, text) = item(s, p, key.clone(), room, dot, (&held.thread_id, title), &held.reason);
-        line.child(text).child(queued("Merge", &key, &held.thread_id, true))
-    });
-    let waiting = merges.queue.iter().map(|entry| {
-        let glyph = if entry.state == QueuedMergeState::Merging { &icons::MERGE } else { &icons::CLOCK };
-        let key = format!("queued-{}", entry.id);
-        let glyph = icon(glyph, 15.0, p.ink2.c());
-        let (line, text) = item(s, p, key.clone(), room, glyph, (&entry.thread_id, &entry.title), &entry.note);
-        line.child(text).child(queued("Take out", &key, &entry.thread_id, false))
-    });
-    let count = merges.records.len();
-    let more = (count > 0).then(|| {
-        let glyph = if s.merging.records { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(label(format!("{count} merged lately"), sans(12.0, 18.0, 500.0), p.ink3.c()))
-            .child(icon(glyph, 12.0, p.ink3.c()))
-            .key("merge-records")
-            .on_press(|s: &mut State| s.merging.records = !s.merging.records)
-    });
-    let records = s.merging.records.then(|| {
-        col().w_full().gap(8.0).children(merges.records.iter().map(|record| {
-            let after = match record.after {
-                MergeRecordAfter::Pending => ", checks run",
-                MergeRecordAfter::Passed => ", checks passed",
-                MergeRecordAfter::Failed => ", checks failed",
-                MergeRecordAfter::Unknown => "",
-            };
-            let note = format!("{}{after}", allowed(&record.allowed));
-            let glyph = icon(&icons::CHECK_W2, 15.0, p.ink2.c());
-            let key = format!("merged-{}", record.id);
-            let (line, text) = item(s, p, key, room, glyph, (&record.thread_id, &record.title), &note);
-            line.child(text).child(label(ago(record.at.0, s.now), sans(12.0, 18.0, 400.0), p.ink3.c()))
-        }))
-    });
-    Some(
-        col()
-            .w_full()
-            .pt(4.0)
-            .px(18.0)
-            .pb(12.0)
-            .gap(12.0)
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-            .border_layout()
-            .children(grant)
-            .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text)))
-            .children(part(p, "Broke the default branch", broken))
-            .children(part(p, "Needs your yes to merge", held.collect()))
-            .children(part(p, "Merge queue", waiting.collect()))
-            .children(more)
-            .children(records),
-    )
 }

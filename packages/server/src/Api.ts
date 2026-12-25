@@ -8,6 +8,7 @@ import {
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
+import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
   knownModels,
@@ -40,7 +41,6 @@ import {
   isPackageHost,
   isRead,
   requestAllowed,
-  worthAsking,
 } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
@@ -91,14 +91,19 @@ import {
 } from "@farstep/contract/GitHosts";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
-import { MAX_REVIEW_AGENTS, type Proof, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
+import {
+  MAX_REVIEW_AGENTS,
+  type Proof,
+  reviewAgentProblem,
+  RUN_NOTES_LIMIT,
+} from "@farstep/contract/ReviewAgent";
 import {
   type Automation,
   type AutomationDraft,
   automationProblem,
   DEFAULT_MAX_PER_DAY,
   EVENT_KINDS,
-  IDEAS,
+  MCP_EVENT,
   Trigger,
 } from "@farstep/contract/Automation";
 import type { ScheduledTask } from "@farstep/contract/Schedule";
@@ -136,10 +141,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { VERSION_HEADER } from "@farstep/contract/Version";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import Credential from "./Credential.ts";
+import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
@@ -153,16 +159,30 @@ import * as Vault from "./lib/Vault.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
+import * as Inbox from "./lib/Inbox.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
-import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
+import {
+  ARTIFACT_HTML_LIMIT,
+  ArtifactId,
+  commentsMessage,
+  isArtifactId,
+  type PageChecks,
+  waitingComments,
+} from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
+import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
+import * as EarlyAllow from "./lib/EarlyAllow.ts";
+import * as Principles from "./lib/Principles.ts";
+import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
+import * as Routines from "./lib/Routines.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -172,19 +192,24 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
-import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as ChangeTools from "./lib/ChangeTools.ts";
+import * as MergeWords from "./lib/MergeWords.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
+import * as McpEvents from "./lib/McpEvents.ts";
+import * as McpServer from "./lib/McpServer.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -202,7 +227,9 @@ import {
   STEP_HEADER,
   UpcallBody,
 } from "./lib/Props.ts";
+import type { MergeAsked } from "./lib/MergeQueue.ts";
 import Merges from "./Merges.ts";
+import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
@@ -219,6 +246,7 @@ import {
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
+import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
@@ -242,7 +270,7 @@ const CORS = {
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   "access-control-allow-headers":
     "authorization, content-type, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
-  "access-control-expose-headers": "content-type, content-length",
+  "access-control-expose-headers": `content-type, content-length, ${VERSION_HEADER}`,
   "access-control-max-age": "86400",
 };
 
@@ -254,25 +282,45 @@ export const renderTemplate = (template: string, secret: string) =>
     )
     .replaceAll("{secret}", secret);
 
+/** The MCP servers that this Worker answers for itself. */
+const OWN_SERVERS: ReadonlySet<string> = new Set([
+  Memory.MEMORY_SERVER,
+  PermitMcp.SERVER,
+  CARDS_SERVER,
+  FilesMcp.FILES_SERVER,
+  ProjectMcp.PROJECT_SERVER,
+  Artifacts.ARTIFACTS_SERVER,
+]);
+
+const requestText = (request: Request) =>
+  Effect.tryPromise(() => request.text()).pipe(Effect.orElseSucceed(() => ""));
+
+/** What a call to one of Farstep's own MCP servers asks. Null: it is not JSON-RPC. */
+const mcpBody = (request: Request) =>
+  requestText(request).pipe(
+    Effect.map((text) => Option.getOrNull(Schema.decodeUnknownOption(McpServer.BodyText)(text))),
+  );
+
+/** Null: the call was a notification, which gets no answer. */
+const mcpAnswer = (
+  reply:
+    | McpServer.Reply
+    | McpBridge.Reply
+    | ReadonlyArray<McpServer.Reply | McpBridge.Reply>
+    | null,
+) =>
+  reply === null
+    ? Effect.succeed(HttpServerResponse.empty({ status: 202 }))
+    : HttpServerResponse.json(reply);
+
 /** The built-in cards server: weather, scores and maps from public sources, no token. */
 const cardsServer = (request: Request) =>
   Effect.gen(function* () {
-    if (request.method !== "POST")
-      return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+    const body = yield* mcpBody(request);
 
-    const text = yield* Effect.tryPromise(() => request.text()).pipe(
-      Effect.catch(() => Effect.succeed("")),
-    );
-
-    const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-    if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
-
-    const reply = yield* Cards.handle(body.value);
-
-    if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-    return yield* HttpServerResponse.json(reply);
+    return yield* body === null
+      ? HttpServerResponse.json(McpServer.invalidRequest)
+      : Effect.flatMap(Cards.handle(body), mcpAnswer);
   });
 
 const denied = (reason: string) =>
@@ -297,14 +345,18 @@ const forward = (
   headers: Headers,
   /** What a check already read from the request's body, and has to be sent in its place. */
   body: BodyInit | null = request.body,
+  /** What to give back in place of the answer. */
+  then: (answer: Response) => Promise<Response> = (answer) => Promise.resolve(answer),
 ) =>
-  Effect.tryPromise(() =>
-    fetch(request.url, {
-      method: request.method,
-      headers,
-      body: request.method === "GET" || request.method === "HEAD" ? null : body,
-      redirect: "manual",
-    }),
+  Effect.tryPromise(async () =>
+    then(
+      await fetch(request.url, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? null : body,
+        redirect: "manual",
+      }),
+    ),
   ).pipe(
     Effect.map((response) => HttpServerResponse.fromWeb(response)),
     Effect.orElseSucceed(() =>
@@ -319,6 +371,9 @@ const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-ove
 /** How long after an answer the owner may want a suggested next message. */
 const SUGGEST_WITHIN_MS = 60 * 60 * 1000;
 
+/** The longest time a person can set a thread aside for. */
+const REMINDER_LIMIT_MS = 366 * 24 * 60 * 60 * 1000;
+
 const MCP_CALLBACK = "/mcp/callback";
 
 /** This deployment's OAuth client metadata document: its address is the client ID. */
@@ -330,8 +385,8 @@ const ERROR_HOOKS = "/hooks/";
 /** The most characters of one error report. */
 const ERROR_LIMIT = 256 * 1024;
 
-/** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
-const MCP_EVENTS = "/mcp/events/";
+/** The size that the MCP Events extension permits for one delivery. */
+const MCP_EVENT_LIMIT = 256 * 1024;
 
 const escapeHtml = (text: string) =>
   text
@@ -402,6 +457,16 @@ const Mailer = Cloudflare.Email.SendEmail(
  */
 const apiOrigin = (headers: Readonly<Record<string, string | undefined>>) =>
   `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
+
+/** A project tells MCP servers its address. A local dev Api has none that they can reach. */
+const notePublicOrigin = <E, R>(
+  project: { readonly noteOrigin: (origin: string) => Effect.Effect<void, E, R> },
+  headers: Readonly<Record<string, string | undefined>>,
+) => {
+  const origin = apiOrigin(headers);
+
+  return /^https:\/\/(?:$|localhost|127\.)/.test(origin) ? Effect.void : project.noteOrigin(origin);
+};
 
 /** Where Linear sends the owner back, and where its webhooks go, from the Api's own origin. */
 const linearUrls = (headers: Readonly<Record<string, string | undefined>>) => {
@@ -487,11 +552,16 @@ const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
         cron: cron.trim().replace(/\s+/g, " "),
         timeZone: timeZone.trim() || "UTC",
       }),
-    Event: ({ event, where }) =>
-      Trigger.cases.Event.make({
+    Event: ({ event, where, mcp }) => {
+      const tidy = {
         event,
         where: where.map((filter) => ({ ...filter, like: filter.like.trim() })),
-      }),
+      };
+
+      return Trigger.cases.Event.make(
+        mcp !== undefined && event === MCP_EVENT ? { ...tidy, mcp } : tidy,
+      );
+    },
   }),
 });
 
@@ -606,8 +676,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     compatibility: { flags: ["global_fetch_strictly_public"] },
     env: {
       FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
-      // The commit, so logs show which build a Durable Object runs. CI sets GITHUB_SHA.
-      FARSTEP_BUILD: Config.String("GITHUB_SHA").pipe(Config.withDefault("local")),
+      // The commit, so logs show which build a Durable Object runs, and clients see that it
+      // changed. `bun run setup` gives FARSTEP_VERSION, CI has GITHUB_SHA.
+      FARSTEP_BUILD: Config.String("FARSTEP_VERSION").pipe(
+        Config.orElse(() => Config.String("GITHUB_SHA")),
+        Config.withDefault("local"),
+      ),
       // Optional: `bun run setup` sets it so only the new owner can claim. Empty: first token claims.
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
@@ -634,6 +708,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const pipelines = yield* Pipeline;
     // Only `Thread` uses it, but an object that is not named here is missing at run time.
     yield* Merges;
+    const readies = yield* Ready;
     const ai = yield* SystemOne.AiBinding;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
@@ -646,6 +721,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const codeAccess = CodeRepo.makeAccess(codeRepos);
     const env = yield* WorkerEnvironment;
     const vault = yield* VaultClient.make;
+    const buildVersion = yield* Build.version;
 
     // Bound only when a sender is set at deploy time; at run time the client just reads the env.
     const mailer = EMAIL_FROM === "" && !isRuntime() ? null : yield* Cloudflare.Email.Send(Mailer);
@@ -730,7 +806,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- artifacts for workspaces ---------- */
 
-    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page. */
+    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page or a document. */
     const artifactRead = (props: Extract<InterceptProps, { _tag: "Egress" }>, url: URL) =>
       Effect.gen(function* () {
         if (props.projectId === null) return denied("no artifacts here");
@@ -751,8 +827,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return view === null
           ? HttpServerResponse.text(`no artifact ${id}\n`, { status: 404 })
-          : HttpServerResponse.text(view.current.html, {
-              headers: { "content-type": "text/html; charset=utf-8" },
+          : HttpServerResponse.text(view.current.markdown ?? view.current.html, {
+              headers: {
+                "content-type": `text/${view.current.markdown === undefined ? "html" : "markdown"}; charset=utf-8`,
+              },
             });
       });
 
@@ -804,6 +882,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
         { discard: true },
       );
 
+    /** The files of a stored repository, for a project chat that reads code without a workspace. */
+    const readCode = (
+      source: string,
+      part: CodeRepo.ReadRoute["part"],
+      request: globalThis.Request,
+    ) =>
+      Effect.gen(function* () {
+        if (part === "tree") {
+          const tree = yield* CodeRepo.listFiles(codeRepos, source, CodeFiles.REPO_LIMIT.files);
+
+          return tree === null
+            ? HttpServerResponse.empty({ status: 404 })
+            : HttpServerResponse.text(yield* Schema.encodeEffect(CodeRepo.Tree)(tree));
+        }
+
+        const hashes = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(CodeRepo.Hashes)),
+        );
+
+        const archive = yield* CodeRepo.archive(codeRepos, source, hashes);
+
+        return archive === null
+          ? HttpServerResponse.empty({ status: 404 })
+          : HttpServerResponse.fromWeb(new Response(archive));
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning("code: files not read", error),
+            HttpServerResponse.empty({ status: 502 }),
+          ),
+        ),
+      );
+
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
      * Farstep-stored repositories. The token is put on here.
@@ -820,7 +931,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       url: URL,
     ) =>
       Effect.gen(function* () {
-        const target = CodeRepo.route(url);
+        const reads = CodeRepo.readRoute(request.method, url);
+
+        const target =
+          reads === null
+            ? CodeRepo.route(url)
+            : { name: reads.name, fork: null, path: "", write: false };
 
         if (target === null || props.projectId === null)
           return HttpServerResponse.text("Not a git request\n", { status: 404 });
@@ -846,6 +962,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const source = yield* projects.getByName(props.projectId).codeStore(target.name);
         const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const system = props.system === true;
+
+        if (reads !== null) return yield* readCode(source, reads.part, request);
 
         // The thread's own step removes its copy once the change is merged.
         if (target.path === "") {
@@ -1003,6 +1121,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
       repositoryHost(repo) === "github"
         ? Effect.succeed(CloudflareAccounts.githubStore(projectId, repo.slug))
         : projects.getByName(projectId).codeStore(repo.slug);
+
+    /** The files of each repository of a project, on its default branch. */
+    const pathsIn = (project: Pick<ProjectInfo, "id" | "orchestratorId" | "repositories">) =>
+      Effect.forEach(
+        project.repositories,
+        (repo) =>
+          repositoryHost(repo) === "github"
+            ? threads.getByName(project.orchestratorId).pathsOf(repo)
+            : Effect.flatMap(projects.getByName(project.id).codeStore(repo.slug), (store) =>
+                CodeRepo.pathsOf(codeRepos, store, repo.defaultBranch),
+              ),
+        { concurrency: 4 },
+      ).pipe(Effect.map((all) => all.filter((paths) => paths !== null)));
+
+    /**
+     * The principles files of a project's first repository, the one where Farstep drafts them.
+     * Null: there is none, or it cannot be read now.
+     */
+    const principlesIn = (project: Pick<ProjectInfo, "id" | "orchestratorId" | "repositories">) =>
+      pathsIn({ ...project, repositories: project.repositories.slice(0, 1) }).pipe(
+        Effect.map(([paths]) => (paths === undefined ? null : Principles.presentIn(paths))),
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("principles files not read", cause), null),
+        ),
+      );
 
     /** The previews of these repositories end: the project goes, or it stops to use them. */
     const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
@@ -1791,33 +1934,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
           if (props.page !== undefined)
             return denied(
               policy.webPages
-                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts. Search for the page, or ask the owner for its link. Do not guess what it holds`
+                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts. Open an address exactly as a search gave it, or search for this page by its site and subject. Do not guess what it holds`
                 : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only. Tell the owner which host you need. Do not guess what the page holds`,
             );
 
-          const { projectId, threadId } = props;
-
-          const asks =
-            projectId !== null &&
-            threadId !== null &&
-            props.ci === undefined &&
-            props.reviewer !== true &&
-            worthAsking(url.hostname, request.headers.get("sec-fetch-dest"));
-
-          // Before the answer: work that is left when a request ends is dropped.
-          if (asks) yield* askForHost(projectId, threadId, url.hostname, environment?.name ?? null);
+          const mayAsk =
+            props.threadId !== null && props.ci === undefined && props.reviewer !== true;
 
           return denied(
             `${
               isPackageHost(policy, url.hostname)
                 ? `host ${url.hostname} is for downloads only: to send to it, the environment must list it`
                 : `host ${url.hostname} is not in the environment's allowed hosts`
-            }${asks ? ". The owner can allow it, on a card in the chat or in the environment's settings. Say in your answer that you need this host, and go on with what does not need it" : ""}`,
+            }${mayAsk ? ". Go on without it if you can. Only if the work cannot be finished without it, ask the owner with the network_request tool" : ""}`,
           );
         }
 
         const headers = new Headers(request.headers);
         let body: BodyInit | null = request.body;
+        let download = false;
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
@@ -1880,6 +2015,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           let workflows = true;
 
           if (server != null) {
+            download = GitHubDownloads.isDownload(server, request.method, url);
+
             const asked =
               props.system === true || props.threadId === null
                 ? null
@@ -1937,7 +2074,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
         }
 
-        const answered = yield* forward(request, headers, body);
+        const answered = yield* forward(
+          request,
+          headers,
+          body,
+          download ? GitHubDownloads.open : undefined,
+        );
 
         // Only this proxy says where a page is from, never the page's own server.
         const response =
@@ -1969,9 +2111,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const memoryServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const threadId = props.threadId ?? "";
         const summary = threadId === "" ? null : yield* threads.getByName(threadId).summary();
 
@@ -2017,34 +2156,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
           propose: (change) => owner().addPendingMemory(change),
         };
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        const reply = yield* MemoryMcp.handle(deps, body);
 
-        const reply = yield* MemoryMcp.handle(deps, body.value);
-
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** The project's own files, for threads with or without a workspace. */
     const filesServer = (projectId: string, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+        const body = yield* mcpBody(request);
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* FilesMcp.handle(
           {
@@ -2064,12 +2190,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
               ),
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** The saved data and the tabs of the project's artifacts, for its threads. */
@@ -2079,19 +2203,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // An agent in a container is named by threadId; a thread that is the client itself is not.
         const threadId = props.threadId || props.clientId;
 
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+        const body = yield* mcpBody(request);
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* ArtifactsMcp.handle(
           {
+            kind:
+              threadId === undefined
+                ? Effect.succeed("chat")
+                : threads
+                    .getByName(threadId)
+                    .summary()
+                    .pipe(Effect.map((summary) => summary?.kind ?? "chat")),
             page: (id) => projects.getByName(projectId).artifactPage(id),
             write: (block) =>
               threadId === undefined
@@ -2101,6 +2225,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               threadId === undefined
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
                 : projects.getByName(projectId).editArtifact(threadId, id, change),
+            writeDocument: (block, read) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can save a document." })
+                : projects.getByName(projectId).writeDocument(threadId, block, read),
+            reply: (id, words) => projects.getByName(projectId).replyToComment(id, words),
             open: (id) => projects.getByName(projectId).openArtifact(id),
             use: (id, wanted) => projects.getByName(projectId).useArtifact(id, wanted),
             run: (id, data) => projects.getByName(projectId).artifactData(id, data),
@@ -2109,12 +2238,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a tab." })
                 : projects.getByName(projectId).agentTab(threadId, id, tab),
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /**
@@ -2166,9 +2293,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Farstep's own actions for agents: threads and issues of the caller's project. */
     const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const project = projects.getByName(props.projectId);
         const threadId = props.threadId ?? props.clientId ?? "";
         const all = yield* project.threads();
@@ -2178,13 +2302,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (self === null) return denied("the project server needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const info = yield* project.get();
 
@@ -2195,8 +2315,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
+        const approve = (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merge);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2226,6 +2346,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ];
         });
 
+        const reviewAgents = project
+          .reviewAgents()
+          .pipe(Effect.map((list) => list.filter((agent) => agent.enabled)));
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
@@ -2233,13 +2357,55 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
+          changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          asked: (thread, repository, input, since) =>
+            Effect.gen(function* () {
+              if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
+
+              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
+
+              // The owner talks about a change in the project chat, in its thread, or here.
+              const chats = new Map<string, MergeWords.Line["chat"]>([
+                [threadId, "other"],
+                [info.orchestratorId, "project"],
+                [thread.id, "change"],
+              ]);
+
+              const heard = yield* Effect.forEach(
+                chats,
+                ([id, chat]) =>
+                  Effect.map(threads.getByName(id).heardOfMerge(tool, input), (said) =>
+                    said === null ? null : { ...said, chat },
+                  ),
+                { concurrency: "unbounded" },
+              );
+
+              // A message that no agent read yet can say something else.
+              if (heard.includes(null)) return null;
+
+              return yield* stub.mergeWords(
+                tool,
+                input,
+                thread.title,
+                (yield* threads.getByName(thread.id).firstUserText()) ?? "",
+                MergeWords.together(
+                  heard.filter((said) => said !== null),
+                  since,
+                ),
+              );
+            }),
+          stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
+          mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
+          reviewAgents,
+          requestReview: (id) => project.requestReview(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
               Effect.flatMap((found) => found.stub.checks(repository, [sha])),
@@ -2318,12 +2484,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
           deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
           automationRuns: (id) => project.automationRuns(id),
+          mcpEvents: (server) => project.mcpEventsOf(server),
           project: Effect.succeed(info),
           environment:
             info.environmentId === null
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           // The person answered a card a moment ago; the card does not say who.
           grantMerges: (until, allPaths) =>
@@ -2404,13 +2572,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   proof.push(Acceptance.proofOf(wanted.scenarios, item, shots));
                 }
 
-                return yield* project.submitReview(threadId, {
-                  summary: given.summary,
+                const refused = yield* project.submitReview(threadId, {
+                  summary: Acceptance.summaryOf(wanted.scenarios, given),
                   findings: [],
                   proof,
+                  howToRun: given.how_to_run ?? "",
                 });
+
+                if (refused === null && wanted.newSkill && info.kind !== "conversation")
+                  yield* offerSkill(info, self, wanted.repository, given.how_to_run ?? "");
+
+                return refused;
               }),
-            report: (report) => stub.keepReport(report),
+            report: (report) =>
+              Effect.flatMap(project.explainSettings(), ({ auto }) =>
+                stub.keepReport(report, auto),
+              ),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
             threads: project.threads(),
@@ -2420,12 +2597,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (action === "stop") return target.stop("the project chat");
 
-              return action === "resolve" ? target.resolve() : target.reopen();
+              return (action === "resolve" ? target.resolve() : target.reopen()).pipe(
+                Effect.as([]),
+              );
             },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
-            message: (to, message) =>
-              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            message: (to, message, question) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`, question),
+            answerChat: (said) => project.answerChat(threadId, said),
             issues: project.issues(),
             goals: {
               goal: project.goal(),
@@ -2472,26 +2652,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
             cli: props.threadId !== undefined,
+            reviews:
+              (self.kind === "worker" || self.kind === "orchestrator") &&
+              (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
           },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
-        // No stream from server to client. Claude Code asks for one with a GET, and any other
-        // answer than 405 makes it ask again each second, for as long as the CLI is open: that
-        // kept idle workspaces running.
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const threadId = props.threadId ?? "";
         const stub = threads.getByName(threadId);
         const summary = threadId === "" ? null : yield* stub.summary();
@@ -2499,51 +2674,35 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (summary === null || summary.projectId !== props.projectId)
           return denied("permit needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
+        const body = yield* mcpBody(request);
 
-        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
-
-        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
 
         const reply = yield* PermitMcp.handle(
           (tool, input) => stub.permit(tool, input),
           { servers: stub.programServers(), run: (code) => stub.runProgram(code) },
-          body.value,
+          body,
         );
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /** A connected server for a CLI agent, answered by the calling thread. */
     const bridgeServer = (threadId: string, projectId: string, name: string, request: Request) =>
       Effect.gen(function* () {
-        // No stream from server to client: the thread delivers late results as new turns.
-        if (request.method !== "POST")
-          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
-
         const stub = threads.getByName(threadId);
         const summary = yield* stub.summary();
 
         if (summary === null || summary.projectId !== projectId)
           return denied("MCP needs a thread of this project");
 
-        const text = yield* Effect.tryPromise(() => request.text()).pipe(
-          Effect.catch(() => Effect.succeed("")),
-        );
-
         const reply = yield* stub
-          .mcpBridge(name, text)
+          .mcpBridge(name, yield* requestText(request))
           .pipe(Effect.catchTag("McpThreadError", () => Effect.succeed(undefined)));
 
         if (reply === undefined) return denied(`no MCP connection named ${name}`);
 
-        if (reply === null) return HttpServerResponse.empty({ status: 202 });
-
-        return yield* HttpServerResponse.json(reply);
+        return yield* mcpAnswer(reply);
       });
 
     /* ---------- MCP gateway ---------- */
@@ -2556,6 +2715,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const url = new URL(request.url);
         const [, name = "", ...rest] = url.pathname.split("/");
+        const forCli = props.threadId !== undefined && props.threadId !== "";
+
+        // Farstep's own servers, and the bridge, send no stream to the client. Claude Code asks
+        // for one with a GET, and any other answer than 405 makes it ask again each second, for
+        // as long as the CLI is open: that kept idle workspaces running.
+        if (
+          request.method !== "POST" &&
+          (OWN_SERVERS.has(decodeURIComponent(name)) ||
+            name.startsWith(McpBridge.GATE_PREFIX) ||
+            (forCli && name !== LINEAR_SERVER))
+        )
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
 
         if (name.startsWith(McpBridge.GATE_PREFIX) && props.threadId !== undefined)
           return yield* bridgeServer(
@@ -2582,7 +2753,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // A CLI agent in a container: its thread is the server's client, and the CLI
         // gets a plain server in front of it (lib/McpBridge.ts).
-        if (props.threadId !== undefined && props.threadId !== "")
+        if (props.threadId !== undefined && forCli)
           return yield* bridgeServer(
             props.threadId,
             props.projectId,
@@ -2679,7 +2850,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const mcpEventDelivery = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
         const [projectId = "", subscriptionId = ""] = url.pathname
-          .slice(MCP_EVENTS.length)
+          .slice(McpEvents.PATH.length)
           .split("/")
           .map((part) => decodeURIComponent(part));
 
@@ -2687,7 +2858,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (!known || subscriptionId === "") return HttpServerResponse.text("", { status: 410 });
 
+        const tooLarge = HttpServerResponse.text("", { status: 413 });
+
+        if (Number(request.headers["content-length"] ?? 0) > MCP_EVENT_LIMIT) return tooLarge;
+
         const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        if (body.length > MCP_EVENT_LIMIT) return tooLarge;
 
         const answer = yield* projects.getByName(projectId).mcpWebhook(
           subscriptionId,
@@ -3124,16 +3301,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
         }
 
+        if (UpcallBody.guards.ChangeNumber(body))
+          return HttpServerResponse.text(String(yield* project.nextNumber()));
+
         if (UpcallBody.guards.ReadPage(body))
           return HttpServerResponse.text(
             yield* readPage(props.projectId, body.threadId, body.url, body.question),
           );
 
+        if (UpcallBody.guards.Route(body))
+          return HttpServerResponse.text(
+            (yield* project.routeAlone(body.threadId, body.requestId, body.message, body.before)) ??
+              "",
+          );
+
         yield* UpcallBody.match(body, {
           ReadPage: () => Effect.void,
+          Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
           CommitChecks: () => Effect.void,
+          ChangeNumber: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
           MergeEnded: (value) =>
             project.mergeEnded(
@@ -3150,7 +3338,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.andThen(noteTeamSpend(value.threadId, value.author ?? null, value.costUsd)),
               ),
           Run: (value) => project.recordRun(value.run),
-          Routed: (value) => project.shadowRoute(value.threadId, value.requestId, value.message),
+          Routed: (value) => project.forgetRoutes(value.threadId, value.requestId),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
@@ -3380,8 +3568,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
           );
 
-    /** The environment's hosts with this one or without it. A project with none gets one. */
-    const setHost = (scope: string, host: string, on: boolean) =>
+    /** The environment's hosts with these or without them. A project with none gets one. */
+    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
       Effect.gen(function* () {
         const project = projects.getByName(scope);
         const { environmentId, name } = yield* project.get();
@@ -3399,10 +3587,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           envVars: "",
         };
 
-        const others = environment.allowedHosts.filter((item) => item !== host);
+        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
 
         yield* owner().saveEnvironment(
-          { ...environment, allowedHosts: on ? [...others, host] : others },
+          { ...environment, allowedHosts: on ? [...others, ...hosts] : others },
           {},
         );
 
@@ -3410,42 +3598,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return null;
       });
-
-    /** An agent wanted a host that is not allowed: the owner gets a card. */
-    const askForHost = (
-      projectId: string,
-      threadId: string,
-      host: string,
-      environment: string | null,
-    ) =>
-      Effect.gen(function* () {
-        const summary = yield* threads.getByName(threadId).summary();
-
-        if (summary === null || summary.projectId !== projectId) return;
-
-        const target = `${HOST_TARGET}${host}`;
-
-        yield* projects.getByName(projectId).askForHost(
-          {
-            id: newId("edt"),
-            at: Date.now(),
-            threadId,
-            threadTitle: summary.title,
-            title: AgentEdits.titleOf(target),
-            target,
-            reason: `An agent tried to reach ${host}, and the network access blocked it.`,
-            asks: `Commands and the browser can then read from ${host} and send data to it${
-              environment === null ? "" : `, in each project with the environment “${environment}”`
-            }.`,
-            state: "proposed",
-            patch: AgentEdits.patchOf(null, host),
-          },
-          host,
-        );
-      }).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.catchCause((cause) => Effect.logWarning("host not asked for", cause)),
-      );
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
@@ -3464,7 +3616,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .getByName(threadId)
           .fetchPage(url, yield* project.knowsPage(url));
 
-        if (!got.ok) return `Fetch failed: ${got.reason}`;
+        if (!got.ok) {
+          if (got.refused !== null)
+            yield* owner().noteRefusal(got.refused.url, got.refused.robots).pipe(Effect.ignore);
+
+          return `Fetch failed: ${got.reason}`;
+        }
 
         const { page } = got;
 
@@ -3529,7 +3686,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Put `text` there. A string is why it was refused. */
     const writeTarget = (scope: string, target: string, text: string | null) =>
       target.startsWith(HOST_TARGET)
-        ? setHost(scope, target.slice(HOST_TARGET.length), text !== null)
+        ? setHosts(scope, [target.slice(HOST_TARGET.length)], text !== null)
         : target.startsWith(AUTOMATION_TARGET)
           ? projects
               .getByName(scope)
@@ -3625,6 +3782,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return { ok: true as const, edit };
       });
+
+    /**
+     * What the verifier found out about running a repository, as a skill that every agent can use.
+     * Its own next check has the notes at once; other agents get them when a person agrees. One
+     * offer for each repository, whatever the answer was.
+     */
+    const offerSkill = (
+      project: ProjectInfo,
+      thread: Pick<ThreadSummary, "id" | "title">,
+      repository: string,
+      notes: string,
+    ) =>
+      Effect.gen(function* () {
+        if (notes.trim() === "") return;
+
+        const target = Acceptance.skillPath(repository, project.repositories.length === 1);
+        const offered = yield* projects.getByName(project.id).agentEdits();
+
+        if (offered.some((edit) => edit.target === target)) return;
+
+        yield* customize(
+          project,
+          { id: thread.id, title: thread.title, worker: true },
+          {
+            target,
+            after: Acceptance.skillText(repository, target, notes.slice(0, RUN_NOTES_LIMIT)),
+            reason: "The verifier found out how to run this project. With this, every agent can.",
+            everywhere: false,
+          },
+        );
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("skill not offered", cause)));
 
     /** A person answers a proposal, or takes a change back. */
     const decideEdit = (scope: string, id: string, action: AgentEditAction) =>
@@ -4086,6 +4274,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
       value.role === "admin" ? Effect.succeed(value) : Effect.fail(onlyAdmin),
     );
 
+    /**
+     * The tools that the notice about Auto is for (contract AutoNotice.ts). Those of Settings only
+     * for a person who can change them there, and only where the project has no other rule.
+     */
+    const earlyAllow = (projectId: ProjectId) =>
+      Effect.gen(function* () {
+        const stub = yield* projectOf(projectId);
+        const project = yield* stub.earlyAllow();
+        const shared = (yield* Spaces.space) === Spaces.TEAM_SPACE;
+
+        if (shared && (yield* currentCaller).role !== "admin")
+          return { stub, project, general: [] };
+
+        const { rules = {} } = yield* stub.controls(null);
+
+        const general = (yield* owner().earlyAllow()).filter(
+          (key) => (rules[key] ?? "allow") === "allow",
+        );
+
+        return { stub, project, general };
+      });
+
     /** Calls that change what the whole deployment shares. */
     const ADMIN_ONLY = new Set<string>([
       "StartGitHubApp",
@@ -4102,6 +4312,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "GetCloudflareCost",
       "ConnectCloudflareCost",
       "DisconnectCloudflareCost",
+      "GetUpdate",
+      "StartUpdate",
+      "KeepUpdateSignIn",
+      "CancelUpdate",
       "ListMembers",
       "GetTeamSpend",
       "SetTeamLimit",
@@ -4336,6 +4550,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly requestId: string;
         readonly attachments: ReadonlyArray<Attachment>;
         readonly source: "person" | "app";
+        /** The person pressed a button that is for the agent, so nobody has to judge the text. */
+        readonly forAgent?: true;
       },
     ) =>
       Effect.gen(function* () {
@@ -4353,7 +4569,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const who = yield* currentCaller;
           const author = { userId: who.userId, name: who.name };
 
-          if (yield* isForFarstep(summary, sharing, text, author))
+          if (message.forAgent === true || (yield* isForFarstep(summary, sharing, text, author)))
             yield* project.send(
               summary.id,
               text,
@@ -4368,6 +4584,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // The reply does not wait for the title.
         if (summary.kind === "orchestrator")
           yield* exec.waitUntil(writeChatTitle(summary.projectId));
+      });
+
+    const documentOf = (ref: { readonly projectId: ProjectId; readonly artifactId: ArtifactId }) =>
+      Effect.gen(function* () {
+        const all = yield* (yield* projectOf(ref.projectId)).artifacts();
+
+        const found = all.find((item) => item.id === ref.artifactId && item.format === "markdown");
+
+        return found ?? (yield* notFound("document", ref.artifactId));
       });
 
     /** The person a request came from, as Me. */
@@ -4425,38 +4650,127 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return people().settings(base, emailFrom());
     };
 
+    /** The caller's own projects, and the shared ones that they may open. */
+    const openProjects = Effect.gen(function* () {
+      const who = yield* currentCaller;
+
+      const [list, team] = yield* Effect.all(
+        [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
+        { concurrency: 2 },
+      );
+
+      const [mine, theirs] = yield* Effect.all(
+        [list, team].map((items) =>
+          Effect.forEach(items, (item) => projects.getByName(item.id).get(), { concurrency: 8 }),
+        ),
+        { concurrency: 2 },
+      );
+
+      return {
+        // One that was shared a moment ago can still be on its sharer's list.
+        own: (mine ?? []).filter((project) => project.sharing === undefined),
+        shared: (theirs ?? []).filter(
+          ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
+        ),
+      };
+    });
+
+    /** What needs the caller now, of every project that they may open. */
+    const inboxNow = Effect.gen(function* () {
+      const { own, shared } = yield* openProjects;
+      const general = Spaces.generalScope(yield* Spaces.space);
+
+      const [put, edits, found] = yield* Effect.all(
+        [
+          owner().inboxLater(),
+          projects.getByName(general).agentEdits(),
+          Effect.forEach(
+            [...own, ...shared],
+            (project) =>
+              Effect.gen(function* () {
+                const stub = projects.getByName(project.id);
+                const { working, ...part } = yield* stub.inbox();
+
+                // The list does not wait for the Git hosts: the next one has the news.
+                if (part.threads.some((thread) => thread.prUrl !== null))
+                  yield* exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore));
+
+                const commits = part.threads.flatMap((thread) =>
+                  thread.state !== "ReadyForReview"
+                    ? []
+                    : changesOf(thread).flatMap(({ head, repository, state, url }) =>
+                        url === null && state === "open" && head !== undefined
+                          ? [{ repository, sha: head }]
+                          : [],
+                      ),
+                );
+
+                const source: Inbox.Source = {
+                  ...part,
+                  projectId: project.id,
+                  name: project.name,
+                  checks: commits.length === 0 ? [] : yield* checksOf(project.id, commits),
+                };
+
+                return { source, working };
+              }),
+            { concurrency: 8 },
+          ),
+        ],
+        { concurrency: 3 },
+      );
+
+      const sources: ReadonlyArray<Inbox.Source> = [
+        ...found.map(({ source }) => source),
+        {
+          projectId: ProjectId.make(GENERAL_SCOPE),
+          name: "",
+          threads: [],
+          merges: { held: [], queue: [], records: [] },
+          edits,
+          reviews: [],
+          checks: [],
+        },
+      ];
+
+      const lost = new Set(
+        sources.flatMap(({ threads: list }) => list.flatMap(({ reauthUrl }) => reauthUrl ?? [])),
+      );
+
+      const names = yield* Effect.forEach(lost, (url) => {
+        const [, id] = /#credential-(.+)$/.exec(url) ?? [];
+
+        return id === undefined
+          ? Effect.succeed([])
+          : credentials
+              .getByName(id)
+              .info()
+              .pipe(
+                Effect.map((info) =>
+                  info === null ? [] : [[url, PROVIDER_CLI[info.provider]] as const],
+                ),
+              );
+      });
+
+      const busy = found.filter(({ working }) => working > 0);
+
+      return {
+        items: Inbox.itemsOf(sources, new Map(names.flat()), put, Date.now()),
+        working: busy.reduce((total, { working }) => total + working, 0),
+        workingProjects: busy.length,
+      };
+    });
+
     const handlers = ApiGroup.toLayer(
       Guard.guard(
         {
           ListProjects: () =>
             Effect.gen(function* () {
-              const who = yield* currentCaller;
+              const { own, shared } = yield* openProjects;
 
-              const [list, team] = yield* Effect.all(
-                [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
-                { concurrency: 2 },
-              );
+              yield* exec.waitUntil(sweepChatTitles(own));
 
-              const [mine, theirs] = yield* Effect.all(
-                [list, team].map((items) =>
-                  Effect.forEach(items, (item) => projects.getByName(item.id).get(), {
-                    concurrency: 8,
-                  }),
-                ),
-                { concurrency: 2 },
-              );
-
-              // One that was shared a moment ago can still be on its sharer's list.
-              const all = (mine ?? []).filter((project) => project.sharing === undefined);
-
-              yield* exec.waitUntil(sweepChatTitles(all));
-
-              return [
-                ...all,
-                ...(theirs ?? []).filter(
-                  ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
-                ),
-              ].toSorted((a, b) => b.createdAt - a.createdAt);
+              return [...own, ...shared].toSorted((a, b) => b.createdAt - a.createdAt);
             }),
 
           CreateProject: (payload) =>
@@ -4536,6 +4850,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
 
+              yield* readies.getByName(payload.projectId).forget();
               yield* stub.erase();
             }).pipe(asApiError),
 
@@ -4732,10 +5047,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }).pipe(asApiError),
 
           ListThreads: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.threads())),
+            projectOf(payload.projectId).pipe(
+              // The list does not wait for the Git hosts: the next one has the news.
+              Effect.tap((stub) => exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore))),
+              Effect.flatMap((stub) => stub.threads()),
+            ),
+
+          ListAllThreads: () =>
+            Effect.gen(function* () {
+              const { own, shared } = yield* openProjects;
+
+              const lists = yield* Effect.forEach(
+                [...own, ...shared].filter(({ kind }) => kind !== "conversation"),
+                (project) => projects.getByName(project.id).threads(),
+                { concurrency: 8 },
+              );
+
+              return lists.flat().filter((thread) => thread.kind === "worker");
+            }).pipe(asApiError),
+
+          GetInbox: () => inboxNow.pipe(asApiError),
+
+          SetInboxLater: ({ id, version, later }) =>
+            owner().setInboxLater(Inbox.laterFrom(id, version, Date.now()), later),
 
           WatchThread: (payload) =>
-            Stream.unwrap(threadOf(payload.threadId).pipe(Effect.map(({ stub }) => stub.watch(0)))),
+            Stream.unwrap(
+              threadOf(payload.threadId).pipe(
+                Effect.tap(({ stub }) =>
+                  exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore)),
+                ),
+                Effect.map(({ stub }) => stub.watch(0)),
+              ),
+            ),
 
           SendMessage: (payload) =>
             Effect.gen(function* () {
@@ -4878,6 +5222,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
             ),
 
+          RemindThread: ({ at, threadId }) =>
+            Effect.gen(function* () {
+              const now = Date.now();
+
+              if (at !== null && !(at > now && at < now + REMINDER_LIMIT_MS))
+                return yield* new Invalid({ message: "Choose a time in the next 12 months." });
+
+              const { stub, summary } = yield* threadOf(threadId);
+
+              if (summary.kind !== "worker" || (at !== null && summary.state === "Resolved"))
+                return yield* new Invalid({ message: "This thread cannot have a reminder." });
+
+              yield* stub.remindAt(at);
+            }),
+
+          HideAttachments: ({ hidden, threadId }) =>
+            threadOf(threadId).pipe(Effect.flatMap(({ stub }) => stub.hideAttachments(hidden))),
+
           DeleteThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
@@ -4899,19 +5261,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             Effect.gen(function* () {
-              const { stub, summary } = yield* threadOf(payload.threadId);
-              const project = yield* projectOf(summary.projectId);
+              const { summary } = yield* threadOf(payload.threadId);
+              const stub = yield* projectOf(summary.projectId);
+              const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
 
-              yield* project.mergePressed(summary.id, (yield* teamAuthor) ?? null);
-
-              return yield* stub.land((yield* project.get()).mergeMethod ?? "auto");
-            }).pipe(
-              Effect.flatMap((ok) =>
-                ok
-                  ? Effect.void
-                  : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
-              ),
-            ),
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }),
 
           GetMerges: (payload) =>
             projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.merges())),
@@ -5218,6 +5573,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
               Effect.catchTags({
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
+                CommandTimeout: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
             ),
@@ -5423,6 +5779,63 @@ export default class Api extends Cloudflare.Worker<Api>()(
               asApiError,
             ),
 
+          ListRunNotes: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.runNotes()),
+              asApiError,
+            ),
+
+          SaveRunNotes: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
+
+              if (!project.repositories.some(({ slug }) => slug === payload.repository))
+                return yield* new Invalid({ message: "This repository is not in the project." });
+
+              if (payload.text.length > RUN_NOTES_LIMIT)
+                return yield* new Invalid({
+                  message: `Keep the text under ${RUN_NOTES_LIMIT} characters.`,
+                });
+
+              yield* stub.saveRunNotes(payload.repository, payload.text);
+
+              return yield* stub.runNotes();
+            }).pipe(asApiError),
+
+          ListExplanations: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explanations(payload.threadId)),
+              asApiError,
+            ),
+
+          ExplainChange: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap((thread) =>
+                deliver(thread, {
+                  text: Explanations.request(payload.repository),
+                  requestId: `explain-${crypto.randomUUID()}`,
+                  attachments: [],
+                  source: "person",
+                }),
+              ),
+              Effect.asVoid,
+              asApiError,
+            ),
+
+          // Until 2026-12-24 a project had a switch for these pages. Older apps still show it.
+          GetExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explainSettings()),
+              asApiError,
+            ),
+
+          SaveExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveExplainSettings(payload.settings)),
+              asApiError,
+            ),
+
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on)),
@@ -5574,12 +5987,51 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* controlsView(payload.projectId, payload.threadId);
             }),
 
+          GetAutoNotice: (payload) =>
+            Effect.map(earlyAllow(payload.projectId), ({ project, general }) => ({
+              tools: EarlyAllow.named([...new Set([...project, ...general])]),
+              everywhere: general.length > 0,
+            })),
+
+          AnswerAutoNotice: (payload) =>
+            Effect.gen(function* () {
+              const { stub, project, general } = yield* earlyAllow(payload.projectId);
+
+              if (project.length > 0) {
+                if (payload.answer === "auto") yield* stub.setControls(EarlyAllow.toAuto(project));
+
+                yield* stub.closeEarlyAllow();
+              }
+
+              if (general.length > 0) {
+                if (payload.answer === "auto")
+                  yield* owner().setControls(EarlyAllow.toAuto(general));
+
+                yield* owner().closeEarlyAllow();
+              }
+
+              return { tools: [], everywhere: false };
+            }),
+
           AnswerApproval: (payload) =>
-            threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) =>
-                stub.answerApproval(payload.approvalId, payload.decision, payload.reason),
-              ),
-            ),
+            Effect.gen(function* () {
+              const { approvalId, decision, reason, threadId } = payload;
+              const { stub, summary } = yield* threadOf(threadId);
+              const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+              const forGoal = decision === "always" ? { by: (yield* teamAuthor) ?? null } : null;
+
+              // The queue takes the change now, so every list shows it. That answers the card too.
+              if (asked !== null)
+                yield* (yield* projectOf(summary.projectId)).approveMerge(
+                  asked,
+                  summary.id,
+                  forGoal,
+                );
+
+              // A card about something else, or a change that is not as the card said: the agent
+              // calls its tool again.
+              yield* stub.answerApproval(approvalId, decision, reason);
+            }),
 
           ListMemory: (payload) =>
             memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
@@ -5658,6 +6110,67 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
+
+          SaveDocument: (payload) =>
+            Effect.gen(function* () {
+              if (payload.markdown.length > ARTIFACT_HTML_LIMIT)
+                return yield* new Invalid({
+                  message: `A document has at most ${ARTIFACT_HTML_LIMIT} characters.`,
+                });
+
+              const project = yield* projectOf(payload.projectId);
+
+              const done = yield* project.editDocument(
+                payload.artifactId,
+                payload.markdown,
+                payload.base,
+                yield* teamAuthor,
+              );
+
+              return done ?? (yield* notFound("document", payload.artifactId));
+            }).pipe(asApiError),
+
+          ListDocumentComments: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) => project.documentComments(payload.artifactId)),
+            ),
+
+          ChangeDocumentComment: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              yield* documentOf(payload);
+
+              const changed = yield* project.changeComment(
+                payload.artifactId,
+                payload.change,
+                yield* teamAuthor,
+              );
+
+              if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+              return changed.comments;
+            }).pipe(asApiError),
+
+          SendDocumentComments: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const document = yield* documentOf(payload);
+              const waiting = waitingComments(yield* project.documentComments(payload.artifactId));
+
+              if (waiting.length === 0)
+                return yield* new Invalid({ message: "There are no comments to send." });
+
+              yield* deliver(yield* threadOf(document.threadId), {
+                text: commentsMessage(document, waiting),
+                requestId: payload.requestId,
+                attachments: [],
+                source: "person",
+                forAgent: true,
+              });
+
+              return yield* project.commentsSent(payload.artifactId, waiting);
+            }).pipe(asApiError),
 
           CallArtifactTool: (payload) =>
             Effect.gen(function* () {
@@ -5874,22 +6387,57 @@ export default class Api extends Cloudflare.Worker<Api>()(
               );
             }),
 
-          ListAutomations: (payload) =>
+          ListAutomations: (payload, { headers }) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.automations()),
-              Effect.map((automations) => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
+              Effect.tap((stub) => notePublicOrigin(stub, headers)),
+              Effect.flatMap((stub) =>
+                Effect.all([stub.automations(), stub.eventServers()], { concurrency: 2 }),
+              ),
+              Effect.map(([automations, servers]) => ({
+                automations,
+                servers,
+                events: EVENT_KINDS,
+                ideas: Routines.IDEAS,
+              })),
             ),
 
-          SaveAutomation: (payload) =>
+          ListRoutines: (payload) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
+
+              // A repository that cannot be read offers nothing: the routines would be a guess.
+              const [files, automations] = yield* Effect.all([
+                pathsIn(project),
+                stub.automations(),
+              ]);
+
+              return Routines.offered(files.flatMap(Routines.traitsOf), automations);
+            }),
+
+          SaveAutomation: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              yield* notePublicOrigin(stub, headers);
+
               const draft = tidyAutomation(payload.draft);
-              const problem = automationProblem(draft, Date.now());
+
+              const { routine } = payload;
+
+              const problem =
+                routine !== undefined && !Routines.exists(routine)
+                  ? `There is no routine ${routine}.`
+                  : automationProblem(draft, Date.now());
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
               return yield* automationOr(
-                yield* stub.saveAutomation(payload.automationId, draft),
+                yield* stub.saveAutomation(
+                  payload.automationId,
+                  draft,
+                  payload.automationId === null ? routine : undefined,
+                ),
                 payload.automationId ?? "",
               );
             }),
@@ -6021,6 +6569,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 yield* stub.startIssue(payload.issueId, yield* teamAuthor),
                 payload.issueId,
               );
+            }),
+
+          GetPrinciples: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { ask, threadId } = yield* stub.principles();
+
+              // The settings ask what is there. Only the project chat makes the offer.
+              if (payload.files === true)
+                return { offer: false, threadId, present: yield* principlesIn(yield* stub.get()) };
+
+              if (!ask) return { offer: false, threadId };
+
+              // Read only when it is time, and not again once the files are found.
+              const files = yield* pathsIn(yield* stub.get());
+
+              if (files.some(Principles.hasPrinciples)) {
+                yield* stub.answerPrinciples("have");
+
+                return { offer: false, threadId };
+              }
+
+              return { offer: files.length > 0, threadId };
+            }),
+
+          AnswerPrinciples: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              if (payload.answer === "no") {
+                yield* stub.answerPrinciples("no");
+
+                return { offer: false, threadId: null };
+              }
+
+              const present = (yield* principlesIn(yield* stub.get())) ?? [];
+
+              if (present.length === PRINCIPLES_FILES.length)
+                return yield* new Invalid({ message: "The repository has all of the files." });
+
+              const threadId = yield* stub.draftPrinciples(present, yield* teamAuthor);
+
+              if (threadId === null)
+                return yield* new Invalid({ message: "Add a repository to the project first." });
+
+              return { offer: false, threadId };
             }),
 
           GetGoal: (payload) =>
@@ -6185,7 +6779,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
 
-          DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
+          DeleteCredential: (payload) =>
+            Effect.gen(function* () {
+              const owned = yield* owner().credentialIds();
+
+              yield* owner().removeCredential(payload.credentialId);
+
+              if (owned.includes(payload.credentialId))
+                yield* credentials.getByName(payload.credentialId).stop();
+            }),
 
           ListEnvironments: () =>
             Effect.gen(function* () {
@@ -6285,6 +6887,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 cursor = listed.truncated ? listed.cursor : undefined;
               } while (cursor !== undefined);
+
+              // The ready workspaces of its projects have what the old setup made.
+              yield* Effect.forEach(
+                yield* owner().projects(),
+                ({ id }) =>
+                  Effect.gen(function* () {
+                    const { environmentId } = yield* projects.getByName(id).get();
+
+                    if (environmentId === payload.environmentId)
+                      yield* readies.getByName(id).forget();
+                  }),
+                { concurrency: 4, discard: true },
+              );
             }),
 
           ListMcpConnections: () => owner().mcpConnections(),
@@ -6479,31 +7094,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               });
             }).pipe(asApiError),
 
-          ListMcpEvents: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.mcpEventTypes(payload.connectionId)),
-              Effect.catchTag("McpEventsError", (cause) =>
-                Effect.fail(new Invalid({ message: cause.message })),
-              ),
-            ),
-
-          ListMcpEventSubscriptions: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.mcpSubscriptions())),
-
-          SubscribeMcpEvent: (payload, { headers }) =>
+          ListMcpEvents: (payload, { headers }) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
-              const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+
+              yield* notePublicOrigin(stub, headers);
 
               return yield* stub
-                .mcpSubscribe(
-                  payload.connectionId,
-                  payload.event,
-                  payload.argumentsJson,
-                  payload.instructions,
-                  // A local dev Api has no public URL for webhooks: poll there.
-                  host === "" || host.startsWith("localhost") ? null : `https://${host}`,
-                )
+                .mcpEventTypes(payload.connectionId)
                 .pipe(
                   Effect.catchTag("McpEventsError", (cause) =>
                     Effect.fail(new Invalid({ message: cause.message })),
@@ -6511,10 +7109,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 );
             }),
 
-          UnsubscribeMcpEvent: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.mcpUnsubscribe(payload.subscriptionId)),
-            ),
+          // For apps from before MCP events were automations: those show them on their own page.
+          ListMcpEventSubscriptions: () => Effect.succeed([]),
+          SubscribeMcpEvent: () =>
+            new Invalid({ message: "Update the app, then use the Automations page for this." }),
+          UnsubscribeMcpEvent: () => Effect.succeed([]),
 
           StartMcpSignIn: (payload, { headers }) =>
             Effect.gen(function* () {
@@ -6763,6 +7362,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           DisconnectCloudflareCost: () =>
             Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnectCost),
 
+          GetUpdate: ({ refresh }) => vault.update(refresh),
+
+          StartUpdate: () => vault.startUpdate,
+
+          KeepUpdateSignIn: ({ keep }) => vault.keepUpdateSignIn(keep),
+
+          CancelUpdate: () => vault.cancelUpdate,
+
           ForgetLinear: () =>
             Effect.gen(function* () {
               const token = yield* linearToken;
@@ -6778,15 +7385,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListNotifications: () => owner().recentNotifications(),
 
-          GetShadow: () => owner().trial(),
+          GetFastDecisions: () => owner().fastDecisions(),
 
-          SetShadow: (payload) => owner().setTrial(payload.on),
-
-          ListShadow: (payload) =>
-            owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),
-
-          LabelShadow: (payload) =>
-            owner().labelShadow(payload.key, payload.label).pipe(Effect.asVoid),
+          SetFastDecision: ({ part, on }) => owner().setFastDecision(part, on),
 
           /* ---------- people ---------- */
 
@@ -6926,7 +7527,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const body: SharedThread = {
           title: share.title,
           sharedAt: share.sharedAt,
-          entries: sharedEntriesOf(entries),
+          entries: sharedEntriesOf(entries.filter((entry) => !isAgentNote(entry))),
         };
 
         return (yield* HttpServerResponse.json(body)).pipe(
@@ -7089,7 +7690,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname.startsWith(ERROR_HOOKS) && request.method === "POST")
         return yield* errorReport(url, request);
 
-      if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
+      if (url.pathname.startsWith(McpEvents.PATH) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);
       }
 
@@ -7218,7 +7819,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const signedIn = (request: HttpServerRequest.HttpServerRequest, url: URL) =>
       Effect.gen(function* () {
         if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
-          return withCors(yield* yield* rpc);
+          return HttpServerResponse.setHeader(
+            withCors(yield* yield* rpc),
+            VERSION_HEADER,
+            buildVersion(),
+          );
 
         // Carry this sign-in to another address of the deployment (see SignInOn in the web app).
         if (url.pathname === "/sign-in-code" && request.method === "POST") {

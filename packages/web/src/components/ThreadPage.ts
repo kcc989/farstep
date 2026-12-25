@@ -1,7 +1,10 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { briefOf } from "@farstep/contract/ReviewAgent";
+import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
@@ -28,10 +31,11 @@ import {
   type Attachment,
   type ArtifactTabChange,
   Entry,
-  type ThreadShare,
+  type Fault,
   type ChangeRequest,
   type ThreadChange,
   changesOf,
+  mainChangeOf,
   type ThreadSummary,
   outcomeLabel,
   type WorkerReport,
@@ -94,13 +98,15 @@ import {
 } from "../client/Attachments.ts";
 import { ForgetMessages } from "../client/Transcripts.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
+import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
+import { firstRow, NearOldest } from "../client/Older.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
 import { taskList } from "./Tasks.ts";
-import { steadyMarkdown } from "../ui/LiveText.ts";
-import { messageAttachments, stagedFiles } from "./Attachments.ts";
+import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
+import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
   chatTitle,
@@ -110,11 +116,14 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { GoalCard } from "./Goal.ts";
+import { AutoNoticeCard } from "./AutoNotice.ts";
+import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
-import { ReviewFindings } from "./ReviewAgents.ts";
+import { ChangeExplanation } from "./Explain.ts";
+import { ReviewChips, ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -129,7 +138,8 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { MergePanel, MergeWhenReady } from "./Merging.ts";
+import { clockOf, MergeButton } from "./Merging.ts";
+import { needYou, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -154,6 +164,7 @@ import {
   ListCredentials,
   ListTeamCredentials,
   GetMe,
+  GetMerges,
   ListChecks,
   ListPullRequestChecks,
   ListThreads,
@@ -173,9 +184,10 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
-import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
+import { shareSheet } from "../ui/ShareSheet.ts";
+import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
 import {
   PromptArgument,
   promptCommand,
@@ -186,7 +198,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, stateGlyph, workingDots } from "../ui/Icons.ts";
+import { type IconName, icon, workingDots } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -240,6 +252,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** Files are dragged somewhere over the window, or no more. */
+  DraggedFiles: { here: Schema.Boolean },
   ClickedStop: {},
   ClickedCompact: {},
   /** A button of the project, over the message box. */
@@ -251,16 +265,18 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedContext: {},
   /** A thread of this project, opened in the panel beside its chat. */
   OpenedThread: { threadId: Schema.String },
-  ChangedThreadQuery: { query: Schema.String },
-  PickedThreadFilter: { filter: Schema.Literals(["open", "waiting", "resolved"]) },
+  /** The person deleted a thread in the Threads panel. */
+  DeletedOther: { threadId: Schema.String },
   ToggledAside: {},
   ChangedAside: { question: Schema.String },
   SubmittedAside: {},
   AnsweredAside: { answer: Schema.NullOr(Schema.String) },
   /** Show more or less of the agent's work. */
   CycledDetail: {},
+  /** The reader comes near the oldest row on the page, or needs them all to search. */
+  NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
-  ClickedLand: {},
+  MergedFromReview: {},
   ToggledAutoFix: { on: Schema.Boolean },
   PickedModel: { value: Schema.String },
   PickedEffort: { effort: Schema.NullOr(Effort) },
@@ -283,7 +299,10 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   },
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
+  /** A thread that explains a change shows its newest page. */
   ToggledPanel: {},
+  /** A thread's own panel, with its change and reviews. */
+  SetDetails: { open: Schema.Boolean },
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
@@ -322,6 +341,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** Put an earlier message in the composer again, as a new message. */
   ClickedReuse: { text: Schema.String },
   ClickedRetry: {},
+  /** Give the agent the turn that ended with an error again. */
+  ClickedTryAgain: {},
   /** The thread is back before the message: send this in its place. */
   Rewound: { text: Schema.String, files: Schema.Array(StagedFile) },
   Failed: { reason: Schema.String },
@@ -337,9 +358,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
 });
 
 const Navigation = Router.navigable(AppRoute);
-
-/** The page a shared link opens: the web app's own origin, no sign-in. */
-const shareUrl = (share: ThreadShare) => `${globalThis.location.origin}/s/${share.token}`;
 
 type Msg = typeof ThreadPageMessage.Type;
 
@@ -377,7 +395,12 @@ type Block =
   | { readonly kind: "started"; readonly id: string; readonly routes: ReadonlyArray<Routed> }
   | { readonly kind: "followed"; readonly entry: Routed }
   | { readonly kind: "report"; readonly entry: Extract<Entry, { _tag: "Report" }> }
-  | { readonly kind: "notice"; readonly entry: Extract<Entry, { _tag: "Notice" }> }
+  | {
+      readonly kind: "notice";
+      readonly entry: Extract<Entry, { _tag: "Notice" }>;
+      /** How many times in a row Farstep said it. */
+      readonly times: number;
+    }
   | { readonly kind: "artifact"; readonly entry: Extract<Entry, { _tag: "Artifact" }> }
   | {
       readonly kind: "card";
@@ -392,6 +415,8 @@ type Block =
       readonly done: string | null;
     }
   | { readonly kind: "app"; readonly entry: Extract<Entry, { _tag: "McpApp" }> }
+  /** What a person answered on a card. */
+  | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
@@ -426,6 +451,10 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   };
 
   const answered = new Map<string, string>();
+
+  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
+    if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
+  };
 
   const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
 
@@ -483,11 +512,17 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
       Report: (item) => blocks.push({ kind: "report", entry: item }),
       StateChanged: () => undefined,
       Artifact: (item) => blocks.push({ kind: "artifact", entry: item }),
-      Notice: (item) => blocks.push({ kind: "notice", entry: item }),
+      Notice: (item) => {
+        const last = blocks.at(-1);
+
+        if (last?.kind === "notice" && saysAgain(last.entry, item))
+          blocks[blocks.length - 1] = { ...last, times: last.times + 1 };
+        else blocks.push({ kind: "notice", entry: item, times: 1 });
+      },
       Message: (item) => blocks.push({ kind: "message", entry: item }),
       McpInput: (item) =>
         blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
-      McpInputDone: () => undefined,
+      McpInputDone: pushSaid,
       McpApp: (item) => blocks.push({ kind: "app", entry: item }),
       Approval: (item) =>
         blocks.push({
@@ -495,7 +530,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
           entry: item,
           done: decided.get(item.approvalId) ?? null,
         }),
-      ApprovalDone: () => undefined,
+      ApprovalDone: pushSaid,
     });
   }
 
@@ -503,7 +538,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 };
 
 const blockKey = (block: Block) => {
-  if (block.kind === "steps" || block.kind === "started") return block.id;
+  if (block.kind === "steps" || block.kind === "started" || block.kind === "said") return block.id;
 
   return block.entry.id;
 };
@@ -578,12 +613,12 @@ const activityOf = (view: ThreadView): string => {
   return running === undefined ? stepsLive([], false) : stepsLive([stepNameOf(running)], true);
 };
 
-/** How many times the agents of this thread changed the saved data of a page. */
+/** How many times the agents of this thread changed the saved data of a page, or answered a comment. */
 const dataChanges = (entries: ReadonlyArray<Entry>) => {
   const calls = new Set(
     entries.flatMap((entry) =>
       Entry.guards.ToolCall(entry) &&
-      /^mcp__artifacts__(data_set|data_delete|page_use)$/.test(entry.name)
+      /^mcp__artifacts__(data_set|data_delete|page_use|comment_reply)$/.test(entry.name)
         ? [entry.callId]
         : [],
     ),
@@ -1015,7 +1050,9 @@ const reportCard = (
           h.span.class("fact-value").children(testsLabel(report)),
         ),
     ),
-    h.p.class("report-summary").children(report.failureCause ?? report.summary.slice(0, 600)),
+    Markdown.view(h, parse(clipMarkdown(report.failureCause ?? report.summary, 600)), {
+      views: codeViews(entry.id),
+    }).class("prose", "report-summary"),
   );
 };
 
@@ -1049,17 +1086,78 @@ const workerCard = (
         .children(thread === undefined ? "" : stateLabel[thread.state]),
     );
 
-/** A line from Farstep, or the change to how agents work that it tells of. */
+/** What failed and what to do. The error as the machine said it opens on demand. */
+const faultCard = (h: H, fault: Fault, times: number, again: boolean) =>
+  h.div
+    .class("fault")
+    .attr("role", again ? "alert" : undefined)
+    .children(
+      icon(h, "info", 16, 2),
+      h.div
+        .class("fault-body")
+        .children(
+          h.div.class("fault-title").children(fault.title, times > 1 ? repeated(h, times) : null),
+          h.div
+            .class("fault-hint")
+            .children(
+              fault.resetsAt === undefined
+                ? fault.hint
+                : `It resets at ${clockOf(fault.resetsAt, Date.now())}. ${fault.hint}`,
+            ),
+          fault.detail === null
+            ? null
+            : h.details
+                .class("fault-detail")
+                .children(
+                  h.summary.children("Details", icon(h, "chevronRight", 12, 2.4)),
+                  h.pre.class("code").children(fault.detail),
+                ),
+        ),
+      again
+        ? h.button
+            .class("button button-small")
+            .attr("type", "button")
+            .on("click", ThreadPageMessage.ClickedTryAgain())
+            .children("Try again")
+        : null,
+    );
+
+const repeated = (h: H, times: number) =>
+  h.span.class("notice-times").children(` · ${times} times`);
+
+/** A line from Farstep, an error, or the change to how agents work that it tells of. */
 const noticeLine = (
   h: H,
-  entry: { readonly text: string; readonly edit?: AgentEditRef | undefined },
-) =>
-  entry.edit === undefined
-    ? h.div.class("notice").children(entry.text)
-    : AgentEditCard(h, {
-        key: `edit-${entry.edit.editId}`,
-        props: { ...entry.edit, text: entry.text },
-      });
+  entry: {
+    readonly text: string;
+    readonly edit?: AgentEditRef | undefined;
+    readonly fault?: Fault | undefined;
+  },
+  times: number,
+  /** Nothing came after it and the thread does not work: a failed turn can run again. */
+  last: boolean,
+) => {
+  if (entry.edit !== undefined)
+    return AgentEditCard(h, {
+      key: `edit-${entry.edit.editId}`,
+      props: { ...entry.edit, text: entry.text },
+    });
+
+  return entry.fault === undefined
+    ? h.div
+        .class("notice")
+        .children(
+          ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
+        )
+    : faultCard(h, entry.fault, times, last && entry.fault.retry);
+};
+
+/** Whether the chat ends with an error that it can try again. */
+const endsWithFault = (entries: ReadonlyArray<Entry>) => {
+  const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
+
+  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+};
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
 
@@ -1145,6 +1243,52 @@ const artifactCard = (
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
 };
 
+/** Whether the review pane can offer a page for the change, and the commit to compare it with. */
+const explainable = (summary: ThreadSummary | null, repository: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  const change =
+    repository === null
+      ? mainChangeOf(changes)
+      : changes.find((item) => item.repository === repository);
+
+  return {
+    open: change?.state === "open" && change.head !== undefined && summary?.state !== "Resolved",
+    head: change?.head ?? null,
+  };
+};
+
+/** Which change the review pane shows: of several, the first open one until the person picks. */
+const reviewedOf = (summary: ThreadSummary | null, picked: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  return picked ?? (changes.length > 1 ? (mainChangeOf(changes)?.repository ?? null) : null);
+};
+
+const kindOf = (entry: Extract<Entry, { _tag: "Artifact" }>) =>
+  entry.format === "markdown" ? "Document" : "Artifact";
+
+/** The newest card of a document follows its newest version, which can be a person's own edit. */
+const versionToOpen = (
+  entries: ReadonlyArray<Entry>,
+  open: { readonly artifactId: string; readonly version: number },
+) =>
+  entries.some(
+    (entry) =>
+      Entry.guards.Artifact(entry) &&
+      entry.format === "markdown" &&
+      entry.artifactId === open.artifactId &&
+      entry.version === open.version,
+  ) &&
+  !entries.some(
+    (entry) =>
+      Entry.guards.Artifact(entry) &&
+      entry.artifactId === open.artifactId &&
+      entry.version > open.version,
+  )
+    ? null
+    : open.version;
+
 const pageCard = (
   h: H,
   entry: Extract<Entry, { _tag: "Artifact" }>,
@@ -1161,14 +1305,18 @@ const pageCard = (
       ThreadPageMessage.OpenedArtifact({ artifactId: entry.artifactId, version: entry.version }),
     )
     .children(
-      h.span.class("artifact-card-tile").children(icon(h, "artifact", 18)),
+      h.span
+        .class("artifact-card-tile")
+        .children(icon(h, entry.format === "markdown" ? "file" : "artifact", 18)),
       h.span
         .class("artifact-card-text")
         .children(
           h.span.class("artifact-card-title").children(entry.title),
           h.span
             .class("artifact-card-sub")
-            .children(entry.version === 1 ? "Artifact" : `Artifact · version ${entry.version}`),
+            .children(
+              entry.version === 1 ? kindOf(entry) : `${kindOf(entry)} · version ${entry.version}`,
+            ),
         ),
       h.span.class("artifact-card-open").children("Open"),
     );
@@ -1200,6 +1348,7 @@ const header = (
   panel: ReadonlyArray<Content | null> | null,
   edit: ThreadEdit,
   beside: boolean,
+  browser: boolean,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1232,7 +1381,8 @@ const header = (
       )
       .attr("aria-label", worker ? "Back to the project" : "Projects")
       .children(icon(h, "back", 18)),
-    project === null
+    // Beside the chat the width goes to the title.
+    project === null || beside
       ? null
       : h.span.class("project-icon", `hue-${hueOf(project)}`).children(icon(h, iconOf(project))),
     worker
@@ -1259,15 +1409,18 @@ const header = (
                   key === "Escape" ? ThreadPageMessage.CancelledRename() : undefined,
                 ),
             )
-        : h.h1.class("thread-title").children(
-            worker ? summary.title : projectName,
-            summary.starred === true
-              ? h.span
-                  .class("thread-star-mark")
-                  .attr("aria-label", "Starred")
-                  .children(icon(h, "star", 14))
-              : null,
-          ),
+        : h.h1
+            .class("thread-title")
+            .attr("title", worker ? summary.title : projectName)
+            .children(
+              worker ? summary.title : projectName,
+              summary.starred === true
+                ? h.span
+                    .class("thread-pin-mark")
+                    .attr("aria-label", "Pinned")
+                    .children(icon(h, "pin", 14))
+                : null,
+            ),
       worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
@@ -1276,23 +1429,14 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    own
+    // Beside the chat only the full-page button and the menu stay; the rest is in the menu.
+    own && !beside
       ? h.button
           .class("button-quiet")
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    worker ? threadTools(h, own) : null,
-    own
-      ? threadMenu(h, summary, edit)
-      : worker
-        ? null
-        : h.a
-            .class("icon-button")
-            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-            .attr("aria-label", "Project settings")
-            .attr("title", "Project settings")
-            .children(icon(h, "gear", 17)),
+    own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
     beside
       ? h.a
           .class("icon-button")
@@ -1301,20 +1445,36 @@ const header = (
           .attr("title", "Open as a full page")
           .children(icon(h, "expand", 16))
       : null,
+    own
+      ? threadMenu(h, summary, edit, { beside, browser })
+      : worker
+        ? null
+        : h.a
+            .class("icon-button")
+            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+            .attr("aria-label", "Project settings")
+            .attr("title", "Project settings")
+            .children(icon(h, "gear", 17)),
     panel,
   );
 };
 
-/** What the header needs to rename, star or delete the thread. */
+/** What the header needs to rename, pin or delete the thread. */
 type ThreadEdit = {
   readonly menuOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
 };
 
-/** The header's "more" menu on a worker thread: star, rename, delete. */
-const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
+/** The header's "more" menu on a worker thread: the actions without their own button, then pin, rename, delete. */
+const threadMenu = (
+  h: H,
+  summary: ThreadSummary,
+  edit: ThreadEdit,
+  shown: { readonly beside: boolean; readonly browser: boolean },
+) => {
   const starred = summary.starred === true;
+  const resolved = summary.state === "Resolved";
 
   return h.div.class("thread-menu-anchor").children(
     h.button
@@ -1343,12 +1503,45 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
                     .children(icon(h, "trash", 15), "Delete thread"),
                 ]
               : [
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedResolve({ resolved: !resolved }))
+                        .children(icon(h, "check", 15), resolved ? "Reopen" : "Resolve")
+                    : null,
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "Watch the agent's browser, or take it over")
+                    .on("click", ThreadPageMessage.ToggledBrowser())
+                    .children(
+                      icon(h, "globe", 15),
+                      shown.browser ? "Close browser" : "Open browser",
+                    ),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "A new thread with a copy of this one")
+                    .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
+                    .children(icon(h, "fork", 15), "Fork thread"),
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedShare())
+                        .children(icon(h, "share", 15), "Share or export")
+                    : null,
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
                     .attr("role", "menuitem")
                     .on("click", ThreadPageMessage.ClickedStar({ starred: !starred }))
-                    .children(icon(h, "star", 15), starred ? "Unstar" : "Star"),
+                    .children(icon(h, "pin", 15), starred ? "Unpin" : "Pin"),
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
@@ -1404,7 +1597,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
   );
 };
 
-/** Fork and Share in the header of a thread or a chat. */
+/** Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
 const threadTools = (h: H, forkable: boolean) => [
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
@@ -1425,14 +1618,17 @@ const threadTools = (h: H, forkable: boolean) => [
         .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
         .children(icon(h, "fork", 17))
     : null,
+  shareButton(h),
+];
+
+const shareButton = (h: H) =>
   h.button
     .class("icon-button")
     .attr("type", "button")
     .attr("aria-label", "Share or export thread")
     .attr("title", "Share a read-only link or export")
     .on("click", ThreadPageMessage.ClickedShare())
-    .children(icon(h, "share", 17)),
-];
+    .children(icon(h, "share", 17));
 
 /** An icon button under a message. */
 const turnTool = (h: H, glyph: IconName, label: string, onClick: Msg) =>
@@ -1535,6 +1731,8 @@ const Editing = Schema.Struct({
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
 type TurnUi = {
   readonly detail: Detail;
+  /** As in the page's model. */
+  readonly older: number;
   readonly copied: string | null;
   /** The open menu, as in the page's model. */
   readonly menu: string | null;
@@ -1568,6 +1766,41 @@ const unansweredLine = (h: H) =>
     .class("msg-unanswered")
     .children("Farstep read this and did not reply. Write @Farstep for an answer.");
 
+/** The task that Farstep gives a reviewer: one line, which opens to the whole text. */
+const briefCard = (h: H, id: string, text: string) => {
+  const { title, parts } = briefOf(text);
+
+  return h.div
+    .class("thread-message")
+    .children(
+      h.div.class("thread-message-head").children(h.span.children("Task from Farstep")),
+      h.div.class("brief-title").children(title),
+      parts.length === 0
+        ? null
+        : h.details
+            .class("steps")
+            .children(
+              h.summary
+                .class("steps-summary")
+                .children("Show the full task", icon(h, "chevronRight", 12, 2.4)),
+              h.div
+                .class("brief-parts")
+                .children(
+                  parts.map((part, index) =>
+                    h.section
+                      .key(String(index))
+                      .children(
+                        part.heading === null
+                          ? null
+                          : h.h3.class("brief-heading").children(part.heading),
+                        prose(h, `${id}-${index}`, part.text),
+                      ),
+                  ),
+                ),
+            ),
+    );
+};
+
 /** Below a message that the project chat passed on: where it is from, and what the chat adds. */
 const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -1589,6 +1822,8 @@ const turnTools = (
   /** The newest reply; `again` when the message it answers is the person's own. */
   last: boolean,
   again: boolean,
+  /** Farstep wrote the message, so there is nothing of the person's to edit. */
+  brief: boolean,
 ): Content | null => {
   if (block.kind === "user")
     return h.div
@@ -1597,7 +1832,7 @@ const turnTools = (
         h.span.class("turn-time").children(clockTime(block.entry.at)),
         reactTool(h, ui, block.entry.id, block.entry.reactions),
         copyTool(h, ui, block.entry.id, block.entry.text),
-        isOwn(block.entry.author, ui.me)
+        !brief && isOwn(block.entry.author, ui.me)
           ? turnTool(
               h,
               "pen",
@@ -1756,88 +1991,18 @@ const exportButton = (
     .children(icon(h, "download", 14), label);
 };
 
-/** The share dialog: make, copy, move or turn off the read-only link, or export the thread. */
-const shareSheet = (
-  h: H,
-  share: ThreadShare | null,
-  loading: boolean,
-  copied: boolean,
-  exported: { readonly title: string; readonly entries: ReadonlyArray<Entry> },
-) =>
-  h.div.class("sheet-layer").children(
-    h.button
-      .class("sheet-scrim")
-      .attr("aria-label", "Close")
-      .on("click", ThreadPageMessage.ClosedShare()),
-    h.div
-      .class("auth-sheet share-sheet")
-      .attr("role", "dialog")
-      .attr("aria-modal", "true")
-      .attr("aria-labelledby", "share-sheet-title")
-      .children(
-        h.span.class("sheet-grip").attr("aria-hidden", "true"),
-        h.h2.class("auth-sheet-title").attr("id", "share-sheet-title").children("Share or export"),
-        h.p
-          .class("auth-sheet-text")
-          .children(
-            "Anyone with the link can read the messages up to now, and the names of the tools used. Tool output, thinking and files stay private.",
-          ),
-        loading
-          ? h.p.class("muted").children("Loading")
-          : share === null
-            ? h.button
-                .class("button button-primary")
-                .attr("type", "button")
-                .on("click", ThreadPageMessage.ClickedMakeLink())
-                .children("Create link")
-            : h.div.class("share-link").children(
-                h.input
-                  .class("share-url")
-                  .attr("readonly", "readonly")
-                  .attr("aria-label", "Link")
-                  .value(shareUrl(share)),
-                h.button
-                  .class("button button-primary")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedCopyShare({ url: shareUrl(share) }))
-                  .children(copied ? "Copied" : "Copy link"),
-              ),
-        share === null || loading
-          ? null
-          : h.div
-              .class("share-meta")
-              .children(
-                h.span
-                  .class("muted")
-                  .children(
-                    ago(share.sharedAt, Date.now()) === "now"
-                      ? "Shows every message so far."
-                      : `Shows messages up to ${ago(share.sharedAt, Date.now())} ago.`,
-                  ),
-                h.span.class("spacer"),
-                h.button
-                  .class("button-quiet")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedMakeLink())
-                  .children("Update to now"),
-                h.button
-                  .class("button-quiet danger")
-                  .attr("type", "button")
-                  .on("click", ThreadPageMessage.ClickedUnshare())
-                  .children("Turn off link"),
-              ),
-        h.div
-          .class("share-export")
-          .attr("role", "group")
-          .attr("aria-label", "Export")
-          .children(
-            h.span.class("share-export-label").children("Export"),
-            exportButton(h, "Markdown", exported.title, exported.entries, "messages"),
-            exportButton(h, "Markdown with tools", exported.title, exported.entries, "full"),
-            exportButton(h, "JSON", exported.title, exported.entries, "json"),
-          ),
-      ),
-  );
+/** The export of the thread, in the share dialog. */
+const exportRow = (h: H, title: string, entries: ReadonlyArray<Entry>) =>
+  h.div
+    .class("share-export")
+    .attr("role", "group")
+    .attr("aria-label", "Export")
+    .children(
+      h.span.class("share-export-label").children("Export"),
+      exportButton(h, "Markdown", title, entries, "messages"),
+      exportButton(h, "Markdown with tools", title, entries, "full"),
+      exportButton(h, "JSON", title, entries, "json"),
+    );
 
 const waitingBanner = (
   h: H,
@@ -1846,7 +2011,10 @@ const waitingBanner = (
   /** In a shared project the keys are the organization's: only an admin can renew one. */
   team: { readonly admin: boolean } | null,
 ) =>
-  summary.state !== "WaitingOnYou" || summary.waitingReason === null
+  // The card in the chat asks already: a second copy over it says nothing new.
+  summary.state !== "WaitingOnYou" ||
+  summary.waitingReason === null ||
+  (summary.ask ?? null) !== null
     ? null
     : h.div
         .class("banner")
@@ -1891,6 +2059,10 @@ const prStatus: Record<ThreadSummary["state"], string> = {
   Idle: "Open",
   Resolved: "Merged",
 };
+
+/** Where one change is. The state of its thread says it for an open one. */
+const changeWord = (summary: ThreadSummary, change: ThreadChange) =>
+  ({ merged: "Merged", closed: "Closed", open: prStatus[summary.state] })[change.state];
 
 const checkGlyph: Record<PullRequestCheck["state"], "check" | "close" | "clock" | "forward"> = {
   success: "check",
@@ -1962,45 +2134,37 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How the change stands against newer work on its base; null when there is nothing to say. */
-const baseNote = (change: ChangeRequest) => {
+const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
   if (change.baseState === "conflict")
-    return `Conflicts with newer work on ${change.base}. Merge asks your agent to fix them first.`;
+    return `Conflicts with newer work on ${change.base}. Your agent fixes them when you press Merge.`;
 
   return change.baseState === "behind"
     ? `${change.base} has newer work. The merge puts the two together.`
     : null;
 };
 
-/** The other way to merge: in the queue, when the checks pass. */
-const whenReady = (h: H, summary: ThreadSummary, inline: boolean) =>
-  MergeWhenReady(h, {
-    // The card is on the page twice, and a key is used once.
-    key: `when-ready-${summary.id}-${inline ? "inline" : "rail"}`,
+/** The words of the owner's merge button, for all changes of a thread, and what it does. */
+const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
+  const open = changes.filter((change) => change.state === "open");
+
+  return {
+    label: open.length > 1 ? "Merge all" : "Merge",
+    title: `Merge ${open.length > 1 ? `the changes to ${open.map((change) => change.repository).join(" and ")}` : "it"} when the checks pass. If they failed already, it merges at once.`,
+  };
+};
+
+const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
+  MergeButton(h, {
+    // The button is on the page more than once, and a key is used once.
+    key: `merge-${summary.id}-${place}`,
     props: {
       projectId: summary.projectId,
       threadId: summary.id,
-      ready: hasOpenChange(summary) && summary.state === "ReadyForReview",
+      state: summary.state,
+      ...mergeWords(changesOf(summary)),
+      chip: place === "chip",
     },
   });
-
-/** The owner's button to merge, and the switch for auto-fix: for all changes of a thread. */
-const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
-  const open = changes.filter((change) => change.state === "open");
-  const [first] = open;
-
-  return h.button
-    .class("button button-primary")
-    .attr(
-      "title",
-      open.length > 1
-        ? `Merge the changes to ${open.map((change) => change.repository).join(" and ")}, in this order`
-        : first?.url === null
-          ? `Merge into ${first.base}`
-          : `Merge when ${hostName(first?.url ?? "")} allows`,
-    )
-    .on("click", ThreadPageMessage.ClickedLand())
-    .children(open.length > 1 ? "Merge all" : "Merge");
-};
 
 /**
  * The card of one change: a pull request, or a change to a repository stored in Farstep.
@@ -2011,17 +2175,17 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
   const open = change.state === "open";
   const note = open ? baseNote(change) : null;
   const { url } = change;
+  const own = checks.filter(({ repository }) => alone || repository === change.repository);
 
   return h.section
     .key(change.repository)
-    .class("pr-card", inline && "pr-card-inline")
+    .class("pr-card")
     .children(
       h.div
         .class("pr-card-head")
@@ -2031,13 +2195,13 @@ const changeCard = (
             .class("pr-card-name")
             .children(
               url === null
-                ? `Change to ${change.repository}`
+                ? `Change ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}`
                 : alone
                   ? `Pull request #${prNumber(url)}`
                   : `${change.repository} #${prNumber(url)}`,
             ),
           h.span.class("spacer"),
-          h.span.children(open ? prStatus[summary.state] : "Merged"),
+          h.span.children(changeWord(summary, change)),
         ),
       alone ? h.div.class("pr-card-title").children(summary.title) : null,
       h.div
@@ -2059,21 +2223,27 @@ const changeCard = (
         : h.div
             .class("change-base", change.baseState === "conflict" && "change-base-conflict")
             .children(note),
-      url === null
-        ? null
-        : checkList(
-            h,
-            checks.filter(({ repository }) => alone || repository === change.repository),
-          ),
+      checkList(h, own),
       open && summary.state !== "Resolved"
         ? ChangePreview(h, {
-            key: `preview-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+            key: `preview-${summary.id}-${change.repository}`,
             props: { threadId: summary.id, repository: change.repository },
           })
         : null,
       alone && open ? autoFixRow(h, summary) : null,
+      ChangeExplanation(h, {
+        key: `explanation-${summary.id}-${change.repository}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
+      }),
       ReviewFindings(h, {
-        key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        key: `findings-${summary.id}-${change.repository}`,
         props: {
           projectId: summary.projectId,
           threadId: summary.id,
@@ -2083,8 +2253,7 @@ const changeCard = (
         },
       }),
       h.div.class("pr-card-actions").children(
-        alone && open && summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
-        alone && open ? whenReady(h, summary, inline) : null,
+        alone && open ? mergeButton(h, summary, "rail") : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2097,7 +2266,17 @@ const changeCard = (
           .children("Review changes"),
       ),
       url === null
-        ? null
+        ? own.length === 0
+          ? null
+          : h.a
+              .class("pr-card-link")
+              .attr(
+                "href",
+                AppRoute.Checks.href({
+                  params: { projectId: summary.projectId, repository: change.repository },
+                }),
+              )
+              .children("View the logs of the checks")
         : h.a
             .class("pr-card-link")
             .attr("href", url)
@@ -2107,15 +2286,10 @@ const changeCard = (
     );
 };
 
-/** The thread's changes: in the rail on wide screens, at the end of the transcript on narrow ones. */
-const changeCards = (
-  h: H,
-  summary: ThreadSummary,
-  checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
-) => {
+/** The cards of the thread's changes. */
+const changeCards = (h: H, summary: ThreadSummary, checks: ReadonlyArray<PullRequestCheck>) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, inline));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2123,15 +2297,10 @@ const changeCards = (
     ...cards,
     h.section
       .key("all-changes")
-      .class("pr-card", inline && "pr-card-inline")
+      .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div
-          .class("pr-card-actions")
-          .children(
-            summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
-            whenReady(h, summary, inline),
-          ),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, "rail")),
       ),
   ];
 };
@@ -2220,31 +2389,66 @@ const changeSheet = (
   );
 
 /** The thread's changes, always in view over the message box. */
-const changeChips = (h: H, summary: ThreadSummary) => {
+const jumpToLatest = (h: H) =>
+  h.button
+    .key("jump-latest")
+    .class("jump-latest")
+    .attr("type", "button")
+    .attr("aria-label", "Jump to the latest message")
+    .attr("title", "Jump to the latest message")
+    .onMount(JumpToLatest())
+    .children(icon(h, "arrowDown", 17), h.span.class("jump-label").children("New messages"));
+
+const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSummary>) => {
   const changes = changesOf(summary);
 
   return changes.map((change) => {
     const { repository, url } = change;
     const alone = changes.length === 1;
-    const status = change.state === "merged" ? "Merged" : prStatus[summary.state];
-    const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
+    const status = changeWord(summary, change);
+    const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
     const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
+
+    const found = checks.find((item) => item.repository === repository && item.sha === change.head);
+
+    // A pull request has its checks on its host, one press away.
+    const word = status === "Open" ? checksWord(found?.state) : status;
+
+    const failed = (found?.checks ?? [])
+      .filter(({ state }) => state === "failure")
+      .map(({ name }) => name);
 
     const look = (name: string) => [
       icon(h, "pullRequest", 15, 2),
       h.span.children(`${place}${name}`),
-      status === "Open" ? null : h.span.class("pr-chip-status").children(status),
+      word === null
+        ? null
+        : h.span
+            .class("pr-chip-status", word === "Checks failed" && "pr-chip-failed")
+            .children(word),
     ];
+
+    const { number } = change;
 
     return url === null
       ? h.button
           .key(`chip-${repository}`)
           .class(tone)
           .attr("type", "button")
-          .attr("title", "Review changes")
-          .attr("aria-label", `Change to ${repository}, ${status.toLowerCase()}`)
+          .attr(
+            "title",
+            failed.length === 0 ? "Review changes" : `Failed: ${failed.join(", ")}. Review changes`,
+          )
+          .attr(
+            "aria-label",
+            `Change ${number === undefined ? "" : `#${number} `}to ${repository}, ${(word ?? status).toLowerCase()}`,
+          )
           .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
-          .children(look(`+${change.insertions} −${change.deletions}`))
+          .children(
+            look(
+              number === undefined ? `+${change.insertions} −${change.deletions}` : `#${number}`,
+            ),
+          )
       : h.a
           .key(`chip-${repository}`)
           .class(tone)
@@ -2256,6 +2460,32 @@ const changeChips = (h: H, summary: ThreadSummary) => {
           .children(look(`#${prNumber(url)}`));
   });
 };
+
+/** The newest commit of each change of the thread, by repository. */
+const headsOf = (summary: ThreadSummary) =>
+  Object.fromEntries(
+    changesOf(summary).flatMap(({ repository, head }) =>
+      head === undefined ? [] : [[repository, head] as const],
+    ),
+  );
+
+/**
+ * The buttons that open and close a thread's own panel. The styles show the one that fits: only
+ * they know if the panel has a place beside the chat.
+ */
+const detailsToggles = (h: H) =>
+  [false, true].map((open) => {
+    const label = open ? "Show details and reviews" : "Hide details";
+
+    return h.button
+      .key(open ? "details-show" : "details-hide")
+      .class("icon-button", open ? "details-show" : "details-hide")
+      .attr("type", "button")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .on("click", ThreadPageMessage.SetDetails({ open }))
+      .children(icon(h, "panelRight", 17));
+  });
 
 const workerRail = (
   h: H,
@@ -2270,8 +2500,8 @@ const workerRail = (
       ? undefined
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
-  return h.aside.class("rail").children(
-    changeCards(h, summary, checks, false),
+  return h.aside.class("rail rail-details").children(
+    changeCards(h, summary, checks),
     // Before there is a pull request, the pushed branch can be reviewed.
     changesOf(summary).length === 0 && summary.branch !== null
       ? h.button
@@ -2400,43 +2630,6 @@ const contextRow = (h: H, href: string, key: string, value: string) =>
     .attr("href", href)
     .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
 
-/** Which threads the panel lists. */
-const ThreadFilter = Schema.Literals(["open", "waiting", "resolved"]);
-
-type ThreadFilter = typeof ThreadFilter.Type;
-
-const filterLabel: Record<ThreadFilter, string> = {
-  open: "Open",
-  waiting: "Needs you",
-  resolved: "Resolved",
-};
-
-const inFilter = (thread: ThreadSummary, filter: ThreadFilter) => {
-  if (filter === "waiting") return thread.state === "WaitingOnYou";
-
-  return (thread.state === "Resolved") === (filter === "resolved");
-};
-
-/** What needs the owner goes first, then changes that are ready to merge, then starred threads. */
-const threadRank = (thread: ThreadSummary) => {
-  if (thread.state === "WaitingOnYou") return 0;
-
-  if (thread.state === "ReadyForReview" && hasOpenChange(thread)) return 1;
-
-  return thread.starred === true ? 2 : 3;
-};
-
-/** The threads the panel lists; a search looks through all of them. */
-const listed = (threads: ReadonlyArray<ThreadSummary>, query: string, filter: ThreadFilter) => {
-  const words = query.trim().toLowerCase();
-
-  return threads
-    .filter((thread) =>
-      words === "" ? inFilter(thread, filter) : thread.title.toLowerCase().includes(words),
-    )
-    .toSorted((a, b) => threadRank(a) - threadRank(b) || b.updatedAt - a.updatedAt);
-};
-
 /**
  * A press on a link to a thread in the project chat opens the thread in the
  * panel. With no room for two, or with a key held, the link works as any other.
@@ -2450,189 +2643,23 @@ const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
     ? undefined
     : ThreadPageMessage.OpenedThread({ threadId });
 
-/** The commits whose checks the Threads panel shows: the tips of the open change requests. */
-const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.flatMap((thread) =>
-    thread.kind === "worker" && thread.state !== "Resolved"
-      ? changesOf(thread).flatMap(({ head, repository, state, url }) =>
-          url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
-        )
-      : [],
-  );
-
-/** Checks that failed or still run say more than the thread's own state. */
-const changeStatus = (h: H, thread: ThreadSummary, checks: CheckSummary["state"]) => {
-  if (checks === "failure") return h.span.class("danger").children("Checks failed");
-
-  if (checks === "pending") return "Checks running";
-
-  if (thread.state === "ReadyForReview") return h.span.class("signal").children("Ready to merge");
-
-  return thread.state === "Landing" ? "Merging" : null;
-};
-
-/** The line under a thread's title: its open pull request or change request. */
-const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckSummary>) => {
-  const open = changesOf(thread).filter((change) => change.state === "open");
-  const [first] = open;
-
-  const states = open.map(
-    (change) =>
-      summaries.find((item) => item.repository === change.repository && item.sha === change.head)
-        ?.state ?? "none",
-  );
-
-  const checks = states.includes("failure")
-    ? "failure"
-    : states.includes("pending")
-      ? "pending"
-      : "none";
-
-  const status = changeStatus(h, thread, checks);
-
-  const sum = (field: "insertions" | "deletions") =>
-    open.reduce((total, change) => total + change[field], 0);
-
-  return h.span
-    .class("rail-thread-change")
-    .children(
-      open.length === 1 && first?.url != null
-        ? `Pull request #${prNumber(first.url)}`
-        : [
-            open.length === 1 ? "Change request " : `${open.length} changes `,
-            h.span.class("change-add").children(`+${sum("insertions")}`),
-            " ",
-            h.span.class("change-del").children(`−${sum("deletions")}`),
-          ],
-      status === null ? null : [" · ", status],
-    );
-};
-
-/** One thread in the panel: its state, title, open change and age. */
-const railThread = (
-  h: H,
-  thread: ThreadSummary,
-  checks: ReadonlyArray<CheckSummary>,
-  now: number,
-) => {
-  const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
-  const draft = readDraft(thread.id).trim() !== "";
-
-  return h.a
-    .key(thread.id)
-    .class("rail-thread")
-    .attr(
-      "href",
-      AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
-    )
-    .on("click", opensBeside(thread.id), { preventDefault: true })
-    .children(
-      h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-      h.span
-        .class("rail-thread-text")
-        .children(
-          h.span.class("rail-thread-title").children(thread.title),
-          hasOpenChange(thread) ? railChange(h, thread, checks) : null,
-        ),
-      thread.starred === true
-        ? h.span
-            .class("rail-thread-meta")
-            .attr("aria-label", "Starred")
-            .children(icon(h, "star", 13))
-        : null,
-      h.span
-        .class("rail-thread-meta", signIn && "signal")
-        .children(signIn ? "Sign in" : draft ? "Draft" : ago(thread.updatedAt, now)),
-    );
-};
-
-const FILTER_MENU = "thread-filter";
-
-/** The Threads panel: a search box, a filter and a plain list. */
-const threadsPanel = (
-  h: H,
-  projectId: string,
-  threads: ReadonlyArray<ThreadSummary>,
-  checks: ReadonlyArray<CheckSummary>,
-  search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
-  picked: boolean,
-  now: number,
-  loading: boolean,
-) => {
-  const workers = threads.filter((thread) => thread.kind === "worker");
-  const rows = listed(workers, search.query, search.filter);
-
-  const empty =
-    workers.length === 0
-      ? loading
-        ? "Loading"
-        : "No threads yet. Ask for some work and it shows up here."
-      : search.query.trim() !== ""
-        ? "No thread has that in its title."
-        : search.filter === "waiting"
-          ? "Nothing needs you."
-          : `No ${filterLabel[search.filter].toLowerCase()} threads.`;
-
-  return h.aside
+/** The project chat's Threads panel. */
+const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
+  h.aside
     .class("rail rail-threads", picked && "rail-picked")
     .attr("aria-label", "Threads")
     .children(
-      h.div.class("rail-search").children(
-        h.label.class("rail-search-box").children(
-          icon(h, "search", 15),
-          h.input
-            .class("rail-search-input")
-            .attr("type", "search")
-            .attr("placeholder", "Search threads")
-            .attr("aria-label", "Search threads")
-            .value(search.query)
-            .on("input", ({ value }) => ThreadPageMessage.ChangedThreadQuery({ query: value })),
-        ),
-        h.div.class("thread-menu-anchor").children(
-          h.button
-            .class("icon-button", search.filter !== "open" && "rail-filter-on")
-            .attr("type", "button")
-            .attr("aria-label", `Filter threads: ${filterLabel[search.filter]}`)
-            .attr("title", "Filter")
-            .attr("aria-haspopup", "menu")
-            .attr("aria-expanded", search.menuOpen ? "true" : "false")
-            .on("click", ThreadPageMessage.ToggledMenu({ id: FILTER_MENU }))
-            .children(icon(h, "filter", 16)),
-          search.menuOpen
-            ? h.div
-                .class("msg-menu thread-menu")
-                .attr("role", "menu")
-                .children(
-                  ThreadFilter.literals.map((filter) =>
-                    h.button
-                      .key(filter)
-                      .class("msg-menu-item")
-                      .attr("type", "button")
-                      .attr("role", "menuitemradio")
-                      .attr("aria-checked", search.filter === filter ? "true" : "false")
-                      .on("click", ThreadPageMessage.PickedThreadFilter({ filter }))
-                      .children(
-                        filterLabel[filter],
-                        h.span.class("spacer"),
-                        search.filter === filter ? icon(h, "check", 14, 2) : null,
-                      ),
-                  ),
-                )
-            : null,
-        ),
-      ),
-      MergePanel(h, {
-        key: `merges-${projectId}`,
+      ThreadsPanel(h, {
+        key: `threads-${projectId}`,
         props: { projectId, now },
-        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
+        onEmit: {
+          Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }),
+          OpenedPage: ({ artifactId, version }) =>
+            ThreadPageMessage.OpenedArtifact({ artifactId, version }),
+          Deleted: ({ threadId }) => ThreadPageMessage.DeletedOther({ threadId }),
+        },
       }),
-      rows.length === 0
-        ? h.p.class("rail-none").children(empty)
-        : h.div
-            .class("rail-list")
-            .children(rows.map((thread) => railThread(h, thread, checks, now))),
     );
-};
 
 /** The project chat's Context panel. */
 const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
@@ -2785,7 +2812,15 @@ const approvalCard = (
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
-    props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
+    props: {
+      threadId,
+      approvalId: entry.approvalId,
+      tool: entry.tool,
+      input: entry.input,
+      reason: entry.reason ?? null,
+      card: entry.card ?? null,
+      done,
+    },
   });
 
 const modelPicker = (
@@ -2920,6 +2955,14 @@ const promptForm = (h: H, form: PromptForm) =>
 
 /* ---------- Page ---------- */
 
+/** Above the first row on the page, while there are older ones. Each step has its own. */
+const olderMark = (h: H, first: number) =>
+  h.div
+    .key(`older-${first}`)
+    .class("transcript-older")
+    .attr("aria-hidden", "true")
+    .onMount(NearOldest().pipe(Mount.map((all) => ThreadPageMessage.NearedOldest({ all }))));
+
 /** A worker's transcript, or a standalone chat's: replies, folded steps, reports and notes. */
 const transcript = (
   h: H,
@@ -2957,14 +3000,23 @@ const transcript = (
       block.calls.length > 0,
   );
 
-  return shown.map((block, index) => {
+  const first = firstRow(shown.length, ui.older);
+
+  const rows = shown.slice(first).map((block, at) => {
+    const index = first + at;
     const next = shown[index + 1];
 
     // Text between two steps of one turn: its tools float, so they take no room in the turn.
     const middle =
       block.kind === "agent" &&
       block !== lastReply &&
-      (next === undefined ? working : next.kind !== "user");
+      (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
+
+    // A person can ask a reviewer something too: that is a message like any other.
+    const brief =
+      block.kind === "user" &&
+      view.summary?.kind === "reviewer" &&
+      block.entry.relayed !== undefined;
 
     const body: TranscriptContent = (() => {
       switch (block.kind) {
@@ -2976,6 +3028,8 @@ const transcript = (
                 messageAttachments(h, projectId, block.entry.attachments),
                 editBox(h, ui.editing.text, ui.editing.files),
               );
+
+          if (brief) return briefCard(h, block.entry.id, block.entry.text);
 
           return h.div
             .class("msg-user-body")
@@ -3038,7 +3092,14 @@ const transcript = (
             now,
           );
         case "notice":
-          return noticeLine(h, block.entry);
+          return noticeLine(
+            h,
+            block.entry,
+            block.times,
+            block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
+          );
+        case "said":
+          return h.div.class("bubble").children(block.text);
         case "approval":
           return approvalCard(h, currentThreadId, block.entry, block.done);
         case "input":
@@ -3098,6 +3159,8 @@ const transcript = (
       .class(
         "block",
         `block-${block.kind}`,
+        block.kind === "said" && "block-user",
+        brief && "block-brief",
         middle && "block-middle",
         ui.menu === `react:${blockKey(block)}` && "block-menu-open",
       )
@@ -3108,9 +3171,11 @@ const transcript = (
           : null,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
-          : turnTools(h, block, ui, block === lastReply, again),
+          : turnTools(h, block, ui, block === lastReply, again, brief),
       );
   });
+
+  return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
 
 /* ---------- Project chat: messages and the threads that hang under them ---------- */
@@ -3204,12 +3269,26 @@ const warmWorkspace = (threadId: ThreadId) =>
     }),
   );
 
+/** Run the turn again that waits for a sign-in, or that ended with an error. */
+const resumeThread = (threadId: ThreadId, reason: string) =>
+  ResumeThread.make({ threadId }).pipe(
+    Command.match({
+      onSuccess: () => ThreadPageMessage.FinishedAction(),
+      onFailure: () => ThreadPageMessage.FailedSend({ reason }),
+    }),
+  );
+
 /** Text that comes back to the composer goes before what was typed meanwhile. */
 const joinDrafts = (back: string, draft: string) =>
   draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
 
 /** Messages the agent has not taken yet, after the last block of the transcript. */
-const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>, me: string | null) =>
+const waitingMessages = (
+  h: H,
+  projectId: string,
+  waiting: ReadonlyArray<WaitingMessage>,
+  me: string | null,
+) =>
   waiting.map((message) => {
     const act = (text: string, onClick: Msg) =>
       h.button.class("waiting-action").attr("type", "button").on("click", onClick).children(text);
@@ -3222,7 +3301,7 @@ const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>, me: strin
           .class("msg-user-body")
           .children(
             authorLine(h, message.author, me),
-            stagedFiles(h, stagedAgain(message.attachments)),
+            stagedFiles(h, projectId, stagedAgain(message.attachments)),
             message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
           ),
         h.div
@@ -3254,12 +3333,15 @@ const timeTitle = (at: number) =>
   });
 
 type ChatUi = {
+  /** As in the page's model. */
+  readonly older: number;
   readonly menu: string | null;
   readonly copied: string | null;
   /** The id of the person signed in. */
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly working: boolean;
 };
 
 /** Time, react, reply, copy and more: shown over a message on hover or focus. */
@@ -3388,7 +3470,11 @@ const chatTranscript = (
 
   const items = chatItemsOf(entries);
 
-  return items.map((item, index) => {
+  const first = firstRow(items.length, ui.older);
+
+  const rows = items.slice(first).map((item, at) => {
+    const index = first + at;
+
     switch (item.kind) {
       case "user":
         return h.div
@@ -3464,9 +3550,15 @@ const chatTranscript = (
             }),
           );
       case "notice":
-        return item.edit === undefined
-          ? h.div.key(item.id).class("notice").children(item.text)
-          : h.div.key(item.id).class("msg").children(noticeLine(h, item));
+        return h.div
+          .key(item.id)
+          .class(item.edit === undefined ? "msg-notice" : "msg")
+          .children(noticeLine(h, item, item.times, index === items.length - 1 && !ui.working));
+      case "said":
+        return h.div
+          .key(item.id)
+          .class("msg msg-user")
+          .children(h.div.class("bubble").children(item.text));
       case "approval":
         return h.div
           .key(item.id)
@@ -3506,12 +3598,22 @@ const chatTranscript = (
           );
     }
   });
+
+  return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
 
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
 
 /** Send a message. When that fails, its text and files go back in the composer. */
+const land = (threadId: ThreadId) =>
+  LandThread.make({ threadId }).pipe(
+    Command.match({
+      onSuccess: () => ThreadPageMessage.FinishedAction(),
+      onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
+    }),
+  );
+
 const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
   text: string,
@@ -3562,6 +3664,8 @@ const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
 const ThreadPageEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the page. */
   Beside: { projectId: Schema.String, threadId: Schema.String },
+  /** This thread is no more: it cannot stay beside the page. */
+  Deleted: { threadId: Schema.String },
 });
 
 export const ThreadPageNoDeps = Html.component({
@@ -3573,6 +3677,8 @@ export const ThreadPageNoDeps = Html.component({
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
     /** Shown beside another thread: the page's title and keys stay with that one. */
     beside: Schema.optional(Schema.Boolean),
+    /** Its changes are open from the start. */
+    changes: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     draft: Schema.String,
@@ -3581,17 +3687,19 @@ export const ThreadPageNoDeps = Html.component({
     notice: Schema.NullOr(Schema.String),
     /** Files added to the composer, sent with the next message. */
     files: Schema.Array(StagedFile),
-    /** A file drag is over the composer. */
+    /** A file drag is over the chat. */
     dragging: Schema.Boolean,
+    /** Files are dragged somewhere over the window. */
+    filesNear: Schema.Boolean,
     /** The open sign-in sheet's attempt number, or null when closed. */
     signIn: Schema.NullOr(Schema.Number),
     /** The open side panel; null when the person closed it with its tab. */
     railTab: Schema.NullOr(RailTab),
     /** What is typed in the Threads panel's search box, and its filter. */
-    threadQuery: Schema.String,
-    threadFilter: ThreadFilter,
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
+    /** The person opened or closed the thread's own panel; null: it shows where it has a place. */
+    details: Schema.NullOr(Schema.Boolean),
     /** The side panel has the whole page, in place of the chat. */
     panelFull: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
@@ -3622,6 +3730,8 @@ export const ThreadPageNoDeps = Html.component({
     /** A side question over the chat, with its answer; it is not part of the thread. */
     aside: Schema.NullOr(Aside),
     detail: Detail,
+    /** How many more steps of older rows are on the page (client/Older.ts). */
+    older: Schema.Number,
   }),
   message: ThreadPageMessage,
   events: ThreadPageEvents,
@@ -3646,23 +3756,27 @@ export const ThreadPageNoDeps = Html.component({
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
     },
-    // The checks of the project's open change requests, while the Threads panel shows them.
-    changeChecks: {
+    // Those of changes stored in Farstep, which have no host to show them.
+    storedChecks: {
       query: ListChecks,
-      args: ({ props, model, queries }) => {
-        const threads = AsyncResult.getOrElse(
-          queries.threads,
-          (): ReadonlyArray<ThreadSummary> => [],
-        );
+      args: ({ props, queries }) => {
+        const summary = viewOf(queries.feed)?.summary ?? null;
+        const commits = summary === null ? [] : storedCommits(summary);
 
-        const commits = changeCommits(threads);
-
-        return model.railTab === "threads" &&
-          commits.length > 0 &&
-          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator")
-          ? { projectId: ProjectId.make(props.projectId), commits }
-          : undefined;
+        return commits.length === 0
+          ? undefined
+          : { projectId: ProjectId.make(props.projectId), commits };
       },
+    },
+    // For the number on the Threads tab.
+    merges: {
+      query: GetMerges,
+      args: ({ props, queries }) =>
+        AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
+          ({ id, kind }) => id === props.threadId && kind === "orchestrator",
+        )
+          ? { projectId: ProjectId.make(props.projectId) }
+          : undefined,
     },
     // For the greeting of a project chat, and to tell the person's own messages from others'.
     me: { query: GetMe, args: () => ({}) },
@@ -3727,16 +3841,16 @@ export const ThreadPageNoDeps = Html.component({
     notice: null,
     files: [],
     dragging: false,
+    filesNear: false,
     signIn: null,
     railTab: "threads" as const,
-    threadQuery: "",
-    threadFilter: "open" as const,
     railPicked: false,
+    details: null,
     panelFull: false,
     menu: null,
     copied: null,
     artifact: null,
-    review: false,
+    review: props.changes ?? (props.beside !== true && globalThis.location.hash === CHANGES_HASH),
     reviewOf: null,
     browser: false,
     share: false,
@@ -3749,6 +3863,8 @@ export const ThreadPageNoDeps = Html.component({
     confirmDelete: false,
     aside: null,
     detail: detail(),
+    // A link to one message needs it on the page.
+    older: globalThis.location.hash.startsWith("#m-") ? Infinity : 0,
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
@@ -3915,6 +4031,9 @@ export const ThreadPageNoDeps = Html.component({
         panelFull: false,
       });
     },
+    // What stands in the panel's place gives way to it.
+    SetDetails: ($, { open }) =>
+      $.evolve({ details: open, artifact: null, review: false, browser: false }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -3933,7 +4052,7 @@ export const ThreadPageNoDeps = Html.component({
         StarThread.make({ threadId: $.props.threadId, starred }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not star the thread." }),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not save the pin." }),
           }),
         ),
       ),
@@ -4067,17 +4186,17 @@ export const ThreadPageNoDeps = Html.component({
         UnstageFile.make({ file }).pipe(Command.asNoop),
       ),
     DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+    DraggedFiles: ($, { here }) => $.evolve({ filesNear: here }),
     PickedStarter: ($, { text }) =>
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
-    ChangedThreadQuery: ($, { query }) => $.evolve({ threadQuery: query }),
-    PickedThreadFilter: ($, { filter }) => $.evolve({ threadFilter: filter, menu: null }),
     OpenedThread: ($, { threadId }) =>
       // The thread takes the panel's place, beside the chat.
       $.evolve({ panelFull: false }).emit(
         ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId }),
       ),
+    DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
@@ -4090,6 +4209,7 @@ export const ThreadPageNoDeps = Html.component({
         slashIndex: 0,
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
+    NearedOldest: ($, { all }) => $.evolve({ older: all ? Infinity : $.model.older + 1 }),
     ToggledAside: ($) =>
       $.evolve({
         aside:
@@ -4159,7 +4279,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedResolve: ($, { resolved }) =>
-      $.run(
+      $.evolve({ menu: null }).run(
         ResolveThread.make({ threadId: $.props.threadId, resolved }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
@@ -4168,15 +4288,8 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    ClickedLand: ($) =>
-      $.run(
-        LandThread.make({ threadId: $.props.threadId }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
-          }),
-        ),
-      ),
+    // The chat and the change's card say how the merge goes, so the pane gives the room back.
+    MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
     ToggledAutoFix: ($, { on }) =>
       $.run(
         SetAutoFix.make({ threadId: $.props.threadId, on }).pipe(
@@ -4242,7 +4355,7 @@ export const ThreadPageNoDeps = Html.component({
     ClickedExport: ($, file) => $.run(DownloadText.make(file).pipe(Command.asNoop)),
     ClickedCopyShare: ($, { url }) => $.evolve({ copied: "share" }).run(copied("share", url)),
     ClickedFork: ($, { upTo }) =>
-      $.evolve({ notice: null }).run(
+      $.evolve({ notice: null, menu: null }).run(
         ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
           Command.match({
             onSuccess: (fork) =>
@@ -4307,6 +4420,8 @@ export const ThreadPageNoDeps = Html.component({
             sendInstead($.props.threadId, last.id, last.text, last.attachments, false),
           );
     },
+    ClickedTryAgain: ($) =>
+      $.evolve({ notice: null }).run(resumeThread($.props.threadId, "Could not try again")),
     Rewound: ($, { text, files }) => $.run(sendMessage($.props, text, files)),
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
@@ -4316,18 +4431,11 @@ export const ThreadPageNoDeps = Html.component({
     OpenedReview: ($, { repository }) =>
       $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
-    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
+    ToggledBrowser: ($) =>
+      $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
-      $.evolve({ signIn: null }).run(
-        ResumeThread.make({ threadId: $.props.threadId }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () =>
-              ThreadPageMessage.FailedSend({ reason: "Could not resume the thread" }),
-          }),
-        ),
-      ),
+      $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
     if (props.beside === true) return [];
@@ -4436,10 +4544,30 @@ export const ThreadPageNoDeps = Html.component({
                 ),
                 farstep: project?.sharing !== undefined,
               },
-              summary?.kind === "orchestrator" && project?.kind !== "conversation",
+              // The project chat plans a goal as issues. Another chat uses Claude Code's own command.
+              summary?.kind === "orchestrator" && project?.kind !== "conversation"
+                ? "Goal: "
+                : credential?.provider === "claude-subscription"
+                  ? "/goal "
+                  : null,
             );
 
+        const storedChecks = AsyncResult.getOrElse(
+          h.queries.storedChecks,
+          (): ReadonlyArray<CheckSummary> => [],
+        );
+
+        const checks: ReadonlyArray<PullRequestCheck> = [
+          ...AsyncResult.getOrElse(h.queries.checks, () => []),
+          ...storedChecks.flatMap((item) =>
+            item.checks.map((check) => ({ ...check, repository: item.repository })),
+          ),
+        ];
+
         const tasks = tasksOf(value.entries);
+
+        // A message such as `!ls`: a command for the workspace.
+        const inShell = summary?.kind === "worker" && /^\s*!(?!\[)/.test(model.draft);
 
         const suggestion =
           summary?.state === "Idle" && model.draft === ""
@@ -4463,10 +4591,23 @@ export const ThreadPageNoDeps = Html.component({
 
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
+        // Another panel in its place hides the thread's own, whatever the person chose before.
+        const details =
+          model.artifact !== null || model.review || model.browser ? false : model.details;
+
+        // A file dropped anywhere on the chat goes to its message box, which says so (`dropHint`).
+        const main = h.div
+          .class("thread-main")
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
+          .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
+          .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }));
+
         return h.section
           .class(
             "thread",
             panelShown && model.panelFull && "panel-full",
+            details !== null && (details ? "details-open" : "details-closed"),
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
           .attr("data-thread", h.props.threadId)
@@ -4488,17 +4629,21 @@ export const ThreadPageNoDeps = Html.component({
                         pages,
                         model.railPicked,
                         model.panelFull,
-                        threads.filter(
-                          (thread) => thread.kind === "worker" && thread.state === "WaitingOnYou",
-                        ).length,
+                        needYou(
+                          threads,
+                          AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
+                        ),
                       )
-                    : null,
+                    : orchestrator
+                      ? null
+                      : detailsToggles(h),
                   {
                     menuOpen: model.menu === THREAD_MENU,
                     renaming: model.renaming,
                     confirmDelete: model.confirmDelete,
                   },
                   h.props.beside === true,
+                  model.browser,
                 ),
             h.div
               .class(
@@ -4508,7 +4653,7 @@ export const ThreadPageNoDeps = Html.component({
                 model.review && "thread-body-review",
               )
               .children(
-                h.div.class("thread-main").children(
+                main.children(
                   h.div.class("thread-scroll").children(
                     h.div
                       .class("transcript", orchestrator && "transcript-chat")
@@ -4517,7 +4662,8 @@ export const ThreadPageNoDeps = Html.component({
                         waiting
                           ? h.div.class("banner banner-quiet").children("Reconnecting")
                           : null,
-                        summary === null
+                        // The error at the end of the chat says it already.
+                        summary === null || endsWithFault(value.entries)
                           ? null
                           : waitingBanner(
                               h,
@@ -4553,7 +4699,12 @@ export const ThreadPageNoDeps = Html.component({
                               value.entries,
                               value.live?.entryId ?? null,
                               threads,
-                              { ...model, me: me?.id ?? null, project },
+                              {
+                                ...model,
+                                me: me?.id ?? null,
+                                project,
+                                working: summary?.state === "Working",
+                              },
                               model.artifact,
                             )
                           : transcript(
@@ -4574,31 +4725,20 @@ export const ThreadPageNoDeps = Html.component({
                         summary?.state === "Working"
                           ? activityLine(h, activityOf(value), turnStart(value.entries))
                           : null,
-                        ...waitingMessages(h, summary?.waiting ?? [], me?.id ?? null),
-                        summary === null || orchestrator || conversation
-                          ? null
-                          : changeCards(
-                              h,
-                              summary,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              true,
-                            ),
+                        ...waitingMessages(
+                          h,
+                          h.props.projectId,
+                          summary?.waiting ?? [],
+                          me?.id ?? null,
+                        ),
                       ),
                   ),
                   h.form
                     .class("composer-dock")
                     .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
                     .children(
-                      h.button
-                        .class("jump-latest")
-                        .attr("type", "button")
-                        .attr("aria-label", "Jump to the latest message")
-                        .attr("title", "Jump to the latest message")
-                        .onMount(JumpToLatest())
-                        .children(
-                          icon(h, "arrowDown", 16, 2),
-                          h.span.class("jump-label").children("New messages"),
-                        ),
+                      // A chat has cards of the full width here, and the arrow stands over them.
+                      orchestrator ? jumpToLatest(h) : null,
                       orchestrator && project !== null
                         ? GoalCard(h, {
                             key: `goal-${project.id}`,
@@ -4609,26 +4749,50 @@ export const ThreadPageNoDeps = Html.component({
                             },
                           })
                         : null,
-                      h.div
-                        .class("dock-status")
-                        .children(
-                          summary?.state === "Working" && tasks.length > 0
-                            ? taskList(h, tasks)
-                            : null,
-                          summary === null ? null : changeChips(h, summary),
-                        ),
-                      isAlmostFull(summary?.context)
-                        ? h.div
-                            .class("composer-almost-full")
-                            .children(
-                              "Context is almost full. ",
-                              h.button
-                                .class("link-button")
-                                .attr("type", "button")
-                                .on("click", ThreadPageMessage.ClickedCompact())
-                                .children("Compact now"),
-                            )
+                      orchestrator && project !== null
+                        ? AutoNoticeCard(h, {
+                            key: `auto-notice-${project.id}`,
+                            props: { projectId: project.id },
+                          })
                         : null,
+                      orchestrator && project !== null
+                        ? PrinciplesOffer(h, {
+                            key: `principles-${project.id}`,
+                            props: { projectId: project.id },
+                            onEmit: {
+                              Opened: ({ threadId }) =>
+                                ThreadPageMessage.OpenedThread({ threadId }),
+                            },
+                          })
+                        : null,
+                      h.div.class("dock-status").children(
+                        summary?.state === "Working" && tasks.length > 0
+                          ? taskList(h, tasks)
+                          : null,
+                        summary === null || changesOf(summary).length === 0
+                          ? null
+                          : h.div.class("pr-chips").children(
+                              changeChips(h, summary, storedChecks),
+                              // It shows only while the panel with the change's card does not.
+                              storedCommits(summary).length > 0
+                                ? mergeButton(h, summary, "chip")
+                                : null,
+                              hasOpenChange(summary)
+                                ? ReviewChips(h, {
+                                    key: `reviews-${summary.id}`,
+                                    props: {
+                                      projectId: summary.projectId,
+                                      threadId: summary.id,
+                                      heads: headsOf(summary),
+                                    },
+                                    onEmit: {
+                                      Opened: () => ThreadPageMessage.SetDetails({ open: true }),
+                                    },
+                                  })
+                                : null,
+                            ),
+                        orchestrator ? null : jumpToLatest(h),
+                      ),
                       orchestrator && (project?.buttons?.length ?? 0) > 0
                         ? h.div
                             .class("composer-buttons")
@@ -4644,183 +4808,201 @@ export const ThreadPageNoDeps = Html.component({
                               ),
                             )
                         : null,
-                      h.div
-                        .class("composer", model.dragging && "composer-over")
-                        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                        .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
-                        .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
-                        .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
-                        .children(
-                          model.prompt === null ? null : promptForm(h, model.prompt),
-                          rows.length === 0
-                            ? null
-                            : slashMenu(h, rows, active, (item) =>
-                                ThreadPageMessage.PickedSlash({ item }),
-                              ),
-                          stagedFiles(h, model.files, (file) =>
-                            ThreadPageMessage.RemovedFile({ file }),
-                          ),
-                          h.div.class("composer-row").children(
-                            PlusMenu(h, {
-                              key: `plus-${h.props.threadId}`,
-                              props: {
-                                projectId: h.props.projectId,
-                                threadId: h.props.threadId,
-                                shell: summary?.kind === "worker",
-                              },
-                              onEmit: {
-                                Files: ({ files }) => ThreadPageMessage.AddedFiles({ files }),
-                                Started: ({ text }) => ThreadPageMessage.StartedToken({ text }),
-                              },
-                            }),
-                            h.textarea
-                              .class("composer-input")
-                              .onMount(ComposerFocus())
-                              .attr("rows", "1")
-                              .attr(
-                                "placeholder",
-                                suggestion ??
-                                  (orchestrator
-                                    ? project?.sharing?.replies === "mention"
-                                      ? `Message ${projectName}, or @Farstep for an answer`
-                                      : `Message ${projectName}`
-                                    : conversation
-                                      ? "Reply"
-                                      : "Reply to this thread"),
-                              )
-                              .attr(
-                                "aria-label",
-                                orchestrator ? `Message ${projectName}` : "Reply to this thread",
-                              )
-                              .value(model.draft)
-                              .on("input", ({ value: text }) =>
-                                ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
-                              )
-                              .on("focus", () =>
-                                ThreadPageMessage.FocusedComposer({ at: Date.now() }),
-                              )
-                              .on(
-                                "paste",
-                                ({ files }) =>
-                                  files.length > 0
-                                    ? ThreadPageMessage.AddedFiles({ files })
-                                    : undefined,
-                                { preventDefault: true },
-                              )
-                              .on(
-                                "keydown",
-                                ({ key, shift, composing }) => {
-                                  const row = rows[active];
-
-                                  if (row !== undefined && !composing) {
-                                    if (key === "ArrowDown")
-                                      return ThreadPageMessage.MovedSlash({ delta: 1 });
-
-                                    if (key === "ArrowUp")
-                                      return ThreadPageMessage.MovedSlash({ delta: -1 });
-
-                                    if (key === "Escape") return ThreadPageMessage.ClosedSlash();
-
-                                    if ((key === "Enter" && !shift) || key === "Tab")
-                                      return ThreadPageMessage.PickedSlash({ item: row.item });
-                                  }
-
-                                  if (key === "Escape" && !composing) {
-                                    if (model.menu !== null) return ThreadPageMessage.ClosedMenu();
-
-                                    if (summary?.state === "Working")
-                                      return ThreadPageMessage.ClickedStop();
-                                  }
-
-                                  if (key === "Tab" && !shift && empty && suggestion !== null)
-                                    return ThreadPageMessage.ChangedDraft({ text: suggestion });
-
-                                  if (key === "ArrowUp" && empty && !composing)
-                                    return ThreadPageMessage.RecalledLast();
-
-                                  return key === "Enter" && !shift && !composing
-                                    ? ThreadPageMessage.SubmittedDraft()
-                                    : undefined;
-                                },
-                                { preventDefault: true },
-                              ),
-                            suggestion !== null && empty
-                              ? h.button
-                                  .key("suggested")
-                                  .class("composer-tab")
-                                  .attr("type", "button")
-                                  .attr("tabindex", "-1")
-                                  .attr("aria-label", `Use the suggestion: ${suggestion}`)
-                                  .on("click", ThreadPageMessage.StartedToken({ text: suggestion }))
-                                  .children("Tab")
-                              : null,
-                            hasVoiceInput(hearsWith(credentials))
-                              ? VoiceInput(h, {
-                                  key: "voice-input",
-                                  props: { cloud: hearsWith(credentials) },
-                                  onEmit: {
-                                    Heard: ({ text }) =>
-                                      ThreadPageMessage.Dictated({ text, error: null }),
-                                    Failed: ({ reason }) =>
-                                      ThreadPageMessage.Dictated({ text: "", error: reason }),
-                                  },
-                                })
-                              : null,
-                            summary?.state === "Working" && empty
-                              ? h.button
-                                  .key("stop")
-                                  .class("send-button stop-button")
-                                  .attr("type", "button")
-                                  .attr("aria-label", "Stop")
-                                  .attr("title", "Stop (Esc)")
-                                  .on("click", ThreadPageMessage.ClickedStop())
-                                  .children(h.span.class("stop-square"))
-                              : h.button
-                                  .key("send")
-                                  .class("send-button")
-                                  .attr("type", "submit")
-                                  .attr("aria-label", "Send")
-                                  .disabled(empty)
-                                  .children(icon(h, "arrowUp", 16, 2.4)),
-                          ),
-                        ),
-                      h.div.class("composer-foot").children(
-                        model.notice === null
-                          ? null
-                          : h.span
-                              .class("composer-notice")
-                              .attr("role", "alert")
-                              .children(model.notice),
-                        model.notice === null &&
-                          summary?.kind === "worker" &&
-                          /^\s*!(?!\[)/.test(model.draft)
-                          ? h.span
-                              .class("composer-hint")
-                              .children("Runs in the workspace. The agent sees the output.")
-                          : null,
-                        h.span.class("spacer"),
-                        summary === null
-                          ? null
-                          : modelPicker(
-                              h,
-                              summary,
-                              project,
-                              credentials,
-                              modelSettings,
-                              controls?.effort,
+                      h.div.class("composer-floor").children(
+                        h.div
+                          .class("composer")
+                          .onMount(
+                            FilesNear().pipe(
+                              Mount.map((here) => ThreadPageMessage.DraggedFiles({ here })),
                             ),
-                        summary === null
-                          ? null
-                          : UsageRing(h, {
-                              key: `usage-${h.props.threadId}`,
-                              props: {
-                                context: summary.context ?? null,
-                                spend: summary.spend ?? null,
-                                credentialId: effective?.credentialId ?? null,
-                                runsHref: runsHref(summary),
-                              },
-                              onEmit: { Compact: () => ThreadPageMessage.ClickedCompact() },
-                            }),
+                          )
+                          .children(
+                            model.prompt === null ? null : promptForm(h, model.prompt),
+                            rows.length === 0
+                              ? null
+                              : slashMenu(h, rows, active, (item) =>
+                                  ThreadPageMessage.PickedSlash({ item }),
+                                ),
+                            stagedFiles(h, h.props.projectId, model.files, (file) =>
+                              ThreadPageMessage.RemovedFile({ file }),
+                            ),
+                            h.div.class("composer-row").children(
+                              PlusMenu(h, {
+                                key: `plus-${h.props.threadId}`,
+                                props: {
+                                  projectId: h.props.projectId,
+                                  threadId: h.props.threadId,
+                                  shell: summary?.kind === "worker",
+                                },
+                                onEmit: {
+                                  Files: ({ files }) => ThreadPageMessage.AddedFiles({ files }),
+                                  Started: ({ text }) => ThreadPageMessage.StartedToken({ text }),
+                                },
+                              }),
+                              h.textarea
+                                .class("composer-input")
+                                .onMount(ComposerFocus())
+                                .attr("rows", "1")
+                                .attr(
+                                  "placeholder",
+                                  suggestion ??
+                                    (orchestrator
+                                      ? project?.sharing?.replies === "mention"
+                                        ? `Message ${projectName}, or @Farstep for an answer`
+                                        : `Message ${projectName}`
+                                      : conversation
+                                        ? "Reply"
+                                        : "Reply to this thread"),
+                                )
+                                .attr(
+                                  "aria-label",
+                                  orchestrator ? `Message ${projectName}` : "Reply to this thread",
+                                )
+                                .value(model.draft)
+                                .on("input", ({ value: text }) =>
+                                  ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
+                                )
+                                .on("focus", () =>
+                                  ThreadPageMessage.FocusedComposer({ at: Date.now() }),
+                                )
+                                .on(
+                                  "paste",
+                                  ({ files }) =>
+                                    files.length > 0
+                                      ? ThreadPageMessage.AddedFiles({ files })
+                                      : undefined,
+                                  { preventDefault: true },
+                                )
+                                .on(
+                                  "keydown",
+                                  ({ key, shift, composing }) => {
+                                    const row = rows[active];
+
+                                    if (row !== undefined && !composing) {
+                                      if (key === "ArrowDown")
+                                        return ThreadPageMessage.MovedSlash({ delta: 1 });
+
+                                      if (key === "ArrowUp")
+                                        return ThreadPageMessage.MovedSlash({ delta: -1 });
+
+                                      if (key === "Escape") return ThreadPageMessage.ClosedSlash();
+
+                                      if ((key === "Enter" && !shift) || key === "Tab")
+                                        return ThreadPageMessage.PickedSlash({ item: row.item });
+                                    }
+
+                                    if (key === "Escape" && !composing) {
+                                      if (model.menu !== null)
+                                        return ThreadPageMessage.ClosedMenu();
+
+                                      if (summary?.state === "Working")
+                                        return ThreadPageMessage.ClickedStop();
+                                    }
+
+                                    if (key === "Tab" && !shift && empty && suggestion !== null)
+                                      return ThreadPageMessage.ChangedDraft({ text: suggestion });
+
+                                    if (key === "ArrowUp" && empty && !composing)
+                                      return ThreadPageMessage.RecalledLast();
+
+                                    return key === "Enter" && !shift && !composing
+                                      ? ThreadPageMessage.SubmittedDraft()
+                                      : undefined;
+                                  },
+                                  { preventDefault: true },
+                                ),
+                              suggestion !== null && empty
+                                ? h.button
+                                    .key("suggested")
+                                    .class("composer-tab")
+                                    .attr("type", "button")
+                                    .attr("tabindex", "-1")
+                                    .attr("aria-label", `Use the suggestion: ${suggestion}`)
+                                    .on(
+                                      "click",
+                                      ThreadPageMessage.StartedToken({ text: suggestion }),
+                                    )
+                                    .children("Tab")
+                                : null,
+                              hasVoiceInput(hearsWith(credentials))
+                                ? VoiceInput(h, {
+                                    key: "voice-input",
+                                    props: { cloud: hearsWith(credentials) },
+                                    onEmit: {
+                                      Heard: ({ text }) =>
+                                        ThreadPageMessage.Dictated({ text, error: null }),
+                                      Failed: ({ reason }) =>
+                                        ThreadPageMessage.Dictated({ text: "", error: reason }),
+                                    },
+                                  })
+                                : null,
+                              summary?.state === "Working" && empty
+                                ? h.button
+                                    .key("stop")
+                                    .class("send-button stop-button")
+                                    .attr("type", "button")
+                                    .attr("aria-label", "Stop")
+                                    .attr("title", "Stop (Esc)")
+                                    .on("click", ThreadPageMessage.ClickedStop())
+                                    .children(h.span.class("stop-square"))
+                                : h.button
+                                    .key("send")
+                                    .class("send-button")
+                                    .attr("type", "submit")
+                                    .attr("aria-label", "Send")
+                                    .disabled(empty)
+                                    .children(icon(h, "arrowUp", 16, 2.4)),
+                            ),
+                            dropHint(h, model),
+                          ),
+                        h.div.class("composer-foot").children(
+                          model.notice === null && !inShell && isAlmostFull(summary?.context)
+                            ? h.div
+                                .class("composer-almost-full")
+                                .children(
+                                  h.span.children("Context is almost full."),
+                                  h.button
+                                    .class("link-button")
+                                    .attr("type", "button")
+                                    .on("click", ThreadPageMessage.ClickedCompact())
+                                    .children("Compact now"),
+                                )
+                            : null,
+                          model.notice === null
+                            ? null
+                            : h.span
+                                .class("composer-notice")
+                                .attr("role", "alert")
+                                .children(model.notice),
+                          model.notice === null && inShell
+                            ? h.span
+                                .class("composer-hint")
+                                .children("Runs in the workspace. The agent sees the output.")
+                            : null,
+                          h.span.class("spacer"),
+                          summary === null
+                            ? null
+                            : modelPicker(
+                                h,
+                                summary,
+                                project,
+                                credentials,
+                                modelSettings,
+                                controls?.effort,
+                              ),
+                          summary === null
+                            ? null
+                            : UsageRing(h, {
+                                key: `usage-${h.props.threadId}`,
+                                props: {
+                                  context: summary.context ?? null,
+                                  spend: summary.spend ?? null,
+                                  credentialId: effective?.credentialId ?? null,
+                                  runsHref: runsHref(summary),
+                                },
+                                onEmit: { Compact: () => ThreadPageMessage.ClickedCompact() },
+                              }),
+                        ),
                       ),
                     ),
                 ),
@@ -4830,7 +5012,7 @@ export const ThreadPageNoDeps = Html.component({
                       props: {
                         projectId: h.props.projectId,
                         artifactId: model.artifact.artifactId,
-                        version: model.artifact.version,
+                        version: versionToOpen(value.entries, model.artifact),
                         standalone: false,
                         dataRevision: dataChanges(value.entries),
                       },
@@ -4838,17 +5020,26 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}-${model.reviewOf ?? ""}`,
+                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}`,
                         props: {
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
-                          repository: model.reviewOf,
+                          repository: reviewedOf(summary, model.reviewOf),
                           pushed: summary !== null && changesOf(summary).length > 0,
+                          ...explainable(summary, model.reviewOf),
+                          merge:
+                            summary !== null &&
+                            summary.state === "ReadyForReview" &&
+                            hasOpenChange(summary)
+                              ? mergeWords(changesOf(summary))
+                              : null,
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedReview(),
+                          Merged: () => ThreadPageMessage.MergedFromReview(),
+                          OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
                       })
                     : model.browser
@@ -4868,28 +5059,8 @@ export const ThreadPageNoDeps = Html.component({
                                 ? contextRail(h, h.props.projectId, model.railPicked, now)
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                  : threadsPanel(
-                                      h,
-                                      h.props.projectId,
-                                      threads,
-                                      AsyncResult.getOrElse(h.queries.changeChecks, () => []),
-                                      {
-                                        query: model.threadQuery,
-                                        filter: model.threadFilter,
-                                        menuOpen: model.menu === FILTER_MENU,
-                                      },
-                                      model.railPicked,
-                                      now,
-                                      AsyncResult.isInitial(h.queries.threads),
-                                    )
-                          : workerRail(
-                              h,
-                              summary,
-                              project,
-                              credentials,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              now,
-                            ),
+                                  : threadsRail(h, h.props.projectId, model.railPicked, now)
+                          : workerRail(h, summary, project, credentials, checks, now),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
@@ -4904,10 +5075,19 @@ export const ThreadPageNoDeps = Html.component({
             model.share
               ? shareSheet(
                   h,
-                  AsyncResult.getOrElse(h.queries.shareLink, () => null),
-                  AsyncResult.isInitial(h.queries.shareLink),
-                  model.copied === "share",
-                  { title: summary?.title ?? projectName, entries: value.entries },
+                  {
+                    title: "Share or export",
+                    share: AsyncResult.getOrElse(h.queries.shareLink, () => null),
+                    loading: AsyncResult.isInitial(h.queries.shareLink),
+                    copied: model.copied === "share",
+                  },
+                  {
+                    close: ThreadPageMessage.ClosedShare(),
+                    make: ThreadPageMessage.ClickedMakeLink(),
+                    unshare: ThreadPageMessage.ClickedUnshare(),
+                    copy: (url) => ThreadPageMessage.ClickedCopyShare({ url }),
+                  },
+                  exportRow(h, summary?.title ?? projectName, value.entries),
                 )
               : null,
             model.change && summary?.change !== undefined
@@ -5000,8 +5180,9 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListTeamCredentials.layer,
     GetModelSettings.layer,
     GetMe.layer,
-    ListPullRequestChecks.layer,
     ListChecks.layer,
+    ListPullRequestChecks.layer,
+    GetMerges.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

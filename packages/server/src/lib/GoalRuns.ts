@@ -49,6 +49,8 @@ export interface Deps {
     body: string,
   ) => Effect.Effect<void, never, RuntimeContext>;
   readonly emit: (event: EventDraft) => Effect.Effect<void, never, RuntimeContext>;
+  /** What the goal allows is different now: look at its finished changes again. */
+  readonly mergesChanged: Effect.Effect<void, never, RuntimeContext>;
   readonly stopThread: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   /** The thread whose change a reviewer reads, or null. */
   readonly reviewedBy: (reviewer: string) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -327,6 +329,8 @@ export const make = (deps: Deps) => {
 
         yield* nudge;
 
+        if (starts && saved.merges !== undefined) yield* deps.mergesChanged;
+
         return { ok: true as const, goal: yield* viewOf(saved) };
       }),
 
@@ -366,6 +370,8 @@ export const make = (deps: Deps) => {
               return open ? { ...now, state: "done", reason: null } : null;
             case "dismiss":
               return open ? null : { ...now, dismissed: true };
+            case "ask":
+              return { ...now, merges: undefined };
           }
         });
 
@@ -385,6 +391,8 @@ export const make = (deps: Deps) => {
         }
 
         yield* nudge;
+
+        if (action === "resume" && goal.merges !== undefined) yield* deps.mergesChanged;
 
         return goal.dismissed ? null : yield* viewOf(goal);
       }),
@@ -486,6 +494,45 @@ export const make = (deps: Deps) => {
           );
 
         yield* nudge;
+      }),
+
+    /** Whether a goal that is not finished plans the work of this thread. */
+    holds: (threadId: ThreadId) =>
+      Effect.map(
+        current,
+        (goal) =>
+          goal !== null &&
+          (goal.state === "active" || goal.state === "paused") &&
+          goal.threadIds.includes(threadId),
+      ),
+
+    /**
+     * What lets a change of this thread merge without a question: a person allowed it for the
+     * goal, and the goal is active. "ask": they can still allow it. Null: it is no work of an
+     * active goal.
+     */
+    mergesOf: (threadId: ThreadId) =>
+      Effect.map(current, (goal) =>
+        goal?.state === "active" && goal.threadIds.includes(threadId)
+          ? (goal.merges ?? ("ask" as const))
+          : null,
+      ),
+
+    /** A person allows the merges of the goal that this thread works for, until it ends. */
+    allowMerges: (threadId: ThreadId, by: Author | null) =>
+      Effect.gen(function* () {
+        const goal = yield* current;
+
+        if (goal === null || !goal.threadIds.includes(threadId)) return;
+
+        // For a paused goal it counts from when it goes on.
+        const saved = yield* change(goal.id, (now) =>
+          now.state === "active" || now.state === "paused"
+            ? { ...now, merges: { by, at: deps.now() } }
+            : null,
+        );
+
+        if (saved !== null) yield* deps.mergesChanged;
       }),
 
     /** A thread is deleted: what it spent still counts. */

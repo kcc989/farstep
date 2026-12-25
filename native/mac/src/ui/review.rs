@@ -39,20 +39,15 @@ fn counts(p: &Palette, additions: f64, deletions: f64) -> El {
     ))
 }
 
-/// The bar at the left of a line or a comment.
-fn bar(color: rune::Color) -> El {
-    el().w(2.0).fill(color).pin(Some(0.0), Some(0.0), None, Some(0.0))
+/// The gray over the line under the pointer. The color of an added or removed line stays under it.
+fn shade(p: &Palette) -> El {
+    el().fill(p.ink.c().alpha(0.06)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
-/// `.review-comment`: a raised card with a bar in the signal color.
+/// `.review-comment` and `.review-compose`: a raised card.
 fn card(p: &Palette) -> El {
     let look = col().w_full().py(10.0).px(12.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(look, p.control)
-}
-
-fn noted_card(p: &Palette) -> El {
-    // The bar follows the round corners, as an inset shadow does.
-    card(p).border_sides([0.0, 0.0, 0.0, 2.0], p.signal.c())
 }
 
 /// `.review-thread`: what stands under a line. It stays in view when the code goes sideways.
@@ -62,14 +57,14 @@ fn under(at: f32, content: impl IntoIterator<Item = El>) -> El {
 
 fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
     let (word, ink) = severity_word(finding.severity, p);
-    noted_card(p)
+    card(p)
         .mb(8.0)
         .child(
             row()
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(el().min_w(48.0).child(label(word, sans(11.5, 17.25, 600.0), ink)))
+                .child(el().min_w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 16.5, 600.0), ink)))
                 .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().shrink().min_w(0.0))
                 .child(el().grow(1.0))
                 .child(hint(agent, p)),
@@ -85,7 +80,7 @@ fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
     let remove = quiet_button(p, "Remove")
         .key(format!("review-remove-{id}"))
         .on_press(move |s: &mut State| review::remove_comment(s, &removed));
-    noted_card(p)
+    card(p)
         .child(label(&comment.text, crate::theme::UI, p.ink.c()).wrap_anywhere())
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
@@ -173,10 +168,12 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         })
         .map(|(agent, finding)| found_card(p, agent, finding))
         .collect();
-    let noted = saved.is_some() || editing.is_some() || !found.is_empty();
     let comment = review::comment_on(path, anchor, &item.text);
-    let mark =
-        row().size(18.0, 18.0).center().radius(6.0).fill(p.ink.c()).child(icon(&icons::PLUS_W24, 12.0, p.on_ink.c()));
+    let mark = row().size(18.0, 18.0).center().radius(tokens::RADIUS_SMALL).fill(p.ink.c()).child(icon(
+        &icons::PLUS_W24,
+        12.0,
+        p.on_ink.c(),
+    ));
     let line = row()
         .key(format!("review-line-{}-{index}", look.id))
         .label("Comment on this line")
@@ -185,13 +182,13 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         .pr(6.0)
         .items_center()
         .hover_group()
+        .child(shade(p).group_opacity(0.0, 1.0))
         .child(number(item.old))
         .child(number(item.new))
         .child(row().w(22.0).justify_center().child(label(sign, CODE, p.ink3.c())))
         .child(code(p, &item.text, &look.language, ink))
         .child(el().grow(1.0).min_w(8.0))
         .child(mark.group_opacity(0.0, 1.0).sticky_right(6.0))
-        .child(if noted { bar(p.signal.c()) } else { bar(p.ink3.c()).group_opacity(0.0, 1.0) })
         .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, comment.clone()));
     let mut lines = vec![match fill {
         Some(fill) => line.fill(fill),
@@ -241,7 +238,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         .border(1.0, p.line.c())
         .sticky_top(0.0)
         .child(icon(if closed { &icons::CHEVRON_RIGHT_W22 } else { &icons::CHEVRON_DOWN_W22 }, 14.0, p.ink3.c()))
-        .child(label(name, mono(12.5, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
+        .child(label(name, mono(tokens::TYPE_CODE, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
         .children(status.map(|text| hint(text, p)))
         .children(noted.map(|text| label(text, META, p.signal.c())))
         .child(el().grow(1.0))
@@ -368,6 +365,14 @@ fn head(s: &State, p: &Palette, pane: &Pane) -> El {
         )
 }
 
+/// Beside the merge button: the agents still hold something against this change (`problemsHint`).
+fn problems_hint(problems: usize) -> String {
+    match problems {
+        1 => "1 serious problem is open. You can still merge.".into(),
+        count => format!("{count} serious problems are open. You can still merge."),
+    }
+}
+
 /// `.review-foot`: comments that lost their line, the note, and Send review.
 fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
     let right = s.right;
@@ -418,13 +423,21 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
             let s = s.side(right);
             s.review.as_mut().map_or(&mut s.unused_edit, |pane| &mut pane.note)
         });
+    // Words that are not sent go first: a merge would leave them behind.
+    let is_written = pane.sending || pane.is_ready() || pane.editing.is_some();
+    let thread = s.data.thread.as_ref().filter(|thread| thread.id == pane.thread_id);
+    let mergeable = thread.filter(|_| !is_written && matches!(pane.shown, Shown::Diff(..)));
+    let merge = mergeable.and_then(|thread| super::merging::queue_button(s, p, thread));
+    let problems: usize = s.data.reviews.iter().map(crate::reviews::open_problems).sum();
     let waits = match (&pane.notice, pane.comments.len()) {
         (Some(notice), _) => label(notice, META, p.danger.c()),
+        (None, _) if merge.is_some() && problems > 0 => hint(&problems_hint(problems), p),
         (None, 0) => hint("Click a line to comment on it.", p),
         (None, 1) => hint("1 comment waits to be sent.", p),
         (None, count) => hint(&format!("{count} comments wait to be sent."), p),
     };
-    let send = button(p, if pane.sending { "Sending" } else { "Send review" }, true, 36.0).key(s.at("review-send"));
+    let send =
+        button(p, if pane.sending { "Sending" } else { "Send review" }, merge.is_none(), 36.0).key(s.at("review-send"));
     let send = if pane.is_ready() { send.on_press(review::send) } else { send.opacity(0.45) };
     col()
         .w_full()
@@ -438,7 +451,13 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
         .children(lost)
         .child(note)
         .child(
-            row().w_full().gap(8.0).items_center().child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0)).child(send),
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+                .child(send)
+                .children(merge),
         )
 }
 
@@ -471,6 +490,10 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
         .child(segmented(p, &scopes, pane.scope, review::pick_scope));
+    let explained = s.data.thread.as_ref().filter(|_| pane.scope == DiffScope::All);
+    let explained =
+        explained.and_then(|thread| super::explain::lines(s, p, thread, pane.repository.as_deref(), &s.at("review")));
+    let explained = explained.map(|lines| el().w_full().py(10.0).px(16.0).child(lines));
     col()
         .key(s.at("review"))
         .w(width)
@@ -480,6 +503,7 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .border_layout()
         .child(head(s, p, pane))
         .child(scope)
+        .children(explained)
         .child(body)
         .child(foot(s, p, pane))
 }
@@ -502,5 +526,5 @@ pub fn openers(p: &Palette, thread: &crate::generated::contract::ThreadSummary) 
         return vec![opener("Review changes", "review-open".into(), None)];
     }
     let many = many.into_iter();
-    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.to_owned()))).collect()
+    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.clone()))).collect()
 }

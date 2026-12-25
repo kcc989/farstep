@@ -1,0 +1,114 @@
+import * as Schema from "effect/Schema";
+import { ProjectId, ThreadId } from "./Ids.ts";
+import type { Merges } from "./Merge.ts";
+import { changesOf, isAside, ThreadAsk, type ThreadSummary } from "./Thread.ts";
+
+/**
+ * All that needs the person, of every project that they can open. An item is not a message: it is
+ * here for as long as something waits for them, and it goes away when that is over.
+ */
+
+export const InboxGroup = Schema.Literals([
+  /** Work stands still until the person answers. */
+  "waiting",
+  /** A finished change to merge or to look at. */
+  "review",
+  /** An agent proposes a change to how agents work. Nothing waits for it. */
+  "suggested",
+]);
+
+export type InboxGroup = typeof InboxGroup.Type;
+
+export const InboxKind = Schema.Literals([
+  /** `ask` has the question, the call or the form. */
+  "ask",
+  /** A lost sign-in, one item for all threads that wait for it. `url` is where to sign in. */
+  "signin",
+  /** A thread stopped with a problem. */
+  "stopped",
+  /** A merge broke the default branch, and the queue waits. `ref` is the merge record. */
+  "broken",
+  /** A finished change that a person looks at or merges. */
+  "change",
+  /** The person asked to be reminded of the thread, and it is time. */
+  "reminder",
+  /** `ref` is the agent edit. */
+  "edit",
+]);
+
+export type InboxKind = typeof InboxKind.Type;
+
+export const InboxChange = Schema.Struct({
+  /** Its pull request; null for a repository stored in Farstep, and for several changes. */
+  url: Schema.NullOr(Schema.String),
+  /** The number of a change stored in Farstep; missing for several changes. */
+  number: Schema.optionalKey(Schema.Number),
+  count: Schema.Number,
+  insertions: Schema.Number,
+  deletions: Schema.Number,
+  /** "Checks failed", "Ready to merge": the same words everywhere. Empty: nothing to say. */
+  status: Schema.String,
+  tone: Schema.NullOr(Schema.Literals(["danger", "signal"])),
+  /** Nothing speaks against a merge now. */
+  ready: Schema.Boolean,
+});
+
+export type InboxChange = typeof InboxChange.Type;
+
+export const InboxItem = Schema.Struct({
+  /** Stays the same for as long as the item is there. */
+  id: Schema.String,
+  /** What it is about now: "later" ends when this changes. */
+  version: Schema.String,
+  group: InboxGroup,
+  kind: InboxKind,
+  projectId: ProjectId,
+  /** What a press opens. */
+  threadId: Schema.NullOr(ThreadId),
+  title: Schema.String,
+  /** Why it is here, in one line. */
+  text: Schema.NullOr(Schema.String),
+  /** What the person decides or does here. It says all that `change.status` does. */
+  asks: Schema.optionalKey(Schema.String),
+  /** The words of the button that opens it, by what the person finds there. */
+  opens: Schema.optionalKey(Schema.String),
+  /** The words of the button that merges `change`. */
+  merges: Schema.optionalKey(Schema.String),
+  /** What a yes changes, for a suggestion that asks. It shows in full beside the button. */
+  note: Schema.NullOr(Schema.String),
+  ask: Schema.NullOr(ThreadAsk),
+  change: Schema.NullOr(InboxChange),
+  url: Schema.NullOr(Schema.String),
+  ref: Schema.NullOr(Schema.String),
+  /** How many threads wait for this one thing. */
+  threads: Schema.Number,
+  /** The person put it away for now: it is not counted. */
+  later: Schema.Boolean,
+  at: Schema.Number,
+});
+
+export type InboxItem = typeof InboxItem.Type;
+
+export const Inbox = Schema.Struct({
+  /** In the order to show them: group by group, the newest first. */
+  items: Schema.Array(InboxItem),
+  /** Threads that work now, and in how many projects. */
+  working: Schema.Number,
+  workingProjects: Schema.Number,
+});
+
+export type Inbox = typeof Inbox.Type;
+
+/** How long an item stays away, when nothing about it changes. */
+export const LATER_MS = 24 * 60 * 60_000;
+
+/** The number on the Inbox row: what waits for the person. Suggestions can wait for ever. */
+export const inboxCount = (items: ReadonlyArray<InboxItem>) =>
+  items.filter((item) => !item.later && item.group !== "suggested").length;
+
+/** Finished, and a person says what happens to the change: it is not in the merge queue yet. */
+export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
+  thread.state === "ReadyForReview" &&
+  !isAside(thread) &&
+  changesOf(thread).some((change) => change.state === "open") &&
+  !queue.some((item) => item.threadId === thread.id);

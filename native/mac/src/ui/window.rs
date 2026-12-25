@@ -6,7 +6,7 @@ use rune::{El, Icon, col, el, row, text_input};
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
     account, app_general, automations, controls, environment, general, integrations, memory, models, preferences,
-    reviews, sidebar, team, tools,
+    reviews, shortcuts, sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -38,7 +38,7 @@ fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, do
     let line = base
         .child(icon(glyph, 17.0, p.side_ink2.c()))
         .child(label(name, style, p.ink.c()).grow(1.0))
-        .children(dot.then(|| el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())));
+        .children(dot.then(|| el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())));
     link(line, route).key(format!("settings-{name}"))
 }
 
@@ -63,7 +63,7 @@ fn sheet(p: &Palette, width: f32, height: f32, title: &str, name: &str, nav: El,
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(label(title, sans(15.0, 22.5, 600.0), p.ink.c()))
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
         .child(label(name, sans(14.0, 21.0, 400.0), p.ink3.c()).grow(1.0).shrink().min_w(0.0).truncate())
         .child(icon_button(p, &icons::CLOSE).help("Close").key("settings-close").on_press(close));
     let body = row()
@@ -77,7 +77,7 @@ fn sheet(p: &Palette, width: f32, height: f32, title: &str, name: &str, nav: El,
         col()
             .w((width - 48.0).min(1040.0))
             .h((height - 48.0).min(760.0))
-            .radius(20.0)
+            .radius(tokens::RADIUS_WINDOW)
             .fill(p.sheet.c())
             .clip_rounded(20.0),
         p.e2,
@@ -108,16 +108,18 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 27] = [
+const INDEX: [Entry; 33] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
     ("Updates", "version mac app this device restart", Route::General),
+    ("This deployment", "version server update upgrade cloudflare new", Route::General),
     ("About you", "instructions rules role custom", Route::Preferences),
     ("How agents answer", "response style tone concise formal", Route::Preferences),
     ("Memory", "remember forget facts topics", Route::Memory),
     ("Model accounts", "credentials claude chatgpt openrouter antigravity api key subscription", Route::Models),
     ("Model list", "default order picker", Route::Models),
+    ("Fast decisions", "system one small model routing report", Route::Models),
     ("How long agents think", "effort thinking reasoning", Route::Models),
     ("GitHub", "integrations repositories pull requests", Route::Tools),
     ("Linear", "integrations issues", Route::Tools),
@@ -125,11 +127,15 @@ const INDEX: [Entry; 27] = [
     ("Run commands", "agent controls permissions bash allow ask", Route::Tools),
     ("Change files", "agent controls permissions edit", Route::Tools),
     ("Search the web and read pages", "agent controls permissions browse", Route::Tools),
+    ("Keyboard shortcuts", "keys hotkeys commands", Route::Shortcuts),
     ("Name and email", "profile", Route::Account),
     ("Deployments", "switch server account add another sign in", Route::Account),
     ("Signed in on", "devices sign out token cli sessions", Route::Account),
     ("Passkeys", "touch id face id sign-in security", Route::Account),
     ("Connection details", "server address url token cloudflare access this device", Route::Account),
+    ("What is left on each plan", "limits subscription balance credits", Route::Usage),
+    ("Tokens and cost", "spend price money days projects models", Route::Usage),
+    ("Cloudflare cost", "bill spend", Route::Usage),
     ("People", "members invite admin", Route::Team),
     ("Organization keys", "shared projects api key", Route::Team),
     ("Monthly limit", "budget cost spend shared projects", Route::Team),
@@ -144,7 +150,9 @@ fn page_name(route: &Route) -> &'static str {
         Route::Preferences | Route::Memory => "Preferences",
         Route::Models => "Models",
         Route::Tools => "Tools",
+        Route::Shortcuts => "Keyboard shortcuts",
         Route::Account => "Account",
+        Route::Usage => "Usage",
         Route::Team => "Team",
         _ => "General",
     }
@@ -220,7 +228,7 @@ fn results(s: &State, p: &Palette) -> Vec<El> {
                 .radius(tokens::RADIUS_BUTTON)
                 .hover_fill(p.sunken.c())
                 .child(label(*name, UI, p.ink.c()).truncate())
-                .child(label(page_name(route), sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label(page_name(route), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
                 .key(format!("found-{name}"))
                 .on_press(move |s: &mut State| open_result(s, route.clone()))
         })
@@ -250,8 +258,10 @@ fn account_nav(s: &State, p: &Palette) -> El {
         tab("Preferences", &icons::THREADS, Route::Preferences, s.data.pending_memory > 0),
         tab("Models", &icons::LAYERS, Route::Models, sidebar::renewals(s) > 0),
         tab("Tools", &icons::BLOCKS, Route::Tools, false),
+        tab("Keyboard shortcuts", &icons::KEYBOARD, Route::Shortcuts, false),
         rule,
         tab("Account", &icons::PERSON, Route::Account, false),
+        tab("Usage", &icons::CHART, Route::Usage, false),
     ];
     if admin(s) {
         tabs.push(tab("Team", &icons::PEOPLE, Route::Team, false));
@@ -279,7 +289,9 @@ fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
         Route::Memory => below(p, "Preferences", Route::Preferences, memory::view(s, p)),
         Route::Models => models::view(s, p),
         Route::Tools => tools::view(s, p),
+        Route::Shortcuts => shortcuts::view(p),
         Route::Account => account::view(s, p),
+        Route::Usage => usage::view(s, p),
         Route::Team => team::view(s, p),
         _ => app_general::view(s, p),
     };

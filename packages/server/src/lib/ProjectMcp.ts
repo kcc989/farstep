@@ -10,13 +10,14 @@ import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
-import { threadLine } from "./Routing.ts";
+import { threadPage } from "./Routing.ts";
 import type { Wanted } from "./ThreadSetup.ts";
 
 /**
@@ -37,6 +38,13 @@ const NOTE = {
     "Only what the thread needs and the owner's message does not say, in one or two sentences: which of several asks is its part, or a fact or decision from this chat. No plan, no steps, no summary of the message. Omit it when the message says it all.",
 };
 
+/** Read by `endsTurn` (lib/EndTurn.ts) and by workspace/bin/end-turn. */
+const LAST = {
+  type: "boolean",
+  description:
+    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. With `question`, you tell the owner nothing. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
+};
+
 /**
  * How the project chat gets the tools that hand out work: it does no work itself, and Farstep
  * passes on the owner's own message. When to use them is in its role (lib/Routing.ts).
@@ -55,13 +63,14 @@ const FOR_PROJECT_CHAT = new Map([
           model: {
             type: "string",
             description:
-              'The model\'s name, such as "opus" or "sonnet 5.6". Omit it for the project\'s thread model.',
+              'The model\'s name as the owner said it, such as "opus" or "sonnet 5.6". When it does not fit one model, no thread starts. Omit it for the project\'s thread model.',
           },
           effort: {
             type: "string",
             enum: Effort.literals,
             description: "How hard the model thinks. Omit it for the project's effort.",
           },
+          last: LAST,
         },
         required: ["title"],
         additionalProperties: false,
@@ -75,7 +84,16 @@ const FOR_PROJECT_CHAT = new Map([
         "Pass the owner's message that you answer on to a worker thread that exists, word for word, with its files. It arrives as that thread's next task. When a thread's message is what you answer, only your note is sent, so write the whole answer there. The result says whether it was sent.",
       inputSchema: {
         type: "object",
-        properties: { to: { type: "string", description: "A thread id." }, note: NOTE },
+        properties: {
+          to: { type: "string", description: "A thread id." },
+          note: NOTE,
+          question: {
+            type: "boolean",
+            description:
+              "True when the owner asks about this thread's work. The thread then answers in this chat itself, also in the middle of its work, so you write no answer.",
+          },
+          last: LAST,
+        },
         required: ["to"],
         additionalProperties: false,
       },
@@ -84,6 +102,26 @@ const FOR_PROJECT_CHAT = new Map([
 ]);
 
 const UPDATE_TOOL = "thread_update";
+
+/** How a worker answers a question that the project chat passed to it. Its turn goes on. */
+const ANSWER_TOOL = {
+  name: "chat_answer",
+  description:
+    "Answer a question of the owner that the project chat passed to you. The answer shows in the project chat under this thread's title, at once, and your turn goes on. Use it only for such a question. The result says whether it was shown.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      text: {
+        type: "string",
+        description:
+          "The whole answer, for a person who has not seen your work: a few short, plain sentences. Start with the answer. For how it goes: what is done, what you do now, what comes next, and whether you need the owner. Say only what you know, and give no finish time that you cannot support.",
+      },
+    },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false },
+};
 
 /** Tools that only the project chat has: it keeps the project's threads in order. */
 const CHAT_ONLY_TOOLS = [
@@ -121,6 +159,8 @@ export interface Caller {
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
   /** This worker checks the project's goal. */
   readonly checks?: boolean;
+  /** A review agent is on. With none, there is no tool that starts a review. */
+  readonly reviews?: boolean;
   /** A CLI agent, which has no web fetch tool of Farstep's but this server's. */
   readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
@@ -129,7 +169,15 @@ export interface Caller {
 
 /** A thread that was started, or why none was. */
 export type Started =
-  | { readonly ok: true; readonly id: string; readonly title: string }
+  | {
+      readonly ok: true;
+      readonly id: string;
+      readonly title: string;
+      /** Why its result does not come back to a worker that asked to wait for it. */
+      readonly noWait?: string | undefined;
+      /** The model that the project chat named for it. */
+      readonly model?: string | undefined;
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** `criteria` and `blockedBy` left out: they stay as they are. */
@@ -169,11 +217,11 @@ export interface Deps {
     task: string,
     wanted: Wanted,
   ) => Effect.Effect<Started, never, RuntimeContext>;
-  /** Stop, resolve or reopen a worker thread. */
+  /** Stop, resolve or reopen a worker thread. Gives the messages that a stopped one goes on with. */
   readonly act: (
     threadId: string,
     action: ThreadAction,
-  ) => Effect.Effect<void, never, RuntimeContext>;
+  ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
   readonly rename: (threadId: string, title: string) => Effect.Effect<void, never, RuntimeContext>;
   /** What was written in a thread before entry `before`, the newest part of it. */
   readonly conversation: (
@@ -188,7 +236,11 @@ export interface Deps {
   readonly message: (
     to: string,
     text: string,
+    /** From the project chat: the owner asks about the thread's work, and it answers there. */
+    question: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Show a worker's answer in the project chat. A string is why it was not shown. */
+  readonly answerChat: (text: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly issues: Effect.Effect<ReadonlyArray<Issue>, never, RuntimeContext>;
   readonly createIssue: (
     draft: IssueDraft,
@@ -249,8 +301,19 @@ const WORK_TOOLS = [
   {
     name: "thread_list",
     description:
-      "List the threads of this project: id, title, state, pull request and the start of the last report.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "Find threads of this project, also the old resolved ones that your thread list leaves out. Gives id, title, state, pull request and the start of the last report, in pages. Search before you say that a thread does not exist, or start work that an old thread may have done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Words to find in the title, report, branch or pull request. Omit it to list all threads, the open ones first.",
+        },
+        page: { type: "number", description: "The page to read. The first is 1." },
+      },
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -277,6 +340,11 @@ const WORK_TOOLS = [
       properties: {
         title: { type: "string", description: "Sentence case, 3 to 6 words." },
         task: { type: "string" },
+        wait: {
+          type: "boolean",
+          description:
+            "True when your own task needs that thread's result. Do what does not depend on it, then end your turn with no report: its result comes as your next message. Never sleep or poll for it. Omit it for work that you only hand off.",
+        },
       },
       required: ["title", "task"],
       additionalProperties: false,
@@ -388,7 +456,7 @@ const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
 export const FETCH_TOOL = {
   name: "web_fetch",
   description:
-    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read the pages a search found: search summaries are short and can be out of date. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next.",
+    "Ask a question about one web page. A small model reads the page and answers from it. Use it to read a page that a search found, because a search summary can be incomplete or old. Open the page most likely to hold the whole answer first, such as the own site of the place, company or project; open two at once only when you cannot tell which is better. One page that answers for the right date is enough: then answer, with no more pages or searches to confirm it, unless sources disagree or a mistake would be costly. It opens the exact addresses that the owner, a search or a page you read gave you, and any address on the environment's allowed hosts; it refuses an address that you made up. Ask for everything you need from the page at once, with the links you may want next. When a page is refused or does not have the answer, open another one that the search found, or search again in other words. Only when that fails too, tell the owner what you could not confirm, and still give what the search said, with its date.",
   inputSchema: {
     type: "object",
     properties: {
@@ -403,10 +471,13 @@ export const FETCH_TOOL = {
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
-/** Tools that change nothing, and the agent's own report: never asked about. */
+/** Tools that change nothing, a review, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
   nameOf(Report.REPORT_TOOL),
+  // The project turned its review agents on: a run of them needs no other yes.
+  nameOf(ChangeTools.REVIEW_TOOL),
+  nameOf(ANSWER_TOOL.name),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
@@ -426,15 +497,18 @@ export const toolsFor = (caller: Caller) => {
 
   if (caller.kind === "chat") return [...web, ...CHAT_TOOLS];
 
+  const tools =
+    caller.reviews === true ? TOOLS : TOOLS.filter((tool) => tool.name !== ChangeTools.REVIEW_TOOL);
+
   return caller.kind === "worker"
     ? [
         ...web,
         Report.TOOL,
-        ...TOOLS,
-        ...GoalTools.WORKER_TOOLS,
+        ANSWER_TOOL,
+        ...tools,
         ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
       ]
-    : [...web, ...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
+    : [...web, ...tools, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
@@ -453,7 +527,10 @@ const Args = Schema.Struct({
   to: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
+  question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
+  query: Schema.optional(Schema.String),
+  page: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
   model: Schema.optional(Schema.String),
   effort: Schema.optional(Effort),
@@ -464,6 +541,7 @@ const Args = Schema.Struct({
   criteria: Schema.optional(Schema.Array(Schema.String)),
   blockedBy: Schema.optional(Schema.Array(Schema.Int)),
   goal: Schema.optional(Schema.Boolean),
+  wait: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -500,7 +578,7 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
         ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
         ...changesOf(thread).map((change) =>
           change.url === null
-            ? `Change request to ${change.repository}: ${change.state}`
+            ? `Change request ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}: ${change.state}`
             : `Pull request: ${change.url} (${change.state})`,
         ),
         thread.report === null
@@ -532,12 +610,22 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
 
-    const wanted: Wanted = fromChat ? { model: named(args.model), effort: args.effort } : {};
+    const wanted: Wanted = fromChat
+      ? { model: named(args.model), effort: args.effort }
+      : { wait: args.wait === true };
+
     const started = yield* deps.start(title, task, wanted);
+
+    const next =
+      wanted.wait !== true
+        ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
+        : started.ok && started.noWait !== undefined
+          ? `Its result does not come back to you: ${started.noWait}`
+          : "Its result comes to you as your next message. Do what does not depend on it, then end your turn with no report. Do not poll it.";
 
     return started.ok
       ? ok(
-          `Started the thread "${started.title}" (id ${started.id}). It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn.`,
+          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}. ${next}`,
         )
       : fail(`No thread was started: ${started.reason}`);
   });
@@ -561,6 +649,12 @@ const DONE: Record<ThreadAction, string> = {
   reopen: "open again",
 };
 
+/** A stop ends the running turn only. A message that waits starts the next one at once. */
+export const goesOn = (waiting: ReadonlyArray<string>) =>
+  waiting.length === 0
+    ? ""
+    : ` But it goes on now with what waited there: ${waiting.map((text) => `"${text.trim().replaceAll(/\s+/g, " ").slice(0, 200)}"`).join(", ")}. For a pause, stop it again.`;
+
 const updateThread = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const id = (args.threadId ?? "").trim();
@@ -580,7 +674,7 @@ const updateThread = (deps: Deps, args: Args) =>
 
     if (title !== undefined) yield* deps.rename(thread.id, title);
 
-    if (action !== undefined && same === null) yield* deps.act(thread.id, action);
+    const waiting = action !== undefined && same === null ? yield* deps.act(thread.id, action) : [];
 
     return ok(
       [
@@ -589,7 +683,7 @@ const updateThread = (deps: Deps, args: Args) =>
           ? []
           : [
               same === null
-                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.`
+                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.${goesOn(waiting)}`
                 : `Nothing to ${action}: ${same}.`,
             ]),
       ].join(" "),
@@ -826,7 +920,7 @@ const updateIssue = (deps: Deps, wanted: number, args: Args) =>
   });
 
 /** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
+export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =>
   Effect.gen(function* (): Effect.fn.Return<ChangeTools.Result, never, RuntimeContext> {
     const tool = toolsFor(caller).find((item) => item.name === call.name);
 
@@ -842,7 +936,9 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
       if (Option.isNone(given)) return fail(WRONG_ARGS);
 
-      return ok(yield* deps.readPage(given.value.url, given.value.question));
+      const read = yield* deps.readPage(given.value.url, given.value.question);
+
+      return read.startsWith("Fetch failed:") ? fail(read) : ok(read);
     }
 
     if (call.name === ReviewAgents.SUBMIT_TOOL) {
@@ -873,7 +969,7 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.report(given.value);
 
       return problem === null
-        ? ok("The report is saved. End your turn with your final message.")
+        ? ok("The report is saved, and the owner sees it. End your turn with no more text.")
         : fail(problem);
     }
 
@@ -922,12 +1018,18 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
     const args = decoded.value;
 
     if (call.name === "thread_list") {
-      const lines = (yield* deps.threads).map(
-        (thread) =>
-          `${threadLine(thread)}${thread.id === caller.threadId ? " (this thread)" : thread.kind === "orchestrator" ? ' (the project chat, also "project")' : ""}`,
-      );
+      const threads = yield* deps.threads;
+      const chat = threads.find(({ kind }) => kind === "orchestrator")?.id;
 
-      return ok(lines.join("\n"));
+      return ok(
+        threadPage(threads, args.query ?? "", args.page ?? 1, (id) =>
+          id === caller.threadId
+            ? " (this thread)"
+            : id === chat
+              ? ' (the project chat, also "project")'
+              : "",
+        ),
+      );
     }
 
     if (call.name === "thread_read")
@@ -945,9 +1047,24 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
       if (text === "" && !fromChat) return fail("Give text.");
 
-      const refused = yield* deps.message(args.to ?? "", text);
+      const question = fromChat && args.question === true;
+      const refused = yield* deps.message(args.to ?? "", text, question);
 
-      return refused === null ? ok("Sent.") : fail(`Not sent: ${refused}`);
+      if (refused !== null) return fail(`Not sent: ${refused}`);
+
+      return ok(question ? "Sent. The thread answers in this chat itself." : "Sent.");
+    }
+
+    if (call.name === ANSWER_TOOL.name) {
+      const text = (args.text ?? "").trim();
+
+      if (text === "") return fail("Give text.");
+
+      const refused = yield* deps.answerChat(text);
+
+      return refused === null
+        ? ok("Shown in the project chat. Go on with your work, if you had any.")
+        : fail(`Not shown: ${refused}`);
     }
 
     const wanted = (args.repository ?? "").trim();
@@ -983,58 +1100,13 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       : fail(`No thread was started: ${started.reason}`);
   });
 
-const answer = (deps: Deps, caller: Caller, request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const reply = { jsonrpc: "2.0" as const, id: request.id };
-
-    if (request.method === "initialize")
-      return {
-        ...reply,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-project", version: "1.0.0" },
-        },
-      };
-
-    if (request.method === "ping") return { ...reply, result: {} };
-
-    if (request.method === "tools/list") return { ...reply, result: { tools: toolsFor(caller) } };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, caller, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      const said = { content: [{ type: "text", text: result.text }], isError: result.isError };
-
-      return {
-        ...reply,
-        result:
-          result.structured === undefined
-            ? said
-            : { ...said, structuredContent: result.structured },
-      };
-    }
-
-    return {
-      ...reply,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, caller: Caller, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, caller, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, caller, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, caller: Caller, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-project",
+      tools: Effect.sync(() => RareTools.marked(PROJECT_SERVER, toolsFor(caller), caller.kind)),
+      call: (call) => callTool(deps, caller, call),
+    },
+    body,
+  );

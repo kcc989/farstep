@@ -9,9 +9,11 @@ With no setup, a container has Debian, Node 22, npm, Python 3, git, the GitHub C
 
 ## Workspace size
 
-Each container has 1/2 vCPU, 4 GB of memory and 8 GB of disk by default. Choose a larger **Workspace size** if builds are slow or run out of memory or disk. Larger containers cost more: see [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/).
+Each container has 4 vCPU, 4 GB of memory and 8 GB of disk by default. Choose a **Workspace size** with more memory or disk if builds run out of them. Larger containers cost more: see [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/).
 
-A container that runs keeps its size until it stops, 15 minutes after its last use. If you choose a smaller size, a thread whose saved files do not fit keeps a larger one.
+A project chat runs no builds or tests, so with the default size its container has 2 GB of memory.
+
+A container that runs keeps its size until it stops, 5 minutes after its last use, or 2 minutes after a review. If you choose a smaller size, a thread whose saved files do not fit keeps a larger one.
 
 ## Setup script
 
@@ -23,6 +25,14 @@ pnpm install
 ```
 
 Farstep caches what the script installs for two days, if the script ends within five minutes. New containers then start with everything in place and skip the script. A change to the script or to a lockfile builds the cache again. Press **Rebuild** to do it yourself.
+
+## Ready workspace
+
+Farstep also prepares a workspace for each project, with the code on the default branch and the result of the setup script. A new thread starts from it and fetches only what is new. The first thread of a project starts without it.
+
+With no setup script, Farstep installs what your lockfiles say, for npm, pnpm, Yarn, Bun, Cargo and uv. To turn that off, use a setup script that does nothing, such as `true`.
+
+Farstep makes a new one once a day while you start threads, and when a lockfile, the setup script or the repositories change. That uses a container for a few minutes.
 
 ## Environment variables
 
@@ -71,4 +81,6 @@ It cannot open an address that it made up, because such an address could carry d
 
 ### When a host is blocked
 
-The agent sees which host was refused. You get a card in the chat with the name of the host: press **Apply** to add it to the environment, or **Dismiss**. Farstep asks once for each host. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too.
+The agent sees which host was refused. Most of the time it goes on without the host, and you hear nothing. When the work cannot be finished without it, the agent asks you with one card for all the hosts that it needs. The card has the agent's reason, and says who each address belongs to, if Farstep knows. **Allow** adds the hosts to the environment. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too. To take a host away again, remove it under **Allowed hosts**.
+
+Agents read the logs and artifacts of GitHub Actions with no card.

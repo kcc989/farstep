@@ -1,21 +1,19 @@
 import * as Schema from "effect/Schema";
 
-/** One shadow record for the System One eval set: both answers and their latency. */
-export const ShadowRecord = Schema.Struct({
-  kind: Schema.Literals(["extract", "decide"]),
-  at: Schema.Number,
-  input: Schema.String,
-  baseline: Schema.Json,
-  systemOne: Schema.NullOr(Schema.Json),
-  systemOneError: Schema.NullOr(Schema.String),
-  systemOneMs: Schema.Number,
-  adopted: Schema.Boolean,
-  /** Filled in when the owner labels the example. */
-  label: Schema.NullOr(Schema.Json),
+/** What a small model can decide in place of an agent's turn (docs/system-one.md). */
+export const FastPart = Schema.Literals([
+  /** Where a message of the project chat goes. */
+  "routes",
+  /** The result of a turn that ended with no report. */
+  "results",
+]);
+
+export type FastPart = typeof FastPart.Type;
+
+/** Whether a small model decides each part. */
+export const FastDecisions = Schema.Struct({
+  routes: Schema.Boolean,
+  results: Schema.Boolean,
 });
 
-export type ShadowRecord = typeof ShadowRecord.Type;
-
-export const ShadowEntry = Schema.Struct({ key: Schema.String, record: ShadowRecord });
-
-export type ShadowEntry = typeof ShadowEntry.Type;
+export type FastDecisions = typeof FastDecisions.Type;

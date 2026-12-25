@@ -74,7 +74,7 @@ const CliRun = Schema.Struct({
   answered: Schema.Boolean,
 });
 
-const PROVIDER_CLI: Record<Provider, string> = {
+export const PROVIDER_CLI: Record<Provider, string> = {
   "claude-subscription": "Claude",
   "codex-subscription": "ChatGPT",
   "antigravity-subscription": "Antigravity",
@@ -253,12 +253,51 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
       const startBox = (provider: Provider) =>
         startLock.withPermits(1)(
           Effect.gen(function* () {
-            return yield* Box.start(box, {
-              egress: yield* egressFor(provider),
-              mcp: yield* mcpNone,
-            });
+            return yield* Box.start(
+              box,
+              { egress: yield* egressFor(provider), mcp: yield* mcpNone },
+              "sign-in",
+            );
           }),
         );
+
+      /** Reads of a plan (its usage, its models) that run in the box now. */
+      let reads = 0;
+
+      /**
+       * Stop the box when neither a sign-in nor a read uses it. Every turn on this credential
+       * keeps this object awake, so the platform's own idle timer might never end.
+       */
+      const dropUnused = startLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            if (reads > 0 || !(yield* box.running)) return;
+
+            const ready = yield* Ref.get(prestarted);
+
+            // A sign-in that waits for Connect.
+            if (Option.isSome(ready) && (yield* usable(ready.value, ready.value.provider))) return;
+
+            if (yield* Deferred.isDone((yield* Ref.get(active)).ended)) yield* box.destroy();
+          }),
+        )
+        .pipe(Effect.ignore);
+
+      /** Run a read that needs the box, and stop the box after it. */
+      const readInBox = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          reads++;
+
+          return read.pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                reads--;
+
+                return dropUnused;
+              }),
+            ),
+          );
+        });
 
       const cliSignIn = (
         inputs: Queue.Queue<string>,
@@ -989,7 +1028,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
           if (!refresh && cached !== null && Date.now() - cached.checkedAt < usageFresh(provider))
             return result(cached, null);
 
-          return yield* readUsage(provider).pipe(
+          const fresh = readUsage(provider);
+
+          return yield* (provider === "antigravity-subscription" ? readInBox(fresh) : fresh).pipe(
             Effect.flatMap((read) =>
               Effect.gen(function* () {
                 const reading: UsageReading = {
@@ -1154,10 +1195,35 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                   AuthStep.guards.Done(made) ? Ref.set(finished, true) : Effect.void,
                 ),
                 // Its end (Done, Failed, or the page closed) lets the next warm start a CLI.
-                Stream.ensuring(Deferred.succeed(ended, undefined).pipe(Effect.andThen(warmNext))),
+                Stream.ensuring(
+                  Deferred.succeed(ended, undefined).pipe(
+                    Effect.andThen(warmNext),
+                    // The list of Antigravity's models is read next, and stops the box then.
+                    Effect.andThen(
+                      provider === "antigravity-subscription" ? Effect.void : dropUnused,
+                    ),
+                  ),
+                ),
               );
             }),
           ),
+
+        /** The credential is deleted: end its sign-ins and stop their container. */
+        stop: () =>
+          Effect.gen(function* () {
+            const ready = yield* Ref.getAndSet(prestarted, Option.none());
+
+            // In place of the sign-in on screen, so that its end starts no other one ahead.
+            const shown = yield* Ref.getAndSet(active, {
+              inputs: yield* Queue.unbounded<string>(),
+              ended: idle,
+            });
+
+            if (Option.isSome(ready)) yield* Deferred.succeed(ready.value.ended, undefined);
+
+            yield* Deferred.succeed(shown.ended, undefined);
+            yield* startLock.withPermits(1)(box.destroy()).pipe(Effect.ignore);
+          }),
 
         /** A pasted code, token or key goes only to the current sign-in. */
         input: (text: string) =>
@@ -1191,7 +1257,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
               }),
 
         /** The models `agy models` lists for this Antigravity credential. */
-        agyModels: () => agyModels,
+        agyModels: () => readInBox(agyModels),
 
         /** How much of this plan is left. Cached for a few minutes unless refresh. */
         planUsage: (refresh: boolean) => planUsage(refresh),

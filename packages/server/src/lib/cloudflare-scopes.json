@@ -1,0 +1,40 @@
+{
+  "base": [
+    "user-details.read",
+    "memberships.read",
+    "account-settings.read",
+    "workers-scripts.read",
+    "workers-scripts.write",
+    "workers-scripts.bind",
+    "containers.read",
+    "containers.write",
+    "secrets-store.read",
+    "secrets-store.write",
+    "workers-r2.read",
+    "workers-r2.write",
+    "artifacts.read",
+    "artifacts.write",
+    "aig.read",
+    "aig.write",
+    "zone.read",
+    "dns.read",
+    "dns.write",
+    "workers-routes.read",
+    "workers-routes.write",
+    "access.read",
+    "access.write"
+  ],
+  "cost": ["account_api_tokens:create", "account-analytics.read"],
+  "deploys": [
+    "account_api_tokens:create",
+    "workers-kv-storage.read",
+    "workers-kv-storage.write",
+    "d1.read",
+    "d1.write",
+    "queues.read",
+    "queues.write",
+    "workers-observability.read",
+    "workers-observability.write",
+    "workers-observability-telemetry.write"
+  ]
+}

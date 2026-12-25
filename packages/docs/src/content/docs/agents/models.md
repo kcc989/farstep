@@ -19,7 +19,7 @@ All of them can chat, work on code, use [skills](/agents/skills/) and search the
 
 - **Chats start faster** on ChatGPT, OpenRouter and Anthropic API, because a plain chat does not need a container. Claude and Antigravity start one.
 - **[Plugins](/agents/skills/#plugins)** work on Claude only.
-- **[Agent controls](/agents/controls/)** are only partly enforced on Antigravity. They apply to MCP tools. Its CLI has no setting for its own tools or effort, so Farstep asks the model to follow those.
+- **[Agent controls](/agents/controls/)** apply to every provider. The effort setting does not: Antigravity's CLI has no setting for it that Farstep uses.
 - **Chat titles, side questions and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
 - **Voice input** uses OpenRouter.
 
@@ -62,6 +62,17 @@ The list starts with the newest models that your sign-ins offer, such as the new
 | A project's chat    | **Project settings > General > Orchestrator model** |
 | One thread          | The picker below its message box                    |
 
+In a project's chat you can also name the model for a new thread, such as "start a Fable thread" or "redo the UI with Neon". A short name means the first model in your list that fits it. If none fits, it means the newest one that your sign-ins can run. If the name is not clear, the chat asks you.
+
 **Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
+
+## Let a small model take clear decisions
+
+**Settings > Models > Fast decisions** has two parts. Both are on, and you can turn each one off.
+
+- **Send clear messages straight to their thread**: in a project chat, a small model decides in less than a second where a clear message goes. The project chat still answers all that is not clear.
+- **Read the result when an agent gives no report**: the thread does not stop to ask you if the agent's last message is clear.
+
+Shared projects do not use this.
 
 To see what is left on each plan, open [Usage](/deploy/usage/).

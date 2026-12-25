@@ -98,7 +98,7 @@ fn link_row(p: &Palette, sheet: &ShareSheet) -> Option<El> {
                     .min_w(0.0)
                     .h(38.0)
                     .px(12.0)
-                    .radius(10.0)
+                    .radius(tokens::RADIUS_BUTTON)
                     .fill(p.sunken.c())
                     .border(1.0, p.line.c())
                     .placeholder("Web app address, https://…", p.ink3.c())
@@ -112,13 +112,14 @@ fn link_row(p: &Palette, sheet: &ShareSheet) -> Option<El> {
 
 pub fn sheet(s: &State, p: &Palette) -> Option<El> {
     let sheet = s.share.as_ref()?;
+    let title = if sheet.of.is_some() { "Public link" } else { "Share or export" };
     let mut body = col()
         .w(460.0)
         .padding(24.0)
         .gap(12.0)
-        .radius(20.0)
+        .radius(tokens::RADIUS_WINDOW)
         .fill(p.sheet.c())
-        .child(label("Share or export", sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
         .child(label(ABOUT, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap());
     if sheet.loading {
         body = body.child(label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()));
@@ -138,7 +139,7 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
                 .w_full()
                 .gap(4.0)
                 .items_center()
-                .child(label(meta, sans(12.5, 18.75, 400.0), p.ink3.c()).shrink())
+                .child(label(meta, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink())
                 .child(el().grow(1.0))
                 .child(quiet_button(p, "Update to now").key("share-update").on_press(make_share_link))
                 .child(
@@ -154,7 +155,7 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
                 ),
         );
     }
-    body = body.child(
+    let export = sheet.of.is_none().then(|| {
         row()
             .w_full()
             .pt(12.0)
@@ -162,13 +163,14 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
             .items_center()
             .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
             .border_layout()
-            .child(label("Export", sans(12.5, 18.75, 600.0), p.ink2.c()).grow(1.0))
+            .child(label("Export", sans(tokens::TYPE_META, 18.75, 600.0), p.ink2.c()).grow(1.0))
             .child(export_button(p, "Markdown", "export-md", Format::Markdown(Detail::Messages)))
             .child(export_button(p, "Markdown with tools", "export-full", Format::Markdown(Detail::Full)))
-            .child(export_button(p, "JSON", "export-json", Format::Json)),
-    );
+            .child(export_button(p, "JSON", "export-json", Format::Json))
+    });
+    body = body.children(export);
     if let Some(notice) = &sheet.notice {
-        body = body.child(label(notice, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap());
+        body = body.child(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap());
     }
     let panel = elevate(body, p.e2).key("share-sheet").modal(true, |s: &mut State| s.share = None);
     Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(p.scrim.c()).child(panel))

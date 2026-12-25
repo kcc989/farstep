@@ -35,6 +35,8 @@ export const COMMON_EFFORTS: ReadonlyArray<Effort> = ["low", "medium", "high"];
 export const Controls = Schema.Struct({
   effort: Schema.optionalKey(Effort),
   webSearch: Schema.optionalKey(Schema.Boolean),
+  /** Go on by itself when the usage limit that stopped the agent resets. */
+  goOn: Schema.optionalKey(Schema.Boolean),
   /** All skills on or off. */
   skills: Schema.optionalKey(Schema.Boolean),
   /** One skill on or off, by name. */
@@ -64,6 +66,7 @@ export interface EffectiveControls {
   /** Null: the default, which is medium, or the vendor's own in its CLI. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
+  readonly goOn: boolean;
   readonly skills: boolean;
   readonly skill: Readonly<Record<string, boolean>>;
   readonly servers: Readonly<Record<string, boolean>>;
@@ -98,13 +101,14 @@ export const WORKFLOW_PUSH = "mcp__project__workflow_push";
 
 /**
  * Tools the owner is asked about each time, whatever the controls say: a merge, a time to
- * merge without a question, and a change of the project's settings. There is no "allow in this chat" for them.
+ * merge without a question, a change of the project's settings, and an address for its network access. There is no "allow in this chat" for them.
  */
 export const ALWAYS_ASKED_LABELS = new Map([
   [WORKFLOW_PUSH, "Push a change to GitHub workflow files"],
   ["mcp__project__change_merge", "Merge this change"],
   ["mcp__project__merge_grant", "Merge finished changes without asking"],
   ["mcp__project__settings_update", "Change the project's settings"],
+  ["mcp__project__network_request", "Allow a blocked address"],
 ]);
 
 export const ALWAYS_ASKED: ReadonlyArray<string> = [...ALWAYS_ASKED_LABELS.keys()];
@@ -114,11 +118,21 @@ export type BuiltinTool = keyof typeof TOOL_KEYS;
 export const DEFAULT_CONTROLS: EffectiveControls = {
   effort: null,
   webSearch: true,
+  goOn: true,
   skills: true,
   skill: {},
   servers: {},
   rules: {},
 };
+
+/** Searching and reading pages are one thing to a person. */
+export const WEB_KEYS: ReadonlyArray<string> = ["web_search", "web_fetch"];
+
+/** The rules without an "off" for the web: a layer that turns the web on wins over one below. */
+const webOn = (rules: EffectiveControls["rules"]) =>
+  Object.fromEntries(
+    Object.entries(rules).filter(([key, rule]) => rule !== "deny" || !WEB_KEYS.includes(key)),
+  );
 
 /** Add the layers up, lowest first. Null layers are skipped. */
 export const resolveControls = (
@@ -131,10 +145,11 @@ export const resolveControls = (
         : {
             effort: layer.effort ?? acc.effort,
             webSearch: layer.webSearch ?? acc.webSearch,
+            goOn: layer.goOn ?? acc.goOn,
             skills: layer.skills ?? acc.skills,
             skill: { ...acc.skill, ...layer.skill },
             servers: { ...acc.servers, ...layer.servers },
-            rules: { ...acc.rules, ...layer.rules },
+            rules: { ...(layer.webSearch === true ? webOn(acc.rules) : acc.rules), ...layer.rules },
           },
     DEFAULT_CONTROLS,
   );
@@ -165,6 +180,7 @@ const patchValue = <V>(base: V | undefined, change: V | null | undefined) => {
 export const patchControls = (layer: Controls, patch: ControlsPatch): Controls => {
   const effort = patchValue(layer.effort, patch.effort);
   const webSearch = patchValue(layer.webSearch, patch.webSearch);
+  const goOn = patchValue(layer.goOn, patch.goOn);
   const skills = patchValue(layer.skills, patch.skills);
   const skill = patchRecord(layer.skill, patch.skill);
   const servers = patchRecord(layer.servers, patch.servers);
@@ -175,6 +191,8 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
   if (effort !== undefined) out.effort = effort;
 
   if (webSearch !== undefined) out.webSearch = webSearch;
+
+  if (goOn !== undefined) out.goOn = goOn;
 
   if (skills !== undefined) out.skills = skills;
 
@@ -191,6 +209,7 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
 export const ControlsPatch = Schema.Struct({
   effort: Schema.optionalKey(Schema.NullOr(Effort)),
   webSearch: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  goOn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   skills: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   skill: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
   servers: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.Boolean))),
@@ -219,6 +238,26 @@ export const ruleFor = (controls: EffectiveControls, key: string): ToolRule | nu
 
   return server === undefined ? null : (controls.rules[server] ?? null);
 };
+
+/**
+ * What one layer says about the web: a rule, "mixed" for two different ones, or null when it says
+ * nothing. A layer can hold a switch, a rule for each tool, or all three, so read it only here.
+ */
+export const webRuleOf = (layer: Controls): ToolRule | "mixed" | null => {
+  if (layer.webSearch === false) return "deny";
+
+  const [search, fetch] = WEB_KEYS.map((key) => layer.rules?.[key]);
+
+  if (search !== fetch) return "mixed";
+
+  return search ?? (layer.webSearch === true ? "allow" : null);
+};
+
+/** Sets the web rule of one layer, so that it wins over the layers below. Null takes it away. */
+export const webPatch = (rule: ToolRule | null): ControlsPatch => ({
+  webSearch: rule === null ? null : rule !== "deny",
+  rules: Object.fromEntries(WEB_KEYS.map((key) => [key, rule])),
+});
 
 /** The tool name of a plan in chats from before plan mode was removed. */
 export const PLAN_KEY = "plan";

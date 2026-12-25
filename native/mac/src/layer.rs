@@ -1,13 +1,14 @@
 //! What stands over the app for a moment: search, a side question, the list of keys, and the
-//! menu actions of a chat (`Search.ts`, `asideSheet`, `Keys.ts`, `Sidebar.ts`).
+//! menu actions of a chat (`Search.ts`, `asideSheet`, `Sidebar.ts`).
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
 use crate::app::{Route, State, Update, report, thread_on_show};
 use crate::beside::go;
 use crate::generated::contract::{
-    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, Project, ProjectHue, ProjectIcon,
-    ProjectKind, SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
+    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue,
+    ProjectIcon, ProjectKind, SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadSummary, UpdateProject,
+    UpdateProjectPayload,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +23,6 @@ pub enum Layer {
         question: TextEdit,
         answer: Answer,
     },
-    Keys,
     NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
     Delete(String, String),
@@ -34,6 +34,8 @@ pub enum Layer {
     },
     /// The icon and color of a project, by id.
     Look(String),
+    /// A file of a message.
+    File(Box<crate::preview::Preview>),
 }
 
 /// How far a side question is.
@@ -57,7 +59,7 @@ pub enum Mark {
 
 pub struct Found {
     pub label: String,
-    pub meta: &'static str,
+    pub meta: String,
     pub mark: Mark,
     /// The page it opens; `None` is the New project dialog.
     pub route: Option<Route>,
@@ -65,23 +67,41 @@ pub struct Found {
 
 const RESULT_LIMIT: usize = 12;
 
+/// Threads leave room for the projects and pages that match too.
+const THREAD_LIMIT: usize = 8;
+
 /// Threads, then this project's pages, then chats and projects that match (`resultsOf`).
 pub fn results(s: &State, query: &str) -> Vec<Found> {
     let query = query.trim().to_lowercase();
     let is_chat = |kind: &Option<Option<ProjectKind>>| *kind == Some(Some(ProjectKind::Conversation));
     let current = s.data.project.as_ref();
-    let mut threads: Vec<_> = s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker).collect();
+    let here = current.map(|project| project.id.as_str());
+    let is_worker = |thread: &&ThreadSummary| thread.kind == ThreadKind::Worker;
+    // With no words yet: the threads of the open project. Then those of all, its own first.
+    let mut threads: Vec<_> = s.data.threads.iter().filter(is_worker).collect();
     threads.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
-    let threads = threads.into_iter().map(|thread| Found {
-        label: thread.title.clone(),
-        meta: crate::ui::thread::state_label(thread.state),
-        mark: Mark::Thread(thread.state, thread.reauth_url.is_some()),
-        route: Some(Route::Thread(thread.project_id.clone(), thread.id.clone())),
+    if !query.is_empty() {
+        let is_elsewhere = |thread: &&ThreadSummary| Some(thread.project_id.as_str()) != here;
+        let mut others: Vec<_> = s.data.all_threads.iter().filter(is_worker).filter(is_elsewhere).collect();
+        others.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
+        threads.extend(others);
+    }
+    let threads = threads.into_iter().filter(|thread| thread.title.to_lowercase().contains(&query));
+    let threads = threads.take(THREAD_LIMIT).map(|thread| {
+        let state = crate::ui::thread::state_label(thread.state);
+        let mut projects = s.data.projects.iter().filter(|project| Some(project.id.as_str()) != here);
+        let elsewhere = projects.find(|project| project.id == thread.project_id);
+        Found {
+            label: thread.title.clone(),
+            meta: elsewhere.map_or_else(|| state.to_owned(), |project| format!("{} · {state}", project.name)),
+            mark: Mark::Thread(thread.state, thread.reauth_url.is_some()),
+            route: Some(Route::Thread(thread.project_id.clone(), thread.id.clone())),
+        }
     });
     let pages = current.filter(|project| !is_chat(&project.kind)).map(|project| {
         let page = |label: String, mark, route: fn(String) -> Route| Found {
             label,
-            meta: "Page",
+            meta: "Page".into(),
             mark,
             route: Some(route(project.id.clone())),
         };
@@ -90,16 +110,15 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
             page("Project settings".into(), Mark::Gear, Route::ProjectSettings),
         ]
     });
-    let here = current.map(|project| project.id.as_str());
     let projects = s.data.projects.iter().filter(|project| Some(project.id.as_str()) != here).map(|project| Found {
         label: project.name.clone(),
-        meta: if is_chat(&project.kind) { "Chat" } else { "Project" },
+        meta: if is_chat(&project.kind) { "Chat" } else { "Project" }.into(),
         mark: Mark::Chat,
         route: Some(Route::Project(project.id.clone())),
     });
     let credentials =
-        Found { label: "Model accounts".into(), meta: "Settings", mark: Mark::Key, route: Some(Route::Models) };
-    let new_project = Found { label: "New project".into(), meta: "Action", mark: Mark::Plus, route: None };
+        Found { label: "Model accounts".into(), meta: "Settings".into(), mark: Mark::Key, route: Some(Route::Models) };
+    let new_project = Found { label: "New project".into(), meta: "Action".into(), mark: Mark::Plus, route: None };
     threads
         .chain(pages.into_iter().flatten())
         .chain(projects)
@@ -112,6 +131,8 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
 pub fn open_search(s: &mut State, tx: &mut Tx) {
     s.layer = Some(Layer::Search { query: TextEdit::default(), marked: Default::default() });
     tx.focus("search", false);
+    // A deployment from before this call finds the threads of the open project, as it did.
+    report(s, "", |client| Ok(client.call::<ListAllThreads>(&()).ok().map(Update::AllThreads)));
 }
 
 pub fn open_aside(s: &mut State, tx: &mut Tx) {
@@ -259,10 +280,7 @@ pub fn add_deployment(s: &mut State, tx: &mut Tx) {
 /// lists others.
 pub fn leave_deployment(s: &mut State, id: Option<String>) {
     s.layer = None;
-    // The last one: Account says that it is signed out, and how to sign in again.
-    if s.deployments.len() < 2 {
-        go(s, Route::Account);
-    }
+    // After the last one the page says that the Mac is signed out, and how to sign in again.
     crate::deployments::sign_out(s, id);
     if s.deployments.len() > 1 {
         s.layer = Some(Layer::User { leaving: None });

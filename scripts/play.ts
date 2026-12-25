@@ -33,6 +33,7 @@ import {
 } from "./play/faults.ts";
 import { env, github, issuesOf } from "./play/github.ts";
 import { type Tool, ask, spent } from "./play/model.ts";
+import { isPrivate } from "./play/private.ts";
 import { type Found, type Played, explore, play } from "./play/player.ts";
 
 const OUT = "test-results";
@@ -89,6 +90,9 @@ const each = async <A, B>(items: ReadonlyArray<A>, work: (item: A) => Promise<B>
 
 /* ---------- Plays ---------- */
 
+const WITHHELD =
+  "It may be about security, so it is not shown here. Play it at your desk (docs/scenarios.md).";
+
 const playTwice = async (
   browser: Awaited<ReturnType<typeof openBrowser>>,
   scenario: Scenario,
@@ -110,6 +114,27 @@ const playTwice = async (
 
   const last = plays.at(-1);
   const result = verdict(plays.map((one) => one.result));
+
+  const reports = plays.map(({ saw, errors: seen }) => [saw, ...seen].join("\n")).join("\n\n");
+
+  if (result !== "passed" && (await isPrivate(`# ${scenario.title}\n\n${reports}`))) {
+    // The words of the repository and its issues are public already. Those of a search are not.
+    const isNew = from === "search";
+    const title = isNew ? "Something that the search found" : scenario.title;
+
+    console.log(`withheld  ${title}. ${WITHHELD}`);
+
+    return {
+      id: isNew ? "found/withheld" : scenario.id,
+      title,
+      text: isNew ? "" : scenario.text,
+      result: "withheld",
+      saw: WITHHELD,
+      steps: [],
+      errors: [],
+      from,
+    };
+  }
 
   if (last?.picture && result !== "passed")
     writeFileSync(`${OUT}/${scenario.id.replaceAll("/", "-")}.jpg`, last.picture);
@@ -182,7 +207,7 @@ const scenarios = async (words: string) => {
 
     save("scenarios", results);
 
-    const failed = results.filter(({ result }) => result === "failed");
+    const failed = results.filter(({ result }) => result === "failed" || result === "withheld");
 
     if (failed.length > 0)
       throw new Error(`Failed: ${failed.map(({ title }) => title).join("; ")}`);
@@ -264,6 +289,14 @@ const search = async (given: string) => {
           page,
           issues.map(({ title }) => title),
         );
+
+        const told = [tried, ...faults.map(({ title, saw }) => `${title}: ${saw}`)].join("\n");
+
+        if (await isPrivate(told)) {
+          console.log(`${name}: ${WITHHELD}`);
+
+          return [];
+        }
 
         console.log(`${name}: ${tried}`);
 

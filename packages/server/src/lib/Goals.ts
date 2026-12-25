@@ -29,6 +29,8 @@ export const Stored = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   /** Who started it, in a shared project. */
   author: Schema.optional(Author),
+  /** A person allowed its finished changes to merge without a question. */
+  merges: Schema.optional(Schema.Struct({ by: Schema.NullOr(Author), at: Schema.Number })),
   /** What the planner has to look at next. Null: nothing. */
   replan: Schema.NullOr(Schema.String),
   planning: Schema.NullOr(Schema.Struct({ requestId: Schema.String, at: Schema.Number })),
@@ -192,34 +194,41 @@ const threadPhase = (thread: ThreadSummary): "running" | "waiting" | "stuck" | "
   return thread.report.outcome === "done" ? "finished" : "stuck";
 };
 
-/** GitHub tells of a merge with a webhook, which can come after the thread closed. */
-const MERGE_NEWS_MS = 2 * 60_000;
+/** Whether someone closed one of its pull requests without a merge. */
+const isClosed = (thread: ThreadSummary) =>
+  changesOf(thread).some((change) => change.state === "closed");
+
+/** Whether all that it made is merged. */
+const isMerged = (thread: ThreadSummary) => {
+  const changes = changesOf(thread);
+
+  return changes.length > 0 && changes.every((change) => change.state === "merged");
+};
 
 const phaseOf = (
   goal: Stored,
   issue: Issue,
   thread: ThreadSummary | undefined,
   all: ReadonlyArray<Issue>,
-  now: number,
 ): GoalPhase | "finished" => {
   if (issue.state === "closed") return "done";
 
   if (issue.threadId === null || goal.again.includes(issue.id))
     return waitsFor(issue, all).length > 0 ? "blocked" : "ready";
 
-  if (
-    thread?.state === "Resolved" &&
-    changesOf(thread).some((change) => change.url !== null) &&
-    now - thread.updatedAt < MERGE_NEWS_MS
-  )
-    return "running";
+  if (thread?.state === "Resolved" && isMerged(thread)) return "finished";
 
   // Someone put the work away without a merge: that says something, so it does not start again.
   if (thread === undefined || thread.state === "Resolved") return "stuck";
 
   const phase = threadPhase(thread);
 
-  return phase === "finished" && hasOpenChange(thread) ? "review" : phase;
+  if (phase !== "finished") return phase;
+
+  if (hasOpenChange(thread)) return "review";
+
+  // Someone closed the pull request without a merge: the work is not in.
+  return isClosed(thread) ? "stuck" : phase;
 };
 
 interface Placed {
@@ -232,12 +241,11 @@ const place = (
   goal: Stored,
   issues: ReadonlyArray<Issue>,
   threads: ReadonlyArray<ThreadSummary>,
-  now: number,
 ): ReadonlyArray<Placed> =>
   issuesOf(goal, issues).map((issue) => {
     const thread = threads.find((item) => item.id === issue.threadId);
 
-    return { issue, thread, phase: phaseOf(goal, issue, thread, issues, now) };
+    return { issue, thread, phase: phaseOf(goal, issue, thread, issues) };
   });
 
 /* ---------- what it used ---------- */
@@ -272,7 +280,7 @@ export const clocked = (
   const busy =
     goal.planning !== null ||
     checkPhase(goal, threads) === "running" ||
-    place(goal, issues, threads, now).some((item) => item.phase === "running");
+    place(goal, issues, threads).some((item) => item.phase === "running");
 
   if (busy) return goal.busySince === null ? { ...goal, busySince: now } : goal;
 
@@ -294,7 +302,7 @@ export const Step = Schema.TaggedUnion({
   Wait: {},
   /** The planner's turn is over, though nobody said so. */
   PlanningLost: {},
-  /** Its thread is done and has nothing to merge. */
+  /** Its thread is done, and nothing of it waits for a merge. */
   Close: { issueId: Schema.String },
   Start: { issueId: Schema.String },
   Plan: { text: Schema.String, failures: Stored.fields.failures },
@@ -321,6 +329,9 @@ const failureText = ({ issue, thread }: Placed) => {
   if (thread === undefined || thread.state === "Resolved")
     return `- ${name}: its thread was closed without a merge.`;
 
+  if (thread.report?.outcome === "done" && isClosed(thread))
+    return `- ${name} (thread ${thread.id}): its pull request was closed without a merge.`;
+
   const said = thread.report?.failureCause ?? thread.report?.summary ?? "";
 
   return `- ${name} (thread ${thread.id}): ${thread.report?.missing === true ? "no report" : (thread.report?.outcome ?? "stopped")}. ${said.replaceAll(/\s+/g, " ").slice(0, 600)}`;
@@ -341,7 +352,7 @@ export const next = (
   const pause = (reason: string, failures = goal.failures) =>
     Step.cases.Pause.make({ reason, failures });
 
-  const placed = place(goal, issues, threads, now);
+  const placed = place(goal, issues, threads);
   const at = (phase: Placed["phase"]) => placed.filter((item) => item.phase === phase);
   const finished = at("finished")[0];
 
@@ -523,6 +534,12 @@ You plan the active goal. Farstep gives you a turn when there is something to de
 - You do not decide that the goal is met: a separate agent checks the criteria. When only the owner can decide or give something, call \`goal_pause\` with what you need.
 End such a turn with one or two sentences for the owner: what you planned or changed.`;
 
+/**
+ * A message with `/goal` to the chat that plans goals, as a request for one. Claude Code has a
+ * command with this name, which would keep the chat itself at work.
+ */
+export const asRequest = (text: string) => text.replace(/^\/goal\s+(?=\S)/, "Goal: ");
+
 /** The planner's message for one turn. */
 export const planTask = (goal: Goal, text: string) => `${text}\n\n${describe(goal)}`;
 
@@ -555,7 +572,7 @@ export const view = (
   reason: goal.reason,
   planning: goal.state === "active" && goal.planning !== null,
   checkThreadId: goal.check?.threadId ?? null,
-  work: place(goal, issues, threads, now).map(({ issue, phase }): GoalWork => ({
+  work: place(goal, issues, threads).map(({ issue, phase }): GoalWork => ({
     issueId: issue.id,
     number: issue.number,
     title: issue.title,
@@ -565,6 +582,7 @@ export const view = (
   })),
   spentUsd: spentOn(goal, threads),
   workedMs: workedOn(goal, now),
+  merges: goal.merges !== undefined,
   createdAt: goal.createdAt,
   updatedAt: goal.updatedAt,
 });

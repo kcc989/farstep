@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./Ids.ts";
+import { PRINCIPLES_FILES } from "./Principles.ts";
 import { Author } from "./Thread.ts";
 
 /**
@@ -33,6 +34,7 @@ export const DEFAULT_ASK_PATHS: ReadonlyArray<string> = [
   ".gitlab-ci.yml",
   ".farstep/**",
   "REVIEW.md",
+  ...PRINCIPLES_FILES,
 ];
 
 export const DEFAULT_MERGE_RULE: MergeRule = {
@@ -106,12 +108,17 @@ export const GRANT_TOOL = "merge_grant";
 
 /** Who or what allowed a merge. */
 export const MergeAllowed = Schema.TaggedUnion({
-  /** A person pressed Merge, or Merge when ready. */
+  /** A person pressed Merge. */
   Person: { by: Schema.NullOr(Author) },
   /** An agent asked, and a person said yes to exactly this content. */
   Approval: { head: Schema.String, patch: Schema.NullOr(Schema.String) },
   Rule: {},
-  Grant: { by: Schema.NullOr(Author), until: Schema.Number },
+  /** `goal`: not until a time, but while the goal of the change is active. */
+  Grant: {
+    by: Schema.NullOr(Author),
+    until: Schema.Number,
+    goal: Schema.optionalKey(Schema.Boolean),
+  },
 });
 
 export type MergeAllowed = typeof MergeAllowed.Type;
@@ -122,8 +129,12 @@ export const allowedLabel = (allowed: MergeAllowed) =>
     Person: ({ by }) => (by === null ? "Merged by hand" : `Merged by ${by.name}`),
     Approval: () => "Approved in the chat",
     Rule: () => "Allowed by the merge rule",
-    Grant: ({ by }) =>
-      by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`,
+    Grant: ({ by, goal }) => {
+      if (goal === true)
+        return by === null ? "Allowed for its goal" : `Allowed for its goal by ${by.name}`;
+
+      return by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`;
+    },
   });
 
 export const QueuedMerge = Schema.Struct({

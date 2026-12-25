@@ -1,4 +1,5 @@
 import { AgentEditRef } from "./AgentEdit.ts";
+import { AskCard, AskChoice } from "./Ask.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
@@ -122,6 +123,11 @@ export const ChangeRequest = Schema.Struct({
    * takes in newer work of the base keeps it, so its review still holds.
    */
   patch: Schema.optionalKey(Schema.String),
+  /**
+   * Its number in the project, for a repository stored in Farstep. Issues and changes count
+   * together, so "#12" names one thing. Missing on older changes until their thread opens.
+   */
+  number: Schema.optionalKey(Schema.Number),
 });
 
 export type ChangeRequest = typeof ChangeRequest.Type;
@@ -134,9 +140,39 @@ export const ThreadChange = Schema.Struct({
   ...ChangeRequest.fields,
   /** Its pull request on the Git host; null for a repository stored in Farstep. */
   url: Schema.NullOr(Schema.String),
+  /**
+   * Its pull request was closed without a merge. `state` stays "open" then, because installed
+   * apps refuse a state that they do not know: read a change with `changesOf`.
+   */
+  closed: Schema.optionalKey(Schema.Boolean),
+  /**
+   * What the checks of the commit `sha` said when Farstep last read them from the Git host.
+   * Missing for a repository stored in Farstep: read those with ListChecks.
+   */
+  checks: Schema.optionalKey(
+    Schema.Struct({
+      sha: Schema.String,
+      state: Schema.Literals(["none", "pending", "success", "failure"]),
+      /** When this state was first seen for this commit. */
+      at: Schema.Number,
+    }),
+  ),
 });
 
-export type ThreadChange = typeof ThreadChange.Type;
+type SentChange = typeof ThreadChange.Type;
+
+/** A change as `changesOf` reads it: `closed` is a state of its own. */
+export type ThreadChange = Omit<SentChange, "closed" | "state"> & {
+  readonly state: SentChange["state"] | "closed";
+};
+
+const received = ({ closed, state, ...change }: SentChange): ThreadChange => ({
+  ...change,
+  state: closed === true && state === "open" ? "closed" : state,
+});
+
+const sent = ({ state, ...change }: ThreadChange): SentChange =>
+  state === "closed" ? { ...change, state: "open", closed: true } : { ...change, state };
 
 /** The diff of a change request. `truncated`: the patch was cut to fit. */
 export const ChangeDiff = Schema.Struct({
@@ -193,6 +229,36 @@ export const WaitingMessage = Schema.Struct({
 
 export type WaitingMessage = typeof WaitingMessage.Type;
 
+/** What a waiting thread asks, with enough to answer it away from the thread. */
+export const ThreadAsk = Schema.Struct({
+  /** question: the agent's own. approval: may this call run? input: an MCP server's form. */
+  kind: Schema.Literals(["question", "approval", "input"]),
+  /** The `inputId` or the `approvalId` that the answer names. */
+  id: Schema.String,
+  text: Schema.String,
+  /** The answers to press, of a question that has some. */
+  options: Schema.Array(Schema.String),
+  /** The call that waits for a yes: a command, or its input. */
+  detail: Schema.NullOr(Schema.String),
+  /** Why auto mode stopped the call; null when a rule asks. */
+  reason: Schema.NullOr(Schema.String),
+  /** All that the person must read is here. False: they answer in the thread. */
+  whole: Schema.Boolean,
+  /** The words of the button that opens the thread, when the answer is not here. */
+  opens: Schema.optionalKey(Schema.String),
+  /** An approval in plain words. Its `code` is cut like `detail`. */
+  card: Schema.optionalKey(AskCard),
+  /** `options` with what each one leads to. */
+  choices: Schema.optionalKey(Schema.Array(AskChoice)),
+});
+
+export type ThreadAsk = typeof ThreadAsk.Type;
+
+/** A person set the thread aside until `at`. Then it is `due`, until they are done with it. */
+export const ThreadReminder = Schema.Struct({ at: Schema.Number, due: Schema.Boolean });
+
+export type ThreadReminder = typeof ThreadReminder.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -226,16 +292,26 @@ export const ThreadSummary = Schema.Struct({
    * Missing: see `autoFixes`.
    */
   autoFix: Schema.optionalKey(Schema.Boolean),
-  /** Starred threads sort first in lists. */
+  /** Pinned threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
+  reminder: Schema.optionalKey(ThreadReminder),
+  /** Lists show the thread without its changes and pages. */
+  attachmentsHidden: Schema.optionalKey(Schema.Boolean),
   /** Owner messages the agent has not taken yet, in order; missing when there are none. */
   waiting: Schema.optionalKey(Schema.Array(WaitingMessage)),
+  /** The question that the thread waits with. */
+  ask: Schema.optionalKey(ThreadAsk),
+  /** The task that the agent works on now, from its own task list. */
+  doing: Schema.optionalKey(Schema.String),
 });
 
 /** Longest thread title the owner can set. */
 export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
+
+/** Set aside by a person: it needs nobody until its reminder is due. */
+export const isAside = (thread: Pick<ThreadSummary, "reminder">) => thread.reminder?.due === false;
 
 const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
 
@@ -256,7 +332,7 @@ export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prU
 
 /** The thread's changes, also of a thread from before it could have several. */
 export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
-  if (summary.changes !== undefined) return summary.changes;
+  if (summary.changes !== undefined) return summary.changes.map(received);
 
   if (summary.change !== undefined) return [{ ...summary.change, url: null }];
 
@@ -287,14 +363,14 @@ export const withChanges = (
   changes: ReadonlyArray<ThreadChange>,
 ): ThreadSummary => {
   const main = mainChangeOf(changes);
-  const summary = { ...rest, changes, prUrl: main?.url ?? null };
+  const summary = { ...rest, changes: changes.map(sent), prUrl: main?.url ?? null };
 
   if (main === undefined) return summary;
 
   if (main.url !== null)
     return main.head === undefined ? summary : { ...summary, prHead: main.head };
 
-  const { url: _url, ...change } = main;
+  const { url: _url, closed: _closed, ...change } = sent(main);
 
   return { ...summary, change };
 };
@@ -310,7 +386,23 @@ export const autoFixes = (summary: Changed & Pick<ThreadSummary, "autoFix">) => 
 };
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
-export const RESUMED_NOTICE = "Resumed after the container stopped.";
+export const RESUMED_NOTICE = "The workspace restarted, and the agent went on with its work.";
+
+/** What went wrong, for a Notice that tells of an error. */
+export const Fault = Schema.Struct({
+  /** What happened, with no full stop. */
+  title: Schema.String,
+  /** What to do about it, or what the agent does. */
+  hint: Schema.String,
+  /** The error as the machine said it. It can hold private text, so a shared link has none. */
+  detail: Schema.NullOr(Schema.String),
+  /** The message can go to the agent again (`ResumeThread`), while this is the newest entry. */
+  retry: Schema.Boolean,
+  /** When the usage limit that stopped the agent resets, in Unix milliseconds. */
+  resetsAt: Schema.optionalKey(Schema.Number),
+});
+
+export type Fault = typeof Fault.Type;
 
 /**
  * One question from an MCP server: an elicitation form (JSON Schema of flat
@@ -323,6 +415,8 @@ export const McpInputRequest = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   /** The form's requestedSchema as JSON, for mode "form". */
   schema: Schema.NullOr(Schema.String),
+  /** The answers of `ask_owner`, with what each one leads to. The schema has their labels too. */
+  choices: Schema.optionalKey(Schema.Array(AskChoice)),
 });
 
 export type McpInputRequest = typeof McpInputRequest.Type;
@@ -452,6 +546,8 @@ const reactions = Schema.optionalKey(Schema.Array(Reaction));
 export const Forwarded = Schema.Struct({
   /** What the project chat adds for the thread's agent; empty when the message says it all. */
   note: Schema.String,
+  /** A question about the thread's work, which it answers in the project chat (`chat_answer`). */
+  question: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Forwarded = typeof Forwarded.Type;
@@ -467,6 +563,8 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    /** Not a person's own words: where they came from (a `MessageSource`), such as "schedule". */
+    relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
     reactions,
   },
@@ -531,6 +629,8 @@ export const Entry = Schema.TaggedUnion({
     artifactId: Schema.String,
     title: Schema.String,
     version: Schema.Number,
+    /** Missing: a page. */
+    format: Schema.optionalKey(Schema.Literals(["html", "markdown"])),
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },
@@ -540,6 +640,8 @@ export const Entry = Schema.TaggedUnion({
     text: Schema.String,
     /** The change to how agents work that it tells of. */
     edit: Schema.optionalKey(AgentEditRef),
+    /** The error it tells of. `text` says the same for apps that do not know this. */
+    fault: Schema.optionalKey(Fault),
   },
   /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */
   McpInput: {
@@ -556,8 +658,10 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     inputId: Schema.String,
     action: Schema.Literals(["accept", "decline", "cancel"]),
+    /** The answer in the person's words, which the chat shows as their message. */
+    said: Schema.optionalKey(Schema.String),
   },
-  /** A tool call waits for the owner's approval (an "ask" rule, or a tool that always asks). */
+  /** A tool call waits for the owner: an "ask" rule, a tool that always asks, or auto mode. */
   Approval: {
     id: Schema.String,
     at: Schema.Number,
@@ -565,6 +669,10 @@ export const Entry = Schema.TaggedUnion({
     /** Tool key, such as `bash` or `mcp__github__create_issue`. */
     tool: Schema.String,
     input: Schema.String,
+    /** Why auto mode stopped the call. Missing when a rule asks. */
+    reason: Schema.optionalKey(Schema.String),
+    /** The question in plain words. Missing in questions from before this field. */
+    card: Schema.optionalKey(AskCard),
   },
   /** The owner answered an Approval (or it was dropped). */
   ApprovalDone: {
@@ -572,6 +680,8 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     approvalId: Schema.String,
     decision: Schema.Literals(["once", "always", "deny"]),
+    /** The answer in the person's words, which the chat shows as their message. */
+    said: Schema.optionalKey(Schema.String),
   },
   /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
   McpApp: {

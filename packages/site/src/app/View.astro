@@ -1,0 +1,199 @@
+---
+import Dock from "./Dock.astro";
+import Icon from "./Icon.astro";
+import Mark from "./Mark.astro";
+import Tip from "./Tip.astro";
+
+/** One page of the app: its bar, the conversation, the message box and the panel at the right. */
+interface Props {
+  id: string;
+  title: string;
+  /** The project a thread is in. */
+  project?: "Farstep" | "Storefront";
+  /** A project or a chat has no way back in its bar. */
+  kind: "project" | "thread" | "chat";
+}
+
+const { id, title, project, kind } = Astro.props;
+const home = project === "Storefront" ? "storefront" : "overview";
+const hue = project === "Storefront" ? "hue-teal" : "hue-green";
+
+const tabs = [
+  { id: "threads", name: "Threads", icon: "threads" },
+  { id: "issues", name: "Issues", icon: "report" },
+  { id: "context", name: "Context", icon: "book" },
+] as const;
+---
+
+<section
+  class:list={["thread", "view", project !== undefined && `project-tint ${hue}`]}
+  id={`view-${id}`}
+  data-view={id}
+  data-title={title}
+  data-kind={kind}
+  aria-label={title}
+  hidden={id !== "overview"}
+>
+  <header class="thread-head">
+    {kind === "thread" ? (
+      <a class="icon-button thread-back" href={`#${home}`} aria-label={`Back to ${project}`}>
+        <Icon name="back" />
+      </a>
+    ) : (
+      <button
+        class="icon-button thread-back"
+        type="button"
+        aria-label="Open menu"
+        aria-expanded="false"
+        data-drawer
+      >
+        <Icon name="menu" />
+      </button>
+    )}
+    {project !== undefined && (
+      <span class={`project-icon ${hue}`}>
+        {project === "Storefront" ? <Icon name="chart" size={17} /> : <Mark size={18} />}
+      </span>
+    )}
+    {kind === "thread" && (
+      <>
+        <a class="crumb" href={`#${home}`}>
+          {project}
+        </a>
+        <span class="crumb-sep">
+          <Icon name="chevronRight" size={13} />
+        </span>
+      </>
+    )}
+    <div class="thread-title-block">
+      <span class="thread-title">{title}</span>
+      <slot name="pill" />
+      {kind === "project" && (
+        <span class="thread-mobile-sub">
+          {project === "Storefront" ? "Sample project" : "Project chat"}
+        </span>
+      )}
+    </div>
+    {kind === "project" && (
+      <>
+        <Tip
+          icon="more"
+          label="More project actions"
+          tip="Pin a project, share its chat, or export it."
+        />
+        <span class="spacer" />
+        <Tip
+          icon="gear"
+          label="Project settings"
+          tip="Set the project's models, rules, review agents and environment."
+        />
+        <div class="panel-head">
+          <div class="rail-tabs" role="tablist" aria-label="Side panel">
+            {tabs.map((tab, index) => (
+              <button
+                class:list={["rail-tab", index === 0 && "rail-tab-on"]}
+                type="button"
+                role="tab"
+                aria-label={tab.name}
+                title={tab.name}
+                aria-selected={index === 0 ? "true" : "false"}
+                data-tab={tab.id}
+              >
+                <Icon name={tab.icon} size={15} />
+                <span class="rail-tab-name">{tab.name}</span>
+                {project === "Storefront" && index === 0 && (
+                  <span class="rail-tab-count" data-count="needs">
+                    2
+                  </span>
+                )}
+              </button>
+            ))}
+            {project === "Storefront" && (
+              <button
+                class="rail-tab"
+                type="button"
+                role="tab"
+                aria-label="Release"
+                title="Release"
+                aria-selected="false"
+                data-tab="page"
+                data-if="board"
+              >
+                <Icon name="rocket" size={15} />
+                <span class="rail-tab-name">Release</span>
+              </button>
+            )}
+          </div>
+          <span class="spacer" />
+          <button
+            class="icon-button panel-full-toggle"
+            type="button"
+            aria-label="Full screen"
+            title="Full screen"
+            data-panel="full"
+          >
+            <Icon name="expand" size={16} />
+          </button>
+          <button
+            class="icon-button panel-toggle"
+            type="button"
+            aria-label="Close the side panel"
+            title="Close the side panel"
+            data-panel="close"
+          >
+            <Icon name="panelRight" size={17} />
+          </button>
+        </div>
+        <button
+          class="icon-button panel-toggle panel-toggle-open"
+          type="button"
+          aria-label="Open the side panel"
+          title="Open the side panel"
+          data-panel="open"
+        >
+          <Icon name="panelRight" size={17} />
+        </button>
+      </>
+    )}
+    {kind !== "project" && (
+      <>
+        <span class="spacer" />
+        {kind === "thread" && (
+          <>
+            <button
+              class="button-quiet"
+              type="button"
+              data-tip="Resolve a thread when you are done with it. A merge does it for you."
+            >
+              Resolve
+            </button>
+          </>
+        )}
+        <Tip
+          icon="share"
+          label="Share or export"
+          tip="Share a read-only link, or export the conversation."
+        />
+        <Tip icon="more" label="More actions" tip="Rename, export or delete." />
+      </>
+    )}
+  </header>
+  <div class="thread-body">
+    <div class="thread-main">
+      <div class="thread-scroll">
+        <div class:list={["transcript", kind !== "thread" && "transcript-chat"]}>
+          <slot />
+        </div>
+      </div>
+      <div class="composer-dock">
+        <div class="dock-status">
+          <slot name="dock" />
+        </div>
+        <div class="composer-floor">
+          <Dock placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`} />
+        </div>
+      </div>
+    </div>
+    <slot name="rail" />
+  </div>
+</section>

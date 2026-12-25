@@ -1,5 +1,5 @@
-//! Search, the side question, the list of keys and the question before a delete, over the app
-//! (`Search.ts`, `asideSheet`, `Keys.ts`).
+//! Search, the side question and the question before a delete, over the app (`Search.ts`,
+//! `asideSheet`).
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -11,46 +11,14 @@ use crate::generated::tokens::{self, Palette};
 use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, open_found, pick, results, step};
 use crate::theme::{mono, sans};
 
-/// What the keys do, as `KEY_GROUPS` lists them.
-const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
-    (
-        "Anywhere",
-        &[
-            ("⌘K", "Search"),
-            ("⌘N", "New chat"),
-            ("⌥↑  ⌥↓", "Previous or next chat or project"),
-            ("⌘,", "Settings"),
-            ("⌘/", "This list"),
-            ("Esc", "Close what is on top, or stop the agent"),
-        ],
-    ),
-    (
-        "Chat",
-        &[
-            ("Return", "Send. An agent at work reads it after its current step"),
-            ("⇧Return", "New line"),
-            ("↑", "Edit the last message, in an empty box"),
-            ("/", "Skills and commands"),
-            ("!", "Run a command in the thread's workspace"),
-            ("@", "Files, threads and connections"),
-            ("⌘.", "Model"),
-            ("⌘\\", "Review changes"),
-            ("⌘;", "Side question, which adds nothing to the chat"),
-            ("⌘'", "More or less detail of the agent's work"),
-            ("Tab", "Use the suggested message, in an empty box"),
-            ("1  2  3", "Answer a permission question"),
-        ],
-    ),
-];
-
-fn close(s: &mut State) {
+pub fn close(s: &mut State) {
     s.layer = None;
 }
 
 /// `.auth-sheet`: a card in the middle, with a title.
 pub fn sheet(p: &Palette, width: f32, title: &str) -> El {
-    elevate(col().w(width).max_h(640.0).padding(24.0).gap(12.0).radius(20.0).fill(p.sheet.c()), p.e2)
-        .child(label(title, sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+    elevate(col().w(width).max_h(640.0).padding(24.0).gap(12.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2)
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
 }
 
 fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
@@ -73,7 +41,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
 
 fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
     let hint = "Search threads, pages and projects";
-    let input = text_input(query, sans(15.0, 22.5, 400.0))
+    let input = text_input(query, sans(tokens::TYPE_PROSE, 23.25, 400.0))
         .key("search")
         .label("Search")
         .placeholder(hint, p.ink3.c())
@@ -93,11 +61,12 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             moves
         })
         .on_submit(pick);
-    let esc = el().py(2.0).px(6.0).radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
-        "esc",
-        mono(11.0, 14.0, 400.0),
-        p.ink3.c(),
-    ));
+    let esc =
+        el().py(2.0).px(6.0).radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
+            "esc",
+            mono(tokens::TYPE_MICRO, 14.0, 400.0),
+            p.ink3.c(),
+        ));
     let field = row()
         .w_full()
         .h(54.0)
@@ -125,7 +94,7 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(rows)
     };
-    elevate(col().w(600.0).radius(16.0).fill(p.sheet.c()), p.e2).child(field).child(list)
+    elevate(col().w(600.0).radius(tokens::RADIUS_COMPOSER).fill(p.sheet.c()), p.e2).child(field).child(list)
 }
 
 fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
@@ -137,7 +106,7 @@ fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
         .w_full()
         .py(8.0)
         .px(12.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .on_edit(|s: &mut State| match &mut s.layer {
@@ -171,24 +140,6 @@ fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
         .children(below)
 }
 
-fn keys(p: &Palette) -> El {
-    let groups = KEY_GROUPS.iter().map(|(title, keys)| {
-        let rows = keys.iter().map(|(key, does)| {
-            row()
-                .w_full()
-                .min_h(32.0)
-                .gap(16.0)
-                .items_center()
-                .child(label(*does, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0))
-                .child(label(*key, sans(13.0, 19.5, 500.0), p.ink3.c()))
-        });
-        let title = label(*title, sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c()).mt(8.0).mb(4.0);
-        col().w_full().child(title).children(rows)
-    });
-    let list = col().key("keys-list").w_full().max_h(540.0).scroll(ScrollSpec { stick_bottom: false }).children(groups);
-    sheet(p, 460.0, "Keyboard shortcuts").child(list)
-}
-
 fn delete(p: &Palette, name: &str) -> El {
     let text = "Delete this chat and its files? This cannot be undone.";
     sheet(p, 420.0, "Delete chat")
@@ -204,8 +155,8 @@ fn delete(p: &Palette, name: &str) -> El {
         )
 }
 
-/// `height` is the window's.
-pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
+/// `width` and `height` are the window's.
+pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let layer = s.layer.as_ref()?;
     if let Layer::User { leaving } = layer {
         return Some(super::user_menu::view(s, p, leaving.as_ref()).key("layer").modal(true, close));
@@ -213,10 +164,10 @@ pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
     let panel = match layer {
         Layer::Search { query, marked: mark } => search(s, p, query, marked(query, mark)),
         Layer::Aside { question, answer } => aside(p, question, answer),
-        Layer::Keys => keys(p),
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
         Layer::User { .. } => return None,
+        Layer::File(file) => super::preview::view(s, p, file, width, height),
         Layer::Look(id) => super::look::picker(p, s.data.projects.iter().find(|project| project.id == *id)?),
     };
     let panel = panel.key("layer").modal(true, close);

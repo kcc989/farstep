@@ -35,15 +35,15 @@ when you ask for them: [scenarios.md](scenarios.md).
 
 `--config` takes a file or JSON. Everything has a default.
 
-| Setting    | What                                                                                                                      | Default                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                           |
-| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                     |
-| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set        |
-| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`         |
-| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                        |
-| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | all that talk to the server but `artifacts` |
-| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                        |
+| Setting    | What                                                                                                                      | Default                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                                        |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                                  |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set                     |
+| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`                      |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                                     |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | all that talk to the server but `artifacts` and `rewind` |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                                     |
 
 ```json
 {
@@ -103,7 +103,7 @@ and gives it the token of `prod`.
 What differs in a run through the guard:
 
 - It uses the workspace image that is in the account, and cannot make one. To test a change of
-  `packages/server/workspace`, start the run from a machine with a token.
+  `packages/server/workspace/image`, start the run from a machine with a token.
 - The check `preview` does not run, because it makes a Cloudflare token.
 - `FARSTEP_EMAIL_FROM` is refused, and so is a new type of resource or binding. Add it to
   `scripts/test-guard/rules.ts`, which is a change that a person must read.
@@ -117,6 +117,11 @@ them), and then removes by its name each thing in the account that is still ther
 it does all by name. It fails
 when something is left. It takes only names that `up` and `run` make, so it cannot remove
 production.
+
+Cloudflare does not stop a running container when its Worker and its application are deleted. So a
+run first deletes the projects and the accounts of its deployment (`acceptance.ts clear`), which
+stops their containers. A sweep, a `down` by hand and a killed run have no owner token: there the
+containers run on until their idle time is over, about 20 minutes.
 
 The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
 run on `main` first removes the ones whose time is over, and so does a schedule every six hours.

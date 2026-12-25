@@ -11,12 +11,14 @@ For work on a codebase, make a [project](/start/first-project/) instead. It can 
 
 | To do this                          | Use                                                                      |
 | ----------------------------------- | ------------------------------------------------------------------------ |
-| Add files or images                 | **+**, or paste or drop them. Up to 10 files, 30 MB each.                |
+| Add files or images                 | **+**, or paste them, or drop them on the chat. Up to 10, 30 MB each.    |
 | Run a skill or command              | Type `/`                                                                 |
 | Name a file, thread or connection   | Type `@`                                                                 |
 | Run a command yourself              | Type `!` before it, in a thread                                          |
 | Speak your message                  | The microphone. Farstep writes your words in the box, and you send them. |
 | Change model, effort or permissions | The controls below the box                                               |
+
+Press an image or a file in the message box or in the chat to open it over the app. From there you can download a file that was sent. A PDF opens in a new tab, or in Quick Look in the Mac app.
 
 A new chat gets its `@` list, and the commands below, with its first message.
 
@@ -24,13 +26,14 @@ Voice input uses your OpenRouter key. Without one, the microphone uses your brow
 
 These commands work in every chat:
 
-| Command                   | What it does                                                             |
-| ------------------------- | ------------------------------------------------------------------------ |
-| `/stop`                   | Stops the current turn                                                   |
-| `/resolve`                | Marks the thread resolved                                                |
-| `/context`                | Opens the project's context panel                                        |
-| `/land`                   | Merges the thread's pull request or change (threads only)                |
-| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity) |
+| Command                   | What it does                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `/stop`                   | Stops the current turn                                                                                                                |
+| `/resolve`                | Marks the thread resolved                                                                                                             |
+| `/context`                | Opens the project's context panel                                                                                                     |
+| `/land`                   | Merges the thread's pull request or change (threads only)                                                                             |
+| `/goal [outcome]`         | Works until the outcome is met. In a project chat, it asks for a [goal](/use/goals/) of the project. Elsewhere it needs a Claude plan |
+| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity)                                                              |
 
 Your own [skills and commands](/agents/skills/) are in the same list.
 

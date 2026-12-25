@@ -19,7 +19,9 @@ import { MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import { ApiClient } from "../client/ApiClient.ts";
 import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
+import { choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /* ---------- Elicitation form ---------- */
 
@@ -149,6 +151,7 @@ const InputMessage = UiSchema.TaggedEnum({
   Submitted: {},
   Declined: {},
   Picked: { option: Schema.String },
+  ChangedOwn: { text: Schema.String },
   Answered: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
 });
 
@@ -205,18 +208,19 @@ const fieldView = (
   return h.label.class("field").children(
     h.span.class("field-label").children(field.required ? `${label} *` : label),
     field.kind === "select"
-      ? h.select
-          .disabled(disabled)
-          .value(value)
-          .on("change", ({ value: next }) =>
-            InputMessage.ChangedField({ key, field: field.name, value: next }),
-          )
-          .children(
-            h.option.attr("value", "").children("Choose"),
-            ...field.options.map((option) =>
-              h.option.attr("value", option.value).children(option.label),
-            ),
-          )
+      ? Dropdown(h, {
+          key: `${key}-${field.name}`,
+          props: {
+            label: label,
+            options: [{ value: "", label: "Choose" }, ...field.options],
+            value: value,
+            disabled,
+          },
+          onEmit: {
+            Picked: ({ value: next }) =>
+              InputMessage.ChangedField({ key, field: field.name, value: next }),
+          },
+        })
       : h.input
           .attr("type", field.kind === "text" ? "text" : "number")
           .disabled(disabled)
@@ -232,12 +236,6 @@ const fieldView = (
 const isQuestion = (tool: string) => tool === "ask_owner";
 
 const headline = (server: string, tool: string, done: string | null) => {
-  if (isQuestion(tool)) {
-    if (done === null) return "A question for you";
-
-    return done === "accept" ? "You answered the question" : "Question closed";
-  }
-
   if (done === null) return `${server} needs your input to finish ${tool}`;
 
   if (done === "accept") return `You answered ${server}`;
@@ -261,11 +259,12 @@ export const McpInputCard = Html.component({
     opened: Schema.Array(Schema.String),
     sent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    own: Schema.String,
   }),
   message: InputMessage,
 })
   .make({
-    init: () => ({ values: {}, opened: [], sent: false, error: null }),
+    init: () => ({ values: {}, opened: [], sent: false, error: null, own: "" }),
     update: {
       ChangedField: ($, { key, field, value }) =>
         $.evolve({
@@ -321,6 +320,7 @@ export const McpInputCard = Html.component({
           ),
         );
       },
+      ChangedOwn: ($, { text }) => $.evolve({ own: text }),
       Picked: ($, { option }) =>
         $.evolve({ sent: true, error: null }).run(
           AnswerMcpInput.make({
@@ -360,35 +360,57 @@ export const McpInputCard = Html.component({
       const props = h.props;
       const closed = props.done !== null || model.sent;
       const question = props.requests[0];
-      const choices = fieldsOf(question?.schema ?? null)[0]?.options ?? [];
 
-      // Choices are buttons: one press answers. The message box takes any other answer.
-      if (isQuestion(props.tool) && question !== undefined && choices.length > 0)
-        return h.div.class("mcp-input", closed && "closed").children(
-          h.div
-            .class("mcp-input-head")
-            .children(
-              icon(h, "chat", 15),
-              h.span.children(headline(props.server, props.tool, props.done)),
-            ),
-          h.p.class("mcp-input-message").children(question.message),
-          props.done !== null
-            ? null
-            : h.div.class("question-choices").children(
-                ...choices.map((item) =>
-                  h.button
-                    .key(item.value)
-                    .class("button")
-                    .attr("type", "button")
-                    .disabled(closed)
-                    .on("click", InputMessage.Picked({ option: item.value }))
-                    .children(item.label),
-                ),
-                h.p
-                  .class("field-hint")
-                  .children(model.error ?? "Or write your answer in the message box."),
+      if (isQuestion(props.tool) && question !== undefined) {
+        const head = h.p.class("ask-question").children(question.message);
+
+        if (closed) return h.div.class("ask closed").children(head);
+
+        const choices =
+          question.choices ??
+          (fieldsOf(question.schema)[0]?.options ?? []).map(({ label }) => ({ label, says: "" }));
+
+        const pick = (index: number) =>
+          InputMessage.Picked({ option: choices[index]?.label ?? "" });
+
+        return h.div
+          .class("ask")
+          .attr("role", "group")
+          .attr("aria-label", question.message)
+          .attr("tabindex", "-1")
+          .onMount(FocusQuestion())
+          .on(
+            "keydown",
+            ({ key }) => {
+              const index = pickedBy(key, choices.length);
+
+              return index === null ? undefined : pick(index);
+            },
+            { preventDefault: true },
+          )
+          .children(
+            head,
+            choiceRows(h, choices, pick, {
+              hint: choices.length === 0 ? "Write your answer" : "Something else",
+              text: model.own,
+              changed: (text) => InputMessage.ChangedOwn({ text }),
+              send: InputMessage.Picked({ option: model.own.trim() }),
+            }),
+            h.div
+              .class("ask-foot")
+              .children(
+                model.error === null
+                  ? null
+                  : h.p.class("ask-error bad").attr("role", "alert").children(model.error),
+                h.button
+                  .class("button button-small button-quiet")
+                  .attr("type", "button")
+                  .attr("title", "The agent goes on with its best judgment")
+                  .on("click", InputMessage.Declined())
+                  .children("Skip"),
               ),
-        );
+          );
+      }
 
       return h.div.class("mcp-input", closed && "closed").children(
         h.div

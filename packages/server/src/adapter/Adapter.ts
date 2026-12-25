@@ -6,6 +6,9 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
+/** Stands in a result in place of a picture, which an event does not hold. */
+export const PICTURE_NOTE = "[The model got the picture.]";
+
 /**
  * What an agent emits while a turn runs. Every adapter maps its provider's
  * output to these events; nothing outside an adapter knows a provider's format.
@@ -18,8 +21,8 @@ export const AgentEvent = Schema.TaggedUnion({
   Thinking: { text: Schema.String },
   ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
   ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
-  /** The provider's own session ID, for resume (Mode B). */
-  Session: { sessionId: Schema.String },
+  /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
+  Session: { sessionId: Schema.String, at: Schema.optionalKey(Schema.String) },
   /** Tokens and cost of one model call or one CLI turn. */
   Usage: {
     inputTokens: Schema.Number,
@@ -36,6 +39,11 @@ export const AgentEvent = Schema.TaggedUnion({
     usedTokens: Schema.NullOr(Schema.Number),
     windowTokens: Schema.NullOr(Schema.Number),
   },
+  /**
+   * The provider summarized the older turns so the conversation fits its window. `auto` when
+   * it did so on its own, not for `/compact`. Only what the model sees changes.
+   */
+  Compacted: { auto: Schema.Boolean },
   TurnEnded: {
     stopReason: Schema.Literals(["end", "interrupted", "error"]),
     error: Schema.NullOr(Schema.String),
@@ -62,6 +70,11 @@ export interface TurnInput {
   readonly requestId: string;
   /** Files sent with the message, in project storage. */
   readonly attachments: ReadonlyArray<Attachment>;
+  /**
+   * Start this turn in a new provider context: the model sees only the system prompt and this
+   * input, which then carries the recent conversation itself. The earlier context is not resumed.
+   */
+  readonly newContext?: boolean;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */
@@ -95,10 +108,15 @@ export interface SessionContext {
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
-  /** Provider session ID saved from an earlier run (Mode B resume). */
+  /** Provider session ID saved from an earlier run. */
   readonly sessionId: string | null;
-  /** Rises on each rewind or fork; a new generation starts a new provider session. */
+  /** Rises on each rewind or fork; a new generation has a provider session of its own. */
   readonly generation: number;
+  /**
+   * After a rewind: go on in a copy of `sessionId` that ends at this message. Null once the copy
+   * is there.
+   */
+  readonly from: string | null;
   /** What this chat may use (Settings, project and chat layers added up). */
   readonly controls: EffectiveControls;
   /** The MCP servers this chat may use, after the controls. */

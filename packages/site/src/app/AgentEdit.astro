@@ -1,0 +1,65 @@
+---
+/** The card of a change that an agent wants to make to how it works: the reader says yes or no. */
+interface Props {
+  /** Names the flags that say what the reader did with it. */
+  id: string;
+  title: string;
+  reason: string;
+  before?: string;
+  after: string;
+}
+
+const { id, title, reason, before, after } = Astro.props;
+const applied = `${id}-applied`;
+const dismissed = `${id}-dismissed`;
+const undone = `${id}-undone`;
+const decided = [applied, dismissed, undone].join(" ");
+---
+
+<div class="agent-edit">
+  <div class="agent-edit-head">
+    <div class="agent-edit-text">
+      <div class="agent-edit-title">{title}</div>
+      <div class="agent-edit-sub signal" data-unless={decided}>
+        Waits for you
+      </div>
+      <div class="agent-edit-sub" data-if={applied} hidden>
+        Changed
+      </div>
+      <div class="agent-edit-sub" data-if={dismissed} hidden>
+        Dismissed
+      </div>
+      <div class="agent-edit-sub" data-if={undone} hidden>
+        Undone
+      </div>
+    </div>
+    <div class="button-row" data-unless={decided}>
+      <button class="button button-quiet" type="button" data-set={dismissed}>
+        Dismiss
+      </button>
+      <button class="button button-primary" type="button" data-set={applied}>
+        Apply
+      </button>
+    </div>
+    <div class="button-row" data-if={applied} hidden>
+      <button class="button button-quiet" type="button" data-set={undone} data-clear={applied}>
+        Undo
+      </button>
+    </div>
+  </div>
+  <p class="agent-edit-reason">{reason}</p>
+  <div class="review-rows agent-edit-lines">
+    <div class="review-rows-inner">
+      {before !== undefined && (
+        <div class="review-row review-del">
+          <span class="review-sign">-</span>
+          <span class="review-code">{before}</span>
+        </div>
+      )}
+      <div class="review-row review-add">
+        <span class="review-sign">+</span>
+        <span class="review-code">{after}</span>
+      </div>
+    </div>
+  </div>
+</div>

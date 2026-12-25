@@ -1,22 +1,26 @@
 #!/bin/sh
 # End a running turn: the vendor CLI and every process it started.
-# Usage: stop-turn <turn-id>
+# Usage: stop-turn <turn-id> [exit-code]
 # Writes the exit file, so `read-turn` reports the end even though the CLI did not exit itself.
+# The code is 143 when not given: what a shell reports for a process ended by SIGTERM.
 set -u
 exec 2>/dev/null
-id="$1"
-done_file="/var/farstep/turn-$id.exit"
-pid_file="/var/farstep/turn-$id.pid"
+id="$1"; code="${2:-143}"
+dir="${FARSTEP_TURN_DIR:-/var/farstep}"
+done_file="$dir/turn-$id.exit"
+pid_file="$dir/turn-$id.pid"
 [ -f "$done_file" ] && exit 0
 pid=""
 [ -f "$pid_file" ] && pid="$(cat "$pid_file")"
-# 143 is what a shell reports for a process ended by SIGTERM.
-echo 143 > "$done_file"
+echo "$code" > "$done_file"
 [ -n "$pid" ] || exit 0
-kill -s TERM -- "-$pid" || exit 0
+kill -s TERM -- "-$pid"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  kill -s 0 -- "-$pid" || exit 0
+  kill -s 0 -- "-$pid" || break
   sleep 0.1
 done
 kill -s KILL -- "-$pid"
+# A process that made a group of its own (a browser, a shell with job control) is still in
+# the session.
+pkill -KILL -s "$pid"
 exit 0

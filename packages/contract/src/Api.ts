@@ -10,6 +10,8 @@ import {
   ArtifactToolGrant,
   ArtifactToolReply,
   ArtifactView,
+  CommentChange,
+  DocumentComment,
 } from "./Artifact.ts";
 import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
@@ -22,6 +24,7 @@ import {
   ProviderModels,
 } from "./Credential.ts";
 import { ProjectCustomization } from "./Customization.ts";
+import { AutoNotice, AutoNoticeAnswer } from "./AutoNotice.ts";
 import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
@@ -44,6 +47,8 @@ import {
   PreviewKey,
   PreviewKeyKind,
 } from "./Cloudflare.ts";
+import { DeploymentUpdate } from "./Update.ts";
+import { Inbox } from "./Inbox.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -83,16 +88,19 @@ import {
   ReviewComment,
   ThreadDiff,
 } from "./Review.ts";
-import { Review, ReviewAgent } from "./ReviewAgent.ts";
+import { Review, ReviewAgent, RunNotes } from "./ReviewAgent.ts";
+import { ExplainSettings, Explanation } from "./Explain.ts";
 import {
   Automation,
   AutomationDraft,
   AutomationList,
   AutomationRun,
+  Routine,
   ProjectEvent,
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
+import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -106,7 +114,7 @@ import {
   Person,
   Role,
 } from "./User.ts";
-import { ShadowEntry } from "./SystemOne.ts";
+import { FastDecisions, FastPart } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
@@ -224,6 +232,22 @@ const ListThreads = Rpc.make("ListThreads", {
   error: ApiError,
 });
 
+/** The worker threads of every project that the caller can open, for search. */
+const ListAllThreads = Rpc.make("ListAllThreads", {
+  success: Schema.Array(ThreadSummary),
+  error: ApiError,
+});
+
+/** What needs the caller, of every project that they can open. */
+const GetInbox = Rpc.make("GetInbox", { success: Inbox, error: ApiError });
+
+/** Put an item of the inbox away until it changes or a day passed, or take it back. */
+const SetInboxLater = Rpc.make("SetInboxLater", {
+  payload: { id: Schema.String, version: Schema.String, later: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** The transcript so far, then live events, until the client stops reading. */
 const WatchThread = Rpc.make("WatchThread", {
   payload: { threadId: ThreadId },
@@ -317,9 +341,23 @@ const RenameThread = Rpc.make("RenameThread", {
   error: ApiError,
 });
 
-/** Star or unstar a thread. Starred threads sort first. */
+/** Pin or unpin a thread. Pinned threads sort first. */
 const StarThread = Rpc.make("StarThread", {
   payload: { threadId: ThreadId, starred: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Set a worker thread aside until `at`. Null: no reminder, or done with the one that is due. */
+const RemindThread = Rpc.make("RemindThread", {
+  payload: { threadId: ThreadId, at: Schema.NullOr(Schema.Number) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Show a thread in lists with or without its changes and pages. */
+const HideAttachments = Rpc.make("HideAttachments", {
+  payload: { threadId: ThreadId, hidden: Schema.Boolean },
   success: Schema.Void,
   error: ApiError,
 });
@@ -512,8 +550,8 @@ const CancelPipeline = Rpc.make("CancelPipeline", {
 });
 
 /**
- * Merge a worker's pull request, or its change request for a repository stored
- * in Farstep. The thread shows Landing until the merge is done.
+ * Merge a worker's changes through the merge queue, for a person who sees their checks and
+ * reviews: a problem that is there already does not stop it. Else it is as `QueueMerge`.
  */
 const LandThread = Rpc.make("LandThread", {
   payload: { threadId: ThreadId },
@@ -716,6 +754,50 @@ const DeleteReviewAgent = Rpc.make("DeleteReviewAgent", {
   error: ApiError,
 });
 
+/** What the verifier knows about running each repository of a project. */
+const ListRunNotes = Rpc.make("ListRunNotes", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(RunNotes),
+  error: ApiError,
+});
+
+/** Say how to run a repository. An empty text lets the verifier find it out again. */
+const SaveRunNotes = Rpc.make("SaveRunNotes", {
+  payload: { projectId: ProjectId, repository: Schema.String, text: Schema.String },
+  success: Schema.Array(RunNotes),
+  error: ApiError,
+});
+
+/** The pages that explain the project's changes, or those of one thread. */
+const ListExplanations = Rpc.make("ListExplanations", {
+  payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
+  success: Schema.Array(Explanation),
+  error: ApiError,
+});
+
+/** Make the page that explains a thread's change, at its newest commit. */
+const ExplainChange = Rpc.make("ExplainChange", {
+  payload: {
+    threadId: ThreadId,
+    /** Null: the thread's first open change. */
+    repository: Schema.NullOr(Schema.String),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const GetExplainSettings = Rpc.make("GetExplainSettings", {
+  payload: { projectId: ProjectId },
+  success: ExplainSettings,
+  error: ApiError,
+});
+
+const SaveExplainSettings = Rpc.make("SaveExplainSettings", {
+  payload: { projectId: ProjectId, settings: ExplainSettings },
+  success: ExplainSettings,
+  error: ApiError,
+});
+
 /** Turn auto-fix on or off for a worker thread's pull request. */
 const SetAutoFix = Rpc.make("SetAutoFix", {
   payload: { threadId: ThreadId, on: Schema.Boolean },
@@ -768,7 +850,10 @@ const ProbeWork = Rpc.make("ProbeWork", {
   error: ApiError,
 });
 
-/** Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in). */
+/**
+ * Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in), or
+ * the turn that ended with an error (a Notice's `fault.retry`).
+ */
 const ResumeThread = Rpc.make("ResumeThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,
@@ -889,6 +974,20 @@ const SetControls = Rpc.make("SetControls", {
     patch: ControlsPatch,
   },
   success: ControlsView,
+  error: ApiError,
+});
+
+/** Tools on Allow since before auto mode checked calls: said once in the project chat. */
+const GetAutoNotice = Rpc.make("GetAutoNotice", {
+  payload: { projectId: ProjectId },
+  success: AutoNotice,
+  error: ApiError,
+});
+
+/** "auto": these tools go to Auto. "keep": they stay on Allow. The notice does not come back. */
+const AnswerAutoNotice = Rpc.make("AnswerAutoNotice", {
+  payload: { projectId: ProjectId, answer: AutoNoticeAnswer },
+  success: AutoNotice,
   error: ApiError,
 });
 
@@ -1111,12 +1210,21 @@ const ListAutomations = Rpc.make("ListAutomations", {
   error: ApiError,
 });
 
+/** The ready-made automations that fit the project's code and that it does not have yet. */
+const ListRoutines = Rpc.make("ListRoutines", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(Routine),
+  error: ApiError,
+});
+
 /** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
 const SaveAutomation = Rpc.make("SaveAutomation", {
   payload: {
     projectId: ProjectId,
     automationId: Schema.NullOr(AutomationId),
     draft: AutomationDraft,
+    /** With `automationId` null: the routine that it was made from. */
+    routine: Schema.optional(Schema.String),
   },
   success: Automation,
   error: ApiError,
@@ -1274,6 +1382,22 @@ const ActOnGoal = Rpc.make("ActOnGoal", {
   error: ApiError,
 });
 
+// Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
+
+/** `files` reads the repository, so the project chat, which opens often, does not ask for it. */
+const GetPrinciples = Rpc.make("GetPrinciples", {
+  payload: { projectId: ProjectId, files: Schema.optional(Schema.Boolean) },
+  success: Principles,
+  error: ApiError,
+});
+
+/** "draft": a thread writes the missing ones and opens a change. "no": Farstep does not offer it again. */
+const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
+  payload: { projectId: ProjectId, answer: PrinciplesAnswer },
+  success: Principles,
+  error: ApiError,
+});
+
 /** A pinned file is in every prompt of the project; other files are read on demand. */
 const PinFile = Rpc.make("PinFile", {
   payload: { projectId: ProjectId, path: Schema.String, pinned: Schema.Boolean },
@@ -1295,7 +1419,7 @@ const RunScheduledTask = Rpc.make("RunScheduledTask", {
   error: ApiError,
 });
 
-// Artifacts: HTML pages agents make. Each keeps its versions; null version is the latest.
+// Artifacts: HTML pages and documents agents make. Each keeps its versions; null version is the latest.
 
 const ListArtifacts = Rpc.make("ListArtifacts", {
   payload: { projectId: ProjectId },
@@ -1326,6 +1450,42 @@ const SetArtifactTab = Rpc.make("SetArtifactTab", {
     tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
   },
   success: Project,
+  error: ApiError,
+});
+
+/**
+ * A person's edit of a document: a new version with this text. `base` is the version that they
+ * edited. When there is a newer one, nothing is saved, and the answer has that one's summary:
+ * the person looks at it, or saves again over it.
+ */
+const SaveDocument = Rpc.make("SaveDocument", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    markdown: Schema.String,
+    base: Schema.Number,
+  },
+  success: Schema.Struct({ saved: Schema.Boolean, summary: ArtifactSummary }),
+  error: ApiError,
+});
+
+/** The comments of a document, the oldest first. */
+const ListDocumentComments = Rpc.make("ListDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+const ChangeDocumentComment = Rpc.make("ChangeDocumentComment", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, change: CommentChange },
+  success: Schema.Array(DocumentComment),
+  error: ApiError,
+});
+
+/** Send the comments that wait to the thread that wrote the document, as one message. */
+const SendDocumentComments = Rpc.make("SendDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, requestId: Schema.String },
+  success: Schema.Array(DocumentComment),
   error: ApiError,
 });
 
@@ -1702,6 +1862,34 @@ const DisconnectCloudflareCost = Rpc.make("DisconnectCloudflareCost", {
   error: ApiError,
 });
 
+/** Admin: the version of this Farstep and what is newer. `refresh` asks GitHub again now. */
+const GetUpdate = Rpc.make("GetUpdate", {
+  payload: { refresh: Schema.Boolean },
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
+/** Admin: update this Farstep. It goes on after the person approves the sign-in on Cloudflare. */
+const StartUpdate = Rpc.make("StartUpdate", {
+  payload: {},
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
+/** Admin: keep the sign-in to Cloudflare for the next updates, or remove it. Not during an update. */
+const KeepUpdateSignIn = Rpc.make("KeepUpdateSignIn", {
+  payload: { keep: Schema.Boolean },
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
+/** Admin: stop waiting for the approval, or close the message of an update that ended. */
+const CancelUpdate = Rpc.make("CancelUpdate", {
+  payload: {},
+  success: DeploymentUpdate,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -1829,26 +2017,14 @@ const ListNotifications = Rpc.make("ListNotifications", {
   error: ApiError,
 });
 
-// System One eval set
+// System One (docs/system-one.md)
 
-const GetShadow = Rpc.make("GetShadow", { success: Schema.Boolean, error: ApiError });
+/** What a small model decides for the caller. All is on until they turn it off. */
+const GetFastDecisions = Rpc.make("GetFastDecisions", { success: FastDecisions, error: ApiError });
 
-/** Turn the caller's System One trial on or off. Off deletes its records. */
-const SetShadow = Rpc.make("SetShadow", {
-  payload: { on: Schema.Boolean },
-  success: Schema.Void,
-  error: ApiError,
-});
-
-const ListShadow = Rpc.make("ListShadow", {
-  payload: { kind: Schema.Literals(["extract", "decide"]), limit: Schema.Number },
-  success: Schema.Array(ShadowEntry),
-  error: ApiError,
-});
-
-const LabelShadow = Rpc.make("LabelShadow", {
-  payload: { key: Schema.String, label: Schema.Json },
-  success: Schema.Void,
+const SetFastDecision = Rpc.make("SetFastDecision", {
+  payload: { part: FastPart, on: Schema.Boolean },
+  success: FastDecisions,
   error: ApiError,
 });
 
@@ -1958,6 +2134,9 @@ export class Api extends RpcGroup.make(
   ShareProject,
   SetProjectSharing,
   ListThreads,
+  ListAllThreads,
+  GetInbox,
+  SetInboxLater,
   WatchThread,
   SendMessage,
   TranscribeSpeech,
@@ -1969,6 +2148,8 @@ export class Api extends RpcGroup.make(
   ResolveThread,
   RenameThread,
   StarThread,
+  RemindThread,
+  HideAttachments,
   DeleteThread,
   LandThread,
   GetMerges,
@@ -2012,6 +2193,12 @@ export class Api extends RpcGroup.make(
   ListReviewAgents,
   SaveReviewAgent,
   DeleteReviewAgent,
+  ListRunNotes,
+  SaveRunNotes,
+  ListExplanations,
+  ExplainChange,
+  GetExplainSettings,
+  SaveExplainSettings,
   SetAutoFix,
   SetThreadModel,
   ShareThread,
@@ -2021,6 +2208,8 @@ export class Api extends RpcGroup.make(
   RewindThread,
   GetControls,
   SetControls,
+  GetAutoNotice,
+  AnswerAutoNotice,
   AnswerApproval,
   ListMemory,
   WriteMemory,
@@ -2047,6 +2236,10 @@ export class Api extends RpcGroup.make(
   GetArtifact,
   DeleteArtifact,
   SetArtifactTab,
+  SaveDocument,
+  ListDocumentComments,
+  ChangeDocumentComment,
+  SendDocumentComments,
   ArtifactData,
   CallArtifactTool,
   ForgetArtifactTool,
@@ -2058,6 +2251,7 @@ export class Api extends RpcGroup.make(
   PinFile,
   DeleteFile,
   ListAutomations,
+  ListRoutines,
   SaveAutomation,
   SetAutomationEnabled,
   DeleteAutomation,
@@ -2078,6 +2272,8 @@ export class Api extends RpcGroup.make(
   GetGoal,
   SaveGoal,
   ActOnGoal,
+  GetPrinciples,
+  AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,
   StartAuth,
@@ -2117,6 +2313,10 @@ export class Api extends RpcGroup.make(
   GetCloudflareCost,
   ConnectCloudflareCost,
   DisconnectCloudflareCost,
+  GetUpdate,
+  StartUpdate,
+  KeepUpdateSignIn,
+  CancelUpdate,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,
@@ -2130,10 +2330,8 @@ export class Api extends RpcGroup.make(
   ListMcpEventSubscriptions,
   WatchNotifications,
   ListNotifications,
-  GetShadow,
-  SetShadow,
-  ListShadow,
-  LabelShadow,
+  GetFastDecisions,
+  SetFastDecision,
   GetMe,
   UpdateMe,
   ListDevices,

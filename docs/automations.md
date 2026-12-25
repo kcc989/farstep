@@ -4,14 +4,16 @@ A project emits events. An automation listens to one event, or has a schedule, a
 agent a prompt. There is one system for all of this: a new feature emits an event, and does not
 get a trigger setting of its own.
 
-| What                                      | Where                                                            |
-| ----------------------------------------- | ---------------------------------------------------------------- |
-| Names, facts, limits, the format          | `packages/contract/src/Automation.ts`                            |
-| What happened (pure functions)            | `packages/server/src/lib/Events.ts`                              |
-| Matching, chains, limits, runs            | `packages/server/src/lib/Automations.ts`                         |
-| Wiring: `emit`, timers, how a prompt goes | `Project.ts`                                                     |
-| Tools for agents                          | `automation_*` in `lib/OwnerTools.ts`                            |
-| Pages                                     | `web/src/components/Automations.ts`, `native/mac` `schedules.rs` |
+| What                                      | Where                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Names, facts, limits, the format          | `packages/contract/src/Automation.ts`                              |
+| What happened (pure functions)            | `packages/server/src/lib/Events.ts`                                |
+| Matching, chains, limits, runs            | `packages/server/src/lib/Automations.ts`                           |
+| Wiring: `emit`, timers, how a prompt goes | `Project.ts`                                                       |
+| Events of MCP servers                     | `packages/server/src/lib/McpEvents.ts`, `McpClient.ts` (the calls) |
+| Tools for agents                          | `automation_*` in `lib/OwnerTools.ts`                              |
+| Pages                                     | `web/src/components/Automations.ts`, `native/mac` `automations.rs` |
+| Ready-made routines                       | `packages/server/src/lib/Routines.ts`                              |
 
 Actions with no agent (checks, deploys) stay in `.farstep/ci.ts`, on `push` and `merge`
 ([checks.md](checks.md)). Their ends are events here.
@@ -32,6 +34,32 @@ the repository), and `POST /hooks/{projectId}/{key}` for errors from production.
 
 A thread and GitHub both tell of a thread's pull request. Both use the same key, so it is one
 event.
+
+## Events of MCP servers
+
+A connected MCP server that has the Events extension (`io.modelcontextprotocol/events`, still a beta)
+is one more source. The trigger is `mcp.event`, and its `mcp` says which connection, which of the
+server's events and with which arguments. The server filters by the arguments, so there are no facts.
+
+- `Automations` tells `McpEvents` what to listen to: `listen` when an automation is saved or turned
+  on, `keep` when one is turned off or removed. Automations with the same source share one
+  subscription (`mcpKey`). An automation that nothing can listen for is not saved, and the person sees
+  why.
+- **Webhook** when the server offers it and the address of the deployment is known, else **poll**. A
+  server that refuses the webhook is polled if it permits that. Events that come only as a **push** are
+  not offered: they need a connection that stays open, and a Durable Object that waits costs money.
+- The address is `POST /mcp/events/{projectId}/{subscriptionId}`, public in Access. Each body is signed
+  with the subscription's own secret (Standard Webhooks). The project must still be permitted to use the
+  connection, or the answer is 410 and the server stops.
+- An event goes to `emit` first, and the cursor is saved after it. A run that stops in the middle reads
+  the same events again, and `emit` drops them by their key.
+- A failure is tried again after five minutes. The automation shows it in `problem`, and also when the
+  server says that it skipped events. After a pause, Farstep asks for at most one day of old events.
+- The payload is data from outside. It goes into the `<event>` block, and the limits below apply.
+- Subscriptions from before this became automations with the same id, secret and address (`adopt`). The
+  `*McpEventSubscription*` RPCs only answer old apps.
+
+`McpEvents.test.ts` plays all of it against a server made with the official TypeScript SDK.
 
 ## Loops and cost
 
@@ -55,6 +83,20 @@ Each project has two automations (`PRESETS`): the project chat looks into a fail
 checks that fail after a merge. The owner can change them or turn them off. A failed check of an
 open change goes to its thread with auto-fix, not with an automation, because it counts tries for
 each commit.
+
+## Ready-made routines
+
+`ROUTINES` holds automations for upkeep that a person turns on in one press: dead code, flaky tests,
+CI time, bundle size and so on. A routine is a draft of a normal automation, and nothing more: after
+it is on, the same page, limits and log apply, and the owner can change all of it.
+
+- `traitsOf` reads the paths of the project's repositories, and `offered` leaves out what they
+  cannot use: no CI routine without CI. To add one, write its draft and name the traits it needs.
+- None is on from the start.
+- Its automation has the id `routine-<id>`, so two presses, or two people, make one automation.
+- At its time it does not run while the thread of its last run works, waits for a person or has an
+  open change (`waits`). It would find the same things again and open a second change for them.
+- Its prompt says how to prove a finding, when to change nothing, and how much to change at most.
 
 Scheduled tasks from before became automations with the same id (`ready`), so their timers go on.
 The `*ScheduledTask` RPCs stay for released Mac apps and show automations with a schedule.

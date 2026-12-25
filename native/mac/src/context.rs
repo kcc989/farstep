@@ -15,6 +15,7 @@ use crate::generated::contract::{
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
+use crate::select::Options;
 
 /// Larger text is downloaded, not shown (`TEXT_LIMIT`).
 const TEXT_LIMIT: f64 = 1_000_000.0;
@@ -191,14 +192,15 @@ pub fn matching<'a>(files: &'a [ProjectFile], folder: &str, query: &str, sort: S
     entries
 }
 
-pub fn kind_of(file: &ProjectFile) -> Kind {
-    let extension = file.path.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
-    if files::IMAGE_TYPES.contains(&file.content_type.as_str()) {
-        return if file.size.0 > files::MAX_ATTACHMENT_BYTES as f64 { Kind::Other } else { Kind::Image };
+/// How a file shows, from its name, type and size.
+pub fn kind_of(path: &str, content_type: &str, size: f64) -> Kind {
+    let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
+    if files::IMAGE_TYPES.contains(&content_type) {
+        return if size > files::MAX_ATTACHMENT_BYTES as f64 { Kind::Other } else { Kind::Image };
     }
-    if file.size.0 > TEXT_LIMIT
-        || !(file.content_type.starts_with("text/")
-            || file.content_type == "application/json"
+    if size > TEXT_LIMIT
+        || !(content_type.starts_with("text/")
+            || content_type == "application/json"
             || TEXT.contains(&extension.as_str()))
     {
         return Kind::Other;
@@ -258,10 +260,17 @@ fn project(s: &State) -> Option<String> {
     s.route.project_id().map(str::to_owned)
 }
 
-fn pages(client: &Client, project_id: &str) -> Option<Vec<ArtifactSummary>> {
+pub fn pages(client: &Client, project_id: &str) -> Option<Vec<ArtifactSummary>> {
     let mut pages = client.call::<ListArtifacts>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()?;
     pages.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
     Some(pages)
+}
+
+/// `load_pages` for a headless scene, which draws once.
+pub fn read_pages_now(s: &mut State, client: &Client) {
+    if let Route::Project(id) = &s.route {
+        s.context.pages = pages(client, id).unwrap_or_default();
+    }
 }
 
 /// Reads the list of pages. The last one stays when the Api can't be reached.
@@ -333,7 +342,7 @@ pub fn open(s: &mut State, path: String) {
 fn load(s: &mut State) {
     let Some(id) = project(s) else { return };
     let Some(file) = open_file(&s.context).cloned() else { return };
-    match kind_of(&file) {
+    match kind_of(&file.path, &file.content_type, file.size.0) {
         Kind::Other => {}
         Kind::Image => {
             let key = image_key(&file);
@@ -572,10 +581,10 @@ pub fn add_menu(_: &mut State, tx: &mut Tx) {
 }
 
 pub fn sort_menu(s: &mut State, tx: &mut Tx) {
-    let now = s.context.sort;
-    let items = SORTS.map(|(sort, id, title)| PopupItem::new(id, title).checked(sort == now));
-    tx.popup_menu(PopupMenu::new().items(items), "ctx-sort", |s: &mut State, picked, _| {
-        if let Some((sort, ..)) = SORTS.iter().find(|(_, id, _)| picked == Some(*id)) {
+    let now = SORTS.iter().find(|(sort, ..)| *sort == s.context.sort).map_or("", |(_, id, _)| id);
+    let options = Options::new(SORTS.map(|(_, id, title)| (id, title)), now);
+    crate::select::open(s, tx, "ctx-sort", options, |s: &mut State, picked| {
+        if let Some((sort, ..)) = SORTS.iter().find(|(_, id, _)| picked == *id) {
             s.context.sort = *sort;
             s.context.reversed = false;
         }

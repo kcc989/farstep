@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+// A PostToolUse hook of Claude Code: ends the turn after a call that the agent makes last, such
+// as its report. Without it the model is asked once more, reads its whole context again, and has
+// nothing left to say.
+//
+// `work_report` is always the last call. Another tool says so with `last`, and ends the turn only
+// when the agent has written to the owner in the same step, or passed the owner's question to a
+// thread, which writes the answer. A call that failed does not come
+// here. It never ends a turn of a project with a Stop hook or plugins: their hook would not run.
+// The same holds for Claude Code's own `/goal`, which looks at the work when the turn ends. A report
+// that says "blocked" or "failed" ends the turn all the same: the owner is needed, and the goal
+// goes on with their next message.
+"use strict";
+
+const fs = require("node:fs");
+
+const ROOT = process.env.FARSTEP_TURN_DIR || "/var/farstep";
+const WAIT_MS = 400;
+const read = (path) => {
+  try {
+    return fs.readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+};
+const parse = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+/** The lines of the turn that runs now: `turn` and `chat-turn` write what the CLI says. */
+const turnLines = () => {
+  const [newest] = fs
+    .readdirSync(ROOT)
+    .filter((name) => /^turn-.*\.jsonl$/.test(name))
+    .map((name) => ({ path: `${ROOT}/${name}`, at: fs.statSync(`${ROOT}/${name}`).mtimeMs }))
+    .sort((a, b) => b.at - a.at);
+  return newest === undefined ? [] : read(newest.path).split("\n");
+};
+
+/** Whether the message with this call also has text for the owner. Null: the call is not there yet. */
+const spoke = (call) => {
+  const steps = turnLines()
+    .filter((line) => line.includes('"assistant"'))
+    .map(parse)
+    .filter((line) => line?.type === "assistant" && (line.parent_tool_use_id ?? null) === null);
+  const own = steps.find((step) => step.message.content.some((block) => block.id === call));
+  if (own === undefined) return null;
+  return steps
+    .filter((step) => step.message.id === own.message.id)
+    .some((step) => step.message.content.some((block) => block.type === "text" && block.text.trim() !== ""));
+};
+
+const hasOwnHooks = (cwd) =>
+  [`${process.env.HOME}/.claude`, `${process.env.CLAUDE_PROJECT_DIR || cwd}/.claude`]
+    .flatMap((dir) => [`${dir}/settings.json`, `${dir}/settings.local.json`])
+    .map((path) => parse(read(path)))
+    .some((settings) => {
+      const plugins = Object.values(settings?.enabledPlugins ?? {});
+      return settings?.hooks?.Stop !== undefined || plugins.includes(true);
+    });
+
+/** Whether `/goal` is set and not met: the conversation's last word on it says so. */
+const hasGoal = (transcript) => {
+  const last = read(transcript ?? "")
+    .split("\n")
+    .findLast((line) => line.includes('"type":"goal_status"'));
+  return last !== undefined && parse(last)?.attachment?.met === false;
+};
+
+const main = () => {
+  const asked = parse(fs.readFileSync(0, "utf8"));
+  if (asked === null) return;
+  if (hasOwnHooks(asked.cwd)) return;
+
+  const end = () => console.log(JSON.stringify({ continue: false, stopReason: "The turn is done." }));
+  if (asked.tool_name.endsWith("__work_report"))
+    return asked.tool_input?.outcome === "done" && hasGoal(asked.transcript_path) ? undefined : end();
+  if (asked.tool_input?.last !== true) return;
+  if (asked.tool_input.question === true) return end();
+
+  const until = Date.now() + WAIT_MS;
+  let said = spoke(asked.tool_use_id);
+  while (said === null && Date.now() < until) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    said = spoke(asked.tool_use_id);
+  }
+  if (said === true) end();
+};
+
+main();

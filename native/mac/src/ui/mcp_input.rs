@@ -1,7 +1,7 @@
 //! The card where the person answers an MCP server (`McpInputCard`): a form, a page to open, or
 //! a model request to approve.
 
-use rune::{El, PopupMenu, TextEdit, Tx, col, el, row, text_input};
+use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{button, elevate, icon, label, quiet_button};
@@ -10,6 +10,7 @@ use crate::generated::contract::{EntryMcpInputDoneAction, McpInputRequest, McpIn
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::mcp_input::{Answering, Field, Kind, decline, fields_of, site_of, submit};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// One request on show.
@@ -80,17 +81,17 @@ fn field(s: &State, p: &Palette, input_id: &str, key: &str, field: &Field, value
                 boxed
             } else {
                 let selected = value.text.to_string();
-                boxed.key(id.clone()).on_press(move |_: &mut State, tx: &mut Tx| {
+                boxed.key(id.clone()).on_press(move |s: &mut State, tx: &mut Tx| {
                     // The person can take a choice back, as on the web.
                     let items = std::iter::once((String::new(), "Choose".to_owned())).chain(own.options.clone());
                     let (input, request, own) = (input.clone(), request.clone(), own.clone());
-                    tx.popup_menu(
-                        PopupMenu::picker(items, selected.as_str()),
+                    crate::select::open(
+                        s,
+                        tx,
                         id.as_str(),
-                        move |s: &mut State, picked, _| {
-                            if let Some(picked) = picked {
-                                change(s, &input).set(&request, &own, picked.to_owned());
-                            }
+                        Options::new(items, selected.as_str()),
+                        move |s: &mut State, picked| {
+                            change(s, &input).set(&request, &own, picked.to_owned());
                         },
                     );
                 })
@@ -158,11 +159,11 @@ pub fn view(s: &State, p: &Palette, Request { input_id, server, tool, requests, 
         Some(EntryMcpInputDoneAction::Accept) => format!("You answered {server}"),
         Some(_) => format!("You declined {server}'s request"),
     };
-    let (size, corner) = if closed { (28.0, 8.0) } else { (40.0, 10.0) };
+    let (size, corner) = if closed { (28.0, tokens::RADIUS_CONTROL) } else { (40.0, tokens::RADIUS_BUTTON) };
     let letters: String = server.chars().take(2).collect::<String>().to_uppercase();
     let tile = el().size(size, size).center().radius(corner).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
         letters,
-        mono(12.0, 18.0, 600.0),
+        mono(tokens::TYPE_CODE, 18.75, 600.0),
         p.ink.c(),
     ));
     let ink = if closed { p.ink3 } else { p.ink };

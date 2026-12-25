@@ -3,7 +3,7 @@ title: Keyboard shortcuts
 description: Every key in the Farstep app.
 ---
 
-Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
+Press ⌘/ in the app to see this list, or open **Settings > Keyboard shortcuts**. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 
 ## Anywhere
 
@@ -30,4 +30,4 @@ Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ a
 | ⌘;      | Side question, which adds nothing to the chat            |
 | ⌘'      | More or less detail of the agent's work                  |
 | Tab     | Use the suggested message, in an empty box               |
-| 1, 2, 3 | Answer a permission question                             |
+| 1, 2, 3 | Pick an answer on a card that asks you                   |

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{elevate, icon, label, window_head, window_page};
@@ -15,6 +15,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -23,21 +24,9 @@ const KNOB: &[Shadow] =
 
 pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
-/// `TOOL_KEYS`.
-const TOOL_KEYS: [(&str, &str); 10] = [
-    ("bash", "Run shell commands"),
-    ("edit", "Edit and write files"),
-    ("read", "Read files"),
-    ("web_search", "Search the web"),
-    ("web_fetch", "Fetch web pages"),
-    ("code_mode", "Run small programs that call the connected tools"),
-    ("github", "Read GitHub (issues, pull requests, code)"),
-    ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
-    ("linear", "Read Linear (issues, projects, comments)"),
-    ("linear_write", "Change Linear (create and update issues, comment)"),
-];
-
 const EFFORT_HINT: &str = "How long the model thinks before it answers. More effort is slower and uses more tokens.";
+
+const RULES: [ToolRule; 3] = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny];
 
 fn rule_label(rule: ToolRule) -> &'static str {
     match rule {
@@ -102,7 +91,7 @@ fn layer_of(view: &ControlsView, scope: ControlsScope) -> Option<&Controls> {
 }
 
 fn empty_patch() -> ControlsPatch {
-    ControlsPatch { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None }
+    ControlsPatch { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None }
 }
 
 fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>> {
@@ -112,7 +101,7 @@ fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>>
 /// `.controls-from`: "from Settings" when a lower layer set the value.
 fn from_note(p: &Palette, scope: ControlsScope, source: Option<ControlsScope>) -> Option<El> {
     let source = source.filter(|source| *source != scope)?;
-    Some(label(format!("from {}", scope_label(source)), sans(12.0, 18.0, 400.0), p.ink3.c()))
+    Some(label(format!("from {}", scope_label(source)), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
 }
 
 /// `.controls-section-title`: small, uppercase.
@@ -120,20 +109,20 @@ fn section_head(p: &Palette, title: &str, note: Option<El>) -> El {
     row()
         .gap(8.0)
         .items_center()
-        .child(label(title.to_uppercase(), sans(12.0, 18.0, 600.0).tracking(0.24), p.ink3.c()))
+        .child(label(title.to_uppercase(), sans(tokens::TYPE_META, 18.75, 600.0).tracking(0.24), p.ink3.c()))
         .children(note)
 }
 
 /// `.controls-row-hint` as a `p`: 12px above and below.
 fn hint_line(p: &Palette, text: &str) -> El {
-    label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap().my(12.0)
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().my(12.0)
 }
 
 /// `.switch`: ink when on, the track when off.
 pub fn switch(p: &Palette, on: bool) -> El {
-    let knob =
-        elevate(el().size(16.0, 16.0).radius(999.0).fill(p.sheet.c()), KNOB).absolute(if on { 17.0 } else { 3.0 }, 3.0);
-    el().size(36.0, 22.0).radius(999.0).fill(if on { p.ink.c() } else { p.track.c() }).child(knob)
+    let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
+        .absolute(if on { 17.0 } else { 3.0 }, 3.0);
+    el().size(36.0, 22.0).radius(tokens::RADIUS_PILL).fill(if on { p.ink.c() } else { p.track.c() }).child(knob)
 }
 
 /// `.controls-row`: a raised line with a hairline inside.
@@ -152,19 +141,26 @@ fn control_row(p: &Palette, compact: bool) -> El {
 }
 
 fn row_text(p: &Palette, text: &str, hint: Option<&str>, tool: bool) -> El {
-    let style = if tool { mono(12.5, 18.75, 500.0) } else { sans(14.0, 21.0, 500.0) };
+    let style = if tool { mono(tokens::TYPE_CODE, 18.75, 500.0) } else { sans(14.0, 21.0, 500.0) };
     col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(2.0)
         .child(label(text, style, p.ink.c()).truncate())
-        .children(hint.map(|hint| label(hint, sans(12.0, 18.0, 400.0), p.ink3.c())))
+        .children(hint.map(|hint| label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())))
 }
 
 /// A `select` at 13px: the sunken box with the up-down chevron.
 fn select(p: &Palette, text: &str, width: Option<f32>) -> El {
-    let base = row().h(38.0).px(8.0).gap(6.0).items_center().radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c());
+    let base = row()
+        .h(38.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c());
     let base = match width {
         Some(width) => base.min_w(width),
         None => base.w_full(),
@@ -176,30 +172,87 @@ fn select(p: &Palette, text: &str, width: Option<f32>) -> El {
     ))
 }
 
-/// The rule menu of one tool: Default, Allow, Ask or Off.
-fn rule_select(p: &Palette, key: &str, own: Option<ToolRule>) -> El {
-    let anchor = format!("rule-{key}");
-    let key = key.to_owned();
-    select(p, own.map_or("Default", rule_label), Some(96.0)).key(anchor.clone()).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            let key = key.clone();
-            let mut items = vec![("default".to_owned(), "Default".to_owned())];
-            items.extend(
-                [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny]
-                    .into_iter()
-                    .map(|rule| (rule_id(rule).to_owned(), rule_label(rule).to_owned())),
-            );
-            let selected = own.map_or("default", rule_id);
-            tx.popup_menu(PopupMenu::picker(items, selected), anchor.as_str(), move |s: &mut State, picked, _| {
-                let Some(picked) = picked else { return };
-                let rule = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].into_iter().find(|r| rule_id(*r) == picked);
-                let mut patch = empty_patch();
-                patch.rules = Some(BTreeMap::from([(key, rule)]));
-                save_controls(s, patch);
-            });
-            let _ = s;
-        },
-    )
+/// What a layer says about the tools of one row (`layerRule`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum LayerRule {
+    One(ToolRule),
+    /// Two web rules that differ, from before they were one row.
+    Mixed,
+}
+
+impl LayerRule {
+    fn text(self) -> &'static str {
+        match self {
+            Self::One(rule) => rule_label(rule),
+            Self::Mixed => "Mixed",
+        }
+    }
+}
+
+/// `webRuleOf`: a layer can hold a switch for the web, a rule for each tool, or all three.
+fn layer_rule(layer: &Controls, keys: &[&str]) -> Option<LayerRule> {
+    let of = |key: &str| layer.rules.as_ref().and_then(|rules| rules.get(key)).copied();
+    if keys != WEB_KEYS {
+        return of(keys.first()?).map(LayerRule::One);
+    }
+    if layer.web_search == Some(false) {
+        return Some(LayerRule::One(ToolRule::Deny));
+    }
+    let (search, fetch) = (of(WEB_KEYS[0]), of(WEB_KEYS[1]));
+    if search != fetch {
+        return Some(LayerRule::Mixed);
+    }
+    search.or((layer.web_search == Some(true)).then_some(ToolRule::Allow)).map(LayerRule::One)
+}
+
+/// Sets the rule of a row in one layer (`webPatch` for the web). `None` takes it away.
+fn rule_patch(keys: &[&str], rule: Option<ToolRule>) -> ControlsPatch {
+    let mut patch = empty_patch();
+    patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), rule)).collect());
+    if keys == WEB_KEYS {
+        patch.web_search = Some(rule.map(|rule| rule != ToolRule::Deny));
+    }
+    patch
+}
+
+/// One row of tools: where its rule comes from, and the choice of this layer (`ruleRow`).
+fn rule_row(
+    p: &Palette,
+    view: &ControlsView,
+    scope: ControlsScope,
+    compact: bool,
+    text: &str,
+    tool: bool,
+    keys: &[&str],
+) -> El {
+    let own = layer_of(view, scope).and_then(|layer| layer_rule(layer, keys));
+    let project = view.project.as_ref().filter(|_| scope == ControlsScope::Chat);
+    let general = (scope != ControlsScope::General).then_some(&view.general);
+    let below = project.and_then(|layer| layer_rule(layer, keys)).or_else(|| layer_rule(general?, keys));
+    let default = below.map_or("Default".to_owned(), |rule| format!("Default ({})", rule.text()));
+
+    let anchor = format!("rule-{}", keys.join("-"));
+    let keys_owned: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    let shown = own.map_or(default.clone(), |rule| rule.text().to_owned());
+    let pick = select(p, &shown, Some(96.0)).key(anchor.clone()).on_press(move |s: &mut State, tx: &mut Tx| {
+        let keys = keys_owned.clone();
+        let mut items = vec![("default".to_owned(), default.clone())];
+        items.extend(RULES.map(|rule| (rule_id(rule).to_owned(), rule_label(rule).to_owned())));
+        let selected = match own {
+            None => "default",
+            Some(LayerRule::One(rule)) => rule_id(rule),
+            Some(LayerRule::Mixed) => "mixed",
+        };
+        crate::select::open(s, tx, anchor.as_str(), Options::new(items, selected), move |s: &mut State, picked| {
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            save_controls(s, rule_patch(&keys, RULES.into_iter().find(|rule| rule_id(*rule) == picked)));
+        });
+    });
+
+    control_row(p, compact)
+        .child(row_text(p, text, None, tool))
+        .children(from_note(p, scope, source_of(view, |layer| layer_rule(layer, keys).is_some())))
+        .child(pick)
 }
 
 fn pick_effort(s: &mut State, tx: &mut Tx) {
@@ -209,8 +262,7 @@ fn pick_effort(s: &mut State, tx: &mut Tx) {
     let mut items = vec![("default".to_owned(), default_effort_text(view, scope))];
     items.extend(EFFORTS.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned())));
     let selected = own.map_or("default", effort_id);
-    tx.popup_menu(PopupMenu::picker(items, selected), "controls-effort", |s: &mut State, picked, _| {
-        let Some(picked) = picked else { return };
+    crate::select::open(s, tx, "controls-effort", Options::new(items, selected), |s: &mut State, picked| {
         let mut patch = empty_patch();
         patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
         save_controls(s, patch);
@@ -222,33 +274,16 @@ pub fn chat_effort(s: &State) -> Option<Effort> {
     resolve_controls(s.data.controls.as_ref()?).effort
 }
 
-/// What an effort's row in the model menu is called, apart from the ids of models.
-fn effort_row(effort: Option<Effort>) -> String {
-    format!("effort:{}", effort.map_or("default", effort_id))
-}
-
-fn effort_rows() -> impl Iterator<Item = Option<Effort>> {
+/// The efforts of the model menu below the message box; `None` is the default.
+pub fn chat_efforts() -> impl Iterator<Item = Option<Effort>> {
     std::iter::once(None).chain(EFFORTS.into_iter().map(Some))
 }
 
-/// The efforts, for the model menu below the message box (`effortRow` in `ModelMenu.ts`).
-pub fn effort_menu(s: &State) -> Option<PopupMenu> {
-    s.data.controls.as_ref()?;
-    let current = chat_effort(s);
-    let rows = effort_rows().map(|effort| {
-        let name = effort.map_or("Default", effort_label);
-        PopupItem::new(effort_row(effort), name).checked(effort == current)
-    });
-    Some(PopupMenu::new().items(rows))
-}
-
-/// Saves the picked effort for this chat; false when the row is not an effort.
-pub fn pick_chat_effort(s: &mut State, picked: &str) -> bool {
-    let Some(effort) = effort_rows().find(|effort| effort_row(*effort) == picked) else { return false };
+/// Saves the effort picked for this chat.
+pub fn set_chat_effort(s: &mut State, effort: Option<Effort>) {
     let mut patch = empty_patch();
     patch.effort = Some(effort);
     save_controls(s, patch);
-    true
 }
 
 fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
@@ -267,7 +302,8 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     let (Some(view), Some((scope, ..))) = (s.data.controls.as_ref(), controls_target(s)) else {
         return label("Loading controls", sans(14.0, 21.0, 400.0), p.ink3.c());
     };
-    let empty = Controls { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None };
+    let empty =
+        Controls { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None };
     let own = layer_of(view, scope).unwrap_or(&empty);
     let effective = resolve_controls(view);
     let general = scope == ControlsScope::General;
@@ -285,14 +321,6 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         .children((!compact).then(|| hint_line(p, EFFORT_HINT)));
 
     // Capabilities.
-    let web = control_row(p, compact)
-        .child(row_text(p, "Web search", (!compact).then_some("Search the web and read pages."), false))
-        .children(from_note(p, scope, source_of(view, |l| l.web_search.is_some())))
-        .child(switch(p, effective.web_search).key("controls-web").on_press(move |s: &mut State| {
-            let mut patch = empty_patch();
-            patch.web_search = Some(Some(!effective_web(s)));
-            save_controls(s, patch);
-        }));
     let skills_on = effective.skills;
     let skills = control_row(p, compact)
         .child(row_text(p, "Skills", (!compact).then_some("Agents load the project's skills when a task fits."), false))
@@ -302,7 +330,21 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             patch.skills = Some(Some(!skills_on));
             save_controls(s, patch);
         }));
-    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(web).child(skills);
+    let goes_on = effective.go_on;
+    let go_on = control_row(p, compact)
+        .child(row_text(
+            p,
+            "Go on after a usage limit",
+            (!compact).then_some("Work that a limit stopped goes on by itself when it resets."),
+            false,
+        ))
+        .children(from_note(p, scope, source_of(view, |l| l.go_on.is_some())))
+        .child(switch(p, goes_on).key("controls-go-on").on_press(move |s: &mut State| {
+            let mut patch = empty_patch();
+            patch.go_on = Some(Some(!goes_on));
+            save_controls(s, patch);
+        }));
+    let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(go_on).child(skills);
 
     let mut sections = Vec::new();
     // A project sets effort beside each model, in General.
@@ -352,12 +394,13 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             } else {
                 format!("{} tool{}", tools.len(), if tools.len() == 1 { "" } else { "s" })
             };
-            let tile =
-                row().size(40.0, 40.0).center().radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
-                    monogram(&name),
-                    mono(12.0, 14.0, 600.0),
-                    p.ink.c(),
-                ));
+            let tile = row()
+                .size(40.0, 40.0)
+                .center()
+                .radius(tokens::RADIUS_BUTTON)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(label(monogram(&name), mono(tokens::TYPE_CODE, 14.0, 600.0), p.ink.c()));
             let mut expand = row()
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -366,7 +409,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
                 .items_center()
                 .child(tile)
                 .child(label(&name, sans(14.0, 21.0, 500.0), if on { p.ink.c() } else { p.ink3.c() }).truncate())
-                .child(label(count, sans(12.0, 18.0, 400.0), p.ink3.c()));
+                .child(label(count, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
             if !tools.is_empty() {
                 let toggled = name.clone();
                 expand = expand.child(icon(&icons::CHEVRON_DOWN, 14.0, p.ink2.c())).on_press(move |s: &mut State| {
@@ -389,19 +432,9 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             );
             let mut block = col().w_full().child(line);
             if expanded && on {
-                let rows = tools.iter().map(|tool| {
-                    let key = mcp_tool_key(&name, tool);
-                    let note = from_note(
-                        p,
-                        scope,
-                        source_of(view, |l| l.rules.as_ref().is_some_and(|m| m.contains_key(&key))),
-                    );
-                    let own_rule = own.rules.as_ref().and_then(|rules| rules.get(&key)).copied();
-                    control_row(p, compact)
-                        .child(row_text(p, tool, None, true))
-                        .children(note)
-                        .child(rule_select(p, &key, own_rule))
-                });
+                let rows = tools
+                    .iter()
+                    .map(|tool| rule_row(p, view, scope, compact, tool, true, &[&mcp_tool_key(&name, tool)]));
                 block = block.child(col().ml(18.0).mt(6.0).gap(6.0).children(rows));
             }
             section = section.child(block);
@@ -410,20 +443,16 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     }
 
     // Built-in tools.
-    let tools = TOOL_KEYS.iter().map(|&(key, text)| {
-        let note = from_note(p, scope, source_of(view, |l| l.rules.as_ref().is_some_and(|m| m.contains_key(key))));
-        let own_rule = own.rules.as_ref().and_then(|rules| rules.get(key)).copied();
-        control_row(p, compact)
-            .child(row_text(p, text, None, false))
-            .children(note)
-            .child(rule_select(p, key, own_rule))
-    });
+    let tools = RULE_GROUPS
+        .iter()
+        .flat_map(|(_, group)| group.iter())
+        .map(|(text, keys)| rule_row(p, view, scope, compact, text, false, keys));
     sections.push(col().w_full().gap(8.0).child(section_head(p, "Built-in tools", None)).children(tools));
 
     // Foot: which layer this is, or why the last change failed, and Reset.
     let notice = match &s.controls_error {
-        Some(error) => label(error, sans(12.0, 18.0, 400.0), p.danger.c()),
-        None => label(scope_hint(scope), sans(12.0, 18.0, 400.0), p.ink3.c()),
+        Some(error) => label(error, sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()),
+        None => label(scope_hint(scope), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()),
     };
     let mut foot = row().w_full().gap(12.0).items_center().child(notice.shrink().wrap()).child(el().grow(1.0));
     if !general && !layer_empty(own, scope) {
@@ -434,6 +463,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
                     let patch = ControlsPatch {
                         effort: (scope != ControlsScope::Project).then_some(None),
                         web_search: Some(None),
+                        go_on: Some(None),
                         skills: Some(None),
                         skill: Some(skill.iter().map(|k| (k.clone(), None)).collect()),
                         servers: Some(servers.iter().map(|k| (k.clone(), None)).collect()),
@@ -449,10 +479,6 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     col().w_full().max_w(680.0).gap(if compact { 14.0 } else { 18.0 }).children(sections)
 }
 
-fn effective_web(s: &State) -> bool {
-    s.data.controls.as_ref().is_none_or(|view| resolve_controls(view).web_search)
-}
-
 fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
     map.as_ref().map(|map| map.keys().cloned().collect()).unwrap_or_default()
 }
@@ -461,6 +487,7 @@ fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
 fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
     (layer.effort.is_none() || scope == ControlsScope::Project)
         && layer.web_search.is_none()
+        && layer.go_on.is_none()
         && layer.skills.is_none()
         && layer.skill.is_none()
         && layer.servers.is_none()
@@ -497,7 +524,7 @@ fn mcp_tool_key(server: &str, tool: &str) -> String {
 pub fn view(s: &State, p: &Palette) -> El {
     let sub =
         "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
-    window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)])
+    window_page(window_head(p, "Agent controls", sub, None), [editor(s, p, false)])
 }
 
 /* ---------- Settings > Tools and Models ---------- */
@@ -530,25 +557,30 @@ const RULE_GROUPS: [(&str, &[RuleRow]); 2] = [
     ),
 ];
 
-/// The rule of a row; `None` when its keys have different ones.
-fn rule_of(own: &Controls, keys: &[&str]) -> Option<ToolRule> {
-    if keys == WEB_KEYS && own.web_search == Some(false) {
-        return Some(ToolRule::Deny);
-    }
-    let of = |key: &&str| own.rules.as_ref().and_then(|rules| rules.get(*key)).copied().unwrap_or(ToolRule::Allow);
-    let first = keys.first().map(of)?;
-    keys.iter().all(|key| of(key) == first).then_some(first)
+/// Tools whose calls auto mode checks when they have no rule. The others only read.
+fn is_guarded(keys: &[&str]) -> bool {
+    keys.iter().any(|key| matches!(*key, "bash" | "edit"))
 }
 
-fn pick_rule(s: &mut State, keys: &[&str], rule: ToolRule) {
-    let mut patch = empty_patch();
-    // Allow is what a tool does with no rule.
-    let kept = (rule != ToolRule::Allow).then_some(rule);
-    patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), kept)).collect());
-    if keys == WEB_KEYS {
-        patch.web_search = Some(Some(rule != ToolRule::Deny));
+/// What a row offers. `None` is Auto: the tool has no rule, and auto mode checks each call.
+fn rule_choices(keys: &[&str]) -> Vec<(Option<ToolRule>, &'static str)> {
+    let rules = RULES.map(|rule| (Some(rule), rule_label(rule)));
+    is_guarded(keys).then_some((None, "Auto")).into_iter().chain(rules).collect()
+}
+
+/// The choice of a row; `None` when its keys have different ones.
+fn rule_of(own: &Controls, keys: &[&str]) -> Option<Option<ToolRule>> {
+    match layer_rule(own, keys) {
+        Some(LayerRule::Mixed) => None,
+        Some(LayerRule::One(rule)) => Some(Some(rule)),
+        None => Some((!is_guarded(keys)).then_some(ToolRule::Allow)),
     }
-    save_controls(s, patch);
+}
+
+fn pick_rule(s: &mut State, keys: &[&str], rule: Option<ToolRule>) {
+    // Where auto mode checks nothing, Allow is what a tool does with no rule.
+    let kept = rule.filter(|rule| is_guarded(keys) || *rule != ToolRule::Allow);
+    save_controls(s, rule_patch(keys, kept));
 }
 
 fn not_saved(s: &State, p: &Palette) -> Option<El> {
@@ -561,19 +593,18 @@ pub fn tool_rules(s: &State, p: &Palette) -> Vec<El> {
         let text = if s.data.loaded { "Could not load what agents may do." } else { "Loading" };
         return vec![flat::note(p, text)];
     };
-    let choices = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].map(|rule| (rule, rule_label(rule)));
     RULE_GROUPS
         .iter()
         .enumerate()
         .map(|(index, (title, group))| {
             let rows = group.iter().map(|&(name, keys)| {
-                let pick = flat::segments(p, &choices, rule_of(&view.general, keys), move |s, rule| {
+                let pick = flat::segments(p, &rule_choices(keys), rule_of(&view.general, keys), move |s, rule| {
                     pick_rule(s, keys, rule);
                 });
                 flat::line(p, None, name, "", [pick.key(format!("rule-{name}"))])
             });
             let foot = (index == 0).then(|| {
-                flat::note(p, "Agents always ask before they merge a change or edit a project's settings.").pt(4.0)
+                flat::note(p, "Auto runs normal work and asks you about a call that could do harm you did not ask for. Agents always ask before they merge a change or edit a project's settings.").pt(4.0)
             });
             let failed = not_saved(s, p).filter(|_| index == 0);
             flat::section(p, title, None, [flat::rows(p, rows)].into_iter().chain(foot).chain(failed))
@@ -644,7 +675,7 @@ pub fn tools_popover(s: &State, p: &Palette) -> El {
         .w_full()
         .mb(8.0)
         .items_center()
-        .child(label("THIS CHAT", sans(12.0, 18.0, 600.0).tracking(0.24), p.ink3.c()))
+        .child(label("THIS CHAT", sans(tokens::TYPE_META, 18.75, 600.0).tracking(0.24), p.ink3.c()))
         .child(el().grow(1.0))
         .child(close);
     let body = col()

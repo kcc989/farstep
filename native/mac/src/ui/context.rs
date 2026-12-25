@@ -10,7 +10,7 @@ use super::prose::prose_sized;
 use crate::app::{Route, State, ago};
 use crate::context::{self, Entry, Kind, Panel, Sort};
 use crate::files::MAX_FILE_BYTES;
-use crate::generated::contract::{ArtifactSummary, ProjectFile, ProjectStorage, Repository};
+use crate::generated::contract::{ArtifactFormat, ArtifactSummary, ProjectFile, ProjectStorage, Repository};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
@@ -140,7 +140,7 @@ fn head(p: &Palette, now: &Panel) -> El {
     let busy = now.busy.map(|text| {
         row().gap(6.0).items_center().child(spinner(13.0, p, p.ink2.c())).child(label(
             text,
-            sans(12.0, 18.0, 400.0),
+            sans(tokens::TYPE_META, 18.75, 400.0),
             p.ink3.c(),
         ))
     });
@@ -188,7 +188,7 @@ fn delete_button(p: &Palette, now: &Panel, path: &str, place: &str) -> El {
     let button = if now.confirm.as_deref() == Some(path) {
         row().h(28.0).px(8.0).center().radius(tokens::RADIUS_CONTROL).fill(p.bubble.c()).child(label(
             "Delete",
-            sans(12.0, 18.0, 500.0),
+            sans(tokens::TYPE_META, 18.75, 500.0),
             p.danger.c(),
         ))
     } else {
@@ -221,7 +221,7 @@ fn note(p: &Palette, text: &str) -> El {
 
 /// A field of the panel's forms.
 fn field(p: &Palette, text: &TextEdit, key: &'static str, name: &str, hint: &str, height: f32, code: bool) -> El {
-    text_input(text, if code { mono(12.5, 20.0, 400.0) } else { sans(13.0, 19.5, 400.0) })
+    text_input(text, if code { mono(tokens::TYPE_CODE, 20.0, 400.0) } else { sans(13.0, 19.5, 400.0) })
         .key(key)
         .label(name)
         .w_full()
@@ -326,7 +326,7 @@ fn repos_card(s: &State, p: &Palette) -> El {
         return body.child(note(p, "Add repositories every thread can read."));
     }
     body.child(col().w_full().children(repos.iter().map(|repo| {
-        let slug = label(&repo.slug, mono(12.5, 17.0, 400.0), p.ink.c());
+        let slug = label(&repo.slug, mono(tokens::TYPE_CODE, 17.0, 400.0), p.ink.c());
         row()
             .key(repo.slug.clone())
             .w_full()
@@ -334,7 +334,7 @@ fn repos_card(s: &State, p: &Palette) -> El {
             .gap(8.0)
             .items_center()
             .child(slug.grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
-            .child(label(&repo.default_branch, sans(12.0, 18.0, 400.0), p.ink3.c()))
+            .child(label(&repo.default_branch, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
     })))
 }
 
@@ -385,13 +385,15 @@ fn pinned(p: &Palette, files: &[ProjectFile]) -> El {
                 )
         }))
     };
-    col().w_full().gap(8.0).child(label("Pinned", sans(12.5, 18.75, 500.0), p.ink3.c())).child(zone)
+    col().w_full().gap(8.0).child(label("Pinned", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())).child(zone)
 }
 
-/// The pages the agents made (`pagesSection`). The chat has a card for each, but a card scrolls away.
+/// The documents and pages the agents made (`pagesSection`). The chat has a card for each, but a card scrolls away.
 fn pages(p: &Palette, pages: &[ArtifactSummary], now: f64) -> El {
     let rows = pages.iter().map(|page| {
         let id = page.id.clone();
+        let is_document = page.format == Some(ArtifactFormat::Markdown);
+        let glyph = if is_document { &icons::FILE } else { &icons::ARTIFACT };
         row()
             .key(format!("ctx-page-{id}"))
             .w_full()
@@ -400,14 +402,18 @@ fn pages(p: &Palette, pages: &[ArtifactSummary], now: f64) -> El {
             .items_center()
             .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
             .border_layout()
-            .child(el().size(32.0, 40.0).center().child(icon(&icons::ARTIFACT, 16.0, p.ink2.c())))
+            .child(el().size(32.0, 40.0).center().child(icon(glyph, 16.0, p.ink2.c())))
             .child(
-                label(&page.title, sans(13.5, 20.25, 500.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate(),
+                label(&page.title, sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c())
+                    .grow(1.0)
+                    .flex_basis(0.0)
+                    .min_w(0.0)
+                    .truncate(),
             )
-            .child(label(ago_text(page.updated_at.0, now), sans(12.0, 18.0, 400.0), p.ink3.c()).w(TIME))
+            .child(label(ago_text(page.updated_at.0, now), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).w(TIME))
             .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
     });
-    let head = label("Pages", sans(12.5, 18.75, 500.0), p.ink3.c());
+    let head = label("Documents and pages", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c());
     col().w_full().child(head).child(col().w_full().children(rows))
 }
 
@@ -500,13 +506,18 @@ fn column_head(p: &Palette, now: &Panel, sort: Sort) -> El {
     row()
         .key(format!("ctx-column-{name}"))
         .py(8.0)
-        .child(label(format!("{name}{arrow}"), sans(12.5, 18.75, 400.0), if on { p.ink.c() } else { p.ink3.c() }))
+        .child(label(
+            format!("{name}{arrow}"),
+            sans(tokens::TYPE_META, 18.75, 400.0),
+            if on { p.ink.c() } else { p.ink3.c() },
+        ))
         .on_press(move |s: &mut State| context::sort_by(s, sort))
 }
 
 /// `.ctx-thumb`: a small picture of an image file, loaded when its row comes on screen.
 fn small_picture(s: &State, p: &Palette, file: &ProjectFile) -> El {
-    let tile = el().size(32.0, 40.0).radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).clip_rounded(6.0);
+    let tile =
+        el().size(32.0, 40.0).radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).border(1.0, p.line.c()).clip_rounded(6.0);
     match s.thumbs.get(&context::small_key(file)) {
         Some(image) => tile.child(el().size(32.0, 40.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fill)),
         None => {
@@ -523,7 +534,7 @@ fn small_picture(s: &State, p: &Palette, file: &ProjectFile) -> El {
 /// A folder or a file. `searching` shows the folder a found file is in.
 fn entry_row(s: &State, p: &Palette, entry: &Entry<'_>, searching: bool) -> El {
     let now = &s.context;
-    let small = sans(12.0, 18.0, 400.0);
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let (glyph, ink, path, meta) = match entry {
         Entry::Folder { path, count, .. } => {
             let files = if *count == 1 { "1 file".to_owned() } else { format!("{count} files") };
@@ -554,7 +565,7 @@ fn entry_row(s: &State, p: &Palette, entry: &Entry<'_>, searching: bool) -> El {
                 .flex_basis(0.0)
                 .min_w(0.0)
                 .gap(1.0)
-                .child(label(entry.name(), sans(13.5, 20.25, 500.0), p.ink.c()).truncate())
+                .child(label(entry.name(), sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c()).truncate())
                 .child(label(meta, small, p.ink3.c()).truncate()),
         )
         .child(label(ago_text(entry.updated_at(), s.now), small, p.ink3.c()).w(TIME))
@@ -600,15 +611,13 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
             save_row(p, "ctx-draft", now.busy.is_some(), |s| s.context.draft = None, context::save_draft),
         ];
     }
-    let kind = context::kind_of(file);
+    let kind = context::kind_of(&file.path, &file.content_type, file.size.0);
     let text = now.text.as_ref().filter(|(path, ..)| *path == file.path).map(|(.., text)| text);
     let about =
         format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago_text(file.updated_at.0, s.now));
-    let mut meta = row()
-        .w_full()
-        .min_h(28.0)
-        .items_center()
-        .child(label(about, sans(12.0, 18.0, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate());
+    let mut meta = row().w_full().min_h(28.0).items_center().child(
+        label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate(),
+    );
     if let Some(Ok(text)) = text.filter(|_| matches!(kind, Kind::Markdown | Kind::Text)) {
         let text = text.clone();
         meta = meta.child(quiet_button(p, "Edit").key("ctx-edit").on_press(move |s: &mut State, tx: &mut Tx| {
@@ -651,7 +660,11 @@ fn storage_box(p: &Palette, now: &Panel, storage: &ProjectStorage) -> El {
                 .grow(1.0),
         )
         .child(
-            el().w(72.0).h(4.0).radius(999.0).fill(p.line.c()).child(el().w(fill).h(4.0).radius(999.0).fill(p.ink.c())),
+            el().w(72.0)
+                .h(4.0)
+                .radius(tokens::RADIUS_PILL)
+                .fill(p.line.c())
+                .child(el().w(fill).h(4.0).radius(tokens::RADIUS_PILL).fill(p.ink.c())),
         )
         .child(
             small_button(p, &icons::INFO, 16.0, now.storage_open, "About project storage")
@@ -665,7 +678,7 @@ fn storage_box(p: &Palette, now: &Panel, storage: &ProjectStorage) -> El {
         };
         let (used, quota, most) = (format_bytes(used), format_bytes(quota), format_bytes(MAX_FILE_BYTES as f64));
         let text = format!("{used} of {quota} used by {files}. A file can be up to {most}.");
-        label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap()
+        label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()
     });
     col().w_full().px(8.0).pb(8.0).child(
         col()

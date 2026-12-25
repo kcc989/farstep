@@ -5,11 +5,12 @@ use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 use super::look::project_icon;
 use super::parts::{icon, label, link, state_glyph};
 use crate::app::{Route, State};
-use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
+use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState, UpdateState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
+use crate::version::Older;
 
 const ROW_H: f32 = 34.0;
 const RECENT_LIMIT: usize = 30;
@@ -38,6 +39,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(lists(app, s, p)),
         )
+        .children(version_row(app, p))
         .child(account(app, s, p))
 }
 
@@ -82,7 +84,7 @@ fn nav_row(p: &Palette, glyph: &'static Icon, text: &str, selected: bool, hint: 
 }
 
 fn meta(text: &str, color: Color) -> El {
-    label(text, sans(12.5, 18.75, 400.0), color)
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), color)
 }
 
 /// `.side-group`: a 12.5px label over rows, 22px below what comes before.
@@ -93,7 +95,11 @@ fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     Some(
         col()
             .mt(22.0)
-            .child(el().px(10.0).pb(6.0).child(label(title, sans(12.5, 18.75, 400.0).tracking(0.125), p.side_ink3.c())))
+            .child(el().px(10.0).pb(6.0).child(label(
+                title,
+                sans(tokens::TYPE_META, 18.75, 400.0).tracking(0.125),
+                p.side_ink3.c(),
+            )))
             .children(rows),
     )
 }
@@ -143,7 +149,7 @@ pub fn renewals(s: &State) -> usize {
 fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> El {
     el().size(26.0, 26.0)
         .center()
-        .radius(6.0)
+        .radius(tokens::RADIUS_SMALL)
         .fill(if selected { p.side_selected.c() } else { p.side_hover.c() })
         .child(icon(glyph, 15.0, p.side_ink2.c()))
         .help(help)
@@ -154,7 +160,7 @@ fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> 
 /// What a project or chat does now: it needs the owner, works, or has work to review.
 fn row_mark(p: &Palette, project: &Project) -> Option<El> {
     match project.state.flatten()? {
-        ThreadState::WaitingOnYou => Some(el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())),
+        ThreadState::WaitingOnYou => Some(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
         ThreadState::Working | ThreadState::Landing => {
             Some(state_glyph(ThreadState::Working, false, p, p.side_ink3.c()))
         }
@@ -198,12 +204,37 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
+/// What needs the person, of all projects: the one blue mark in the navigation (`.side-count`).
+/// An older deployment has no inbox, and then no row.
+fn inbox_row(s: &State, p: &Palette) -> Option<El> {
+    s.inbox.now.as_ref()?;
+    let count = match crate::inbox::count(s) {
+        0 => None,
+        count => Some(
+            row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.notice.c()).child(label(
+                count.to_string(),
+                sans(tokens::TYPE_MICRO, 18.0, 600.0),
+                p.on_notice.c(),
+            )),
+        ),
+    };
+    let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
+    Some(link(line, Route::Inbox).key("side-inbox"))
+}
+
 fn navigation(s: &State, p: &Palette) -> Vec<El> {
-    vec![
-        link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
-        search_row(p),
-        link(nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None), Route::Projects),
+    let projects = nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None);
+    let plugins = nav_row(p, &icons::PLUG, "Plugins", matches!(s.route, Route::Plugins(None, _)), None);
+    [
+        Some(link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home)),
+        Some(search_row(p)),
+        inbox_row(s, p),
+        Some(link(projects, Route::Projects)),
+        Some(link(plugins, Route::Plugins(None, crate::plugins::Part::Connections)).key("side-plugins")),
     ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
@@ -211,38 +242,43 @@ fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
+/// `UpdateLine` in `DeploymentUpdate.ts`: the one line for an update of the deployment, of this
+/// app, or of both. General says which, and has the button.
+fn version_row(app: &State, p: &Palette) -> Option<El> {
+    let known = crate::version::here();
+    let run = known.update.as_ref().and_then(|update| update.run.as_ref()).map(|run| run.state);
+    let ready = crate::update::ready(app).is_some();
+    // The next version can be out minutes after an update. It waits on General.
+    let newer =
+        known.update.as_ref().is_some_and(|update| !update.changes.is_empty() && update.calm.flatten() != Some(true));
+    let text = match run {
+        Some(UpdateState::Approve) => "Approve the update",
+        Some(UpdateState::Working) => "Updating Farstep",
+        Some(UpdateState::Failed) => "The update did not finish",
+        _ if crate::update::away(app) && ready => "Install Farstep",
+        _ if newer || (ready && !crate::update::calm()) => "Update Farstep",
+        _ if known.older == Some(Older::App) => "This app is older",
+        _ if known.older == Some(Older::Deployment) => "The deployment is older",
+        _ => return None,
+    };
+    let line = nav_row(p, &icons::DOWNLOAD, text, false, None).key("version");
+    Some(el().w_full().pt(8.0).px(12.0).child(link(line, Route::General)))
+}
+
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.
-/// While a newer build is ready, Update stands beside them (Mac only, builds from CI).
 fn account(app: &State, s: &State, p: &Palette) -> El {
     let name = s.data.person.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Owner");
     let first: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let avatar = el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
+    let avatar = el().size(28.0, 28.0).radius(tokens::RADIUS_PILL).fill(p.avatar.c()).center().child(label(
         first,
-        sans(12.5, 18.75, 600.0),
+        sans(tokens::TYPE_META, 18.75, 600.0),
         p.ink.c(),
     ));
     let mark = if renewals(s) > 0 || s.data.pending_memory > 0 {
-        el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())
+        el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())
     } else {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
     };
-    let update = crate::update::ready(app).map(|build| {
-        let (text, help) = if crate::update::away(app) {
-            ("Install", format!("Put build {build} in Applications, so that Farstep can update"))
-        } else {
-            ("Update", format!("Restart to update to build {build}"))
-        };
-        row()
-            .h(28.0)
-            .px(12.0)
-            .center()
-            .radius(999.0)
-            .fill(p.ink.c())
-            .child(label(text, sans(12.5, 16.0, 500.0), p.on_ink.c()))
-            .help(help)
-            .key("update")
-            .on_press(crate::update::restart_now)
-    });
     // Which deployment this is, when there are more.
     let here = (app.deployments.len() > 1).then(crate::config::here);
     let place = here.as_ref().map(crate::config::Deployment::label);
@@ -257,14 +293,10 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.side_hover.c())
         .child(avatar)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(label(name, UI, p.ink.c()).truncate())
-                .children(place.map(|place| label(place, sans(12.0, 16.0, 400.0), p.side_ink3.c()).truncate())),
-        )
+        .child(col().grow(1.0).min_w(0.0).child(label(name, UI, p.ink.c()).truncate()).children(
+            place.map(|place| label(place, sans(tokens::TYPE_META, 16.0, 400.0), p.side_ink3.c()).truncate()),
+        ))
         .child(mark)
         .on_press(|s: &mut State| s.layer = Some(Layer::User { leaving: None }));
-    row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
+    row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu)
 }

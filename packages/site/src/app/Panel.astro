@@ -1,0 +1,211 @@
+---
+import { DOCS, REPOSITORY } from "../install";
+import Icon from "./Icon.astro";
+import ReleaseBoard from "./ReleaseBoard.astro";
+import Tip from "./Tip.astro";
+
+/** The panel of a project: Threads, Issues and Context. The threads come in the slot. */
+interface Props {
+  project: "Farstep" | "Storefront";
+}
+
+const { project } = Astro.props;
+const sample = project === "Storefront";
+const repository = sample ? "acme/storefront" : REPOSITORY.replace("https://github.com/", "");
+
+const files = [
+  ["How Farstep works", "/start/how-it-works/"],
+  ["Install it", "/start/deploy/"],
+  ["Models and sign-ins", "/agents/models/"],
+  ["Skills and plugins", "/agents/skills/"],
+  ["Review and merge", "/use/review/"],
+] as const;
+
+const issues = [
+  [31, "Show the delivery date at checkout", "2h"],
+  [28, "Let people save a cart", "1d"],
+] as const;
+---
+
+<aside class="rail rail-threads" aria-label="Threads" data-pane="threads">
+  <div class="rail-search">
+    <label class="rail-search-box">
+      <Icon name="search" size={15} />
+      <input
+        class="rail-search-input"
+        type="search"
+        placeholder="Search threads"
+        aria-label="Search threads"
+        data-find-thread
+      />
+    </label>
+    <Tip
+      icon="filter"
+      size={16}
+      label="Filter threads"
+      tip="Show open threads, the ones that need you, or resolved ones."
+    />
+  </div>
+  <div class="rail-list">
+    <slot />
+  </div>
+</aside>
+<aside class="rail rail-context" aria-label="Issues" data-pane="issues" hidden>
+  <div class="issues">
+    <section class="issues-section">
+      <div class="issues-head">
+        <h2 class="rail-label issues-label">Issues</h2>
+        {sample ? (
+          <button
+            class="button button-small"
+            type="button"
+            data-tip="Write down a bug or an idea, then start a thread on it."
+          >
+            <Icon name="plus" size={14} />
+            New issue
+          </button>
+        ) : (
+          <a class="button button-small" href={`${REPOSITORY}/issues`}>
+            <Icon name="plus" size={14} />
+            New issue
+          </a>
+        )}
+      </div>
+      {sample ? (
+        <div class="issues-list">
+          {issues.map(([number, title, time]) => (
+            <div class="issue">
+              <button
+                class="issue-row"
+                type="button"
+                data-tip="Open an issue and press Start. A thread works on it, and the merge closes it."
+              >
+                <span class="rail-thread-glyph">
+                  <span class="glyph issue-open-dot" />
+                </span>
+                <span class="issue-row-text">
+                  <span class="issue-row-title">
+                    <span class="issue-number">#{number}</span>
+                    {title}
+                  </span>
+                </span>
+                <span class="rail-thread-meta">{time}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p class="issues-none">
+          Did you find a bug, or do you have an idea? Write it down on GitHub.
+        </p>
+      )}
+    </section>
+  </div>
+</aside>
+<aside class="rail rail-context" aria-label="Context" data-pane="context" hidden>
+  <div class="ctx">
+    <div class="ctx-files-head">
+      <nav class="ctx-crumbs" aria-label="Folder">
+        <span class="ctx-crumb ctx-crumb-current">All files</span>
+      </nav>
+      <Tip
+        class="icon-button ctx-small"
+        icon="plus"
+        size={16}
+        label="Add files"
+        tip="Add files that all agents in the project can read."
+      />
+      <Tip
+        class="icon-button ctx-small"
+        icon="search"
+        size={16}
+        label="Search files"
+        tip="Search the files of the project."
+      />
+      <Tip
+        class="icon-button ctx-small"
+        icon="filter"
+        size={16}
+        label="Sort files"
+        tip="Sort by name or by last edit."
+      />
+    </div>
+    <button
+      class="ctx-doc"
+      type="button"
+      data-tip="Each agent in the project reads these instructions."
+    >
+      <span class="ctx-doc-page">
+        <span class="ctx-card-title">Instructions</span>
+        <span class="ctx-doc-text">
+          {sample
+            ? "Keep changes small. One pull request per task."
+            : "Run on Cloudflare. Work with any model. Let people change everything."}
+        </span>
+      </span>
+    </button>
+    <section class="ctx-card ctx-card-static">
+      <div class="ctx-card-head">
+        <span class="ctx-card-title">Repositories</span>
+        <Tip
+          class="icon-button ctx-small"
+          icon="plus"
+          size={16}
+          label="Add a repository"
+          tip="Use GitHub, GitLab, or keep the code on Cloudflare."
+        />
+      </div>
+      <ul class="ctx-repos">
+        <li class="ctx-repo">
+          {sample ? (
+            <span class="ctx-repo-slug">{repository}</span>
+          ) : (
+            <a class="ctx-repo-slug" href={REPOSITORY}>
+              {repository}
+            </a>
+          )}
+          <span class="ctx-repo-branch">main</span>
+        </li>
+      </ul>
+    </section>
+    <section class="ctx-section">
+      <h3 class="ctx-label">Pages</h3>
+      <ul class="ctx-list ctx-pages">
+        <li class="ctx-row">
+          <a class="ctx-row-open" href="#pages">
+            <span class="ctx-row-icon">
+              <Icon name="artifact" size={16} />
+            </span>
+            <span class="ctx-row-text">
+              <span class="ctx-row-name">Release board</span>
+            </span>
+          </a>
+        </li>
+      </ul>
+    </section>
+    {!sample && (
+      <section class="ctx-section">
+        <h3 class="ctx-label">Docs</h3>
+        <ul class="ctx-list">
+          {files.map(([name, path]) => (
+            <li class="ctx-row">
+              <a class="ctx-row-open" href={`${DOCS}${path}`}>
+                <span class="ctx-row-icon">
+                  <Icon name="file" size={16} />
+                </span>
+                <span class="ctx-row-text">
+                  <span class="ctx-row-name">{name}</span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+  </div>
+</aside>
+{sample && (
+  <aside class="rail rail-page" aria-label="Release" data-pane="page" hidden>
+    <ReleaseBoard live />
+  </aside>
+)}

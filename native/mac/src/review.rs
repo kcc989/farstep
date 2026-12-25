@@ -218,13 +218,13 @@ impl Pane {
 }
 
 /// The repositories that the thread changed, for a thread with more than one of them.
-pub fn repositories(thread: &ThreadSummary) -> Vec<&str> {
-    let changes = thread.changes.as_deref().unwrap_or_default();
-    if changes.len() > 1 { changes.iter().map(|change| change.repository.as_str()).collect() } else { Vec::new() }
+pub fn repositories(thread: &ThreadSummary) -> Vec<String> {
+    let changes = crate::changes::of(thread);
+    if changes.len() > 1 { changes.iter().map(|change| change.repository.clone()).collect() } else { Vec::new() }
 }
 
 fn has_change(thread: &ThreadSummary) -> bool {
-    thread.change.is_some() || thread.pr_url.is_some() || thread.changes.as_ref().is_some_and(|all| !all.is_empty())
+    !crate::changes::of(thread).is_empty()
 }
 
 /// Whether the thread has something to review: a change, or a branch before there is one.
@@ -262,13 +262,26 @@ pub fn show_now(s: &mut State, client: &Client, scope: DiffScope) {
     }
 }
 
-/// ⌘\: opens the pane on the thread's first change, or closes it.
+/// ⌘\: opens the pane on the thread's first open change, or closes it.
 pub fn toggle(s: &mut State) {
     if s.review.is_some() {
         close(s);
     } else if let Some(thread) = s.data.thread.as_ref().filter(|thread| can_open(thread)) {
-        let first = repositories(thread).first().map(|&name| name.to_owned());
+        // A thread with one change does not name its repository.
+        let several = crate::changes::of(thread).len() > 1;
+        let first = crate::changes::main_of(thread).filter(|_| several).map(|change| change.repository);
         open(s, first);
+    }
+}
+
+/// Opens the pane that the person asked for with the thread, once the thread is here.
+pub fn open_asked(s: &mut State) {
+    if s.data.thread.is_none() {
+        return;
+    }
+    let asked = s.changes_of.take();
+    if s.review.is_none() && asked.as_deref() == s.data.thread.as_ref().map(|thread| thread.id.as_str()) {
+        toggle(s);
     }
 }
 

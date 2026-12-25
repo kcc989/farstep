@@ -5,17 +5,27 @@
 # delivers the output of a long-running command.
 # With <wait-ms>, a read that has nothing new waits that long at most for a complete new line
 # or the end of the turn, so the caller gets a line when it is written, not at its next poll.
+# A turn whose log has not changed for FARSTEP_TURN_IDLE_SECONDS (30 minutes) is hung: no tool
+# of the CLI runs that long without output (Claude Code stops a command after 10 minutes).
+# It is ended with `stop-turn` and exit code 124, which the caller shows as a hung turn.
 set -u
 exec 2>/dev/null
 id="$1"; from="$2"; wait_ms="${3:-0}"
-log="/var/farstep/turn-$id.jsonl"
-done_file="/var/farstep/turn-$id.exit"
+dir="${FARSTEP_TURN_DIR:-/var/farstep}"
+idle="${FARSTEP_TURN_IDLE_SECONDS:-1800}"
+log="$dir/turn-$id.jsonl"
+done_file="$dir/turn-$id.exit"
 ticks=$((wait_ms / 50))
 while [ "$ticks" -gt 0 ] && [ ! -f "$done_file" ]; do
   [ -f "$log" ] && [ "$(wc -l < "$log")" -ge "$from" ] && break
   sleep 0.05
   ticks=$((ticks - 1))
 done
+if [ ! -f "$done_file" ] && [ -f "$log" ]; then
+  changed="$(stat -c %Y "$log")"
+  [ -n "$changed" ] && [ $(($(date +%s) - changed)) -ge "$idle" ] &&
+    "$(dirname "$0")/stop-turn" "$id" 124
+fi
 # The exit code is read first, so a log read after it is complete.
 code=""
 [ -f "$done_file" ] && code="$(cat "$done_file")"

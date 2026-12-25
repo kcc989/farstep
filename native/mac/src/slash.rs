@@ -11,7 +11,7 @@ use crate::beside::{go, on_side};
 use crate::generated::contract::{
     CompleteMcpArgument, CompleteMcpArgumentPayload, Customization, CustomizationKind, GetMcpPrompt,
     GetMcpPromptPayload, GetProjectPayload, LandThread, ListFiles, ListMcpCatalog, ListRepoFiles, McpCatalog,
-    McpCatalogPrompts, McpCatalogPromptsArguments, McpCompletionRef, McpCompletionRefKind, ThreadKind,
+    McpCatalogPrompts, McpCatalogPromptsArguments, McpCompletionRef, McpCompletionRefKind, Provider, ThreadKind,
     WatchThreadPayload,
 };
 
@@ -171,15 +171,29 @@ fn mention_rows(s: &State, query: &str) -> Vec<Row> {
     rows
 }
 
+/// Whether the chat on show runs in Claude Code, on a Claude plan.
+fn runs_claude_code(s: &State) -> bool {
+    let here = thread_on_show(s);
+    let thread = s.data.threads.iter().find(|thread| Some(&thread.id) == here.as_ref());
+    let model = thread.and_then(|thread| thread.model.as_ref()).or_else(|| crate::app::inherited_model(s));
+    model.is_some_and(|model| {
+        (s.data.credentials.iter())
+            .any(|item| item.id == model.credential_id && item.provider == Provider::ClaudeSubscription)
+    })
+}
+
 fn command_rows(s: &State, query: &str) -> Vec<Row> {
     let worker = matches!(s.route, Route::Thread(..));
     let chat = matches!(s.route, Route::Project(_)) && conversation_on_show(s).is_none();
+    // The project chat plans a goal as issues. Another chat uses Claude Code's own command.
+    let goal = if chat { "Goal: " } else { "/goal " };
+    let has_goal = chat || runs_claude_code(s);
     let builtins = [
         ("stop", "/stop", "Stop the current turn", Pick::Stop),
         ("resolve", "/resolve", "Mark this thread resolved", Pick::Resolve),
         ("land", "/land", "Merge this thread's pull request or change", Pick::Land),
         ("context", "/context", "Open the project's context", Pick::Context),
-        ("goal", "/goal [outcome]", "Work toward an outcome until it is met", Pick::Insert("Goal: ".into())),
+        ("goal", "/goal [outcome]", "Work toward an outcome until it is met", Pick::Insert(goal.into())),
         (
             "compact",
             "/compact [instructions]",
@@ -188,7 +202,7 @@ fn command_rows(s: &State, query: &str) -> Vec<Row> {
         ),
     ];
     let builtins = (builtins.into_iter())
-        .filter(|(name, ..)| if *name == "goal" { chat } else { worker || *name != "land" })
+        .filter(|(name, ..)| if *name == "goal" { has_goal } else { worker || *name != "land" })
         .filter(|(name, ..)| matches(query, &[name]))
         .map(|(_, label, detail, pick)| Row {
             group: "Farstep".into(),

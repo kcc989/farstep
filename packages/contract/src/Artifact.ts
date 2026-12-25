@@ -3,12 +3,15 @@ import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { IssueStatus } from "./Issue.ts";
 import { ThreadState } from "./Project.ts";
+import { Author } from "./Thread.ts";
 
 export * from "./ArtifactPage.ts";
 
+export * from "./Document.ts";
+
 /**
- * Artifacts: self-contained HTML pages that agents make and update. Each one
- * belongs to a project, keeps every version, opens in a sandboxed panel beside
+ * Artifacts: self-contained HTML pages, and documents in Markdown (Document.ts), that agents
+ * make and update. Each one belongs to a project, keeps every version, opens in a sandboxed panel beside
  * the chat, and has its own link.
  */
 
@@ -71,15 +74,22 @@ export const parseArtifactTools = (text: string) => {
   return out;
 };
 
+/** What an artifact is: a page, or a document that a person edits and comments on. */
+export const ArtifactFormat = Schema.Literals(["html", "markdown"]);
+
+export type ArtifactFormat = typeof ArtifactFormat.Type;
+
 export const ArtifactSummary = Schema.Struct({
   id: ArtifactId,
   projectId: ProjectId,
   title: Schema.String,
+  /** Missing: a page. It never changes for one artifact. */
+  format: Schema.optionalKey(ArtifactFormat),
   /** The MCP tools the latest version says it calls. A page can call no other tool. */
   tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** The latest version number, from 1. */
   version: Schema.Number,
-  /** The thread that wrote the latest version. */
+  /** The thread that wrote the latest version. A person's edit leaves it as it is. */
   threadId: ThreadId,
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
@@ -91,8 +101,18 @@ export const ArtifactVersion = Schema.Struct({
   artifactId: ArtifactId,
   version: Schema.Number,
   title: Schema.String,
+  /** The page. For a document: a plain page with its text, for an app that knows only pages. */
   html: Schema.String,
+  /** The text of a document. */
+  markdown: Schema.optionalKey(Schema.String),
   threadId: ThreadId,
+  /** A person wrote this version, not the thread. */
+  edited: Schema.optionalKey(
+    Schema.Struct({
+      /** Which person; missing outside shared projects. */
+      author: Schema.optionalKey(Author),
+    }),
+  ),
   at: Schema.Number,
 });
 

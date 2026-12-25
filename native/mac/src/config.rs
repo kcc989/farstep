@@ -189,6 +189,20 @@ pub fn write_reviews(reviews: &BTreeMap<String, crate::review::Waiting>) -> std:
     put(reviews_path(), &serde_json::to_vec_pretty(reviews).map_err(std::io::Error::other)?)
 }
 
+/// `documents.json` in the deployment's folder: the edits of documents that are not saved yet.
+fn documents_path() -> Option<PathBuf> {
+    Some(folder()?.join("documents.json"))
+}
+
+pub fn read_documents() -> BTreeMap<String, crate::document::Draft> {
+    let bytes = documents_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_documents(documents: &BTreeMap<String, crate::document::Draft>) -> std::io::Result<()> {
+    put(documents_path(), &serde_json::to_vec_pretty(documents).map_err(std::io::Error::other)?)
+}
+
 /// `cache.json` in the deployment's folder (`cache.rs`).
 fn cache_path() -> Option<PathBuf> {
     Some(folder()?.join("cache.json"))
@@ -207,7 +221,7 @@ pub fn transcripts_dir() -> Option<PathBuf> {
     Some(folder()?.join("transcripts"))
 }
 
-pub fn remove_cache() {
+fn remove_cache() {
     if let Some(dir) = transcripts_dir() {
         let _gone = std::fs::remove_dir_all(dir);
     }
@@ -219,7 +233,7 @@ pub fn remove_cache() {
 /// Deletes all that is kept of this thread's deployment, the drafts too.
 pub fn remove_kept() {
     remove_cache();
-    for path in [drafts_path(), reviews_path()].into_iter().flatten() {
+    for path in [drafts_path(), reviews_path(), documents_path()].into_iter().flatten() {
         let _gone = std::fs::remove_file(path);
     }
     if here().id.is_some()
@@ -227,6 +241,13 @@ pub fn remove_kept() {
     {
         let _gone = std::fs::remove_dir_all(dir);
     }
+}
+
+/// Whether this Mac has no deployment saved and none given: a new install, or one that was reset.
+pub fn nothing_saved() -> bool {
+    let saved = read();
+    let given = env("API_URL").is_some() || env("TOKEN").is_some();
+    !given && saved.here.api_url.is_none() && saved.here.token.is_none() && saved.others.is_empty()
 }
 
 /// The Api's base URL.

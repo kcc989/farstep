@@ -19,8 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /**
- * Artifacts: HTML pages an agent makes with the `page_write` tool (ArtifactsMcp.ts). The
- * same id again saves a new version. A `farstep-artifact` block in a message does the same:
+ * Artifacts: HTML pages an agent makes with the `page_write` tool, and documents that it makes
+ * with `document_write` (ArtifactsMcp.ts). The same id again saves a new version. A `farstep-artifact` block in a message does the same:
  * chats from before the tool learned it, and an agent with no tools has only that. The project
  * stores the page and notes it in the transcript. Agents read stored pages over HTTP at ARTIFACTS_HOST.
  */
@@ -31,8 +31,12 @@ export const ARTIFACTS_HOST = "artifacts.farstep.internal";
 /** The built-in MCP server with which agents read and change an artifact's saved data. */
 export const ARTIFACTS_SERVER = "artifacts";
 
-/** The tool that saves a whole page. */
-export const PAGE_WRITE = "page_write";
+/** The tools that save a whole page or document. */
+const WRITE_TOOLS = ["page_write", "document_write"] as const;
+
+/** Whether a tool of any server's full name saves a whole page or document. */
+export const writesArtifact = (tool: string | undefined) =>
+  WRITE_TOOLS.some((name) => tool?.endsWith(name) === true);
 
 /** What a page is called while its title is not known. */
 export const A_PAGE = "a page";
@@ -44,7 +48,10 @@ export const ARTIFACT_BLOCK_LIMIT = 3;
 export const ArtifactBlock = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
+  /** Empty for a document. */
   html: Schema.String,
+  /** The text of a document; without it the block is a page. */
+  markdown: Schema.optionalKey(Schema.String),
   /** The MCP tools the page says it calls. */
   tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** The tab a new page gets in the project's side panel. */
@@ -147,6 +154,12 @@ export const withoutArtifactBlocks = (text: string) =>
 export const noPage = (id: string) =>
   `The project has no artifact ${id}. To make it, call page_write with the whole page.`;
 
+/** What an agent reads when it uses a tool for pages on a document, or the other way. */
+export const wrongKind = (id: string, document: boolean) =>
+  document
+    ? `${id} is a document, not a page. Read it with page_read and change it with page_edit or document_write.`
+    : `${id} is a page, not a document. Save the document with another id.`;
+
 /** One change to a page: `find` stands in it exactly once, or `all` takes each place. */
 export interface PageEdit {
   readonly find: string;
@@ -201,15 +214,19 @@ export const refusal = (existing: ReadonlyArray<ArtifactSummary>, block: Artifac
 
   if (block.cut === true) return `The message ended before the page ${block.id} did.`;
 
-  if (block.html.trim() === "") return `${block.id} has no HTML.`;
+  const known = existing.find((summary) => summary.id === block.id);
+  const text = block.markdown ?? block.html;
 
-  if (block.html.length > ARTIFACT_HTML_LIMIT)
+  if (known !== undefined && (known.format === "markdown") !== (block.markdown !== undefined))
+    return wrongKind(block.id, known.format === "markdown");
+
+  if (text.trim() === "")
+    return `${block.id} has no ${block.markdown === undefined ? "HTML" : "text"}.`;
+
+  if (text.length > ARTIFACT_HTML_LIMIT)
     return `${block.id} is longer than ${ARTIFACT_HTML_LIMIT} characters.`;
 
-  if (
-    existing.length >= ARTIFACT_COUNT_LIMIT &&
-    !existing.some((summary) => summary.id === block.id)
-  )
+  if (existing.length >= ARTIFACT_COUNT_LIMIT && known === undefined)
     return `The project already holds ${ARTIFACT_COUNT_LIMIT} artifacts.`;
 
   return null;
@@ -228,14 +245,27 @@ export const renderArtifacts = (
         .map((item) => {
           const tab = tabs.find((known) => known.artifactId === item.id);
 
-          return `- ${item.id} "${item.title}" (version ${item.version}${tab === undefined ? "" : `, tab "${tab.name}"`}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`;
+          return `- ${item.id} "${item.title}" (${item.format === "markdown" ? "document, " : ""}version ${item.version}${tab === undefined ? "" : `, tab "${tab.name}"`}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`;
         })
         .join("\n")}`;
 
-/** How an agent makes and updates artifacts. Every role gets it. */
-export const ARTIFACT_GUIDE = `# Artifacts
-An artifact is a self-contained HTML page that the owner opens in a panel beside the chat and by its own link. Make one when the owner asks for something to look at or use, such as a report, a chart, a dashboard, a calculator, a prototype or a small game, and it is more than a short answer.
+/** What every role reads about artifacts in its prompt. The rest comes with `page_guide`, when a page is made. */
+export const ARTIFACT_PROMPT = `# Artifacts
+An artifact is a document or a page that the owner opens in a panel beside the chat and by its own link. In a project it can also be a tab of the side panel, when the owner asks for that.
 
+A document is text to read: a plan, research, a report, a spec, a proposal or notes, when it is more than a short answer. The owner edits it and comments on it in the app.
+- Save it with document_write of the "${ARTIFACTS_SERVER}" MCP server, as Markdown. Put the answer or the recommendation first. Do not make a pull request, a file in the repository or a page for a write-up, unless the owner asks for one.
+- To change it, read it with page_read, because the owner may have edited it, and change the lines with page_edit. Keep the owner's own edits.
+- The owner's comments come as a message. Change the document for each one, then answer it with comment_reply: what you changed, or your question. Set resolve when nothing is left to decide.
+
+A page is self-contained HTML, for something to look at or use: a chart, a dashboard, a calculator, a prototype or a small game.
+- Before you make or change a page, read page_guide of the "${ARTIFACTS_SERVER}" MCP server once: how a page is built, keeps data and gets its style, and how it becomes a tab. Then save the page with page_write or page_edit. Do not draft it in your thoughts.
+- When the owner asks to explain a change or how code works, and the answer is more than a few sentences, make a page: read page_guide with \`about\` set to "change".
+- When the owner asks about a page or wants something done on it, page_open shows you what is on it with its data, and page_use works it as they do.
+- The owner gets a card that opens the document or the page. In your answer, say in one or two lines what it is; do not repeat its content or explain how it was made.`;
+
+/** How an agent makes and updates artifacts (`page_guide`). */
+const ARTIFACT_GUIDE = `# Making a page
 To make one, call the page_write tool of the "${ARTIFACTS_SERVER}" MCP server with a title, an id (lowercase letters, digits and "-") and the whole page. Farstep opens the page in a browser, on a phone's width and a wide one, and the tool gives you the errors. Correct them before you answer.
 - Do not draft the page in your thoughts: decide in a few lines what it shows, then write it once, in the tool call. Start with the smallest page that does the whole job. A page that is too long for one message is lost.
 - To change a page that exists, do not write it again: read it with page_read and change the lines with page_edit, which saves a new version. Write the whole page again only for a new design.
@@ -246,8 +276,7 @@ To make one, call the page_write tool of the "${ARTIFACTS_SERVER}" MCP server wi
 - Start each new page's head with <meta name="viewport" content="width=device-width"> and ${ARTIFACT_STYLE_LINK}. That stylesheet is built in: it gives the page Farstep's font, colors, spacing and controls in light and dark. Write plain elements inside <main> (add class wide for a dashboard) and they look right: h1, h2, p, button, label around its input, table, progress. Classes: bar (a row; its grow child or heading fills it), grid, card, list (rows of li), stats with stat (<div class="stat"><b>12</b>Books</div>), tabs (buttons, aria-pressed on the picked one), badge, empty, error, muted, num (right-aligned cells), and primary, quiet, danger or icon on a button.
 - Add CSS only for what is special to this page, and take colors from its variables, which switch in dark mode: --ink, --ink-2, --ink-3, --paper, --raised, --sunken, --line, --track, --accent, --violet, --blue, --teal, --green, --orange, --pink, --red. To give the page one color of its own, set --accent on :root to one of those, with --on-accent: var(--paper). Everything else stays neutral.
 - Design it like a finished product. The content comes first: the list, the number or the chart that the owner opens the page for is the largest thing on the first screen, and a form to add something is one short row above it or opens from a button. One primary button per view; a repeated row action is quiet. Separate with space and hairlines, and use a card only for a thing that stands alone. No gradients, emoji, uppercase labels, explanatory subtitles or messages that say that loading worked. Write an empty state that says what to do first. It must work at 400 pixels wide.
-- A page that has its own look, such as a game, a poster or one in the owner's brand, leaves the stylesheet out and supports light and dark itself. Keep the look of an existing page when you change it.
-- The owner gets a card that opens the page. In your answer, say in one or two lines what the page is; do not repeat its content or explain how it was made.`;
+- A page that has its own look, such as a game, a poster or one in the owner's brand, leaves the stylesheet out and supports light and dark itself. Keep the look of an existing page when you change it.`;
 
 /** Why a page gets no tab, or null when it can have one. */
 export const tabRefusal = (tabs: ReadonlyArray<ProjectTab>, artifactId: string) =>
@@ -256,8 +285,8 @@ export const tabRefusal = (tabs: ReadonlyArray<ProjectTab>, artifactId: string) 
     : null;
 
 /** How a page reads the project, and how it becomes a tab. Only for a project, not a plain chat. */
-export const ARTIFACT_TAB_GUIDE = `# Artifacts as tabs
-The project's side panel has the tabs Threads, Issues and Context. An artifact can stand there as one more tab, for everyone in the project. Do this when the owner asks for a tab, or asks to change Farstep itself so that something is always in view, such as a release board. Do not add a tab nobody asked for: offer it.
+const ARTIFACT_TAB_GUIDE = `# Artifacts as tabs
+Only in a project; a plain chat has no side panel. The project's side panel has the tabs Threads, Issues and Context. An artifact can stand there as one more tab, for everyone in the project. Do this when the owner asks for a tab, or asks to change Farstep itself so that something is always in view, such as a release board. Do not add a tab nobody asked for: offer it.
 - New page: give page_write a tab, such as Release, and an icon, such as rocket. The tab is one or two words, at most ${PROJECT_TAB_NAME_LIMIT} characters. Icons: ${ProjectIcon.literals.join(", ")}.
 - Page that exists: call the tab_set tool of the "${ARTIFACTS_SERVER}" MCP server, which also renames a tab or takes it away. A new version of the page keeps its tab. If the owner took a tab away, do not add it again unless they ask.
 - Your message gets a card with Undo by itself, so do not explain how to undo it.
@@ -265,6 +294,9 @@ The project's side panel has the tabs Threads, Issues and Context. An artifact c
 - A page can read this project: await farstep.project.get() gives { name, threads, issues }. threads: [{ id, title, state, waitingReason, updatedAt, change }], state is Working, WaitingOnYou, ReadyForReview, Landing, Idle or Resolved, and change is null or { repository, url, state: "open" | "merged" | null, checks: { state: "none" | "pending" | "success" | "failure", checks: [{ name, state }] } }. issues: [{ number, title, status, threadId, createdAt, updatedAt }], status is Open, In progress, Ready for review or Closed. Times are in milliseconds. It never changes anything.
 - A page can start work: await farstep.project.send("...") on the owner's click puts a message in the project chat, as the owner. Farstep shows them the text first and they press Send or Cancel; a cancel rejects with error.code "denied". Write the whole request, with the names and numbers it is about, such as "Fix the failed check on #12". Use it for a row's action, such as Retry or Start. A button that is the same for the whole project belongs in the project chat instead: use the customize tool with the target buttons.
 - Read it each time instead of a copy that goes out of date: when the page opens, when the window gets focus, and every 60 seconds. Keep what people enter, such as a target date, in farstep.data.`;
+
+/** What `page_guide` says. */
+export const pageGuide = `${ARTIFACT_GUIDE}\n\n${ARTIFACT_TAB_GUIDE}`;
 
 /** How a page calls MCP tools. Only for a project with a connected server. */
 export const artifactToolsGuide = (servers: ReadonlyArray<string>) =>
@@ -276,4 +308,4 @@ The owner sees the list and allows each tool for the page before its first call,
 
 /** Only a workspace can reach the pages. */
 export const ARTIFACT_READ_GUIDE = `# Reading artifacts
-To read the current page of an artifact before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;
+To read the current page of an artifact, or the Markdown of a document, before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;

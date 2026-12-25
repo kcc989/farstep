@@ -15,12 +15,14 @@ bun scripts/route-eval.ts --backend openrouter --model anthropic/claude-haiku-5.
 bun scripts/route-eval.ts --only split,from-thread --out eval.json
 ```
 
+To compare two files of `--out`, see [offline-eval.md](offline-eval.md).
+
 In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 48 cases, about 100 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 60 cases, about 120 short model calls.
 
 ## What is scored
 
@@ -30,6 +32,7 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | Category       | Checks                                                                              |
 | -------------- | ----------------------------------------------------------------------------------- |
 | answer         | Questions about the project start nothing                                           |
+| ask            | A question about one open thread's work goes to that thread, as a question          |
 | new            | New work starts one thread                                                          |
 | followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens") |
 | split          | One message with independent asks routes each one                                   |
@@ -37,16 +40,86 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | coordinate     | The owner asks threads to coordinate                                                |
 | worker-message | A worker messages another thread only when their work depends on each other         |
 
-A run passes when its set of routes equals one of the case's accepted sets, and
-every `mustMention` word appears in the handoff text (the forwarded message and the note), which
-checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
-sentence case and no end stop, and reported apart.
+The report has a column for each question:
 
-## Results with tool calls
+- **Threads right**: the threads that got a message are one of the case's accepted sets.
+- **Parts right**, for a message with several asks (`parts` in a case): each ask has exactly one
+  owner. Each thread gets the owner's whole message, so only its note says which part is its own.
+  The scorer reads the note alone: the title does not go to the thread, so it does not repair a note.
+- **All right**: both, every `mustMention` word is in the message or a note, and no thread was
+  stopped or resolved unasked.
 
-Not measured yet. The project chat moved from `farstep-route` blocks to tools and
-forwarded messages on 2026-12-22,
-and the results below are from the blocks.
+The scorer reads notes with a few word rules ("another thread owns Android" gives Android away).
+They are a first filter: a failed split prints its notes, so read them before you blame the model.
+These are reported apart: titles (3 to 6 words, sentence case, no end stop), one part for several
+threads, several messages to one thread, and unasked stops.
+
+A stop counts as a pause in `coordinate-pause-both` (`stops` in the case). In Farstep, a stop ends
+the running turn, and a message that waits in the thread then runs. So in `coordinate-pause-waiting`
+one stop is no pause: the result of the call names the message, and the chat must stop the thread
+again or write to it.
+
+A worker case can go on after the first turn (`answer` in a case): when the worker asks the other
+thread, it gets that thread's answer as its next message. The run passes when its report uses the
+answer, or when it asks the owner for a choice that only the owner has, and when it does not write
+back only to say thanks. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
+second turn starts from the text of the first, not from a kept session.
+
+`bunx vitest run scripts/route-eval` checks the scorer, with no model.
+
+## Where a turn ends
+
+The eval uses the server's rule (`lib/EndTurn.ts`) and drops what comes after the end of the turn.
+The harnesses differ when one step has several calls: Claude Code ends the turn when one of them
+asks for it, and Pi only when each of them does. The `claude` backend counts as the first and
+`openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
+come after the ending one in the same step.
+
+## Results (2026-12-24, Sonnet 5.6, `claude` backend)
+
+| Categories       | Runs | Threads right | All right |
+| ---------------- | ---- | ------------- | --------- |
+| split            | 28   | 100%          | 100%      |
+| coordinate       | 18   | 100%          | 100%      |
+| worker-message   | 27   | 100%          | 100%      |
+| from-thread      | 8    | 88%           | 88%       |
+| answer, ask, new | 17   | 100%          | 100%      |
+| followup         | 10   | 90%           | 90%       |
+
+Four cases came later that day, 5 runs each (`answer-busy`, `later-*`), and all passed: the chat does
+what the owner asked for "when it merges" at the merge, not at "ready for review", and not after the
+owner took it back. The same news of a merge a second time made it write to the other thread again in 4
+of 5 runs, although the chat said that it had. So `lib/News.ts` tells each merge once.
+
+It cost about $1.40, 1 to 2 cents a run. The two failures: once the chat asked a thread to look for a
+secret by itself, and once it asked the owner which search is slow, where the case wants a message.
+
+A person read the notes of all splits. The first version of the word rules failed 10 of the 28, and
+each of these notes was right, so the rules were corrected and the saved runs scored again. The
+same for the worker that tells the other thread "I ask the owner, you need not".
+
+**Tried and left out**: a longer rule for the note of a split ("give every thread its part, and say
+that another thread has the rest"). With it, 28 of 28 were right, as without it.
+
+The results below are from `farstep-route` blocks, which tools replaced on 2026-12-22.
+
+## A project with many threads (2026-12-24, Sonnet 5.6)
+
+`ROUTE_EVAL_THREADS=493` adds old resolved threads, some with almost the same name, and three cases about
+one of the oldest. `--resolved-listed 99999` lists each with its report, as before `threadList` cut the
+list. Now the prompt has the open threads and the 10 newest resolved ones, and the agent searches for the
+others with `thread_list`. 9 cases, 3 runs each. Each case was right in each run, in both settings.
+
+| Threads | List in the prompt | List, characters | Read in a run | Cost of 27 runs | Median time |
+| ------- | ------------------ | ---------------- | ------------- | --------------- | ----------- |
+| 100     | all                | 45,640           | not recorded  | $0.59           | 4.7 s       |
+| 100     | 10 of the resolved | 5,893            | 56K tokens    | $0.58           | 3.8 s       |
+| 500     | all                | 239,741          | 201K tokens   | $1.88           | 3.7 s       |
+| 500     | 10 of the resolved | 6,009            | 52K tokens    | $0.58           | 3.8 s       |
+
+So the cost does not grow with the number of old threads. It is not reliably faster: most of the prompt
+comes from the cache. With all 500 threads the eval's CLI did not start until the prompt went in a file:
+Linux takes 128 KiB in one argument, and Farstep gives the CLI its prompt as one.
 
 ## Results (2026-12-20, 2 runs per case, OpenRouter)
 
@@ -73,7 +146,8 @@ first new prompt over-routed (nudging other threads unasked); one line fixed it.
 Workers are told to ask the owner in their reply, not by messaging the project
 chat.
 
-System One (Clef 2) still picks one action per message; it shadows the first route.
+System One (Clef 2) can send a clear message to one thread with no turn of the chat, unless the
+person turned that off ([system-one.md](system-one.md)). This eval does not cover it.
 
 ## Results with the shared system prompt (2026-12-21, 2 runs per case, OpenRouter)
 

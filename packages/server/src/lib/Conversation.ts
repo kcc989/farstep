@@ -1,4 +1,5 @@
 import { Entry } from "@farstep/contract/Thread";
+import * as Speaker from "./Speaker.ts";
 
 /**
  * A thread as another agent of its project reads it: what people and the agent wrote, without
@@ -24,19 +25,25 @@ const files = (list: ReadonlyArray<{ readonly path: string }> | undefined) =>
 const cut = (text: string) =>
   text.length <= MESSAGE_LIMIT ? text : `${text.slice(0, MESSAGE_LIMIT)} [cut]`;
 
+const answered = (text: string | undefined) => (text === undefined ? "" : `Owner: ${cut(text)}`);
+
+/** Text that is not from a person here keeps marks on its lines, so it cannot pose as one. */
+const foreign = (text: string, marked: boolean) => (marked ? Speaker.quoted(text) : text);
+
 /** The entry as one message. Empty for a step, which only its own thread needs. */
 const said = (entry: Entry) =>
   Entry.match(entry, {
     User: (value) =>
-      `${value.author?.name ?? "Owner"}: ${cut(value.text)}${
+      `${Speaker.headOf(value)}${foreign(cut(value.text), Speaker.speakerOf(value).kind === "update")}${
         (value.forwarded?.note ?? "") === ""
           ? ""
-          : `\n(project chat adds: ${value.forwarded?.note})`
+          : `\n(project chat adds: ${Speaker.quoted(value.forwarded?.note ?? "")})`
       }${files(value.attachments)}`,
     Assistant: (value) => `Agent: ${cut(value.text)}${files(value.attachments)}`,
-    Report: (value) => `Report of thread ${value.threadId}: ${cut(value.report.summary)}`,
+    Report: (value) =>
+      `Report of thread ${value.threadId}: ${Speaker.quoted(cut(value.report.summary))}`,
     Message: (value) =>
-      `Message ${value.direction === "in" ? "from" : "to"} thread "${value.title}": ${cut(value.text)}`,
+      `Message ${value.direction === "in" ? "from" : "to"} thread "${value.title}": ${foreign(cut(value.text), value.direction === "in")}`,
     Routed: (value) => `Agent ${value.action} the thread "${value.title}" (id ${value.threadId}).`,
     Artifact: (value) => `Agent saved the artifact "${value.title}" (${value.artifactId}).`,
     Notice: () => "",
@@ -44,11 +51,14 @@ const said = (entry: Entry) =>
     ToolCall: () => "",
     ToolResult: () => "",
     StateChanged: () => "",
-    McpInput: () => "",
-    McpInputDone: () => "",
+    McpInput: (value) =>
+      value.tool === "ask_owner"
+        ? `Agent asked: ${cut(value.requests.map((request) => request.message).join("\n"))}`
+        : "",
+    McpInputDone: (value) => answered(value.said),
     McpApp: () => "",
-    Approval: () => "",
-    ApprovalDone: () => "",
+    Approval: (value) => (value.card === undefined ? "" : `Agent asked: ${value.card.question}`),
+    ApprovalDone: (value) => answered(value.said),
   });
 
 export const linesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Line> =>

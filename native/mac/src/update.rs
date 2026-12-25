@@ -3,13 +3,13 @@
 //! newer build, it downloads the zip, checks its SHA-256, unpacks it beside the running app, and
 //! checks that the same Apple team signed it. The build then goes in by itself: when the app
 //! quits, or when nobody has used the Mac for a while (the app opens again behind the other
-//! windows, on the same chat). Update in the sidebar does it at once.
+//! windows, on the same chat). Settings > General does it at once (`ui/version.rs`).
 //! The app downloads the zip itself, so macOS adds no quarantine flag and shows no prompt.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rune::{Tx, Waker, WindowPlacement};
@@ -33,6 +33,14 @@ const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// How long it waits after a build that it downloaded but could not install.
 const FAILED_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// A press on Restart first looks for a build that came out after the one that is ready. It goes on
+/// with the one it has when that takes longer.
+const LOOK_FOR: Duration = Duration::from_secs(5);
+const DOWNLOAD_FOR: Duration = Duration::from_secs(60);
+
+/// So long after an update restart, the sidebar does not ask for the next one (`CALM_MS` on the server).
+const CALM: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// How often it looks whether the Mac is idle, once a build is ready.
 const IDLE_EVERY: Duration = Duration::from_secs(60);
@@ -102,6 +110,8 @@ pub struct Updates {
     ask: Option<Sender<()>>,
     /// When the Mac was last seen idle, with a build ready.
     idle: Option<Instant>,
+    /// When the person pressed Restart, until the app does it.
+    pressed: Option<Instant>,
 }
 
 /// Shared with the check's thread; the sidebar reads it each frame.
@@ -633,9 +643,64 @@ pub fn pretend(s: &mut State) {
     }
 }
 
-/// Update in the sidebar, and Restart to update on General.
+/// Restart to update, and Install, on General. The build that is ready can be some hours old, and
+/// the app would ask for the next one at once. So it looks first, and `when_pressed` restarts.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
-    restart(s, tx, false);
+    if away(s) {
+        restart(s, tx, false);
+        return;
+    }
+    if restarting(s) {
+        return;
+    }
+    check_now(s);
+    if let Ok(mut updates) = s.update.lock() {
+        updates.pressed = Some(Instant::now());
+    }
+    let waker = s.live.waker();
+    std::thread::spawn(move || {
+        for wait in [Duration::ZERO, LOOK_FOR, DOWNLOAD_FOR] {
+            std::thread::sleep(wait);
+            if let Some(wake) = &waker {
+                wake();
+            }
+        }
+    });
+}
+
+/// Restart was pressed, and the app looks for the newest build first.
+pub fn restarting(s: &State) -> bool {
+    s.update.lock().is_ok_and(|updates| updates.pressed.is_some())
+}
+
+/// Whether the look for the newest build is over, or took too long.
+fn looked(step: &Step, waited: Duration) -> bool {
+    match step {
+        Step::Checking => waited >= LOOK_FOR,
+        Step::Downloading(_) => waited >= DOWNLOAD_FOR,
+        Step::Newest | Step::Failed(_) => true,
+    }
+}
+
+/// Each poll: restarts after a press, once the newest build is there.
+pub fn when_pressed(s: &mut State, tx: &mut Tx) {
+    let go = s.update.lock().is_ok_and(|mut updates| {
+        let go = updates.pressed.is_some_and(|at| looked(&updates.step, at.elapsed()));
+        if go {
+            updates.pressed = None;
+        }
+        go
+    });
+    if go {
+        restart(s, tx, false);
+    }
+}
+
+/// Whether an update restart opened this app some hours ago or less.
+pub fn calm() -> bool {
+    static OPENED: OnceLock<(bool, Instant)> = OnceLock::new();
+    let (by_update, at) = OPENED.get_or_init(|| (reopened().is_some(), Instant::now()));
+    *by_update && at.elapsed() < CALM
 }
 
 /// Whether a restart would lose nothing: a chat on show, with nothing open over it and nothing
@@ -643,12 +708,14 @@ pub fn restart_now(s: &mut State, tx: &mut Tx) {
 fn at_rest(s: &State) -> bool {
     matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..))
         && s.beside.is_none()
+        && !crate::thread_window::any()
         && s.layer.is_none()
         && s.share.is_none()
         && s.chat_name.is_none()
         && s.renaming.is_none()
+        && s.thread_name.is_none()
         && s.editing.is_none()
-        && s.denying.is_none()
+        && s.own_answer.as_ref().is_none_or(|(_, text)| text.text.trim().is_empty())
         && matches!(s.voice, Voice::Idle)
         && s.connect.is_empty()
         && s.browser_sign_in.is_none()
@@ -665,38 +732,35 @@ pub fn when_idle(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// What General says about updates, and the button beside it.
-pub fn status(s: &State) -> (String, Option<Offer>) {
-    let Some(build) = BUILD else { return ("This is a local build. It does not update by itself.".into(), None) };
-    let Ok(updates) = s.update.lock() else { return (format!("Build {build}."), None) };
-    if let Some(ready) = &updates.ready {
-        if updates.home.as_ref().is_some_and(|home| home.away) {
-            let text = format!(
-                "This copy of Farstep is not in Applications, so it can't update. Install puts build {} there and opens it.",
-                ready.build
-            );
-            return (text, Some(Offer::Install));
-        }
-        let text = format!(
-            "Build {build}. Build {} is ready: it installs when you quit or leave the Mac, or now.",
-            ready.build
-        );
-        return (text, Some(Offer::Restart));
-    }
-    match &updates.step {
-        Step::Checking => (format!("Build {build}. Looking for a newer build…"), None),
-        Step::Downloading(new) => (format!("Build {build}. Downloading build {new}…"), None),
-        Step::Newest => (format!("Build {build} is the newest. New builds install by themselves."), Some(Offer::Check)),
-        Step::Failed(why) => (format!("Build {build}. {why}"), Some(Offer::Check)),
-    }
+/// Where this app is with its own update, for General.
+pub enum Own {
+    /// It never updates.
+    Local,
+    /// A build that goes in when the app restarts.
+    Ready(u64),
+    /// It runs from its disk image, and can go to Applications.
+    Away,
+    Checking,
+    Downloading(u64),
+    Newest(&'static str),
+    /// Why it could not update, for the person.
+    Failed(String),
 }
 
-/// The button beside the update status.
-pub enum Offer {
-    Check,
-    Restart,
-    /// Into Applications, from the disk image.
-    Install,
+pub fn own(s: &State) -> Own {
+    let Some(build) = BUILD else { return own_of(s).unwrap_or(Own::Local) };
+    own_of(s).unwrap_or_else(|| match s.update.lock().map(|updates| updates.step.clone()) {
+        Ok(Step::Downloading(new)) => Own::Downloading(new),
+        Ok(Step::Newest) => Own::Newest(build),
+        Ok(Step::Failed(why)) => Own::Failed(why),
+        Ok(Step::Checking) | Err(_) => Own::Checking,
+    })
+}
+
+/// A build that can go in now.
+fn own_of(s: &State) -> Option<Own> {
+    let build = ready(s)?;
+    Some(if away(s) { Own::Away } else { Own::Ready(build) })
 }
 
 #[cfg(test)]
@@ -748,6 +812,17 @@ mod tests {
         assert_eq!(back.place(), Some(place));
         assert!(back.route() == route);
         assert_eq!(Reopen::of(&Route::Usage, None).place(), None);
+    }
+
+    #[test]
+    fn a_press_waits_for_the_newest_build_but_not_for_ever() {
+        let at = Duration::from_secs;
+        assert!(!looked(&Step::Checking, at(1)));
+        assert!(looked(&Step::Checking, at(5)));
+        assert!(!looked(&Step::Downloading(2), at(30)));
+        assert!(looked(&Step::Downloading(2), at(60)));
+        assert!(looked(&Step::Newest, at(0)));
+        assert!(looked(&Step::Failed(String::new()), at(0)));
     }
 
     #[test]

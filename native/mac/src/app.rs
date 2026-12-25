@@ -18,25 +18,27 @@ use crate::beside::on_side;
 use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
-use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
 use crate::generated::contract::{
-    CheckSummary, CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload,
-    ListCredentials, ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
-    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
-    ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage,
-    SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
+    Attachment, ResolveThread, ResolveThreadPayload, ResumeThread, ResumeThreadPayload, ThreadState,
+};
+use crate::generated::contract::{
+    CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
+    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
+    ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
+    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary,
+    WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, RewindThread, RewindThreadPayload,
-    SetThreadModel, SetThreadModelPayload, ToolRule,
+    SetThreadModel, SetThreadModelPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
-    ListMcpEventSubscriptions, McpConnection, McpEventSubscription, NetworkAccess, ProjectCustomization,
-    SaveEnvironment, SaveEnvironmentPayload, SetupCache, UpdateProject, UpdateProjectPayload,
+    McpConnection, NetworkAccess, ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, SetupCache,
+    UpdateProject, UpdateProjectPayload,
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
@@ -55,6 +57,8 @@ pub enum Route {
     Home,
     /// `/projects`: the project list.
     Projects,
+    /// `/inbox`: what needs the person, of all projects.
+    Inbox,
     /// `/p/:projectId`: the project chat.
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
@@ -65,6 +69,8 @@ pub enum Route {
     Memory,
     /// `/settings/usage`: plan limits, then tokens and cost by day, project and model.
     Usage,
+    /// `/settings/shortcuts`: what the keys do.
+    Shortcuts,
     /// `/settings/preferences`: what every agent should know about the owner.
     Preferences,
     /// `/p/:projectId/automations`: work that starts at a time or on an event.
@@ -106,11 +112,13 @@ impl Route {
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
+            | Route::Inbox
             | Route::General
             | Route::Memory
             | Route::Plugins(None, _)
             | Route::Models
             | Route::Usage
+            | Route::Shortcuts
             | Route::Tools
             | Route::Account
             | Route::Team
@@ -141,7 +149,9 @@ impl Route {
                 | Route::Memory
                 | Route::Models
                 | Route::Tools
+                | Route::Shortcuts
                 | Route::Account
+                | Route::Usage
                 | Route::Team
         )
     }
@@ -165,6 +175,10 @@ pub struct Data {
     pub threads: Vec<ThreadSummary>,
     /// The checks of the project's open change requests.
     pub change_checks: Vec<CheckSummary>,
+    /// What the review agents found in the project's changes.
+    pub change_reviews: Vec<crate::generated::contract::Review>,
+    /// The threads of every project, read when search opens.
+    pub all_threads: Vec<ThreadSummary>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The project's goal, while its chat is on show.
@@ -186,19 +200,30 @@ pub struct Data {
     pub environment: Option<Environment>,
     /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
     pub setup_cache: Option<Option<SetupCache>>,
-    pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's automations, on that section of its settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
+    /// The ready-made automations that fit the project.
+    pub routines: Vec<crate::generated::contract::Routine>,
+    /// Whether Farstep offers to draft the principles, and the thread that did.
+    pub principles: Option<crate::generated::contract::Principles>,
+    /// The tools on Allow since before auto mode checked calls.
+    pub auto_notice: Option<crate::generated::contract::AutoNotice>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
+    /// The pages that explain the change of the thread on show.
+    pub explanations: Vec<crate::generated::contract::Explanation>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
+    /// What the verifier knows about running each repository of the project.
+    pub run_notes: Vec<crate::generated::contract::RunNotes>,
     /// General memory files, on the Memory screen.
     pub general_memory: Vec<MemoryFile>,
     /// Every commit of the memory on show (general, or the project's), newest first.
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     /// Whether the memory on show learns from threads (`None`: not known).
     pub memory_learning: Option<bool>,
+    /// What a small model decides for this person. None: an older deployment.
+    pub fast: Option<crate::generated::contract::FastDecisions>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -284,6 +309,8 @@ pub struct State {
     pub warmed: Option<(String, std::time::Instant)>,
     /// The drafts of the chats that are not on show.
     pub drafts: crate::drafts::Drafts,
+    /// New conversations whose first message the server has not sent back yet (`first.rs`).
+    pub first: Vec<crate::first::First>,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
     /// Voice input: the microphone records, or a model writes out what was said.
@@ -292,6 +319,9 @@ pub struct State {
     pub send_error: Option<String>,
     /// Files waiting in the composer.
     pub staged: Vec<Staged>,
+    /// Files from another app are dragged over the window, and over this side of it.
+    pub files_near: bool,
+    pub files_over: bool,
     /// Decodes attachment images; made with the app's waker.
     pub images: Option<rune::ImageCache>,
     /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
@@ -314,6 +344,10 @@ pub struct State {
     /// The Threads panel's search box and filter.
     pub thread_query: rune::TextEdit,
     pub thread_filter: Filter,
+    /// The threads at rest are on show. `None` until the person folds or opens them.
+    pub idle_open: Option<bool>,
+    /// The same for the threads that wait for their reminder.
+    pub aside_open: Option<bool>,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) in Connection details.
@@ -346,7 +380,8 @@ pub struct State {
     /// The package manager hosts are listed.
     pub show_hosts: bool,
     pub host_draft: rune::TextEdit,
-    pub env_notice: Option<String>,
+    /// What the last Save of a project settings page did.
+    pub form_save: FormSave,
     /// What the last save in Connection details did.
     pub device_notice: Option<String>,
     /// The form open on Skills and plugins, its fields, and why its last save failed.
@@ -401,8 +436,19 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
+    pub fast_failed: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
+    /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
+    pub model_menu: Option<crate::model_menu::Menu>,
+    /// The open menu of a select field.
+    pub select: Option<crate::select::Menu>,
+    /// The menu of a thread in the Threads panel.
+    pub thread_menu: Option<crate::thread_menu::Menu>,
+    /// The thread that gets a new name in the panel, and what is typed.
+    pub thread_name: Option<(String, rune::TextEdit)>,
+    /// The thread that a window of its own was opened for (`thread_window.rs`).
+    pub alone: Option<Route>,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -420,8 +466,8 @@ pub struct State {
     pub editing: Option<(String, rune::TextEdit)>,
     /// The files stay as they are when the edited message is sent; else they go back too.
     pub edit_keeps_files: bool,
-    /// The question whose Deny was pressed, and what to tell the agent.
-    pub denying: Option<(String, rune::TextEdit)>,
+    /// The card that the person answers in their own words, and those words.
+    pub own_answer: Option<(String, rune::TextEdit)>,
     /// What stands over the app: search, a side question, the keys, or a delete to confirm.
     pub layer: Option<crate::layer::Layer>,
     /// The `/` and `@` lists of the message box.
@@ -439,6 +485,8 @@ pub struct State {
     pub panel_hidden: bool,
     /// The side panel has the whole page, in place of the chat.
     pub panel_full: bool,
+    /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
+    pub details: Option<bool>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
     pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
@@ -451,23 +499,32 @@ pub struct State {
     pub seen: usize,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
+    /// The Cloudflare cost on the Usage page.
+    pub cost: crate::cost::Panel,
     /// The memory browser on Settings, Memory and on a project's settings.
     pub memory: crate::memory::Browser,
     /// The Context tab of the project chat.
     pub context: crate::context::Panel,
     /// The card of the project's goal, over the message box of its chat.
     pub goal: crate::goals::Card,
+    pub principles: crate::principles::Panel,
+    pub auto_notice: crate::auto_notice::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     pub merging: crate::merging::Panel,
+    pub inbox: crate::inbox::Page,
     /// The pages that agents put in the side panel.
     pub page: crate::page::Panel,
     /// What is open on the card of the thread's change.
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
+    /// The thread whose diff opens as soon as the thread is here.
+    pub changes_of: Option<String>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
+    /// The buttons that ask for a page that explains a change.
+    pub explain: crate::explain::Card,
 }
 
 /// What a `farstep://connect?api=…&web=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -614,6 +671,8 @@ impl Default for State {
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
+            files_near: false,
+            files_over: false,
             images: None,
             thumbs: HashMap::new(),
             thumbs_asked: HashSet::new(),
@@ -627,6 +686,8 @@ impl Default for State {
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
+            idle_open: None,
+            aside_open: None,
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -648,7 +709,7 @@ impl Default for State {
             env_web_pages: true,
             show_hosts: false,
             host_draft: rune::TextEdit::default(),
-            env_notice: None,
+            form_save: FormSave::Idle,
             project_name: rune::TextEdit::default(),
             project_instructions: rune::TextEdit::default(),
             skills_editor: SkillsEditor::None,
@@ -663,7 +724,7 @@ impl Default for State {
             copied: None,
             editing: None,
             edit_keeps_files: false,
-            denying: None,
+            own_answer: None,
             layer: None,
             slash: crate::slash::Menu::default(),
             chat_name: None,
@@ -672,6 +733,7 @@ impl Default for State {
             sidebar_hidden: false,
             panel_hidden: false,
             panel_full: false,
+            details: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
@@ -679,16 +741,22 @@ impl Default for State {
             far_up: false,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
+            cost: crate::cost::Panel::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
+            principles: crate::principles::Panel::default(),
+            auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
             merging: crate::merging::Panel::default(),
+            inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
+            changes_of: None,
             review_agents: crate::reviews::Agents::default(),
+            explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
             repo_picker: None,
             project_repos: Vec::new(),
@@ -697,7 +765,14 @@ impl Default for State {
             project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
+            fast_failed: false,
             usage_open: false,
+            model_menu: None,
+            select: None,
+            thread_menu: None,
+            thread_name: None,
+            alone: None,
+            first: Vec::new(),
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -742,9 +817,13 @@ pub enum Update {
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>)>),
-    /// A new chat was created: open it.
+    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    /// The threads of every project, for search.
+    AllThreads(Vec<ThreadSummary>),
+    /// Open this page, or read it again.
     Open(Route),
+    /// What became of a new conversation, by its id.
+    First(String, crate::first::News),
     /// What the person said into the microphone, or why it could not be written out.
     Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
@@ -755,13 +834,25 @@ pub enum Update {
     Thumb(String, Vec<u8>),
     /// A small picture for a list: its key, size and RGBA pixels.
     Small(String, u32, u32, Vec<u8>),
+    /// What a job of the open file of a message brought back, by its path.
+    Preview(String, crate::preview::News),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
+    Principles(String, crate::principles::News),
+    /// The principles files that the repository of this project has.
+    PrinciplesFiles(String, Option<Vec<crate::generated::contract::PrinciplesFile>>),
+    /// The Save of a project settings page ended; whether it worked.
+    FormSaved(bool),
+    /// The answer to the notice about Auto came back, or null when it failed.
+    AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
+    /// What a job of the document on show brought back, by its id.
+    Document(String, crate::document::News),
+    Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
     /// What a call on the Plugins page brought back.
@@ -770,6 +861,8 @@ pub enum Update {
     Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    /// What a job on the pages that explain a change brought back.
+    Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     /// The section Automations of the project's settings.
@@ -818,6 +911,9 @@ pub enum Update {
     ControlsSaved(Option<Box<ControlsView>>),
     /// "Check now" read the plans again (`None`: the call failed).
     PlanUsage(Option<Vec<PlanUsage>>),
+    /// The Cloudflare cost, read for the Usage page, or after a press there.
+    CostRead(Result<crate::generated::contract::CloudflareCost, ()>),
+    CostChanged(Result<crate::generated::contract::CloudflareCost, String>),
     /// Preferences saved (as saved), or why not.
     PreferencesSaved(Result<Preferences, String>),
     /// A change on Models, Account or Team ended, or why it failed.
@@ -829,6 +925,7 @@ pub enum Update {
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
     /// A memory save ended: the files and commits as they are now, or it failed.
+    Fast(Option<crate::generated::contract::FastDecisions>),
     Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
     /// One memory file's commits, for its history.
     MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
@@ -869,6 +966,11 @@ impl Live {
         self.waker.clone()
     }
 
+    /// Gives the loaders the waker of a new window.
+    pub fn wake_with(&mut self, waker: Waker) {
+        self.waker = Some(waker);
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -895,12 +997,42 @@ pub fn setup(s: &mut State, waker: Waker) {
 /// How often the sidebar's rows are read again.
 const ROWS_EVERY: Duration = Duration::from_secs(15);
 
+/// The Save of a project settings page.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum FormSave {
+    #[default]
+    Idle,
+    Saving,
+    /// It is saved, and the page reads what the server has now.
+    Reading,
+    Saved,
+    Failed,
+}
+
+impl FormSave {
+    pub fn runs(self) -> bool {
+        matches!(self, Self::Saving | Self::Reading)
+    }
+}
+
+/// Discard: the fields show what is saved.
+pub fn discard_form(s: &mut State) {
+    s.form_save = FormSave::Idle;
+    fill_forms(s);
+}
+
 /// Opens `route` with its data fetched before it returns, for headless scenes.
 pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
     s.data = load(&client(), &route, true);
+    s.inbox.now = crate::inbox::read(&client());
     s.route = route;
     s.read = true;
+    crate::context::read_pages_now(s, &client());
+    crate::principles::read_files_now(s, &client());
+    if s.route == Route::Usage {
+        crate::cost::read_now(s, &client());
+    }
     fill_forms(s);
     ask_thumbs(s, true);
     ask_favicons(s, true);
@@ -922,6 +1054,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.threads.clear();
         s.thread_query = rune::TextEdit::default();
         s.thread_filter = Filter::Open;
+        s.idle_open = None;
+        s.aside_open = None;
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
@@ -934,28 +1068,39 @@ pub fn navigate(s: &mut State, route: Route) {
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
-        s.denying = None;
+        s.own_answer = None;
         s.tasks_open = false;
+        s.details = None;
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
+        s.cost = crate::cost::Panel::default();
         s.account = crate::account::Page::default();
         s.plugins = crate::plugins::Page::default();
         s.edits = crate::edits::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
+        s.principles = crate::principles::Panel::default();
+        s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
+        crate::document::keep(s);
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
         s.review_agents = crate::reviews::Agents::default();
+        s.explain = crate::explain::Card::default();
         s.automations = crate::automations::Page::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
+        s.model_menu = None;
+        s.select = None;
+        s.thread_menu = None;
+        s.thread_name = None;
         s.share = None;
+        s.form_save = FormSave::Idle;
         s.models.adding = None;
         s.models.notice = None;
         s.controls_expanded = None;
@@ -971,12 +1116,27 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.loaded = false;
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
+    // Signed out: the page says how to sign in at once, not after the load.
+    if crate::config::token().is_none() {
+        s.data.denied = true;
+    }
     s.data.reviews.clear();
+    s.data.explanations.clear();
     s.route = route.clone();
+    // A project that was not open before is in the list already, with the id of its chat.
+    if s.data.project.is_none()
+        && let Some(id) = s.route.project_id()
+    {
+        s.data.project = s.data.projects.iter().find(|project| project.id == id).cloned();
+    }
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
     s.data.entries = crate::transcripts::of_shown(s);
+    crate::first::show(s);
+    if crate::first::unmade(s) {
+        return;
+    }
     // Someone opened this chat: its workspace starts while they read. A load of the same
     // screen again does not start a workspace that stopped unused.
     if opened && !s.data.entries.is_empty() {
@@ -985,8 +1145,12 @@ pub fn navigate(s: &mut State, route: Route) {
     if !opened {
         crate::review::read_again(s);
     }
+    if s.route == Route::Usage {
+        crate::cost::read(s);
+    }
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
+    let current_screen = current.clone();
     let send = move |update: Update| {
         let live = current.load(Ordering::SeqCst) == generation;
         if live
@@ -997,24 +1161,70 @@ pub fn navigate(s: &mut State, route: Route) {
         }
         live
     };
-    follow_rows(&route, send.clone());
+    // Each connection that follows the messages takes the place of the one before.
+    let connection = Arc::new(AtomicU64::new(0));
+    let follow = {
+        let send = send.clone();
+        move |thread_id: String| {
+            let (connection, send) = (connection.clone(), send.clone());
+            let mine = connection.fetch_add(1, Ordering::SeqCst) + 1;
+            let current = current_screen.clone();
+            let on_show =
+                move || connection.load(Ordering::SeqCst) == mine && current.load(Ordering::SeqCst) == generation;
+            crate::config::spawn(move || {
+                follow_thread(&client(), &thread_id, &on_show, |event| on_show() && send(event));
+            });
+        }
+    };
+    follow_rows(&route, send.clone(), follow.clone());
+    // Only the page has the sidebar, which shows the inbox's number.
+    if !s.right {
+        if s.inbox.now.is_none() {
+            s.inbox.now = crate::inbox::read(&client().kept());
+        }
+        s.inbox.failed = None;
+        crate::inbox::follow(s.live.generation.clone(), send.clone());
+    }
+    // The messages do not wait for the rest of the screen.
+    let known = thread_on_show(s);
+    if let Some(thread_id) = known.clone() {
+        follow(thread_id);
+    }
     crate::config::spawn(move || {
-        let client = client();
-        let data = load(&client.clone().or_kept(), &route, false);
+        let data = load(&client().or_kept(), &route, false);
         crate::cache::save();
-        let thread_id = match &route {
+        let found = match &route {
             Route::Project(_) => data.project.as_ref().map(|project| project.orchestrator_id.clone()),
-            Route::Thread(_, thread_id) => Some(thread_id.clone()),
             _ => None,
         };
-        if !send(Update::Loaded(Box::new(data))) {
-            return;
-        }
-        if let Some(thread_id) = thread_id {
-            let _ended = client
-                .stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
+        if send(Update::Loaded(Box::new(data)))
+            && known.is_none()
+            && let Some(thread_id) = found
+        {
+            follow(thread_id);
         }
     });
+}
+
+/// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
+/// deploy restarts the server) is made again, and the server then sends the thread once more.
+fn follow_thread(client: &Client, thread_id: &str, on_show: impl Fn() -> bool, send: impl Fn(Update) -> bool) {
+    const SOONEST: Duration = Duration::from_millis(500);
+    const LATEST: Duration = Duration::from_secs(10);
+    let mut wait = SOONEST;
+    while on_show() {
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned() };
+        let ended = client.stream::<WatchThread>(&payload, |event| {
+            wait = SOONEST;
+            send(Update::Event(Box::new(event)))
+        });
+        // The server says no: to ask again gives the same.
+        if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
+            return;
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(LATEST);
+    }
 }
 
 /// Puts the last answers where there is nothing on show, until the Api answers.
@@ -1038,8 +1248,14 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.usage = data.usage.take().or(kept.usage);
 }
 
-/// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
-fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
+/// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
+/// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
+/// connection that never ends by itself.
+fn follow_rows(
+    route: &Route,
+    send: impl Fn(Update) -> bool + Send + 'static,
+    follow: impl Fn(String) + Send + 'static,
+) {
     let project_id = route.project_id().map(str::to_owned);
     let chat = matches!(route, Route::Project(_)).then(|| project_id.clone()).flatten();
     let shown = match route {
@@ -1048,19 +1264,42 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
     };
     crate::config::spawn(move || {
         let client = client();
+        let mut cut = false;
         loop {
+            // The Threads panel shows the page that a thread made.
+            if let Some(project_id) = &chat
+                && let Some(now) = crate::context::pages(&client, project_id)
+            {
+                send(Update::Context(project_id.clone(), crate::context::News::Pages(now)));
+            }
+            let before = now_ms();
             std::thread::sleep(ROWS_EVERY);
+            // Much more time went by than the pause: the Mac slept.
+            cut |= now_ms() - before > 2.0 * ROWS_EVERY.as_secs_f64() * 1000.0;
             // An Api that can't be reached leaves the rows as they are.
-            let Ok(projects) = client.call::<ListProjects>(&()) else { continue };
+            let Ok(projects) = client.call::<ListProjects>(&()) else {
+                cut = true;
+                continue;
+            };
+            let thread_id = shown.as_ref().map(|(_, thread_id)| thread_id.clone()).or_else(|| {
+                let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
+                Some(chat.orchestrator_id.clone())
+            });
             let threads = project_id.as_ref().and_then(|project_id| {
                 let threads =
                     client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
                 let checks = crate::issues::change_checks(&client, project_id, &threads);
-                Some((threads, checks))
+                let reviews = crate::reviews::of_project(&client, project_id, &threads);
+                Some((threads, checks, reviews))
             });
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
+            }
+            if std::mem::take(&mut cut)
+                && let Some(thread_id) = thread_id
+            {
+                follow(thread_id);
             }
             if let Some(project_id) = &project_id
                 && let Some(now) = crate::merging::list(&client, project_id)
@@ -1077,12 +1316,18 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
             {
                 send(Update::Reviews(crate::reviews::News::Listed(now)));
             }
+            if let Some((project_id, thread_id)) = &shown
+                && let Some(now) = crate::explain::list(&client, project_id, thread_id)
+            {
+                send(Update::Explain(crate::explain::News::Listed(now)));
+            }
         }
     });
 }
 
 /// Sends the composer's text: a reply on a thread, a message in a project chat, or, on
-/// Home, a new conversation (`Pages.ts`). The transcript shows it once the Api echoes it.
+/// Home, a new conversation (`Pages.ts`), which shows it at once. Elsewhere the transcript shows
+/// it once the Api echoes it.
 pub fn send(s: &mut State) {
     let text = s.draft.text.trim().to_owned();
     if text.is_empty() && s.staged.is_empty() {
@@ -1101,7 +1346,10 @@ pub fn send(s: &mut State) {
 /// what is typed in it.
 pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
     s.send_error = None;
-    let choice = new_chat_choice(s);
+    if s.route == Route::Home {
+        crate::first::start(s, text, files);
+        return;
+    }
     let target = match &s.route {
         Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
         Route::Project(project_id) => {
@@ -1109,19 +1357,12 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
         }
         _ => None,
     };
+    let Some((project_id, thread_id)) = target else { return };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     crate::config::spawn(move || {
-        let client = client();
-        let result = match target {
-            Some((project_id, thread_id)) => deliver(&client, &project_id, thread_id, &text, &files).map(|()| None),
-            None => start_chat(&client, &text, &files, choice).map(Some),
-        };
-        let update = match result {
-            Ok(Some(route)) => Update::Open(route),
-            Ok(None) => return,
-            Err(reason) => Update::Unsent(route, reason, text, files),
-        };
+        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files) else { return };
+        let update = Update::Unsent(route, reason, text, files);
         if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
@@ -1131,7 +1372,7 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.
-fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
+pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
     s.send_error = Some(reason);
     s.staged.splice(0..0, files);
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
@@ -1229,14 +1470,11 @@ pub fn fill_forms(s: &mut State) {
 pub fn save_project(s: &mut State) {
     let Route::ProjectSettings(project_id) = s.route.clone() else { return };
     let name = s.project_name.text.trim().to_owned();
-    if name.is_empty() {
-        return;
-    }
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
         project_id,
-        name: Some(Some(name)),
+        name: Some(Some(if name.is_empty() { "Untitled".to_owned() } else { name })),
         instructions: Some(Some(s.project_instructions.text.clone())),
         repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
@@ -1248,7 +1486,16 @@ pub fn save_project(s: &mut State) {
         icon: None,
         hue: None,
     };
-    run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+    save_form(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+}
+
+/// Runs the Save of a project settings page. What is typed stays when it fails.
+fn save_form(s: &mut State, job: impl FnOnce(&Client) -> bool + Send + 'static) {
+    if s.form_save.runs() {
+        return;
+    }
+    s.form_save = FormSave::Saving;
+    run_job(s, |client| Update::FormSaved(job(client)));
 }
 
 /// `DEFAULT_SIZE`: the size of a workspace that nobody chose one for.
@@ -1272,8 +1519,7 @@ pub fn save_environment(s: &mut State) {
         secrets: existing.map(|env| env.secrets).unwrap_or_default(),
         secret_values: Default::default(),
     };
-    s.env_notice = None;
-    run_then_reload(s, move |client| {
+    save_form(s, move |client| {
         let Ok(saved) = client.call::<SaveEnvironment>(&payload) else { return false };
         if payload.id.is_some() {
             return true;
@@ -1413,7 +1659,13 @@ pub fn resolve_pending(s: &mut State, id: String, approve: bool) {
 }
 
 /// Uploads the files into the thread's attachments folder, then sends the message.
-fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, files: &[Staged]) -> Result<(), String> {
+pub fn deliver(
+    client: &Client,
+    project_id: &str,
+    thread_id: String,
+    text: &str,
+    files: &[Staged],
+) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
     client
         .call::<SendMessage>(&message(thread_id, text.to_owned(), attachments))
@@ -1443,7 +1695,7 @@ pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
             && let Ok(bytes) = std::fs::read(&file.path)
         {
             let image = image_cache(s).load(bytes);
-            s.thumbs.insert(format!("staged:{}", file.id), image);
+            s.thumbs.insert(crate::preview::staged_key(file), image);
         }
     }
     s.staged.extend(kept);
@@ -1597,55 +1849,17 @@ pub fn ask_favicons(s: &mut State, wait: bool) {
     }
 }
 
-/// A new conversation, named from the first line of its first message (`chatTitle`).
-fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<ModelChoice>) -> Result<Route, String> {
-    let line = text.lines().next().unwrap_or("").trim();
-    let name = match line.chars().count() {
-        0 => "New chat".to_owned(),
-        n if n > 48 => format!("{}...", line.chars().take(45).collect::<String>()),
-        _ => line.to_owned(),
-    };
-    let project = client
-        .call::<CreateProject>(&CreateProjectPayload {
-            id: None,
-            name,
-            instructions: String::new(),
-            repositories: Vec::new(),
-            kind: Some(Some(ProjectKind::Conversation)),
-        })
-        .map_err(|_| "The chat could not be started.".to_owned())?;
-    if let Some(model) = model {
-        let payload = UpdateProjectPayload {
-            deploys: None,
-            merge_method: None,
-            project_id: project.id.clone(),
-            name: None,
-            instructions: None,
-            repositories: None,
-            environment_id: None,
-            model: Some(Some(model)),
-            orchestrator_model: None,
-            orchestrator_effort: None,
-            thread_effort: None,
-            pinned: None,
-            icon: None,
-            hue: None,
-        };
-        client.call::<UpdateProject>(&payload).map_err(|_| "The model could not be set.".to_owned())?;
-    }
-    deliver(client, &project.id, project.orchestrator_id, text, files)?;
-    Ok(Route::Project(project.id))
-}
-
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: the page under a window goes on like the one on show.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let signed_in = crate::deployments::poll(s);
     crate::update::when_idle(s, tx);
+    crate::update::when_pressed(s, tx);
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
-    poll_sides(s, clock, tx) || under || signed_in
+    let version = crate::version::track(s);
+    poll_sides(s, clock, tx) || under || signed_in || version
 }
 
 /// Both sides, then where the right side sends the page.
@@ -1696,6 +1910,34 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::goals::take(s, &id, news);
             continue;
         }
+        if let Update::Principles(id, news) = update {
+            changed = true;
+            crate::principles::take(s, id, news);
+            continue;
+        }
+        if let Update::PrinciplesFiles(id, present) = update {
+            changed = true;
+            if s.route == Route::ProjectSettings(id) {
+                s.principles.present = present;
+            }
+            continue;
+        }
+        if let Update::FormSaved(ok) = update {
+            changed = true;
+            if ok {
+                s.form_save = FormSave::Reading;
+                let route = s.route.clone();
+                navigate(s, route);
+            } else {
+                s.form_save = FormSave::Failed;
+            }
+            continue;
+        }
+        if let Update::AutoNotice(id, result) = update {
+            changed = true;
+            crate::auto_notice::take(s, &id, result);
+            continue;
+        }
         if let Update::Issues(id, news) = update {
             changed = true;
             crate::issues::take(s, &id, news);
@@ -1704,6 +1946,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         if let Update::Merges(id, news) = update {
             changed = true;
             crate::merging::take(s, &id, news);
+            continue;
+        }
+        // It is of all projects: any screen shows its number.
+        if let Update::Inbox(news) = update {
+            changed = true;
+            crate::inbox::take(s, news);
             continue;
         }
         // The form can be in a chat that is not on show now.
@@ -1767,37 +2015,61 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             continue;
         }
+        // The person can go to another page while the server makes the chat.
+        if let Update::First(id, news) = update {
+            changed = true;
+            crate::first::take(s, &id, news);
+            continue;
+        }
         if generation != current {
             continue;
         }
         match update {
-            Update::Connected(..) | Update::Unsent(..) => {}
+            Update::Connected(..) | Update::Unsent(..) | Update::First(..) => {}
             Update::Loaded(data) => {
-                // The kept messages stay until the thread's own come. Without the project, the
-                // person may not see them any more.
-                let kept = std::mem::take(&mut s.data.entries);
-                s.data = *data;
+                let before = std::mem::replace(&mut s.data, *data);
+                // The messages, kept or already from the server, are not part of a load. Without
+                // the project, the person may not see them any more.
                 if s.data.project.is_some() {
-                    s.data.entries = kept;
+                    s.data.entries = before.entries;
+                    s.data.making = before.making;
+                    if s.read {
+                        s.data.thread = before.thread.or(s.data.thread.take());
+                    }
                 }
                 crate::window::tell_page(s);
                 fill_forms(s);
+                crate::review::open_asked(s);
+                if s.form_save == FormSave::Reading {
+                    s.form_save = FormSave::Saved;
+                }
+                crate::principles::ask_files(s);
             }
             Update::Event(event) => {
+                let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
+                let before = state(s).filter(|_| s.read);
                 s.read = true;
                 apply(&mut s.data, *event);
+                crate::review::open_asked(s);
+                if before.is_some() && before != state(s) {
+                    crate::merging::refresh(s);
+                }
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
-                if let Some((threads, checks)) = threads {
+                if let Some((threads, checks, reviews)) = threads {
                     s.data.threads = threads;
                     s.data.change_checks = checks;
+                    s.data.change_reviews = reviews;
                 }
             }
+            Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -1819,8 +2091,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Goal(..)
+            | Update::Principles(..)
+            | Update::PrinciplesFiles(..)
+            | Update::FormSaved(..)
+            | Update::AutoNotice(..)
             | Update::Issues(..)
-            | Update::Merges(..) => {}
+            | Update::Merges(..)
+            | Update::Inbox(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
@@ -1832,6 +2109,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
+            Update::Fast(fast) => crate::fast::saved(s, fast),
             Update::Memory(result) => crate::memory::saved(s, result),
             Update::MemoryVersions(path, versions) => {
                 if s.memory.selected.as_deref() == Some(path.as_str()) {
@@ -1914,6 +2192,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(Err(reason)),
             Update::Account(result) => crate::account::settled(s, result),
             Update::Cloudflare(result) => crate::integrations::cloudflare_answered(s, result),
+            Update::CostRead(cost) => s.cost.cost = Some(cost),
+            Update::CostChanged(answer) => crate::cost::answered(s, answer),
             Update::PlanUsage(plans) => {
                 s.usage_refreshing = false;
                 if let Some(plans) = plans {
@@ -1922,7 +2202,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::ApprovalFailed(id) => {
                 s.approvals_sent.remove(&id);
-                s.approval_error = Some((id, "Could not send the answer.".into()));
+                s.approval_error = Some((id, "Could not send the answer. Try again.".into()));
             }
             Update::Shared(result) => {
                 if let Some(sheet) = s.share.as_mut() {
@@ -1944,6 +2224,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
             Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
             Update::Catalog(catalog) => crate::slash::got_catalog(s, catalog),
@@ -1967,6 +2248,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         }
         changed = true;
     }
+    crate::first::show(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
@@ -1980,7 +2262,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = working && thread_on_show(s).is_some();
+    let ticks = (working && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;
@@ -1993,7 +2275,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
-    let (opened, open_next) = s.opening.track(s.read, clock);
+    let (opened, open_next) = s.opening.track(s.read && !crate::first::unsent(s), clock);
     if opened {
         crate::transcripts::keep(s);
     }
@@ -2135,32 +2417,149 @@ pub fn client() -> Client {
     Client::new(crate::config::api_url(), crate::config::token())
 }
 
+/// Runs `job` next to the others of `scope`, for the same deployment as this thread.
+fn beside<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    job: impl FnOnce() -> T + Send + 'scope,
+) -> std::thread::ScopedJoinHandle<'scope, T> {
+    let here = crate::config::here();
+    scope.spawn(move || crate::config::on(here, job))
+}
+
+/// What a job of `beside` gave.
+fn done<T>(job: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Whose controls `route` shows, if it shows any.
+fn controls_payload(route: &Route, project: Option<&Project>) -> Option<GetControlsPayload> {
+    let (project_id, thread_id) = match route {
+        Route::Project(id) => (Some(id.clone()), project.map(|project| project.orchestrator_id.clone())),
+        Route::Thread(id, thread_id) => (Some(id.clone()), Some(thread_id.clone())),
+        Route::ProjectControls(id) => (Some(id.clone()), None),
+        Route::Plugins(project_id, Part::Skills) => (project_id.clone(), None),
+        // The effort from Settings, which a role with none of its own gets.
+        Route::Tools | Route::Models | Route::ProjectSettings(_) => (None, None),
+        _ => return None,
+    };
+    Some(GetControlsPayload { project_id, thread_id })
+}
+
 /// Fetches everything `route` shows. Blocking: run it off the UI thread, or in a headless scene.
 /// With `transcript`, it also reads what the thread on show holds so far; without, the caller
 /// follows the thread with `WatchThread`, which starts with the same.
 pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
-    // An Api that can't be reached leaves the screens empty; say why on stderr.
-    let projects = client.call::<ListProjects>(&()).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
-    let projects_read = Some(projects.is_ok());
-    let denied = matches!(projects, Err(RpcError::Denied(_)));
-    let projects = projects.unwrap_or_default();
-    let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
-    let mut data_out =
-        Data { projects, projects_read, denied, pending_memory: pending, loaded: true, ..Data::default() };
-
-    if let Some(project_id) = route.project_id().map(str::to_owned) {
-        data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
-        data_out.threads =
-            client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
-        data_out.merges = crate::merging::list(client, &project_id);
-        if let Route::Project(_) = route {
-            data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
-            data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
-        }
-        data_out.project_memory =
-            client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
-        data_out.memory_files = data_out.project_memory.len();
+    // Signed out: there is nothing to ask.
+    if !client.signed_in() {
+        return Data { projects_read: Some(false), denied: true, loaded: true, ..Data::default() };
     }
+    let project_id = route.project_id();
+    let of_project = || project_id.map(|id| GetProjectPayload { project_id: id.to_owned() });
+    let chat = if let Route::Project(id) = route { Some(id.as_str()) } else { None };
+    let thread = if let Route::Thread(project_id, thread_id) = route { Some((project_id, thread_id)) } else { None };
+    // All requests that need no other's answer go out together: each takes about 0.1 s, some
+    // much longer, and one after the other they held up each screen for seconds.
+    let mut data_out = std::thread::scope(|scope| {
+        let projects = beside(scope, || client.call::<ListProjects>(&()));
+        let pending = beside(scope, || client.call::<ListPendingMemory>(&Default::default()));
+        let project = beside(scope, || {
+            let project = of_project().and_then(|payload| client.call::<GetProject>(&payload).ok());
+            let controls = controls_payload(route, project.as_ref());
+            (project, controls.and_then(|payload| client.call::<GetControls>(&payload).ok()))
+        });
+        let threads = beside(scope, || {
+            let Some(project_id) = project_id else { return Default::default() };
+            let threads = client
+                .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
+                .unwrap_or_default();
+            let shows_changes = chat.or(thread.map(|(id, _)| id.as_str()));
+            let change_checks =
+                shows_changes.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
+            let change_reviews = chat.map(|id| crate::reviews::of_project(client, id, &threads)).unwrap_or_default();
+            let checks = thread
+                .filter(|(_, id)| threads.iter().any(|known| known.id == **id && known.pr_url.is_some()))
+                .and_then(|(_, id)| {
+                    client.call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: id.clone() }).ok()
+                });
+            (threads, change_checks, change_reviews, checks.unwrap_or_default())
+        });
+        let merges = beside(scope, || project_id.and_then(|id| crate::merging::list(client, id)));
+        let goal = beside(scope, || chat.and_then(|id| crate::goals::read(client, id).ok().flatten()));
+        let auto_notice = beside(scope, || chat.and_then(|id| crate::auto_notice::read(client, id)));
+        let principles = beside(scope, || match route {
+            Route::Project(id) | Route::ProjectSettings(id) => crate::principles::read(client, id),
+            _ => None,
+        });
+        let project_memory = beside(scope, || {
+            let project_id = Some(project_id?.to_owned());
+            client.call::<ListMemory>(&ListMemoryPayload { project_id }).ok()
+        });
+        // Every screen: the sidebar shows who is signed in.
+        let me = beside(scope, || {
+            let me = client.call::<GetMe>(&()).ok()?;
+            note_time_zone(client);
+            Some(me.member)
+        });
+        // The controls editor lists the project's skills.
+        let customization = beside(scope, || {
+            let scope = match route {
+                Route::ProjectControls(id) | Route::Thread(id, _) | Route::Project(id) => Some(id.as_str()),
+                _ => customization_scope(route),
+            };
+            client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope?.to_owned() }).ok()
+        });
+        let reviews = beside(scope, || thread.and_then(|(project, id)| crate::reviews::list(client, project, id)));
+        // Whether the card of the change can offer a review.
+        let review_agents = beside(scope, || thread.map(|(project, _)| crate::reviews::agents(client, project)));
+        let explanations = beside(scope, || thread.and_then(|(project, id)| crate::explain::list(client, project, id)));
+        // Every screen: the sidebar counts the ones to renew.
+        let credentials = beside(scope, || client.call::<ListCredentials>(&()));
+        let model_settings = beside(scope, || {
+            let shows = matches!(
+                route,
+                Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_)
+            );
+            if shows { crate::models::load(client) } else { None }
+        });
+
+        // An Api that can't be reached leaves the screens empty; say why on stderr.
+        let projects = done(projects).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
+        // A new Mac with no server to reach has no deployment yet: it signs in first.
+        let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
+        let (project, controls) = done(project);
+        let (threads, change_checks, change_reviews, checks) = done(threads);
+        let project_memory = done(project_memory).unwrap_or_default();
+        let me = done(me);
+        Data {
+            projects_read: Some(projects.is_ok()),
+            denied: matches!(projects, Err(RpcError::Denied(_))) || none_yet,
+            projects: projects.unwrap_or_default(),
+            pending_memory: done(pending).map(|items| items.len()).unwrap_or(0),
+            loaded: true,
+            project,
+            controls,
+            threads,
+            change_checks,
+            change_reviews,
+            checks,
+            merges: done(merges),
+            goal: done(goal),
+            auto_notice: done(auto_notice),
+            principles: done(principles),
+            memory_files: project_memory.len(),
+            project_memory,
+            person: me.as_ref().map(|me| me.name.clone()),
+            person_id: me.as_ref().map(|me| me.id.clone()),
+            me,
+            customization: done(customization),
+            reviews: done(reviews).unwrap_or_default(),
+            review_agents: done(review_agents).unwrap_or_default(),
+            explanations: done(explanations).unwrap_or_default(),
+            credentials: done(credentials).unwrap_or_default(),
+            model_settings: done(model_settings),
+            ..Data::default()
+        }
+    });
 
     let thread_id = match route {
         Route::Project(_) => data_out.project.as_ref().map(|p| p.orchestrator_id.clone()),
@@ -2176,14 +2575,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let Route::Thread(_, thread_id) = route
-        && data_out.thread.as_ref().is_some_and(|thread| thread.pr_url.is_some())
-    {
-        data_out.checks = client
-            .call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: thread_id.clone() })
-            .unwrap_or_default();
-    }
-
     if let Route::Environment(_) = route {
         let wanted = data_out.project.as_ref().and_then(|project| project.environment_id.clone());
         data_out.environment = client
@@ -2197,60 +2588,18 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let Route::Plugins(project_id, Part::Connections) = route {
+    if let Route::Plugins(_, Part::Connections) = route {
         data_out.connections = client.call::<ListMcpConnections>(&()).ok();
-        if let Some(project_id) = project_id {
-            data_out.mcp_subscriptions = client
-                .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
-                .unwrap_or_default();
-        }
     }
 
-    // Every screen: the sidebar shows who is signed in.
-    if let Ok(me) = client.call::<GetMe>(&()) {
-        data_out.person = Some(me.member.name.clone());
-        data_out.person_id = Some(me.member.id.clone());
-        data_out.me = Some(me.member);
-        note_time_zone(client);
-    }
-    if let Route::Project(id) | Route::Thread(id, _) = route {
-        let thread_id = match route {
-            Route::Thread(_, thread_id) => Some(thread_id.clone()),
-            _ => data_out.project.as_ref().map(|project| project.orchestrator_id.clone()),
-        };
-        data_out.controls =
-            client.call::<GetControls>(&GetControlsPayload { project_id: Some(id.clone()), thread_id }).ok();
-    }
-    if let Route::ProjectControls(id) = route {
-        let payload = GetControlsPayload { project_id: Some(id.clone()), thread_id: None };
-        data_out.controls = client.call::<GetControls>(&payload).ok();
-    }
-    if let Route::Plugins(project_id, Part::Skills) = route {
-        let payload = GetControlsPayload { project_id: project_id.clone(), thread_id: None };
-        data_out.controls = client.call::<GetControls>(&payload).ok();
-    }
-    if let Route::Tools | Route::Models = route {
-        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
-    }
-    // The controls editor lists the project's skills.
-    if let Route::ProjectControls(id) | Route::Thread(id, _) | Route::Project(id) = route {
-        data_out.customization = client.call::<ListCustomizations>(&GetProjectPayload { project_id: id.clone() }).ok();
-    }
-
-    if let Some(scope) = customization_scope(route) {
-        data_out.customization =
-            client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope.to_owned() }).ok();
-    }
-
-    if let Route::Thread(project_id, thread_id) = route {
-        data_out.reviews = crate::reviews::list(client, project_id, thread_id).unwrap_or_default();
-    }
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
+        data_out.run_notes = crate::reviews::run_notes(client, project_id);
     }
 
     if let Route::Automations(project_id) = route {
         data_out.automations = crate::automations::load(client, project_id);
+        data_out.routines = crate::automations::routines(client, project_id);
     }
 
     if let Route::Memory | Route::Preferences = route {
@@ -2278,13 +2627,15 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
-    // Every screen: the sidebar counts the ones to renew.
-    data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
     match route {
         Route::Tools => crate::integrations::load(client, &mut data_out),
         Route::Account => crate::account::load(client, &mut data_out),
         Route::Team => crate::account::load_team(client, &mut data_out),
         _ => {}
+    }
+    if *route == Route::Models {
+        // An older deployment does not know the question.
+        data_out.fast = client.call::<crate::generated::contract::GetFastDecisions>(&()).ok();
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
@@ -2293,14 +2644,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.plan_usage = client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok();
         data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).ok();
     }
-    if matches!(route, Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_))
-    {
-        data_out.model_settings = crate::models::load(client);
-    }
     if matches!(route, Route::ProjectSettings(_)) {
         data_out.model_efforts = client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default();
-        // The effort from Settings, which a role with none of its own gets.
-        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
     }
     data_out
 }
@@ -2463,29 +2808,21 @@ pub fn entry_at(entry: &Entry) -> f64 {
 pub struct Effective {
     /// `None`: the model's default.
     pub effort: Option<Effort>,
-    pub web_search: bool,
+    pub go_on: bool,
     pub skills: bool,
     pub skill: BTreeMap<String, bool>,
     pub servers: BTreeMap<String, bool>,
-    pub rules: BTreeMap<String, ToolRule>,
 }
 
 pub fn resolve_controls(view: &ControlsView) -> Effective {
-    let mut out = Effective {
-        effort: None,
-        web_search: true,
-        skills: true,
-        skill: BTreeMap::new(),
-        servers: BTreeMap::new(),
-        rules: BTreeMap::new(),
-    };
+    let mut out =
+        Effective { effort: None, go_on: true, skills: true, skill: BTreeMap::new(), servers: BTreeMap::new() };
     for layer in [Some(&view.general), view.project.as_ref(), view.chat.as_ref()].into_iter().flatten() {
         out.effort = layer.effort.or(out.effort);
-        out.web_search = layer.web_search.unwrap_or(out.web_search);
+        out.go_on = layer.go_on.unwrap_or(out.go_on);
         out.skills = layer.skills.unwrap_or(out.skills);
         out.skill.extend(layer.skill.clone().unwrap_or_default());
         out.servers.extend(layer.servers.clone().unwrap_or_default());
-        out.rules.extend(layer.rules.clone().unwrap_or_default());
     }
     out
 }
@@ -2532,7 +2869,7 @@ pub fn effort_label(effort: Effort) -> &'static str {
     }
 }
 
-/// Stars or unstars the thread on show.
+/// Pins or unpins the thread on show.
 pub fn star_thread(s: &mut State, starred: bool) {
     let Route::Thread(_, thread_id) = s.route.clone() else { return };
     if let Some(thread) = s.data.thread.as_mut() {
@@ -2608,6 +2945,8 @@ pub fn thread_on_show(s: &State) -> Option<String> {
         Route::Project(_) => s.data.project.as_ref().map(|project| project.orchestrator_id.clone()),
         _ => None,
     }
+    // A chat that the server has not made yet has none.
+    .filter(|id| !id.is_empty())
 }
 
 /// The standalone chat on show (`kind: "conversation"`), not a project with threads. The
@@ -2788,7 +3127,54 @@ pub fn edit_settings(s: &mut State) {
 
 #[cfg(test)]
 mod tests {
-    use super::model_name;
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use super::{Update, follow_thread, model_name};
+    use crate::generated::contract::ThreadEvent;
+
+    /// A deploy cuts the connection; what the agent wrote since then still comes.
+    #[test]
+    fn a_chat_connects_again_when_its_connection_ends() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = crate::rpc::Client::new(format!("http://{}", server.local_addr().unwrap()), Some("t".into()));
+        std::thread::spawn(move || {
+            for from in ["1", "2"] {
+                let (mut socket, _) = server.accept().unwrap();
+                let mut request = BufReader::new(socket.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    request.read_line(&mut line).unwrap();
+                    if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                request.read_exact(&mut vec![0; length]).unwrap();
+                let event = format!(r#"{{"_tag":"Rewound","from":"{from}"}}"#);
+                let chunk = format!(r#"{{"_tag":"Chunk","requestId":"1","values":[{event}]}}"#);
+                write!(socket, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{chunk}\n").unwrap();
+            }
+        });
+        let came = RefCell::new(Vec::new());
+        follow_thread(
+            &client,
+            "t",
+            || came.borrow().len() < 2,
+            |update| {
+                if let Update::Event(event) = update
+                    && let ThreadEvent::Rewound { from } = *event
+                {
+                    came.borrow_mut().push(from);
+                }
+                came.borrow().len() < 2
+            },
+        );
+        assert_eq!(*came.borrow(), ["1", "2"]);
+    }
 
     #[test]
     fn model_names_read_like_the_web_app() {
@@ -2801,6 +3187,8 @@ mod tests {
 /// The Share or export sheet (`shareSheet`).
 #[derive(Debug, Clone, Default)]
 pub struct ShareSheet {
+    /// The thread in a list that it was opened for; `None` for the thread on show.
+    pub of: Option<String>,
     pub loading: bool,
     pub link: Option<ThreadShare>,
     pub copied: bool,
@@ -2812,7 +3200,8 @@ pub struct ShareSheet {
 
 /// Runs one share call off the UI thread; `Update::Shared` brings back the link.
 fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<ThreadShare>, ()> + Send + 'static) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let of = s.share.as_ref().and_then(|sheet| sheet.of.clone());
+    let Some(thread_id) = of.or_else(|| thread_on_show(s)) else { return };
     if let Some(sheet) = s.share.as_mut() {
         sheet.loading = sheet.link.is_none();
     }
@@ -2830,7 +3219,16 @@ fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<T
 
 /// Opens the sheet and loads the thread's link, if it has one.
 pub fn open_share(s: &mut State) {
-    s.share = Some(ShareSheet { loading: true, ..ShareSheet::default() });
+    show_share(s, None);
+}
+
+/// The same for a thread in a list, whose messages are not here to export.
+pub fn open_share_of(s: &mut State, thread_id: String) {
+    show_share(s, Some(thread_id));
+}
+
+fn show_share(s: &mut State, of: Option<String>) {
+    s.share = Some(ShareSheet { of, loading: true, ..ShareSheet::default() });
     share_job(s, |client, thread_id| client.call::<GetThreadShare>(&WatchThreadPayload { thread_id }).map_err(drop));
 }
 
@@ -2877,8 +3275,10 @@ impl State {
         self.editing.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
     }
 
-    pub fn deny_text(&mut self) -> &mut rune::TextEdit {
-        self.denying.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
+    /// The person's own words for the card `id`. One card at a time has them.
+    pub fn own_text(&mut self, id: &str) -> &mut rune::TextEdit {
+        let kept = self.own_answer.take().filter(|(of, _)| of == id);
+        &mut self.own_answer.insert(kept.unwrap_or_else(|| (id.to_owned(), rune::TextEdit::default()))).1
     }
 
     pub fn chat_name_text(&mut self) -> &mut rune::TextEdit {
@@ -2976,6 +3376,14 @@ pub fn retry(s: &mut State) {
     }
 }
 
+/// Gives the agent the turn that ended with an error again.
+pub fn try_again(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not try again. Check the connection.", move |client| {
+        client.call::<ResumeThread>(&ResumeThreadPayload { thread_id }).map_err(|_| ()).map(|()| None)
+    });
+}
+
 /// Resolves the thread on show, or opens it again.
 pub fn resolve_thread(s: &mut State, resolved: bool) {
     let Some(thread_id) = thread_on_show(s) else { return };
@@ -2984,28 +3392,33 @@ pub fn resolve_thread(s: &mut State, resolved: bool) {
     });
 }
 
-/// Denies the question whose reason is typed.
-pub fn submit_deny(s: &mut State) {
-    let Some((id, reason)) = s.denying.take() else { return };
-    answer_with(s, &id, EntryApprovalDoneDecision::Deny, Some(reason.text.trim().to_owned()).filter(|r| !r.is_empty()));
-}
-
 /// Answers an approval card; the card closes at once and opens again if the call fails.
 pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision) {
     answer_with(s, approval_id, decision, None);
 }
 
-fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
+/// `reason` is the person's own words with a no.
+pub fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
     let Some(thread_id) = thread_on_show(s) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;
     let payload =
         AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: reason.map(Some) };
+    let project_id = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        if client().call::<AnswerApproval>(&payload).is_err()
-            && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
+        let client = client();
+        let update = match client.call::<AnswerApproval>(&payload) {
+            Err(_) => Some(Update::ApprovalFailed(payload.approval_id)),
+            // A yes to a merge put the change in the queue.
+            Ok(_) => project_id.and_then(|id| {
+                let now = crate::merging::list(&client, &id)?;
+                Some(Update::Merges(id, crate::merging::News::Listed(now)))
+            }),
+        };
+        if let Some(update) = update
+            && sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
             wake();
@@ -3133,7 +3546,7 @@ pub fn new_chat_current(s: &State) -> Option<Offer> {
 }
 
 /// The model a chat started from Home runs on.
-fn new_chat_choice(s: &State) -> Option<ModelChoice> {
+pub fn new_chat_choice(s: &State) -> Option<ModelChoice> {
     if s.route != Route::Home {
         return None;
     }

@@ -69,9 +69,11 @@ pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], results: &Re
     hosts
 }
 
-/// Opens or closes the row with `key`, and fetches the icons it now shows.
-fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
-    move |s: &mut State, _: &mut Tx| {
+/// Opens or closes the row with `key`, and fetches the icons it now shows. All of it shows at
+/// once: the glide of the transcript is for text that is being written.
+pub fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
+    move |s: &mut State, tx: &mut Tx| {
+        tx.instant();
         if !s.open_steps.remove(&key) {
             s.open_steps.insert(key.clone());
         }
@@ -80,21 +82,21 @@ fn toggle(key: String) -> impl Fn(&mut State, &mut Tx) {
 }
 
 /// The chevron of a row: right when closed, down when open (the web app turns it).
-fn chevron(p: &Palette, open: bool) -> El {
+pub fn chevron(p: &Palette, open: bool) -> El {
     icon(if open { &icons::CHEVRON_DOWN_W24 } else { &icons::CHEVRON_RIGHT_W24 }, 12.0, p.ink3.c())
 }
 
 /// `.source-mark`: the site's favicon; its first letter shows when the site has none.
 fn mark(s: &State, p: &Palette, url: &str, strip: bool) -> El {
     let host = host_of(url);
-    let (size, radius, text) = if strip { (16.0, 999.0, 9.0) } else { (18.0, 5.0, 10.0) };
+    let (size, radius) = if strip { (16.0, tokens::RADIUS_PILL) } else { (18.0, tokens::RADIUS_SMALL) };
     let tile =
         el().size(size, size).center().radius(radius).clip_rounded(radius).fill(p.raised.c()).border(1.0, p.line.c());
     match s.favicons.get(&host).filter(|image| image.is_ready() && image.error().is_none()) {
         Some(image) => tile.child(el().size(size - 2.0, size - 2.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fit)),
         None => {
             let letter: String = host.chars().take(1).flat_map(char::to_uppercase).collect();
-            tile.child(label(letter, sans(text, text, 600.0), p.ink2.c()))
+            tile.child(label(letter, sans(tokens::TYPE_MICRO, tokens::TYPE_MICRO, 600.0), p.ink2.c()))
         }
     }
 }
@@ -120,7 +122,7 @@ fn source_strip(s: &State, p: &Palette, sources: &[Source]) -> Option<El> {
 /// `.source`: one result, which opens its page in the browser.
 fn source_link(s: &State, p: &Palette, source: &Source) -> El {
     let url = source.url.clone();
-    let style = sans(13.5, 20.25, 400.0);
+    let style = sans(tokens::TYPE_UI, 21.0, 400.0);
     row()
         .w_full()
         .h(32.0)
@@ -138,12 +140,12 @@ fn source_link(s: &State, p: &Palette, source: &Source) -> El {
 }
 
 /// `.code`: a tool's input or output as it was written.
-fn code(p: &Palette, text: &str) -> El {
+pub fn code(p: &Palette, text: &str) -> El {
     let shown: String = text.chars().take(OUTPUT_LIMIT).collect();
     el().w_full()
         .py(10.0)
         .px(12.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         // A long word, as one line of JSON is, breaks inside the box.
@@ -195,7 +197,7 @@ fn step_row(
     open: bool,
     inner: bool,
 ) -> El {
-    let style = sans(13.5, 20.25, 400.0);
+    let style = sans(tokens::TYPE_UI, 21.0, 400.0);
     let mut line = row()
         .w_full()
         .min_h(if inner { 36.0 } else { 40.0 })
@@ -248,9 +250,10 @@ fn web_step(s: &State, p: &Palette, call: &Call<'_>, results: &Results<'_>) -> E
         format!("Read {}", host_of(&url))
     };
     let target = if search || url.is_empty() { target_of(call.input) } else { url.clone() };
-    let head = step_row(p, verb, Some(label(target, sans(13.5, 20.25, 400.0), p.ink.c())), status, open, false)
-        .key(key.clone())
-        .on_press(toggle(key));
+    let head =
+        step_row(p, verb, Some(label(target, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())), status, open, false)
+            .key(key.clone())
+            .on_press(toggle(key));
     let mut step = col().w_full().child(head);
     if !open {
         return step;

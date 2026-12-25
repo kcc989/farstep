@@ -1,21 +1,23 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
+use rune::{Color, Cycle, El, Icon, LineCap, Shape, Tx, canvas, col, el, row, text};
 
-use crate::app::{Route, State, effort_label, entry_at, model_name, navigate, provider_name, set_thread_model};
-use crate::app::{inherited_model, new_chat_current, new_chat_options, pick_new_chat_model};
-use crate::beside::{go, on_side};
+use crate::app::{FormSave, Route, State, discard_form, effort_label, entry_at, model_name, navigate, provider_name};
+use crate::app::{inherited_model, new_chat_current, new_chat_options};
+use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::models::{FRONT, Offer, key_of, offer_for, value_of};
+use crate::model_menu::{Place, is_open, toggle};
+use crate::models::{Offer, key_of, offer_for, value_of};
+use crate::select::Options;
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
-use crate::ui::controls::{chat_effort, effort_menu, pick_chat_effort};
+use crate::ui::controls::chat_effort;
 use crate::ui::look;
 use crate::web::duration;
 
@@ -86,7 +88,7 @@ pub fn working_dots(ink: Color) -> El {
     const STOPS: &[(f32, f32)] = &[(0.0, 0.3), (0.3, 1.0), (0.6, 0.3), (1.0, 0.3)];
     row().gap(3.0).items_center().children((0..4).map(|index| {
         let phase = index as f32 * 0.125;
-        el().size(3.5, 3.5).radius(999.0).fill(ink).cycle(Cycle {
+        el().size(3.5, 3.5).radius(tokens::RADIUS_PILL).fill(ink).cycle(Cycle {
             period: 1.2,
             phase,
             stops: STOPS,
@@ -107,7 +109,12 @@ pub fn clock_time(at: f64) -> String {
 
 /// `.turn-tool`: a 28px icon under a message, or in its toolbar.
 pub fn tool_button(p: &Palette, glyph: &'static Icon, name: &str) -> El {
-    el().size(28.0, 28.0).center().radius(6.0).hover_fill(p.sunken.c()).child(icon(glyph, 15.0, p.ink3.c())).help(name)
+    el().size(28.0, 28.0)
+        .center()
+        .radius(tokens::RADIUS_SMALL)
+        .hover_fill(p.sunken.c())
+        .child(icon(glyph, 15.0, p.ink3.c()))
+        .help(name)
 }
 
 /// Copies a message; a check stands in its place for a moment.
@@ -154,8 +161,8 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
         return icon(&icons::FAILED_W22, 15.0, p.danger.c());
     }
     match state {
-        ThreadState::WaitingOnYou => el().size(8.0, 8.0).radius(999.0).fill(p.signal.c()),
-        ThreadState::Idle => el().size(9.0, 9.0).radius(999.0).border(1.5, p.ink3.c()),
+        ThreadState::WaitingOnYou => el().size(8.0, 8.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
+        ThreadState::Idle => el().size(9.0, 9.0).radius(tokens::RADIUS_PILL).border(1.5, p.ink3.c()),
         ThreadState::ReadyForReview => icon(&icons::READY_W2, 15.0, ink2),
         ThreadState::Landing => icon(&icons::MERGE_W2, 15.0, ink2),
         ThreadState::Resolved => icon(&icons::CHECK_W2, 15.0, ink2),
@@ -167,44 +174,6 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
 fn offer_name(offer: &Offer) -> String {
     let name = model_name(&offer.model);
     if offer.account.is_empty() { name } else { format!("{name} ({})", offer.account) }
-}
-
-/// A menu like Claude's (`ModelMenu`): names only, a check on the current one, number keys, the
-/// owner's list in their order with its end under "More models", a muted note at the foot.
-fn model_menu(
-    options: &[Offer],
-    current: &str,
-    default_label: Option<String>,
-    effort: Option<PopupMenu>,
-    note: &str,
-) -> PopupMenu {
-    let mut menu = PopupMenu::new();
-    let front = options.iter().take(FRONT).map(|offer| (offer.value.clone(), offer_name(offer)));
-    let rows = default_label.map(|label| (String::new(), label)).into_iter().chain(front);
-    for (index, (value, title)) in rows.enumerate() {
-        let mut item = PopupItem::new(menu_id(&value), title).checked(value == current);
-        if index < 9
-            && let Ok(shortcut) = (index + 1).to_string().parse::<Shortcut>()
-        {
-            item = item.key_equivalent(shortcut);
-        }
-        menu = menu.item(item);
-    }
-    if options.len() > FRONT {
-        let more = options[FRONT..]
-            .iter()
-            .map(|offer| PopupItem::new(menu_id(&offer.value), offer_name(offer)).checked(offer.value == current));
-        menu = menu.separator().submenu("More models", PopupMenu::new().items(more));
-    }
-    if let Some(effort) = effort {
-        menu = menu.separator().submenu("Effort", effort);
-    }
-    menu.separator().item(PopupItem::new("note", note).enabled(false))
-}
-
-/// Menu ids must not be empty: the default row is "default".
-fn menu_id(value: &str) -> String {
-    if value.is_empty() { "default".to_owned() } else { value.to_owned() }
 }
 
 /// The picker below the message box: the model's name, and after it one quiet word, such as the
@@ -226,15 +195,15 @@ fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static s
     picker
 }
 
-/// The menu of a model in Project settings, General.
-pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
+/// The choices of a model field in a form, such as Project settings.
+pub fn model_field_options(s: &State, own: Option<&ModelChoice>) -> Options {
     let (options, current) = options_with(s, own);
-    model_menu(&options, &current, None, None, "Change the list in Settings > Models.")
+    Options::new(options.iter().map(|offer| (offer.value.clone(), offer_name(offer))), current)
 }
 
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
 /// list comes first, so the picker still shows it (`modelOptions`).
-fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
+pub fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
     let mut options = new_chat_options(s);
     let Some(own) = own else { return (options, String::new()) };
     let value = value_of(own);
@@ -248,15 +217,22 @@ fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
 }
 
 /// The model picked for the thread on show; `None` for the project default.
-fn thread_choice(s: &State) -> Option<&ModelChoice> {
+pub fn thread_choice(s: &State) -> Option<&ModelChoice> {
     s.data.thread.as_ref().and_then(|thread| thread.model.as_ref())
 }
 
 /// The sign-in that the thread on show runs on, known from its first message on.
-fn thread_runs_on(s: &State) -> Option<&'static str> {
+pub fn thread_runs_on(s: &State) -> Option<&'static str> {
     let choice = thread_choice(s)?;
     let credential = s.data.credentials.iter().find(|credential| credential.id == choice.credential_id)?;
     Some(provider_name(credential.provider))
+}
+
+/// The picker's button while its menu is open (`.model-picker[aria-expanded="true"]`).
+fn lit(button: El, s: &State, p: &Palette, place: Place) -> El {
+    let open = is_open(s, place);
+    let button = if open { button.fill(theme::mix(p.ink, p.sheet, 0.07)) } else { button };
+    button.expanded(open)
 }
 
 /// The model picker in the composer, with the chat's effort: "Opus 5.6 Low".
@@ -269,7 +245,9 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         None => "Model and effort".to_owned(),
     };
     let effort: Option<Effort> = chat_effort(s);
-    picker_button(s, p, shown, effort.map(effort_label)).help(&help).on_press(pick_thread_model)
+    lit(picker_button(s, p, shown, effort.map(effort_label)), s, p, Place::Chat)
+        .help(&help)
+        .on_press(|s: &mut State| toggle(s, Place::Chat))
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
@@ -278,19 +256,8 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
         return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Models));
     };
-    picker_button(s, p, model_name(&current.model), None).on_press(|s: &mut State, tx: &mut Tx| {
-        let selected = new_chat_current(s).map(|offer| offer.value).unwrap_or_default();
-        let note = "New chats start on this model. Change the list in Settings > Models.";
-        tx.popup_menu(
-            model_menu(&new_chat_options(s), &selected, None, None, note),
-            "model-picker",
-            |s: &mut State, picked, _| {
-                if let Some(value) = picked.filter(|value| value.contains('|')) {
-                    pick_new_chat_model(s, value);
-                }
-            },
-        );
-    })
+    lit(picker_button(s, p, model_name(&current.model), None), s, p, Place::Home)
+        .on_press(|s: &mut State| toggle(s, Place::Home))
 }
 
 /// The New project dialog's picker (`.model-picker`): the model the project's threads start on.
@@ -306,52 +273,14 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
         .px(10.0)
         .gap(6.0)
         .items_center()
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
         .child(label(shown, style, p.ink.c()));
-    let Some(option) = option else { return link(picker, Route::Models) };
-    let selected = option.value.clone();
+    if option.is_none() {
+        return link(picker, Route::Models);
+    }
     let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
-    picker.child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
-        let note = "The project's threads start on this model. Each can use another.";
-        let menu = model_menu(&new_chat_options(s), &selected, None, None, note);
-        tx.popup_menu(menu, "new-project-model", |s: &mut State, picked, _| {
-            let picked = picked.filter(|value| value.contains('|')).map(str::to_owned);
-            if let (Some(form), Some(value)) = (crate::projects::form(s), picked) {
-                form.picked = Some(value);
-            }
-        });
-    })
-}
-
-/// The composer's model menu: the project default, then the owner's list.
-pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
-    let default = match inherited_model(s) {
-        Some(choice) => format!("Default ({})", model_name(&choice.model)),
-        None => "Default".to_owned(),
-    };
-    let note = match thread_runs_on(s) {
-        Some(provider) => format!("Runs on {provider}. Change the list in Settings > Models."),
-        None => "Change the list in Settings > Models.".to_owned(),
-    };
-    let (options, current) = options_with(s, thread_choice(s).or(inherited_model(s)));
-    let current = if thread_choice(s).is_some() { current } else { String::new() };
-    let menu = model_menu(&options, &current, Some(default), effort_menu(s), &note);
-    let right = s.right;
-    tx.popup_menu(menu, s.at("model-picker"), move |s: &mut State, picked, _| {
-        let Some(value) = picked else { return };
-        if on_side(s, right, |s| pick_chat_effort(s, value)) {
-            return;
-        }
-        let model = match value {
-            "default" => None,
-            _ => match value.split_once('|') {
-                Some((id, model)) => Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() }),
-                None => return,
-            },
-        };
-        on_side(s, right, |s| set_thread_model(s, model));
-    });
+    lit(picker, s, p, Place::NewProject).child(chevron).on_press(|s: &mut State| toggle(s, Place::NewProject))
 }
 
 /// `.icon-button`: a 36px square around a 17px icon, filled on hover.
@@ -393,7 +322,7 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(label(title, sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c()))
-        .child(label(sub, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
     let head = row().w_full().items_end().gap(12.0).child(text);
     match side {
         Some(side) => head.child(side),
@@ -402,9 +331,40 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
 }
 
 /// `.ps-body > .page`: a section in the window of project settings, which scrolls.
-pub fn window_page(children: impl IntoIterator<Item = El>) -> El {
-    let page = col().w_full().pt(24.0).px(28.0).pb(40.0).gap(28.0).children(children);
-    col().key("window-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(page)
+pub fn window_page(head: El, children: impl IntoIterator<Item = El>) -> El {
+    let page = col().w_full().pt(16.0).px(28.0).pb(40.0).gap(28.0).children(children);
+    let list = col()
+        .key("window-page")
+        .w_full()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(page);
+    // The title and Save stay in view while the page scrolls.
+    col().w_full().h_full().child(row().w_full().pt(24.0).px(28.0).pb(12.0).child(head)).child(list)
+}
+
+/// Discard and Save of a project settings page, with what the last Save did before them. Save is
+/// dim while there is nothing to save.
+pub fn save_actions(s: &State, p: &Palette, changed: bool, save: fn(&mut State)) -> El {
+    let now = s.form_save;
+    let runs = now.runs();
+    let notice = match now {
+        FormSave::Saved if !changed => Some(("Saved", p.ink3.c())),
+        FormSave::Failed => Some(("Could not save", p.danger.c())),
+        _ => None,
+    };
+    let button_of = |text: &str, primary| button(p, text, primary, 36.0);
+    let press = |element: El, on: bool, act: fn(&mut State)| {
+        if on { element.on_press(act) } else { element.opacity(0.45) }
+    };
+    row()
+        .gap(8.0)
+        .items_center()
+        .children(notice.map(|(text, ink)| label(text, sans(tokens::TYPE_META, 18.75, 400.0), ink).pr(4.0)))
+        .child(press(button_of("Discard", false).key("form-discard"), changed && !runs, discard_form))
+        .child(press(button_of(if runs { "Saving" } else { "Save" }, true).key("form-save"), changed && !runs, save))
 }
 
 /// `page_head` in the window of project settings, with a smaller title.
@@ -412,8 +372,8 @@ pub fn window_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El 
     let text = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(label(title, sans(18.0, 19.8, 600.0).tracking(-0.36), p.ink.c()))
-        .child(label(sub, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(title, sans(tokens::TYPE_HEADING, 19.8, 600.0).tracking(-0.36), p.ink.c()))
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
     row().w_full().items_end().gap(12.0).child(text).children(side)
 }
 
@@ -444,12 +404,18 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 ) -> El {
     let segments = choices.iter().map(|&(choice, text)| {
         let on = choice == selected;
-        let base = row().h(30.0).px(12.0).center().radius(8.0);
+        let base = row().h(30.0).px(12.0).center().radius(tokens::RADIUS_CONTROL);
         let base = if on { elevate(base.fill(p.raised.c()), p.control) } else { base };
         base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink2.c() }))
             .on_press(move |s: &mut State| pick(s, choice))
     });
-    row().padding(3.0).gap(2.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).children(segments)
+    row()
+        .padding(3.0)
+        .gap(2.0)
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .children(segments)
 }
 
 /// `.set-list`: a raised group of rows, a hairline between each.
@@ -462,40 +428,41 @@ pub fn list_box(p: &Palette, rows: impl IntoIterator<Item = El>) -> El {
     elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group).child(inner)
 }
 
+/// A press on a file of a message opens it over the app.
+fn opens(view: El, item: &Attachment) -> El {
+    let file = item.clone();
+    view.key(item.path.clone())
+        .help(format!("Open {}", item.name))
+        .on_press(move |s: &mut State| crate::preview::open(s, file.clone(), None))
+}
+
 /// A person's message: its attachments, then the grey bubble (`.msg-user-body`).
 pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment]) -> El {
     // A row child keeps its full width unless it has `shrink`, and then runs past its box.
     let mut body = col().shrink().max_w(560.0).items_end().gap(6.0);
     if !attachments.is_empty() {
         body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
-            if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
-                thumb(p, s.thumbs.get(&item.path), 120.0).key(item.path.clone())
+            let view = if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
+                thumb(p, s.thumbs.get(&item.path), 120.0)
             } else {
-                file_chip(p, &item.name, item.size.0).key(item.path.clone())
-            }
+                file_chip(p, &item.name, item.size.0)
+            };
+            opens(view, item)
         })));
     }
     if !text.is_empty() {
-        body = body.child(
-            el().py(10.0)
-                .px(16.0)
-                .radius(18.0)
-                .fill(look::bubble(s, p))
-                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)),
-        );
+        body = body.child(el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(
+            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true),
+        ));
     }
     row().w_full().justify_end().child(body)
 }
 
 /// The files an agent shows (`share_files`): pictures whole and large enough to read, other files
-/// as chips. A press saves a copy.
+/// as chips.
 pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Option<El> {
     const WIDE: f32 = 560.0;
     const TALL: f32 = 240.0;
-    let save = |item: &Attachment| {
-        let path = item.path.clone();
-        move |s: &mut State, tx: &mut Tx| crate::context::save_copy(s, tx, path.clone())
-    };
     let shown = attachments.iter().map(|item| {
         let view = if !files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
             file_chip(p, &item.name, item.size.0)
@@ -515,7 +482,7 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
                 _ => thumb(p, None, 120.0),
             }
         };
-        view.key(item.path.clone()).on_press(save(item))
+        opens(view, item)
     });
     (!attachments.is_empty()).then(|| col().w_full().mt(10.0).gap(6.0).items_start().children(shown))
 }
@@ -545,22 +512,27 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
         .border_layout()
         .child(icon(&icons::FILE, 15.0, p.ink2.c()))
         .child(label(name, sans(13.0, 13.0, 400.0), p.ink.c()).shrink().truncate())
-        .child(label(format_bytes(size), sans(12.0, 12.0, 400.0), p.ink3.c()))
+        .child(label(format_bytes(size), sans(tokens::TYPE_META, 12.5, 400.0), p.ink3.c()))
 }
 
 /// Files waiting in the composer, each with a round remove button (`.attach-staged`).
 pub fn staged_files(s: &State, p: &Palette) -> El {
     row().w_full().wrap().gap(6.0).children(s.staged.iter().map(|file| {
         let item = if file.is_image() {
-            thumb(p, s.thumbs.get(&format!("staged:{}", file.id)), 56.0)
+            thumb(p, s.thumbs.get(&crate::preview::staged_key(file)), 56.0)
         } else {
             file_chip(p, &file.name, file.size as f64)
         };
+        let opened = file.clone();
+        let item = item
+            .key(format!("open-{}", file.id))
+            .help(format!("Open {}", file.name))
+            .on_press(move |s: &mut State| crate::preview::open_staged(s, &opened));
         let id = file.id.clone();
         let remove = el()
             .size(20.0, 20.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.ink.c())
             .child(icon(&icons::CLOSE_W24, 11.0, p.raised.c()))
             .on_press(move |s: &mut State| {
@@ -579,7 +551,8 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
         .iter()
         .map(|message| {
             let act = |name: &str| {
-                label(name, sans(12.5, 18.75, 500.0), p.ink2.c()).key(format!("{name}-{}", message.request_id))
+                label(name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c())
+                    .key(format!("{name}-{}", message.request_id))
             };
             let id = || message.request_id.clone();
             let (now, edit, remove) = (id(), id(), id());
@@ -589,7 +562,7 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
                 .justify_end()
                 .mt(6.0)
                 .gap(12.0)
-                .child(label("Waiting", sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label("Waiting", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
                 .child(act("Send now").on_press(move |s: &mut State| crate::app::send_now(s, now.clone())));
             // A file that is already in storage cannot go back in the composer here.
             if message.attachments.is_empty() {

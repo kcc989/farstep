@@ -15,9 +15,17 @@ Choose **Last turn** to see only what changed since your last message. It also s
 
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
+With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
+
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. All are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. With one of them on, **Run a review** on a change's card starts it at once.
+
+While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
+
+Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
+
+When a review ends, its result is on the change's card, in the panel at the right of the thread. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
@@ -27,15 +35,39 @@ An agent cannot merge a change with an open high finding. You still can.
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
-Reviews use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
+### Principles
+
+Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.
+
+After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**, which shows the files that your repository has and drafts only the missing ones.
+
+Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open.
+
+**On the pull request**, each review agent writes its result in one comment and changes it after new commits. In a public repository, the comment says how many scenarios failed but not which ones, and it has no findings, because they can tell of a weakness. The details are on the change's card in Farstep. To stop the comments, set **Change GitHub** to ask or off in [controls](/agents/controls/).
+
+## Explanations
+
+When a thread finishes a large change (500 lines or more in at least 4 files, without tests and generated files), it makes an interactive page that explains it: a picture of the parts, a walk through what happens, the choices and what they cost. Press **Open the explanation** on the change's card or in the review pane. The page opens beside the chat, where you can ask questions about the change.
+
+The agent that made the change writes the page and copies the code from the commit. It checks the copied code, but its words can be wrong: compare them with the code beside them.
+
+- For a smaller change, press **Explain this change** on its card. This asks the thread for a page.
+- After new commits, the card says that the page is about an older commit. Press **Update** to ask for a new one.
+- To get a page about a part of your code, ask for it in a chat.
+
+The page uses the same model as the thread. If you do not want these pages, say so in the instructions of the project.
 
 ## Check that a change works
 
-The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, and shows what passed, what failed and what it could not run, with screenshots or output.
+The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
-Press **Check that it works** on a change's card to run it once. To run it on every change, turn on **Verifier** in **Project settings > Review agents**. Say there how to start your app.
+It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Review agents > Verifier**. The button then goes away too.
 
-A failed scenario goes back to the thread by itself, for up to 3 rounds. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
+**You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, open **How to run it** in the verifier's settings. What you write there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
+
+If three checks in a row can run nothing, the verifier stops and asks for your help. Say in **How to run it** what it needs.
+
+A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
 
 **To say what must always work**, add Markdown files to `.farstep/acceptance/` on the default branch. Each `##` heading is one scenario:
 
@@ -45,7 +77,7 @@ A failed scenario goes back to the thread by itself, for up to 3 rounds. An agen
 Open a list with 12 rows and press Export. A CSV file downloads, with one line for each row.
 ```
 
-The verifier plays all of them for each change. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
+The verifier plays them for each change. If there are more than 8, it plays those that the change can affect, and says how many it left out and why. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
 
 The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If the change has a [preview](/connect/cloudflare/#previews), the verifier can use it, with your test keys. If your app needs a key and there is no preview, the result is **Not run**.
 
@@ -59,16 +91,15 @@ After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is
 
 Press **Merge**, or type `/land`.
 
-- **On GitHub or [another Git host](/connect/git-hosts/)**, Farstep merges the pull request when the host allows it. If the host refuses or it takes longer than two hours, the thread tells you.
-- **In Farstep**, the change goes into the default branch. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
+The change goes in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
+
+After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If it finds one after the merge, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
+
+If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
+
+**Merge** in the inbox and on a row of the **Threads** panel always waits for the checks. The panel also shows what the queue does with a change. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
 
 **Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
-
-### Merge when ready
-
-**Merge when ready** puts a change in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on.
-
-The top of the **Threads** panel shows the queue, the changes that wait for your yes, and the last merges with who or what allowed each one.
 
 ### Let finished changes merge by themselves
 
@@ -87,7 +118,7 @@ Only a person can change the rule or allow a time. An agent cannot.
 
 ### When a merge breaks the default branch
 
-If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert** in the Threads panel, or **Go on without a revert**.
+If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert the merge** in the inbox, or **Revert** in the Threads panel, or **Go on without a revert**.
 
 ## Code stored in Farstep
 

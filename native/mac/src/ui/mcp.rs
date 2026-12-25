@@ -1,19 +1,18 @@
 //! The person's MCP connections (`Mcp.ts`) on the Plugins page: every sign-in and token is here
-//! once, for all projects. And the events of a server that start threads (`McpEvents.ts`).
+//! once, for all projects.
 
-use rune::{El, PopupMenu, Tx, col, row};
+use rune::{El, Tx, col, row};
 
 use super::flat::{field, input, share};
 use super::general::select_box;
 use super::parts::{button, elevate, icon, label, list_box, quiet_button};
 use super::plugins::{connection_line, failure, part_head};
-use crate::app::{State, ago};
-use crate::generated::contract::{
-    McpConnection, McpConnectionAuth, McpConnectionStatus, McpEventSubscription, McpEventSubscriptionDelivery,
-};
+use crate::app::State;
+use crate::generated::contract::{McpConnection, McpConnectionAuth, McpConnectionStatus};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::plugins::{ACCESS, Access, Form, check, close_form, open_form, remove, replace, save_form, start_sign_in};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// "LI" for linear (`monogram`).
@@ -47,8 +46,8 @@ fn empty(p: &Palette) -> El {
         .py(48.0)
         .gap(6.0)
         .items_center()
-        .child(label("No connections yet", sans(15.0, 22.5, 600.0), p.ink.c()))
-        .child(label(what, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().max_w(520.0))
+        .child(label("No connections yet", sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
+        .child(label(what, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().max_w(520.0))
 }
 
 fn lock_note(p: &Palette) -> El {
@@ -95,12 +94,12 @@ fn edit(s: &mut State) -> &mut Form {
     s.plugins.form.get_or_insert_default()
 }
 
-fn pick_access(_: &mut State, tx: &mut Tx, now: Access) {
+fn pick_access(s: &mut State, tx: &mut Tx, now: Access) {
     let items: Vec<(String, String)> =
         ACCESS.iter().map(|(_, name, _)| ((*name).to_owned(), (*name).to_owned())).collect();
     let chosen = ACCESS.iter().find(|(access, ..)| *access == now).map_or("", |(_, name, _)| *name);
-    tx.popup_menu(PopupMenu::picker(items, chosen), "mcp-access", |s: &mut State, picked, _| {
-        if let Some((access, ..)) = ACCESS.iter().find(|(_, name, _)| Some(*name) == picked) {
+    crate::select::open(s, tx, "mcp-access", Options::new(items, chosen), |s: &mut State, picked| {
+        if let Some((access, ..)) = ACCESS.iter().find(|(_, name, _)| *name == picked) {
             edit(s).access = *access;
         }
     });
@@ -133,7 +132,7 @@ fn form(s: &State, p: &Palette, draft: &Form) -> El {
         .child(hint(about))
         .children((now == Access::Client).then(|| {
             let address = format!("{}/mcp/callback", crate::config::api_url().trim_end_matches('/'));
-            label(address, mono(12.5, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
+            label(address, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
         }));
     let secret = match now {
         Access::Auto => None,
@@ -243,62 +242,18 @@ fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
     let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or_default();
     let tools = (!tools.is_empty() && !needs_you).then(|| {
         let shown = tools.iter().take(8).map(|tool| {
-            row().h(24.0).px(8.0).items_center().radius(6.0).fill(p.sunken.c()).child(label(
+            row().h(24.0).px(8.0).items_center().radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).child(label(
                 tool,
-                mono(12.0, 16.0, 400.0),
+                mono(tokens::TYPE_CODE, 16.0, 400.0),
                 p.ink2.c(),
             ))
         });
-        let more =
-            (tools.len() > 8).then(|| label(format!("+{}", tools.len() - 8), sans(12.0, 16.0, 400.0), p.ink3.c()));
+        let more = (tools.len() > 8)
+            .then(|| label(format!("+{}", tools.len() - 8), sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()));
         row().w_full().gap(6.0).items_center().flex_wrap().children(shown).children(more)
     });
     let details = [error, signing, tools].into_iter().flatten().map(|part| col().w_full().pl(48.0).child(part));
     let body = col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0);
     let body = if needs_you { body.fill(p.sunken.c()) } else { body };
     body.child(main).children(details)
-}
-
-/// `.mcp-events`: what the server reports that starts a thread in this project.
-pub fn events(s: &State, p: &Palette, connection_id: &str) -> Option<El> {
-    let subscriptions: Vec<&McpEventSubscription> =
-        s.data.mcp_subscriptions.iter().filter(|item| item.connection_id == connection_id).collect();
-    if subscriptions.is_empty() {
-        return None;
-    }
-    let hint = sans(tokens::TYPE_META, 18.75, 400.0);
-    let rows = subscriptions.into_iter().map(|subscription| {
-        let delivery = match subscription.delivery {
-            McpEventSubscriptionDelivery::Webhook => "Pushed by the server",
-            McpEventSubscriptionDelivery::Poll => "Checked every few minutes",
-        };
-        let last = match &subscription.last_event_at {
-            None => "no events yet".to_owned(),
-            Some(at) => format!("last event {}", ago(at.0, s.now)),
-        };
-        let main = col()
-            .grow(1.0)
-            .flex_basis(0.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(label(&subscription.event, mono(13.0, 19.5, 400.0), p.ink.c()))
-            .child(label(&subscription.instructions, hint, p.ink3.c()).wrap())
-            .child(label(format!("{delivery} · {last}"), hint, p.ink3.c()))
-            .children(subscription.error.as_ref().map(|error| label(error, hint, p.danger.c()).wrap()));
-        let id = subscription.id.clone();
-        let stop = quiet_button(p, "Stop")
-            .key(format!("event-stop-{id}"))
-            .on_press(move |s: &mut State| crate::plugins::stop_event(s, id.clone()));
-        row().key(subscription.id.clone()).w_full().gap(12.0).items_center().child(main).child(stop)
-    });
-    Some(
-        col()
-            .w_full()
-            .pt(10.0)
-            .gap(8.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-            .border_layout()
-            .child(label("Events", sans(12.5, 18.75, 500.0), p.ink2.c()))
-            .children(rows),
-    )
 }

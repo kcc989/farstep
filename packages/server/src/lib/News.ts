@@ -1,0 +1,458 @@
+import { ThreadId } from "@farstep/contract/Ids";
+import type { MessageSource, RunOutcome } from "@farstep/contract/Run";
+import { type Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Kv from "./Kv.ts";
+import type { After } from "./MergeQueue.ts";
+import { NO_CHECKS_MS } from "./MergeTicket.ts";
+
+/**
+ * How the project chat hears of its threads. When a thread finishes, stops or needs something,
+ * the chat's agent gets a turn: it takes the next step that the owner asked for already, and
+ * tells the owner what needs them. A finished change is news only when its checks and reviews
+ * ended, because the owner can do nothing with it before. See docs/project-news.md.
+ *
+ * News can lead to work and work to news, so the turns are limited, and a message from a
+ * person sets the count back.
+ */
+
+const MINUTE_MS = 60_000;
+
+/** Threads that end together make one turn. */
+const GATHER_MS = 10_000;
+
+/** A failed check wakes the thread itself. It is news only when nobody repairs it. */
+const REPAIR_MS = 5 * MINUTE_MS;
+
+/** Checks and reviews that still run by then are told as they are. */
+const PATIENCE_MS = 45 * MINUTE_MS;
+
+const HOUR_MS = 60 * MINUTE_MS;
+
+export const HOUR_LIMIT = 12;
+
+/** Turns with no word from a person. */
+export const ALONE_LIMIT = 40;
+
+const TEXT_LIMIT = 1500;
+
+const Pending = Schema.Struct({
+  threadId: ThreadId,
+  /**
+   * ended: the thread's turn ended. merged: its change merged. stopped: the queue left a change to
+   * a person who said yes to it already. found: a review found a problem after its change merged.
+   */
+  kind: Schema.Literals(["ended", "merged", "stopped", "found"]),
+  /** Unix milliseconds. */
+  since: Schema.Number,
+  /** When its checks were first seen as failed. */
+  failedAt: Schema.NullOr(Schema.Number),
+});
+
+type Pending = typeof Pending.Type;
+
+const Turns = Schema.Struct({
+  /** When each turn of the last hour was. */
+  at: Schema.Array(Schema.Number),
+  /** Turns since a person wrote. */
+  alone: Schema.Number,
+});
+
+const NO_TURNS: typeof Turns.Type = { at: [], alone: 0 };
+
+export interface Deps {
+  readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
+  readonly now: () => number;
+  readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
+  /** Something else looks after this thread, such as the planner of a goal. */
+  readonly lookedAfter: (id: ThreadId) => Effect.Effect<boolean, never, RuntimeContext>;
+  readonly checks: (
+    thread: ThreadId,
+    repository: string,
+    commit: string,
+  ) => Effect.Effect<After | null, never, RuntimeContext>;
+  readonly reviews: (
+    thread: ThreadId,
+    repository: string,
+  ) => Effect.Effect<
+    { readonly running: boolean; readonly problem: string | null },
+    never,
+    RuntimeContext
+  >;
+  /** What reviews found in the thread's changes that are merged; null for nothing. */
+  readonly foundInMerged: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Where a thread's change is on its way into the default branch. */
+  readonly merging: (
+    thread: ThreadId,
+  ) => Effect.Effect<
+    { readonly queued: boolean; readonly held: string | null },
+    never,
+    RuntimeContext
+  >;
+  /** Whose work the thread does, in a shared project. */
+  readonly authorOf: (thread: ThreadId) => Effect.Effect<Author | undefined, never, RuntimeContext>;
+  /** Give the project chat a turn. */
+  readonly wake: (
+    requestId: string,
+    text: string,
+    author: Author | undefined,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Run `look` after this time. A sooner run that is planned already may move. */
+  readonly later: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+const pendingKey = (kind: Pending["kind"], id: string) => `news:${kind}:${id}`;
+const toldKey = (id: string) => `news-told:${id}`;
+const mergeKey = (id: string, merge: string) => `news-merge:${id}:${merge}`;
+const attendedKey = (id: string) => `news-attended:${id}`;
+const TURNS = "news-turns";
+
+const cut = (text: string) => {
+  const trimmed = text.trim();
+
+  return trimmed.length <= TEXT_LIMIT ? trimmed : `${trimmed.slice(0, TEXT_LIMIT)} […]`;
+};
+
+const openChanges = (thread: ThreadSummary) =>
+  changesOf(thread).filter((change) => change.state === "open");
+
+/** Whether the thread's turn ended and left something to know. */
+const rests = (thread: ThreadSummary) =>
+  thread.state === "WaitingOnYou" ||
+  thread.state === "ReadyForReview" ||
+  (thread.state === "Idle" && thread.report !== null);
+
+/** What the thread left. The same again is no news. */
+const markOf = (thread: ThreadSummary) => {
+  const open = openChanges(thread);
+
+  return JSON.stringify([
+    thread.state,
+    thread.waitingReason,
+    thread.report?.outcome ?? null,
+    // A turn that only confirms its last report writes it in other words.
+    open.length > 0 && thread.state !== "WaitingOnYou" ? null : (thread.report?.summary ?? null),
+    open.map((change) => [change.repository, change.head ?? thread.prHead ?? null]),
+  ]);
+};
+
+/** Whether two rests of a thread come from the same end of a turn. */
+const sameEnd = (a: ThreadSummary, b: ThreadSummary) =>
+  b.state === "Idle" ||
+  (a.state === b.state &&
+    a.waitingReason === b.waitingReason &&
+    a.report?.outcome === b.report?.outcome &&
+    a.report?.summary === b.report?.summary);
+
+/** What the chat hears of one thread, or that it is too soon. */
+type Look =
+  | { readonly kind: "drop" }
+  | { readonly kind: "wait"; readonly failedAt?: number }
+  | { readonly kind: "tell"; readonly text: string };
+
+const about = (thread: ThreadSummary, lines: ReadonlyArray<string>): Look => ({
+  kind: "tell",
+  text: [`Thread "${thread.title}" (${thread.id})`, ...lines.map((line) => `- ${line}`)].join("\n"),
+});
+
+/** The turn that the project chat gets. */
+export const newsText = (items: ReadonlyArray<string>) =>
+  [
+    "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see each thread's report in this chat.",
+    ...items,
+    "Take the next step that the owner asked for already. Then tell them in one or two sentences what needs them, or what is ready.",
+  ].join("\n\n");
+
+export const make = (deps: Deps) => {
+  const { kv } = deps;
+
+  const pending = kv
+    .list(Pending, "news:")
+    .pipe(Effect.map((rows) => rows.map(([, item]) => item).toSorted((a, b) => a.since - b.since)));
+
+  const save = (item: Pending) => kv.put(Pending, pendingKey(item.kind, item.threadId), item);
+  const drop = (item: Pending) => kv.remove(pendingKey(item.kind, item.threadId));
+
+  const turns = kv.get(Turns, TURNS).pipe(Effect.map(Option.getOrElse(() => NO_TURNS)));
+
+  const lookAtChange = (thread: ThreadSummary, item: Pending) =>
+    Effect.gen(function* () {
+      const waited = deps.now() - item.since;
+      const merging = yield* deps.merging(thread.id);
+
+      // It merges by itself, and that is news of its own. Else a person hears of the reason.
+      if (merging.queued) return { kind: "wait" } satisfies Look;
+
+      const lines: Array<string> = [];
+      let running = false;
+      let failed = false;
+
+      for (const change of openChanges(thread)) {
+        const name =
+          change.url ??
+          (change.number === undefined
+            ? `the change to ${change.repository}`
+            : `change #${change.number} to ${change.repository}`);
+
+        const head = change.head ?? thread.prHead ?? "";
+        const checks = head === "" ? null : yield* deps.checks(thread.id, change.repository, head);
+        const review = yield* deps.reviews(thread.id, change.repository);
+
+        const soon = checks?.state === "none" && waited < NO_CHECKS_MS;
+
+        running ||= checks?.state === "pending" || soon || review.running;
+        failed ||= checks?.state === "failure";
+
+        lines.push(
+          `${name} is open. ${
+            checks === null
+              ? "Its checks could not be read."
+              : {
+                  none: "It has no checks.",
+                  pending: "Its checks still run.",
+                  success: "Its checks passed.",
+                  failure: `Checks failed:\n${cut(checks.text)}`,
+                }[checks.state]
+          }${review.running ? " A review still runs." : ""}${review.problem === null ? "" : ` From the review: ${cut(review.problem)}`}`,
+        );
+      }
+
+      if (failed) {
+        const failedAt = item.failedAt ?? deps.now();
+
+        if (deps.now() - failedAt < REPAIR_MS) return { kind: "wait", failedAt } satisfies Look;
+      } else if (running && waited < PATIENCE_MS) return { kind: "wait" } satisfies Look;
+
+      return about(thread, [
+        `It is done: ${cut(thread.report?.summary ?? "")}`,
+        ...lines,
+        ...(merging.held === null ? [] : [`It did not merge by itself: ${merging.held}`]),
+      ]);
+    });
+
+  const lookAt = (item: Pending): Effect.Effect<Look, never, RuntimeContext> =>
+    Effect.gen(function* () {
+      const thread = yield* deps.thread(item.threadId);
+
+      // A chat that does the work itself has its own change, and needs no news of it.
+      if (thread === null || thread.kind !== "worker") return { kind: "drop" };
+
+      // The planner of a goal sees by itself what merged, and what ended without a change.
+      const planned = yield* deps.lookedAfter(thread.id);
+
+      if (item.kind === "merged")
+        return planned ? { kind: "drop" } : about(thread, ["Its change merged."]);
+
+      if (item.kind === "found") {
+        const found = yield* deps.foundInMerged(thread.id);
+
+        return found === null
+          ? { kind: "drop" }
+          : about(thread, [
+              `Its change is merged already, and then its review found this:\n${cut(found)}`,
+              "The owner does not know it yet. Tell them what is wrong in plain words, and offer to start a thread that fixes it.",
+            ]);
+      }
+
+      if (item.kind === "stopped") {
+        const { held, queued } = yield* deps.merging(thread.id);
+
+        // The agent goes on with it already, or it merged.
+        if (held === null || queued) return { kind: "drop" };
+
+        return about(thread, [
+          `The owner said yes to its merge, and it did not merge: ${cut(held)}`,
+          "If the owner's words still allow it as it is now, call change_merge again. Else have the thread fix it, or tell the owner what stops it.",
+        ]);
+      }
+
+      if (!rests(thread)) return { kind: "drop" };
+
+      const finished = thread.state === "ReadyForReview" && openChanges(thread).length > 0;
+
+      // Only the owner's yes moves a finished change on, so that is news from a goal too.
+      if (planned && !finished) return { kind: "drop" };
+
+      const mark = markOf(thread);
+      const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
+
+      if (told === mark) return { kind: "drop" };
+
+      if (finished) return yield* lookAtChange(thread, item);
+
+      // The person talks with this thread itself, and sees its answer there.
+      if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id)))) {
+        // A later turn that only answers a question ends with this same report.
+        yield* kv.put(Schema.String, toldKey(thread.id), mark);
+
+        return { kind: "drop" };
+      }
+
+      const { report } = thread;
+
+      if (thread.state === "WaitingOnYou")
+        return about(thread, [
+          `It waits for the owner: ${cut(thread.waitingReason ?? "no reason given")}`,
+          ...(report === null || report.summary === thread.waitingReason
+            ? []
+            : [`Its last report (${report.outcome}): ${cut(report.summary)}`]),
+        ]);
+
+      return about(thread, [`It is done, with no open change: ${cut(report?.summary ?? "")}`]);
+    });
+
+  return {
+    /** A thread's summary changed. */
+    threadChanged: (previous: ThreadSummary | null, next: ThreadSummary) =>
+      Effect.gen(function* () {
+        if (next.kind !== "worker") return;
+
+        const key = pendingKey("ended", next.id);
+
+        if (!rests(next)) {
+          if (previous === null || rests(previous)) yield* kv.remove(key);
+
+          return;
+        }
+
+        // A change that a person closed, or a branch brought up to date, is no end of a turn.
+        if (previous !== null && rests(previous) && sameEnd(previous, next)) return;
+
+        yield* save({ threadId: next.id, kind: "ended", since: deps.now(), failedAt: null });
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /**
+     * A change merged: by the queue, or by a person on its Git host, because the owner can have
+     * asked for something that comes after it. The same merge can be told again (`merge` names it).
+     */
+    merged: (threadId: ThreadId, merge: string) =>
+      Effect.gen(function* () {
+        const key = mergeKey(threadId, merge);
+
+        if (Option.isSome(yield* kv.get(Schema.Boolean, key))) return;
+
+        yield* save({ threadId, kind: "merged", since: deps.now(), failedAt: null });
+        yield* kv.put(Schema.Boolean, key, true);
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /** The merge queue stopped with a change that a person said yes to. */
+    stopped: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        yield* save({ threadId, kind: "stopped", since: deps.now(), failedAt: null });
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /** A review ended with a problem in a change that is merged. */
+    found: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        yield* save({ threadId, kind: "found", since: deps.now(), failedAt: null });
+        yield* deps.later(GATHER_MS);
+      }),
+
+    /** A turn of a thread or of the project chat ended. */
+    runEnded: (run: {
+      readonly threadId: ThreadId;
+      readonly source?: MessageSource;
+      readonly outcome: RunOutcome;
+    }) =>
+      Effect.gen(function* () {
+        const byPerson = run.source === "person";
+
+        if (byPerson) yield* kv.put(Turns, TURNS, { ...(yield* turns), alone: 0 });
+
+        // A person who stops a thread knows that it stopped.
+        if (byPerson || run.outcome === "stopped")
+          yield* kv.put(Schema.Boolean, attendedKey(run.threadId), true);
+        else yield* kv.remove(attendedKey(run.threadId));
+      }),
+
+    /** Tell the project chat what is ready to tell. */
+    look: Effect.gen(function* () {
+      const items = yield* pending;
+      const ready: Array<{ readonly item: Pending; readonly text: string }> = [];
+      let waits = false;
+
+      for (const item of items) {
+        const found = yield* lookAt(item);
+
+        if (found.kind === "drop") yield* drop(item);
+        else if (found.kind === "tell") ready.push({ item, text: found.text });
+        else {
+          waits = true;
+
+          const failedAt = found.failedAt ?? null;
+
+          if (failedAt !== item.failedAt) yield* save({ ...item, failedAt });
+        }
+      }
+
+      // One turn for each person: it runs with their access.
+      const groups = new Map<string, { author: Author | undefined; news: typeof ready }>();
+
+      for (const entry of ready) {
+        const author = yield* deps.authorOf(entry.item.threadId);
+        const group = groups.get(author?.userId ?? "") ?? { author, news: [] };
+
+        group.news.push(entry);
+        groups.set(author?.userId ?? "", group);
+      }
+
+      for (const { author, news } of groups.values()) {
+        const now = deps.now();
+        const { at, alone } = yield* turns;
+        const lately = at.filter((time) => now - time < HOUR_MS);
+
+        if (alone < ALONE_LIMIT && lately.length >= HOUR_LIMIT) {
+          waits = true;
+          continue;
+        }
+
+        // Over this limit the report in the chat and the notification are all there is.
+        if (alone < ALONE_LIMIT) {
+          yield* kv.put(Turns, TURNS, { at: [...lately, now], alone: alone + 1 });
+          yield* deps.wake(
+            `news:${news.map(({ item }) => `${item.kind}:${item.threadId}:${item.since}`).join()}`,
+            newsText(news.map(({ text }) => text)),
+            author,
+          );
+        }
+
+        for (const { item } of news) {
+          const thread = yield* deps.thread(item.threadId);
+
+          if (item.kind === "ended" && thread !== null)
+            yield* kv.put(Schema.String, toldKey(item.threadId), markOf(thread));
+
+          yield* drop(item);
+        }
+      }
+
+      if (waits) yield* deps.later(MINUTE_MS);
+    }),
+
+    /** A thread is deleted. */
+    threadGone: (id: ThreadId) =>
+      Effect.gen(function* () {
+        const merges = yield* kv.list(Schema.Boolean, mergeKey(id, ""));
+
+        yield* Effect.forEach(
+          [
+            ...merges.map(([key]) => key),
+            pendingKey("ended", id),
+            pendingKey("merged", id),
+            pendingKey("stopped", id),
+            pendingKey("found", id),
+            toldKey(id),
+            attendedKey(id),
+          ],
+          (key) => kv.remove(key),
+          { discard: true },
+        );
+      }),
+  };
+};

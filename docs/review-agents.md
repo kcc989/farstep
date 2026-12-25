@@ -5,22 +5,57 @@ idea is from entire.io: agents that review and agents that fix are apart, and wo
 change is good.
 
 One of them, the **Verifier**, does not read the change but runs it: see
-[Proof that a change works](#proof-that-a-change-works).
+[Proof that a change works](#proof-that-a-change-works). It is on at first.
 
-A project starts with three that read, all off: **Code review**, **Slop** and **Security**. The
-owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none on,
-**Run a review** on a change's card runs the first one once. Each has instructions, optional
-path patterns, a model, and a switch that says whether open high findings go back for a fix.
+A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
+The owner turns them on, edits them and adds more in Project settings, up to 8 in all. Each has
+instructions, optional path patterns, a model, and a switch that says whether open high findings go
+back for a fix.
+
+An agent that is off does nothing: it starts no review, also not for a fix that it asked for before,
+and nobody can ask it for one. The change's card shows **Run a review** and **Check that it works**
+only when an agent for it is on.
+
+While a review runs, a chip over the thread's message box says which agent works on the change. It
+opens the reviewer's thread, and its gear opens the setting.
+
+The change's card is in the thread's own panel. In a small window and beside another chat, that
+panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
+not on show, one more chip says how the reviews ended, the worst result first (`worstResult` in the
+contract), also when a review did not finish. It opens the panel.
+
+## What the thread's agent knows and can do
+
+The prompt of the project chat and of each thread says which review agents are on
+(`ReviewAgents.guide`). With none, it says that no review runs, and that the agent must not wait
+for one or ask the owner for one. The merge card then does not mention a missing review.
+
+With one on, the agent has the tool `change_review` and starts a review itself, with no question to
+the owner. Reviews start by themselves, so this is for one that crashed or was left out:
+
+- A commit that has a result is not reviewed again, and the 3 rounds are not counted anew.
+- While the thread works, the request waits until its turn ends.
+- The path patterns of an agent still count.
+
+When a merge rule needs proof and nothing else is missing, `change_merge` starts the verifier. The
+owner gets a card only when the verifier is off, or ran and did not pass.
 
 ## The loop
 
 1. A thread ends a turn with a change: a change request on a stored repository, or its own
    pull request on GitHub.
 2. Each agent that is on, and whose patterns fit the change, reviews the newest commit.
-3. When no review runs, the open findings of high severity go to the thread as one message.
+3. When no review runs, the open findings of high severity go to the thread as one message. They
+   also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
+   `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
+   limit or a sign-in holds the thread.
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
+
+A reviewer that cannot start tries again by itself, 4 times in about 18 minutes (`RETRY_MS`). While a
+deployment updates, its objects run different versions for some minutes, and calls between them can
+fail. Only after the last try does the change say that the reviewer could not start.
 
 `next` in `lib/ReviewAgents.ts` decides each step from what is stored, so a step that runs
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`
@@ -34,35 +69,73 @@ base came in, keeps its result and starts no review.
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
 what it said before. It is in no list. The agent's name on the change's card opens it.
 
+The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
+contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
+in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
+
 It gets the diff, the commits, the task and the author's last report in
 `/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
 can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every
-  change on GitHub. The Antigravity CLI has no switch for its tools, so there only this limit
-  and the missing secrets apply.
+  change on GitHub. In the Antigravity CLI, a hook refuses the tools that are off
+  ([auto mode](auto-mode.md)). That page also says how the verifier's shell is checked.
 - It does not load `.claude` settings or MCP servers of the repository.
-- `REVIEW.md`, the owner's rules, comes from the default branch, never from the change.
+- `REVIEW.md`, the owner's rules, comes from the default branch, never from the change. So do
+  `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
 
 ## Proof that a change works
 
 A report is the author's own word. The verifier is a second agent that starts the software at
-the exact commit, uses it like a person, and keeps what it saw. Every project has this one
-agent, off at first. **Check that it works** on a change's card runs it once. It uses the same
-loop as the reviewers: a failed scenario goes back to the author, at most 3 rounds.
+the exact commit, uses it like a person, tries to break what changed, and keeps what it saw. Every
+project has this one agent, on at first. It uses the same loop as the reviewers: a failed
+scenario goes back to the author, at most 3 rounds.
+
+**When it does not run.** The card says so, and **Check that it works** runs it anyway:
+
+- The change touches only documents, tests or settings of tools (`nothingToRun`). A new
+  acceptance check is played once.
+- The last 3 checks of the repository could run nothing. It then waits for the owner's help
+  (`MAX_STUCK`), so that a project that cannot run in a container does not pay for each change.
+
+**Projects from before.** The verifier was off at first until December 2026. A project whose
+owner never saved its settings has it on now. One that has the old instructions and is off is
+turned on too (`turnedOn` in `lib/Reviews.ts`), because saving another agent also saved that. An
+owner who turns it off after that keeps it off.
+
+**How it knows to run the project.** Nobody has to set it up. In this order it uses:
+
+1. Skills with the name `verify` (or `verify-<repository>`, when the project has more than one):
+   those of the project, then `.claude/skills/verify/SKILL.md` on the default branch.
+2. Its notes from earlier checks. With each result it can give `how_to_run`: what to install, how
+   to start, the address, traps. The next check starts from there. The owner reads and changes the
+   notes in Project settings > Review agents > Verifier, and what the owner writes is not changed.
+3. The README and the scripts.
+
+A repository with no such skill gets one offer: after a check that found out how to run it, a card
+in the thread asks if the notes may become the skill `verify`. With a yes, every agent has them. A
+change cannot write to any of the three for its own check.
 
 **What it plays.** Three lists, and each result says which one it comes from:
 
 - `project`: acceptance checks, in `.farstep/acceptance/*.md` on the default branch. Each `## `
   heading is one scenario, and the text below it says what a person does and must see. A file
-  with no such heading is one scenario. At most 40 scenarios and 100 KB for a run.
+  with no such heading is one scenario. At most 40 scenarios and 100 KB for a run. It plays all of
+  them when there are at most 8. With more, it may leave out those that the change cannot reach
+  (`left_out`). It must say why, and the summary says how many. It cannot leave out one that failed
+  in an earlier round, or one that the change adds.
 - `change`: new scenarios that the change adds. A scenario that the change edits or removes is
   played as the default branch has it, so an author cannot weaken its own judge.
 - `task`: up to 8 that the verifier writes from the task when the checks do not cover it. They
   come back in every round. **Keep as an acceptance check** asks the thread to add one to the
   repository.
+
+It writes them from the task and the diff: what is asked for, then where this change is most
+likely wrong. It does things twice, with odd input, after a reload, and uses what stands next to
+the change. Before it calls something failed it does it again, and does the same on the code before
+the change. A fault that was there before goes in the summary and does not fail the change.
 
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
 blocked (it could not run, which is never a pass). The server refuses a result that
@@ -70,7 +143,8 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 - leaves out a scenario of the list, which the thread reads from git at the start of the turn
   and keeps outside the workspace,
 - leaves out a scenario that the verifier wrote in an earlier round,
-- says passed or failed with no output and no screenshot, or
+- says passed or failed with no output and no screenshot,
+- has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
 
 **With a preview.** When the project deploys previews ([checks.md](checks.md)), the verifier
@@ -88,22 +162,53 @@ and its setup script when the change is to the project's first repository. It ha
 only its own screenshots into the project's files. Software that needs a secret to start
 gives `blocked`.
 
-The verifier is a model: it can misread a page. Its thread shows each command that it ran. The
-model matters. In a trial on a small web app with a planted fault, GLM 5.3 used the browser and
-found it in its one run, and gpt-oss-120b called the change good in both of its runs. Give the
-verifier a strong model.
+The verifier is a model: it can misread a page. Its thread shows each command that it ran.
+
+**How good it is.** `scripts/verify-eval.ts` gives it changes with one planted fault, and right
+changes that it must not refuse. It uses the same prompt, rules and browser. The apps are a small
+web app, a command, a library, and this repository.
+
+With DeepSeek V4.1 Flash (2026-12-23) and the rules as they are now:
+
+| Changes                               | Faults found | Right changes refused | One check             |
+| ------------------------------------- | ------------ | --------------------- | --------------------- |
+| 14 to the small apps                  | 7 of 7       | 0 of 7                | $0.014, 20 s to 3 min |
+| 6 to this repository, a large web app | 3 of 3       | 0 of 3                | $0.07, about 5 min    |
+
+These are small numbers, from planted faults, and two rules came from what earlier runs did wrong:
+a refusal for an input that nobody gives, and no result at all because it played each of this
+repository's 24 acceptance checks for a change to one field. A run before those rules found 15 of
+15 faults in the small apps. A model with a higher price for each token costs more in the same
+proportion.
+
+It runs on the model of the project's threads. Pick another one in its settings.
 
 ## Merge
 
-`change_merge` refuses while a scenario failed, a high finding is open or a review runs (`mergeProblem`). The
+`change_merge` refuses while a scenario failed or a high finding is open (`mergeProblem`). While a review runs, the merge queue waits for it. The
 owner's Merge button always works; the card says what is open. The merge queue waits for a review
 that runs, and leaves a change with a failed scenario or an open high finding to the owner. A merge
 rule can also need proof ([merging.md](merging.md)).
 
+## The result on the pull request
+
+When a review ends, its result goes on the pull request (merge request) as one comment for each
+agent, and later rounds change that comment (`lib/ReviewComment.ts`). A review that crashed writes
+none.
+
+- The comment has the count, and each scenario with its result. It never has output, screenshots or
+  addresses. On a public repository it also leaves out notes, summary, findings and the names of
+  failed scenarios (it says how many), because they can tell of a weakness that is still open. They are on the change's card in Farstep.
+- It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
+- It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
+
+A change can merge before its review ends, because a person's yes does not wait for it. If that
+review then finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
+
 ## Limits
 
 - Only changes of Farstep threads. Pull requests that other people open are not reviewed.
-- Findings are not posted on GitHub, and there is no GitHub check.
+- There is no GitHub check, and findings are not on their lines in the pull request.
 - A review that has no result after an hour counts as lost and holds nothing up.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.

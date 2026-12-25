@@ -9,7 +9,7 @@ use super::parts::{icon_button, label, quiet_button};
 use crate::app::{State, model_name};
 use crate::generated::contract::{ClaudeChats, Provider};
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::models::{self, FRONT, Listed};
 use crate::theme::{mono, sans};
 
@@ -20,7 +20,7 @@ const RESULT_LIMIT: usize = 60;
 fn small_logo(provider: Provider) -> El {
     el().size(28.0, 28.0)
         .center()
-        .radius(7.0)
+        .radius(tokens::RADIUS_SMALL)
         .fill(rune::Color::srgb(0xffffff))
         .border(1.0, rune::Color::srgb(0x000000).alpha(0.08))
         .child(rune::icon(logo(provider), 16.0))
@@ -80,7 +80,7 @@ fn search(s: &State, p: &Palette, draft: &rune::TextEdit) -> El {
         .h(38.0)
         .py(8.0)
         .px(12.0)
-        .radius(10.0)
+        .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .placeholder("Search all your providers, or type a model id", p.ink3.c())
@@ -106,7 +106,7 @@ fn search(s: &State, p: &Palette, draft: &rune::TextEdit) -> El {
             let run = item.runs.first()?;
             Some(
                 model_line(p, run.provider, &model_name(&run.model))
-                    .child(label(run.model.clone(), mono(12.5, 18.75, 400.0), p.ink3.c()))
+                    .child(label(run.model.clone(), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()))
                     .child(
                         soft_button(p, "Add")
                             .key(format!("add-{}", item.key))
@@ -132,7 +132,7 @@ fn search(s: &State, p: &Palette, draft: &rune::TextEdit) -> El {
                 .w_full()
                 .gap(12.0)
                 .items_center()
-                .child(label(status, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap().grow(1.0).min_w(0.0))
+                .child(label(status, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().grow(1.0).min_w(0.0))
                 .child(refresh),
         )
         .children(results)
@@ -187,5 +187,12 @@ fn model_list(s: &State, p: &Palette) -> El {
 
 pub fn view(s: &State, p: &Palette) -> El {
     let first = [super::accounts::accounts(s, p), model_list(s, p)];
-    page("models-page", first.into_iter().chain(claude_chats(s, p)).chain([super::controls::thinking(s, p)]))
+    page(
+        "models-page",
+        first
+            .into_iter()
+            .chain(claude_chats(s, p))
+            .chain([super::controls::thinking(s, p)])
+            .chain(super::fast::section(s, p)),
+    )
 }

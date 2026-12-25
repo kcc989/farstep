@@ -51,7 +51,7 @@ h4,
 
 .site-title {
   color: var(--ink);
-  font-size: 1.0625rem;
+  font-size: 1.125rem;
   gap: 0.5rem;
 }
 
@@ -110,7 +110,7 @@ h4,
 }
 
 .sl-markdown-content code:not(:where(.not-content *)) {
-  border-radius: 5px;
+  border-radius: var(--radius-small);
 }
 
 .sl-markdown-content table:not(:where(.not-content *)) {

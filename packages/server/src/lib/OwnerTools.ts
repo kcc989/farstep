@@ -1,3 +1,4 @@
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   type Automation,
   type AutomationDraft,
@@ -7,18 +8,23 @@ import {
   describeTrigger,
   EVENT_KINDS,
   EventName,
+  MCP_EVENT,
+  type McpSource,
+  mcpSourceOf,
   Target,
   TARGET_LABEL,
   Trigger,
 } from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
-import { AutomationId } from "@farstep/contract/Ids";
+import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
-import type { Project } from "@farstep/contract/Project";
+import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
+import type { McpEventType, Project } from "@farstep/contract/Project";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { type HostsRequest, hostsCard, settingsCard } from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
 
@@ -53,6 +59,16 @@ export interface Deps {
   readonly automationRuns: (
     id: AutomationId,
   ) => Effect.Effect<ReadonlyArray<AutomationRun>, never, RuntimeContext>;
+  /** The events that a connected server can report. A string is why not. */
+  readonly mcpEvents: (server: string) => Effect.Effect<
+    | string
+    | {
+        readonly connectionId: McpConnectionId;
+        readonly types: ReadonlyArray<McpEventType>;
+      },
+    never,
+    RuntimeContext
+  >;
   readonly project: Effect.Effect<
     Pick<Project, "name" | "instructions" | "repositories">,
     never,
@@ -61,8 +77,16 @@ export interface Deps {
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** Add hosts to the project's environment. A project with none gets one. */
+  readonly allowHosts: (
+    hosts: ReadonlyArray<string>,
+  ) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
-  readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  readonly approve: (
+    tool: string,
+    input: string,
+    about?: AskCard,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /** Save the grant that a person just confirmed. */
   readonly grantMerges: (
     until: number,
@@ -71,7 +95,7 @@ export interface Deps {
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
-    options: ReadonlyArray<string>,
+    options: ReadonlyArray<AskChoice>,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** The agent's emoji on the message of this turn. A string is why not. */
   readonly react: (
@@ -89,6 +113,13 @@ const text = { type: "string" };
 
 export const SETTINGS_TOOL = "settings_update";
 
+export const NETWORK_TOOL = "network_request";
+
+/** More hosts than a person reads on one card are not one need. */
+const HOSTS_LIMIT = 5;
+
+const REASON_LIMIT = 300;
+
 export const REACT_TOOL = "react";
 
 const AUTOMATION_FIELDS = {
@@ -100,7 +131,13 @@ const AUTOMATION_FIELDS = {
   event: {
     type: "string",
     enum: EventName.literals,
-    description: `What starts it, only in a project. The facts to filter on: ${EVENT_KINDS.map((kind) => `${kind.name} (${kind.facts.join(", ")})`).join("; ")}. The fact outcome is done, blocked, failed or "no report" for a thread, and clear or findings for a review. trigger is push, merge or manual. from is team or outside: work from outside the team starts nothing unless you filter on from.`,
+    description: `What starts it, only in a project. The facts to filter on: ${EVENT_KINDS.map((kind) => `${kind.name} (${kind.facts.join(", ")})`).join("; ")}. The fact outcome is done, blocked, failed or "no report" for a thread, and clear or findings for a review. trigger is push, merge or manual. from is team or outside: work from outside the team starts nothing unless you filter on from. mcp.event is an event of a connected MCP server: give server, and serverEvent with its arguments. Without serverEvent you get the list of the server's events.`,
+  },
+  server: { type: "string", description: "Only with mcp.event: the name of the connected server." },
+  serverEvent: { type: "string", description: "Only with mcp.event: the name of its event." },
+  arguments: {
+    type: "object",
+    description: "Only with mcp.event: what the event's schema takes, such as a filter.",
   },
   where: {
     type: "object",
@@ -174,13 +211,25 @@ export const CHAT_TOOLS = [
   ),
   tool(
     "ask_owner",
-    "Ask the owner one question on a card, with choices to press. Use it for a decision that only the owner can make. End your turn after it: the answer arrives as your next message.",
+    "Ask the owner one question on a card, with choices to press. They can also write another answer. Use it for a decision that only the owner can make. End your turn after it, and do not write the question or the choices again in your message: the answer arrives as your next message.",
     {
       question: text,
       options: {
         type: "array",
-        items: { type: "string" },
-        description: "2 to 6 short choices, your recommendation first. Omit for a free answer.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "1 to 6 words, starting with a verb." },
+            says: {
+              type: "string",
+              description:
+                "One sentence: what happens if they pick it. Only when the label does not say it.",
+            },
+            recommended: { type: "boolean", description: "True for the one that you would pick." },
+          },
+          required: ["label"],
+        },
+        description: "2 to 6 choices, your recommendation first. Omit for a free answer.",
       },
     },
     ["question"],
@@ -212,6 +261,23 @@ export const CHAT_TOOLS = [
     // Only the people of this chat see it, so it asks no one.
     true,
   ),
+  tool(
+    NETWORK_TOOL,
+    "Ask the owner to open the network access for hosts that were refused. Call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log for the log of a check. Give all the hosts you need in one call.",
+    {
+      hosts: {
+        type: "array",
+        items: text,
+        description: `1 to ${HOSTS_LIMIT} full host names, such as api.stripe.com.`,
+      },
+      reason: {
+        type: "string",
+        description: `For the owner, who may not know these names: whose hosts they are, what you want from them, and what does not work without them. One or two plain sentences, at most ${REASON_LIMIT} characters.`,
+      },
+    },
+    ["hosts", "reason"],
+    false,
+  ),
 ];
 
 export const PROJECT_TOOLS = [
@@ -242,7 +308,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's environment. The owner is always asked first, on a card with your reason. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -250,8 +316,12 @@ export const PROJECT_TOOLS = [
       addHosts: { type: "array", items: text, description: "Hosts to allow." },
       removeHosts: { type: "array", items: text },
       setVariables: { type: "object", additionalProperties: text },
+      reason: {
+        type: "string",
+        description: `For the owner, who has not seen your work and may not write code: what gets better for them, and what the change does. One or two plain sentences of at most ${REASON_LIMIT} characters, with no names of tools, packages or files. Such as "New threads start work about 3 minutes sooner, because the tools that this project needs are installed first."`,
+      },
     },
-    [],
+    ["reason"],
     false,
   ),
   tool(
@@ -267,6 +337,12 @@ export const PROJECT_TOOLS = [
   ),
 ];
 
+const Option = Schema.Struct({
+  label: Schema.String,
+  says: Schema.optional(Schema.String),
+  recommended: Schema.optional(Schema.Boolean),
+});
+
 export const Args = Schema.Struct({
   minutes: Schema.optional(Schema.Finite),
   note: Schema.optional(Schema.String),
@@ -278,10 +354,13 @@ export const Args = Schema.Struct({
   action: Schema.optional(Schema.Literals(["on", "off", "delete", "change"])),
   event: Schema.optional(Schema.String),
   where: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  server: Schema.optional(Schema.String),
+  serverEvent: Schema.optional(Schema.String),
+  arguments: Schema.optional(Schema.JsonObject),
   target: Schema.optional(Target),
   maxPerDay: Schema.optional(Schema.Finite),
   question: Schema.optional(Schema.String),
-  options: Schema.optional(Schema.Array(Schema.String)),
+  options: Schema.optional(Schema.Array(Schema.Union([Schema.String, Option]))),
   paths: Schema.optional(Schema.Array(Schema.String)),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
@@ -291,6 +370,7 @@ export const Args = Schema.Struct({
   setVariables: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
+  hosts: Schema.optional(Schema.Array(Schema.String)),
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
@@ -305,59 +385,105 @@ const AGENT_AUTOMATIONS = 10;
 
 const HOUR_MS = 3_600_000;
 
-/** What starts the automation, from the arguments, else as it is now. A string is why not. */
-const triggerOf = (args: Args, now: Trigger | null, zone: string): Trigger | string => {
-  if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
+/** One event of a server for an agent that must choose. */
+const eventLine = ({ name, description, inputSchema }: McpEventType) =>
+  `- ${name}: ${description.slice(0, 300)} Arguments: ${inputSchema.slice(0, 1500)}`;
 
-  const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
+/** The event of a connected server that the arguments name. A string is why not. */
+const mcpTriggerOf = (deps: Deps, args: Args, now: McpSource | null) =>
+  Effect.gen(function* () {
+    const server = args.server?.trim() ?? now?.server ?? "";
 
-  if (args.event !== undefined) return Trigger.cases.Event.make({ event: args.event, where });
+    if (server === "") return "Give server, the name of a connected MCP server.";
 
-  if (args.cron !== undefined)
-    return Trigger.cases.Schedule.make({
-      cron: args.cron.trim().replace(/\s+/g, " "),
-      timeZone: (args.timeZone ?? "").trim() || zone,
+    const found = yield* deps.mcpEvents(server);
+
+    if (Schema.is(Schema.String)(found)) return found;
+
+    if (found.types.length === 0) return `${server} reports no events that Farstep can listen to.`;
+
+    const event = args.serverEvent?.trim() ?? (args.server === undefined ? now?.event : undefined);
+
+    if (!found.types.some((type) => type.name === event))
+      return `Give serverEvent, one of the events of ${server}:\n${found.types.map(eventLine).join("\n")}`;
+
+    // The arguments of another event are other ones.
+    const kept = now !== null && now.event === event && now.server === server ? now : null;
+
+    return Trigger.cases.Event.make({
+      event: MCP_EVENT,
+      where: [],
+      mcp: {
+        connectionId: found.connectionId,
+        server,
+        event: event ?? "",
+        argumentsJson:
+          args.arguments === undefined
+            ? (kept?.argumentsJson ?? "{}")
+            : JSON.stringify(args.arguments),
+      },
     });
-
-  if (now === null) return "Give an event or a cron schedule.";
-
-  return Trigger.match(now, {
-    Schedule: (schedule): Trigger => ({
-      ...schedule,
-      timeZone: args.timeZone?.trim() ?? schedule.timeZone,
-    }),
-    Event: (event): Trigger => (args.where === undefined ? event : { ...event, where }),
   });
-};
+
+/** What starts the automation, from the arguments, else as it is now. A string is why not. */
+const triggerOf = (deps: Deps, args: Args, now: Trigger | null, zone: string) =>
+  Effect.gen(function* () {
+    if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
+
+    const mcp = now === null ? null : mcpSourceOf(now);
+    const named = args.server ?? args.serverEvent ?? args.arguments;
+
+    if (
+      args.event === MCP_EVENT ||
+      (args.event === undefined && mcp !== null && named !== undefined)
+    )
+      return yield* mcpTriggerOf(deps, args, mcp);
+
+    const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
+
+    if (args.event !== undefined) return Trigger.cases.Event.make({ event: args.event, where });
+
+    if (args.cron !== undefined)
+      return Trigger.cases.Schedule.make({
+        cron: args.cron.trim().replace(/\s+/g, " "),
+        timeZone: (args.timeZone ?? "").trim() || zone,
+      });
+
+    if (now === null) return "Give an event or a cron schedule.";
+
+    return Trigger.match(now, {
+      Schedule: (schedule): Trigger => ({
+        ...schedule,
+        timeZone: args.timeZone?.trim() ?? schedule.timeZone,
+      }),
+      Event: (event): Trigger => (args.where === undefined ? event : { ...event, where }),
+    });
+  });
 
 /** The automation that the arguments ask for. A string is why it is not possible. */
-const draftOf = (
-  deps: Deps,
-  args: Args,
-  now: Automation | null,
-  zone: string,
-): AutomationDraft | string => {
-  const on = triggerOf(args, now?.on ?? null, zone);
+const draftOf = (deps: Deps, args: Args, now: Automation | null, zone: string) =>
+  Effect.gen(function* () {
+    const on = yield* triggerOf(deps, args, now?.on ?? null, zone);
 
-  if (Schema.is(Schema.String)(on)) return on;
+    if (Schema.is(Schema.String)(on)) return on;
 
-  const draft: AutomationDraft = {
-    title: (args.title ?? now?.title ?? "").trim().slice(0, 200),
-    prompt: (args.prompt ?? now?.prompt ?? "").trim(),
-    on,
-    target: args.target ?? now?.target ?? "thread",
-    maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
-  };
+    const draft: AutomationDraft = {
+      title: (args.title ?? now?.title ?? "").trim().slice(0, 200),
+      prompt: (args.prompt ?? now?.prompt ?? "").trim(),
+      on,
+      target: args.target ?? now?.target ?? "thread",
+      maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
+    };
 
-  return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
-};
+    return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
+  });
 
 const automationLine = (automation: Automation) =>
   `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}`;
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const draft = draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
+    const draft = yield* draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -403,7 +529,7 @@ const updateAutomation = (deps: Deps, args: Args) =>
         : ok(`"${found.title}" is ${args.action}.`);
     }
 
-    const draft = draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
+    const draft = yield* draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
 
     if (Schema.is(Schema.String)(draft)) return fail(draft);
 
@@ -420,7 +546,7 @@ const listAutomations = (automations: ReadonlyArray<Automation>) =>
     : automations
         .map(
           (item) =>
-            `- ${item.id} ${automationLine(item)}. ${item.lastRunAt === null ? "Never ran" : `Last run ${new Date(item.lastRunAt).toISOString()}`}${item.lastError === null ? "" : ` (${item.lastError})`}`,
+            `- ${item.id} ${automationLine(item)}. ${item.lastRunAt === null ? "Never ran" : `Last run ${new Date(item.lastRunAt).toISOString()}`}${item.lastError === null ? "" : ` (${item.lastError})`}${item.problem === undefined ? "" : `. ${item.problem}`}`,
         )
         .join("\n");
 
@@ -517,6 +643,15 @@ export const changed = (environment: Environment, args: Args): Environment | str
   };
 };
 
+/** Why the agent asks, on one line; null when it says nothing or too much for a card. */
+const reasonOf = (args: Args) => {
+  const reason = (args.reason ?? "").replace(/\s+/g, " ").trim();
+
+  return reason === "" || reason.length > REASON_LIMIT ? null : reason;
+};
+
+const REASON_WANTED = `Give a reason of at most ${REASON_LIMIT} characters.`;
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -531,6 +666,10 @@ const updateSettings = (deps: Deps, args: Args) =>
     if (Object.values(change).every((value) => value === undefined))
       return fail("Give at least one change.");
 
+    const reason = reasonOf(args);
+
+    if (reason === null) return fail(REASON_WANTED);
+
     const environment = yield* deps.environment;
 
     if (environment === null)
@@ -542,10 +681,12 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (Schema.is(Schema.String)(next)) return fail(next);
 
-    // An environment can serve several projects: the owner sees which one changes.
+    // An environment can serve several projects: the owner sees which one changes. The reason is
+    // not a part of what the yes is for: agents word it anew when they call again.
     const verdict = yield* deps.approve(
       SETTINGS_TOOL,
       JSON.stringify({ environment: environment.name, ...change }),
+      settingsCard(environment, change, reason),
     );
 
     if (!verdict.ok) return fail(verdict.message);
@@ -553,6 +694,49 @@ const updateSettings = (deps: Deps, args: Args) =>
     yield* deps.saveEnvironment(next);
 
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
+  });
+
+const requestHosts = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const wanted = [...new Set((args.hosts ?? []).map((host) => host.trim().toLowerCase()))];
+    const wrong = wanted.find((host) => !HOST.test(host) || host.startsWith("*"));
+    const reason = reasonOf(args);
+
+    if (wrong !== undefined) return fail(`${wrong} is not the full name of one host.`);
+
+    if (wanted.length === 0 || wanted.length > HOSTS_LIMIT)
+      return fail(`Give 1 to ${HOSTS_LIMIT} hosts.`);
+
+    if (reason === null) return fail(REASON_WANTED);
+
+    const environment = yield* deps.environment;
+    const policy = environment ?? DEFAULT_POLICY;
+
+    if (policy.network === "none")
+      return fail(
+        "This environment's network access is None, and only the owner changes that. Go on without these hosts, and say in your answer what is missing.",
+      );
+
+    const blocked = wanted
+      .filter((host) => !requestAllowed(policy, "POST", new URL(`https://${host}/`), []))
+      .toSorted();
+
+    if (blocked.length === 0) return ok("Nothing to ask: the network access allows these hosts.");
+
+    const asked: HostsRequest = { hosts: blocked, environment: environment?.name ?? null };
+
+    // The reason is not a part of what the yes is for: agents word it anew when they call again.
+    const verdict = yield* deps.approve(
+      NETWORK_TOOL,
+      JSON.stringify(asked),
+      hostsCard(asked, reason),
+    );
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.allowHosts(blocked);
+
+    return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
   });
 
 /** A person's own words can give a grant, but only their answer on the card makes it. */
@@ -593,7 +777,7 @@ const requestSecret = (deps: Deps, args: Args) =>
 
     const problem = yield* deps.ask(
       `Add the secret ${name} for ${host} in the ${environment === null ? "project's environment (it has none yet)" : `environment "${environment.name}"`}, under Settings. Do not type the value in this chat. ${(args.reason ?? "").trim()}`,
-      ["I added it", "Go on without it"],
+      ["I added it", "Go on without it"].map((label) => ({ label, says: "" })),
     );
 
     return problem === null ? ok(ASKED) : fail(problem);
@@ -603,6 +787,21 @@ const ASKED =
   "The owner has the question. End your turn now; the answer arrives as your next message.";
 
 const OPTIONS_LIMIT = 6;
+
+/** The choices of a question, each label once, and at most one that is recommended. */
+const choicesOf = (options: NonNullable<Args["options"]>): ReadonlyArray<AskChoice> => {
+  const all = options.map((item) => (Schema.is(Schema.String)(item) ? { label: item } : item));
+  const best = all.find((item) => item.recommended === true)?.label.trim();
+  const says = new Map(all.map((item) => [item.label.trim(), (item.says ?? "").trim()] as const));
+
+  says.delete("");
+
+  return [...says].map(([label, after]) => {
+    const choice = { label, says: after };
+
+    return label === best ? { ...choice, recommended: true } : choice;
+  });
+};
 
 /** Run one of these tools. */
 export const call = (deps: Deps, name: string, args: Args) =>
@@ -641,6 +840,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
       case SETTINGS_TOOL:
         return yield* updateSettings(deps, args);
 
+      case NETWORK_TOOL:
+        return yield* requestHosts(deps, args);
+
       case "secret_request":
         return yield* requestSecret(deps, args);
 
@@ -669,9 +871,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
       default: {
         const question = (args.question ?? "").trim();
 
-        const options = [...new Set((args.options ?? []).map((item) => item.trim()))].filter(
-          (item) => item !== "",
-        );
+        const options = choicesOf(args.options ?? []);
 
         if (question === "") return fail("Give a question.");
 

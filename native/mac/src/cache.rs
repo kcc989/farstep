@@ -13,7 +13,9 @@ use serde_json::Value;
 
 /// The reads that are kept: lists and usage. Messages are in `transcripts.rs`.
 /// Memory and files are not kept.
-const KEPT: [&str; 9] = [
+const KEPT: [&str; 11] = [
+    "GetCloudflareCost",
+    "GetInbox",
     "GetMe",
     "GetModelSettings",
     "GetProject",
@@ -131,13 +133,6 @@ pub fn save() {
     {
         eprintln!("Farstep: could not save the cache: {e}");
     }
-}
-
-/// Forgets everything of this thread's deployment, in the file too.
-pub fn clear() {
-    let _writing = WRITING.lock().unwrap_or_else(|broken| broken.into_inner());
-    with(|cache| *cache = Cache::default());
-    crate::config::remove_cache();
 }
 
 /// Forgets this thread's deployment, which goes from this Mac: its cache, messages and drafts.

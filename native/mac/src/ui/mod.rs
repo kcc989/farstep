@@ -4,18 +4,25 @@
 mod account;
 mod accounts;
 mod app_general;
+pub mod ask;
+mod auto_notice;
 mod automations;
 mod cards;
 mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod cost;
+mod document;
 mod edits;
 mod environment;
+mod explain;
+mod fast;
 mod flat;
 mod general;
 mod goals;
 mod home;
+mod inbox;
 mod integrations;
 mod issues;
 mod layer;
@@ -24,18 +31,24 @@ mod mcp;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
+mod notice;
 mod page;
 pub mod parts;
 mod plugins;
 mod preferences;
+mod preview;
+mod principles;
 mod projects;
-mod prose;
+pub mod prose;
 mod reactions;
 mod repos;
 mod review;
 mod reviews;
+mod select;
 mod share;
+mod shortcuts;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
@@ -43,24 +56,30 @@ mod steps;
 mod tasks;
 mod team;
 pub(crate) mod thread;
+mod thread_menu;
+mod threads;
 mod tools;
 mod usage;
 mod user_menu;
+mod version;
 mod window;
 
-use rune::{Cx, El, col, row};
+use rune::{Cursor, Cx, El, Tx, col, row};
 
 pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
 use self::parts::icon_button;
-use crate::app::{Route, State};
-use crate::beside::point;
+use crate::app::{Route, State, stage_files};
+use crate::beside::{on_side, point};
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::sizes::{self, Part};
 use crate::theme;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // As on the web, where links and buttons show the pointing hand: every element with a
+    // press, such as a thread row in the chat, shows it unless it sets its own cursor.
+    cx.press_cursor(Cursor::Pointer);
     let dark = match s.appearance {
         crate::app::Appearance::System => cx.system_dark(),
         crate::app::Appearance::Light => false,
@@ -72,9 +91,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let other = shown.beside.as_deref();
     let (page, second) = if shown.right { (other.unwrap_or(shown), Some(shown)) } else { (shown, other) };
     let window = cx.window_width();
+    let field = s.select.as_ref().and_then(|menu| cx.layout_size(&menu.anchor)).map(|[width, _]| width);
     let room = window >= crate::beside::ROOM;
     let second = second.filter(|_| room);
     let split = second.is_some();
+    // The inbox marks the item whose thread stands beside it.
+    let open =
+        second.and_then(|second| if let Route::Thread(_, id) = &second.route { Some(id.as_str()) } else { None });
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
@@ -88,10 +111,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
     let page_room = if split { space - sizes::beside(s, space) } else { space };
-    let show = hidden.then(|| {
+    // A thread in a window of its own has no sidebar to show.
+    let alone = s.alone.is_some();
+    let show = (hidden && !alone).then(|| {
         sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
     });
-    let title_at = if hidden { lead + 46.0 } else { 24.0 };
+    let title_at = match (hidden, alone) {
+        (_, true) => lead + 14.0,
+        (true, _) => lead + 46.0,
+        _ => 24.0,
+    };
     row()
         .w_full()
         .h_full()
@@ -115,7 +144,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, window, page_room, title_at))
+                        .child(side(page, &p, split, window, page_room, title_at, open))
                         .children(second.map(|second| beside(second, &p, sizes::beside(s, space))))
                         .children(second.map(|_| {
                             let width = sizes::beside(s, space);
@@ -137,19 +166,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(usage)
         .children(share)
         .children(window::view(s, &p, cx.window_width(), cx.window_height()))
-        .children(layer::view(s, &p, cx.window_height()))
+        .children(layer::view(s, &p, window, cx.window_height()))
+        .children(model_menu::view(s, &p))
+        .children(select::view(s, &p, field))
+        .children(thread_menu::view(s, &p))
+        .children(document::bubble(shown, &p, cx))
 }
 
-/// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32) -> El {
+/// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
+/// over it puts it in use. `open` is the thread beside it.
+fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, open: Option<&str>) -> El {
     let right = s.right;
     let sheet = match &s.route {
         _ if s.data.denied => account::gate(s, p),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
+        Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at),
-        Route::Usage => usage::view(s, p),
         Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
         // These stand over the page (`window.rs`).
         Route::General
@@ -157,7 +191,9 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Memory
         | Route::Models
         | Route::Tools
+        | Route::Shortcuts
         | Route::Account
+        | Route::Usage
         | Route::Team
         | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
@@ -167,7 +203,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Automations(_) => col(),
     };
 
-    col()
+    let side = col()
         .key(s.at("side"))
         .grow(1.0)
         .flex_basis(0.0)
@@ -178,7 +214,15 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
                 point(s, right);
             }
         })
-        .child(sheet)
+        .child(sheet);
+    // Files dropped anywhere on a chat go to its message box, which says so (`drop_hint`).
+    if s.data.denied || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
+        return side;
+    }
+    side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
+        on_side(s, right, |s| stage_files(s, paths));
+    })
+    .on_drop_hover(move |s: &mut State, over, _| s.side(right).files_over = over)
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads.
@@ -188,7 +232,7 @@ fn beside(s: &State, p: &Palette, width: f32) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, crate::beside::ROOM, width, 54.0)
+    side(s, p, true, crate::beside::ROOM, width, 54.0, None)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .grow(0.0)

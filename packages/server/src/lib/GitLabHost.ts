@@ -424,6 +424,22 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         body: text,
       }).pipe(Effect.map(({ id }) => `${origin}/${slug}/-/merge_requests/${number}#note_${id}`)),
 
+    addComment: (slug, number, text) =>
+      ask(Schema.Struct({ id: Schema.Number }), "POST", `${at(slug, number)}/notes`, {
+        body: text,
+      }).pipe(Effect.map(({ id }) => id)),
+
+    editComment: (slug, number, id, text) =>
+      ask(Schema.Struct({ id: Schema.Number }), "PUT", `${at(slug, number)}/notes/${id}`, {
+        body: text,
+      }),
+
+    // With "internal", everybody with an account on the server can read it.
+    isPublic: (slug) =>
+      ask(Schema.Struct({ visibility: Schema.optional(Schema.String) }), "GET", root(slug)).pipe(
+        Effect.map(({ visibility }) => visibility !== "private"),
+      ),
+
     pullDiff: (slug, number) =>
       Effect.gen(function* () {
         const [found, files] = yield* Effect.all(

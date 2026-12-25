@@ -9,13 +9,17 @@ import { icon, type IconName } from "../ui/Icons.ts";
 import { AccountPage } from "./Account.ts";
 import { ThinkingSection, ToolRules } from "./Controls.ts";
 import { CredentialsPage } from "./Credentials.ts";
+import { UpdateSection } from "./DeploymentUpdate.ts";
 import { ConnectionDetails, GeneralPage } from "./General.ts";
 import { IntegrationsPage } from "./Integrations.ts";
+import { KeysPage } from "./Keys.ts";
 import { MemoryPage, MemorySummary } from "./Memory.ts";
 import { ModelsPage } from "./Models.ts";
+import { FastDecisionsSection } from "./FastDecisions.ts";
 import { PeoplePage } from "./People.ts";
 import { PreferencesPage } from "./Preferences.ts";
 import { needsRenewal } from "./Sidebar.ts";
+import { UsagePage } from "./Usage.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: SettingsSection },
@@ -37,7 +41,9 @@ const sections: Record<SettingsSection, { readonly label: string; readonly glyph
   preferences: { label: "Preferences", glyph: "threads" },
   models: { label: "Models", glyph: "layers" },
   tools: { label: "Tools", glyph: "blocks" },
+  shortcuts: { label: "Keyboard shortcuts", glyph: "keyboard" },
   account: { label: "Account", glyph: "person" },
+  usage: { label: "Usage", glyph: "chart" },
   team: { label: "Team", glyph: "people" },
 };
 
@@ -57,6 +63,11 @@ const index: ReadonlyArray<Entry> = [
   entry("general", "Suggest the next message", "suggestions chats"),
   entry("general", "Notifications", "push alerts this device"),
   entry("general", "Mac app", "download desktop update"),
+  entry(
+    "general",
+    "Updates",
+    "update version new upgrade server deployment changelog cloudflare sign in",
+  ),
   entry("preferences", "About you", "instructions rules role custom"),
   entry("preferences", "How agents answer", "response style tone concise formal"),
   entry("memory", "Memory", "remember forget facts topics"),
@@ -67,6 +78,7 @@ const index: ReadonlyArray<Entry> = [
   ),
   entry("models", "Model list", "default order picker"),
   entry("models", "How long agents think", "effort thinking reasoning"),
+  entry("models", "Fast decisions", "system one small model routing report"),
   entry("tools", "GitHub", "integrations repositories pull requests"),
   entry("tools", "Other Git hosts", "integrations gitlab github enterprise repositories"),
   entry("tools", "Linear", "integrations issues"),
@@ -74,10 +86,14 @@ const index: ReadonlyArray<Entry> = [
   entry("tools", "Run commands", "agent controls permissions bash allow ask"),
   entry("tools", "Change files", "agent controls permissions edit"),
   entry("tools", "Search the web and read pages", "agent controls permissions browse"),
+  entry("shortcuts", "Keyboard shortcuts", "keys hotkeys commands"),
   entry("account", "Name and email", "profile"),
   entry("account", "Signed in on", "devices sign out token cli sessions"),
   entry("account", "Passkeys", "touch id face id sign-in security"),
   entry("account", "Connection details", "server address url token cloudflare access"),
+  entry("usage", "What is left on each plan", "limits subscription balance credits"),
+  entry("usage", "Tokens and cost", "spend price money days projects threads models"),
+  entry("usage", "Cloudflare cost", "bill spend"),
   entry("team", "People", "members invite admin"),
   entry("team", "Organization keys", "shared projects api key"),
   entry("team", "Monthly limit", "budget cost spend shared projects"),
@@ -116,6 +132,10 @@ const show = (to: Entry["to"]) => {
       return Navigation.Models.replace({});
     case "tools":
       return Navigation.Tools.replace({});
+    case "shortcuts":
+      return Navigation.Shortcuts.replace({});
+    case "usage":
+      return Navigation.Usage.replace({});
     case "account":
       return Navigation.Account.replace({});
     case "team":
@@ -130,7 +150,7 @@ const go = (to: Entry["to"]) => show(to).pipe(Command.map(() => Message.Navigate
 const messageFor = (to: Entry["to"]): Msg =>
   isPart(to) ? Message.ClickedPart({ part: to }) : Message.ClickedSection({ section: to });
 
-/** The account's settings: one window over the page, with a search and six pages at the left. */
+/** The account's settings: one window over the page, with a search and its pages at the left. */
 export const AccountSettingsWindow = Html.component({
   name: "AccountSettingsWindow",
   props: Schema.Struct({ section: SettingsSection, part: Schema.NullOr(SettingsPart) }),
@@ -221,7 +241,7 @@ export const AccountSettingsWindow = Html.component({
 
         switch (section) {
           case "general":
-            return [GeneralPage(h, { key: "general" })];
+            return [UpdateSection(h, { key: "update" }), GeneralPage(h, { key: "general" })];
           case "preferences":
             return [
               PreferencesPage(h, { key: "preferences" }),
@@ -235,6 +255,7 @@ export const AccountSettingsWindow = Html.component({
               CredentialsPage(h, { key: "credentials" }),
               ModelsPage(h, { key: "models" }),
               ThinkingSection(h, { key: "thinking" }),
+              FastDecisionsSection(h, { key: "fast" }),
             ];
           case "tools":
             return [
@@ -246,6 +267,10 @@ export const AccountSettingsWindow = Html.component({
               AccountPage(h, { key: "account" }),
               ConnectionDetails(h, { key: "connection" }),
             ];
+          case "shortcuts":
+            return [KeysPage(h, { key: "shortcuts" })];
+          case "usage":
+            return [UsagePage(h, { key: "usage" })];
           case "team":
             return [PeoplePage(h, { key: "people" })];
         }
@@ -295,8 +320,10 @@ export const AccountSettingsWindow = Html.component({
                         tab("preferences"),
                         tab("models"),
                         tab("tools"),
+                        tab("shortcuts"),
                         h.div.key("line").class("st-line").attr("role", "separator"),
                         tab("account"),
+                        tab("usage"),
                         admin ? tab("team") : null,
                       ]
                     : results(),

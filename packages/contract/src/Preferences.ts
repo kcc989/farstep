@@ -91,13 +91,6 @@ export const STYLE_LABEL = {
   formal: "Formal",
 } as const satisfies Record<ResponseStyle, string>;
 
-export const STYLE_HINT = {
-  normal: "The default voice.",
-  concise: "Shorter answers, fewer words.",
-  explanatory: "Explains the why behind choices, with short insights.",
-  formal: "Clear, polished and professional.",
-} as const satisfies Record<ResponseStyle, string>;
-
 const STYLE_PROMPT = {
   normal: "",
   concise:

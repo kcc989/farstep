@@ -41,7 +41,16 @@ export default Alchemy.Stack(
       main: "src/worker.ts",
       // The browser reaches the Api through the web Worker (/api), so one Access sign-in covers both.
       env: { API_URL: api.url.as<string>(), API: api },
-      assets: { runWorkerFirst: ["/config.json", "/connect", "/api", "/api/*", "/mac-download"] },
+      assets: {
+        runWorkerFirst: [
+          "/config.json",
+          "/connect",
+          "/api",
+          "/api/*",
+          "/mac-download",
+          "/assets/*",
+        ],
+      },
     });
 
     // Cloudflare Access, on when FARSTEP_ACCESS=on (a repo variable in CI). It

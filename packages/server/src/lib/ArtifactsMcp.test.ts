@@ -17,6 +17,7 @@ it("saves a whole page, and tells an agent whose call was cut off to write a sho
   const unused = Effect.die("not used");
 
   const deps: Deps = {
+    kind: Effect.succeed("chat"),
     page: () => unused,
     write: (block) =>
       Effect.sync(() => {
@@ -24,6 +25,8 @@ it("saves a whole page, and tells an agent whose call was cut off to write a sho
 
         return { ok: true, text: "Saved." };
       }),
+    writeDocument: () => unused,
+    reply: () => unused,
     edit: () => unused,
     open: () => unused,
     use: () => unused,

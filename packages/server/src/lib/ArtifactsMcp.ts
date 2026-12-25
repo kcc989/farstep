@@ -11,12 +11,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { LIST_LIMIT } from "./ArtifactData.ts";
-import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, tabIconOf } from "./Artifacts.ts";
+import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, pageGuide, tabIconOf } from "./Artifacts.ts";
+import { EXPLAIN_GUIDE } from "./ExplainGuide.ts";
 import * as PageCheck from "./PageCheck.ts";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as RareTools from "./RareTools.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
- * The built-in `artifacts` MCP server: an artifact's page, its saved data and its tab in
+ * The built-in `artifacts` MCP server: an artifact's page or document, its saved data and its tab in
  * the side panel, for every thread of its project. The page reads and writes the same data through the
  * app, so an agent can fill a tracker, read what the owner entered, or fix a
  * value, in a chat with or without a workspace.
@@ -28,6 +30,7 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${ARTIFACTS_SERVER}__data_get`,
   `mcp__${ARTIFACTS_SERVER}__page_read`,
   `mcp__${ARTIFACTS_SERVER}__page_open`,
+  `mcp__${ARTIFACTS_SERVER}__page_guide`,
 ];
 
 /** What page_edit changes. What is left out stays as it is. */
@@ -55,6 +58,15 @@ export const UseRequest = Schema.Struct({
 
 export type UseRequest = typeof UseRequest.Type;
 
+/** What comment_reply takes. */
+export const CommentReply = Schema.Struct({
+  comment: Schema.String,
+  text: Schema.String,
+  resolve: Schema.optional(Schema.Boolean),
+});
+
+export type CommentReply = typeof CommentReply.Type;
+
 /** What an agent asks for a page's tab: its new name and icon, or null to take it away. */
 export type TabRequest = { readonly name: string; readonly icon: string | undefined } | null;
 
@@ -66,6 +78,9 @@ export interface PageNow {
   readonly title: string;
   readonly version: number;
   readonly html: string;
+  /** Only for a document: its text, and its open comments as the agent reads them. */
+  readonly markdown?: string | undefined;
+  readonly comments?: string | undefined;
 }
 
 /** What a tool says, and whether it did not work. */
@@ -75,9 +90,21 @@ export interface Said {
 }
 
 export interface Deps {
+  /** Whose tools they are: a worker finds most of them with a search. */
+  readonly kind: Effect.Effect<RareTools.Kind, never, RuntimeContext>;
   readonly page: (artifactId: string) => Effect.Effect<PageNow | null, never, RuntimeContext>;
   /** Save a whole page, and open it. */
   readonly write: (block: ArtifactBlock) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Save a whole document. `read`: the version that the agent read last, if it says so. */
+  readonly writeDocument: (
+    block: ArtifactBlock,
+    read: number | undefined,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Answer a comment on a document. */
+  readonly reply: (
+    artifactId: string,
+    reply: CommentReply,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
   /** Save a new version with these changes, and open it. */
   readonly edit: (
     artifactId: string,
@@ -111,11 +138,32 @@ const key = { type: "string", description: 'The key, such as "task/42".' };
 const CUT_CALL =
   "Nothing was saved: the call has no id, title or page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
 
+const CUT_DOCUMENT =
+  "Nothing was saved: the call has no id, title or text. Your answer was probably cut off because it was too long. Call document_write again now with the first part, and add the rest with page_edit.";
+
 export const TOOLS = [
+  {
+    name: "page_guide",
+    description:
+      "How to build an artifact's page: its size, sandbox, saved data, stylesheet, design and tab. Read it once before you make or change a page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        about: {
+          type: "string",
+          enum: ["change"],
+          description:
+            "For a page that explains a change, a pull request or how code works: adds how to make it.",
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
   {
     name: "page_write",
     description:
-      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found.",
+      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found. Read page_guide first.",
     inputSchema: {
       type: "object",
       // The title comes first, so that the owner can read what is made while the page is written.
@@ -142,8 +190,60 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: "document_write",
+    description:
+      "Save a document that the owner reads, edits and comments on: a plan, research, a report, a spec. An id that exists gets a new version. To change parts of it, use page_edit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The title the owner sees, such as Launch plan." },
+        artifact: {
+          type: "string",
+          description: 'Lowercase letters, digits and "-", at most 64, such as launch-plan.',
+        },
+        version: {
+          type: "number",
+          description: "Only for a document that exists: the version that you read last.",
+        },
+        tab: {
+          type: "string",
+          description: "Only when the owner wants the document as a tab: its name.",
+        },
+        icon: { type: "string", enum: ProjectIcon.literals, description: "The icon of the tab." },
+        markdown: {
+          type: "string",
+          description:
+            "The whole text as Markdown: headings from ##, lists, task lists, tables, code, links and quotes. No HTML. The title stands above it, so do not repeat it.",
+        },
+      },
+      required: ["title", "artifact", "markdown"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "comment_reply",
+    description:
+      "Answer a comment of the owner on a document, after you changed the text for it. page_read lists the open comments with their ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        comment: { type: "string", description: "The comment's id, from page_read." },
+        text: {
+          type: "string",
+          description: "What you changed, or your question, in a line or two.",
+        },
+        resolve: { type: "boolean", description: "true when nothing is left to decide." },
+      },
+      required: ["artifact", "comment", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: "page_read",
-    description: `Read the HTML of an artifact's page as it is now, at most ${RESULT_LIMIT} characters at a time.`,
+    description: `Read an artifact as it is now: the HTML of a page, or the Markdown of a document with its open comments. At most ${RESULT_LIMIT} characters at a time.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -158,7 +258,7 @@ export const TOOLS = [
   {
     name: "page_edit",
     description:
-      "Change parts of a page that exists and save it as a new version. Each edit replaces text that is in the page exactly once. All edits are saved together, or none. Farstep then opens the page in a browser and gives you the errors it found.",
+      "Change parts of a page or a document that exists and save it as a new version. Each edit replaces text that is in it exactly once. All edits are saved together, or none. Farstep then opens a page in a browser and gives you the errors it found.",
     inputSchema: {
       type: "object",
       properties: {
@@ -315,6 +415,7 @@ export const TOOLS = [
 
 const Args = Schema.Struct({
   artifact: Schema.optional(Schema.String),
+  about: Schema.optional(Schema.String),
   key: Schema.optional(Schema.String),
   prefix: Schema.optional(Schema.String),
   after: Schema.optional(Schema.String),
@@ -353,9 +454,16 @@ const requestOf = (
 };
 
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, call: ToolCall) =>
+export const callTool = (deps: Deps, call: McpServer.ToolCall) =>
   Effect.gen(function* () {
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
+
+    if (call.name === "page_guide")
+      return ok(
+        Option.isSome(decoded) && decoded.value.about === "change"
+          ? `${pageGuide}\n\n${EXPLAIN_GUIDE}`
+          : pageGuide,
+      );
 
     if (Option.isNone(decoded)) return fail("The arguments do not match the tool's schema.");
 
@@ -366,7 +474,12 @@ export const callTool = (deps: Deps, call: ToolCall) =>
       return fail(CUT_CALL);
     }
 
+    if (call.name === "document_write" && args.artifact === undefined) return fail(CUT_DOCUMENT);
+
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
+
+    if (call.name === "document_write" || call.name === "comment_reply")
+      return yield* documentTool(deps, call, id);
 
     if (PAGE_TOOLS.includes(call.name)) return yield* pageTool(deps, call, id, args);
 
@@ -403,15 +516,60 @@ export const callTool = (deps: Deps, call: ToolCall) =>
   });
 
 /** One part of a page, and how to read on when there is more. */
-const pagePart = ({ title, version, html }: PageNow, from: number) => {
+const pagePart = ({ title, version, html, markdown, comments }: PageNow, from: number) => {
   const start = Math.max(0, Math.trunc(from));
   const end = start + RESULT_LIMIT;
+  const text = markdown ?? html;
 
   return [
-    `"${title}", version ${version}, ${html.length} characters${html.length > end ? `. Read on with from ${end}` : ""}:`,
-    html.slice(start, end),
+    ...(start > 0 || comments === undefined || comments === "" ? [] : [comments, ""]),
+    `${markdown === undefined ? "" : "Document "}"${title}", version ${version}, ${text.length} characters${text.length > end ? `. Read on with from ${end}` : ""}:`,
+    text.slice(start, end),
   ].join("\n");
 };
+
+/** What document_write takes, apart from the document's id. */
+const NewDocument = Schema.Struct({
+  title: Schema.String,
+  markdown: Schema.String,
+  version: Schema.optional(Schema.Number),
+  tab: Schema.optional(Schema.String),
+  icon: Schema.optional(Schema.String),
+});
+
+const asResult = (said: Said) => (said.ok ? ok(said.text) : fail(said.text));
+
+const documentTool = (deps: Deps, call: McpServer.ToolCall, id: string) =>
+  Effect.gen(function* () {
+    if (call.name === "comment_reply") {
+      const reply = Schema.decodeUnknownOption(CommentReply)(call.arguments ?? {});
+
+      return Option.isNone(reply)
+        ? fail("Give the comment's id and a text.")
+        : asResult(yield* deps.reply(id, reply.value));
+    }
+
+    const document = Schema.decodeUnknownOption(NewDocument)(call.arguments ?? {});
+
+    if (Option.isNone(document)) return fail(CUT_DOCUMENT);
+
+    const { title, markdown, version, icon } = document.value;
+    const tab = tabNameOf(document.value.tab ?? "");
+
+    return asResult(
+      yield* deps.writeDocument(
+        {
+          id,
+          title: title.trim() || id,
+          html: "",
+          markdown,
+          tools: [],
+          ...(tab === "" ? undefined : { tab: { name: tab, icon: tabIconOf(icon) } }),
+        },
+        version,
+      ),
+    );
+  });
 
 /** What page_write takes, apart from the page's id. */
 const NewPage = Schema.Struct({
@@ -430,7 +588,7 @@ const PAGE_TOOLS: ReadonlyArray<string> = [
   "page_use",
 ];
 
-const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type) =>
+const pageTool = (deps: Deps, call: McpServer.ToolCall, id: string, args: typeof Args.Type) =>
   Effect.gen(function* () {
     if (call.name === "page_read") {
       const page = yield* deps.page(id);
@@ -486,53 +644,13 @@ const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type
     return saved.ok ? ok(saved.text) : fail(saved.text);
   });
 
-const answer = (deps: Deps, request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const reply = { jsonrpc: "2.0" as const, id: request.id };
-
-    if (request.method === "initialize")
-      return {
-        ...reply,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-artifacts", version: "1.0.0" },
-        },
-      };
-
-    if (request.method === "ping") return { ...reply, result: {} };
-
-    if (request.method === "tools/list") return { ...reply, result: { tools: TOOLS } };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        ...reply,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      };
-    }
-
-    return {
-      ...reply,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-artifacts",
+      tools: Effect.map(deps.kind, (kind) => RareTools.marked(ARTIFACTS_SERVER, TOOLS, kind)),
+      call: (call) => callTool(deps, call),
+    },
+    body,
+  );

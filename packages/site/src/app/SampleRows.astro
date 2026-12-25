@@ -1,0 +1,41 @@
+---
+import Icon from "./Icon.astro";
+---
+
+<a class="thread-row" href="#search">
+  <span class="thread-curve" aria-hidden="true"></span>
+  <Icon name="thread" size={15} />
+  <span class="thread-row-title">Make search faster</span>
+  <span class="thread-done" data-if="ready">
+    <Icon name="ready" size={14} />
+  </span>
+  <span class="thread-dots" role="img" aria-label="Working" data-unless="ready" hidden>
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+  </span>
+</a>
+<a class="thread-row" href="#safari">
+  <span class="thread-curve" aria-hidden="true"></span>
+  <Icon name="thread" size={15} />
+  <span class="thread-row-title">Fix sign-in on Safari</span>
+  <span class="thread-waiting" role="img" aria-label="Waits for you" data-if="waiting"></span>
+  <span class="thread-dots" role="img" aria-label="Working" data-unless="waiting" hidden>
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+  </span>
+</a>
+<div class="thread-row thread-row-live">
+  <span class="thread-curve" aria-hidden="true"></span>
+  <Icon name="thread" size={15} />
+  <span class="thread-row-title">Update dependencies</span>
+  <span class="thread-dots" role="img" aria-label="Working">
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+  </span>
+</div>

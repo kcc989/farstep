@@ -1,24 +1,32 @@
 //! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories,
 //! and the orchestrator's and the threads' model and effort.
 
-use rune::{El, PopupMenu, Tx, col, row, text_input};
+use rune::{El, Tx, col, row, text_input};
 
 use super::controls::{EFFORTS, effort_id};
 use super::look::look_button;
 use super::parts::{
-    button, icon, label, list_box, quiet_button, setting_head, settings_model_menu, window_head, window_page,
+    icon, label, list_box, model_field_options, quiet_button, save_actions, setting_head, window_head, window_page,
 };
 use super::repos::{add_button, repo_picker};
-use crate::app::{Role, RoleModel, State, effort_label, efforts_of, fill_forms, model_name, save_project, saved_role};
+use crate::app::{Role, RoleModel, State, effort_label, efforts_of, model_name, save_project, saved_role};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::Layer;
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
 pub fn field_box(p: &Palette, height: f32) -> El {
-    row().w_full().min_h(height).py(8.0).px(12.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c())
+    row()
+        .w_full()
+        .min_h(height)
+        .py(8.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_BUTTON)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
 }
 
 /// `select`: the field box with the up-down chevron at the right.
@@ -41,12 +49,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             || saved_role(project, Role::Orchestrator) != s.project_orchestrator
             || saved_role(project, Role::Thread) != s.project_thread
     });
-    let save = button(p, "Save", true, 36.0);
-    let actions = row()
-        .gap(8.0)
-        .items_center()
-        .child(button(p, "Discard", false, 36.0).on_press(fill_forms))
-        .child(if changed { save.on_press(save_project) } else { save });
+    let actions = save_actions(s, p, changed, save_project);
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("this project");
     let head =
         window_head(p, "General", &format!("Standing context every thread in {name} starts with."), Some(actions));
@@ -126,10 +129,11 @@ pub fn view(s: &State, p: &Palette) -> El {
             list_box(p, repo_rows)
         });
 
-    let mut parts = vec![head, name_field, instructions, repositories];
+    let mut parts = vec![name_field, instructions, repositories];
+    parts.extend(super::principles::setting(s, p));
     parts.extend(super::merging::settings(s, p));
     parts.extend([role_setting(s, p, Role::Orchestrator), role_setting(s, p, Role::Thread)]);
-    window_page(parts)
+    window_page(head, parts)
 }
 
 fn role_of(s: &State, role: Role) -> &RoleModel {
@@ -219,9 +223,9 @@ fn default_effort(s: &State) -> String {
 }
 
 fn pick_model(s: &mut State, tx: &mut Tx, role: Role) {
-    let menu = settings_model_menu(s, role_of(s, role).model.as_ref());
-    tx.popup_menu(menu, role_keys(role).0, move |s: &mut State, picked, _| {
-        let Some((id, model)) = picked.and_then(|value| value.split_once('|')) else { return };
+    let menu = model_field_options(s, role_of(s, role).model.as_ref());
+    crate::select::open(s, tx, role_keys(role).0, menu, move |s: &mut State, picked| {
+        let Some((id, model)) = picked.split_once('|') else { return };
         let choice = ModelChoice { credential_id: id.to_owned(), model: model.to_owned() };
         // The effort stays when the new model has it too.
         let efforts = efforts_of(s, Some(&choice));
@@ -243,8 +247,7 @@ fn pick_effort(s: &mut State, tx: &mut Tx, role: Role) {
             .map(|level| (effort_id(*level).to_owned(), effort_label(*level).to_owned())),
     );
     let selected = effort.map_or("default", effort_id);
-    tx.popup_menu(PopupMenu::picker(items, selected), role_keys(role).1, move |s: &mut State, picked, _| {
-        let Some(picked) = picked else { return };
+    crate::select::open(s, tx, role_keys(role).1, Options::new(items, selected), move |s: &mut State, picked| {
         role_mut(s, role).effort = EFFORTS.into_iter().find(|level| effort_id(*level) == picked);
     });
 }

@@ -67,6 +67,57 @@ the copy's `.env`, and `update` and `remove` need it.
 Options: `--name <name>`, `--ref <branch or tag>` (install), `--check` (run
 every check, but do not deploy) and `--yes` (ask nothing; `remove` always asks).
 
+### Update in the app
+
+An admin can also update from the web app or the Mac app, on a phone too. **Settings > General >
+Updates** says when a new version is out and what is new, and **Update Farstep** shows at the
+foot of the sidebar. In the Mac app, the same place updates the app too: first the deployment, then a
+restart of the app.
+
+What is new comes from the files in `changelog/` that the running version does not have. Farstep reads
+them from GitHub's archive of the two versions (`packages/server/src/lib/Changelog.ts`). A fork with no
+changelog shows its commits.
+
+A newer version with no new entry is not offered: it goes in with the next one that has something new.
+For three hours after an update, the sidebar does not ask for the next one. Settings still has it.
+**Restart** in the Mac app first looks for a newer build than the one it already has.
+
+1. Press **Update**, then **Open Cloudflare**. Compare the code, and approve the sign-in there. It is
+   the same sign-in as in the install, for the account that Farstep runs in.
+2. Farstep starts a temporary container in your account, which gets the new version from GitHub and
+   runs the same setup with your answers from the install. This takes 3 to 15 minutes.
+3. The container and its Worker (`<name>-updater-<stage>-temp`) go away, and Farstep gives the access
+   back to Cloudflare. Nothing that can change your account stays, unless you chose that it does.
+
+**Stay signed in to Cloudflare**, in the same place, removes step 1 after the next update. It is off
+at first. With it, the Vault Worker keeps the sign-in: sealed in its storage, never in an answer to
+the apps or the agents, and never in the container, which gets only an access that ends by itself.
+Know this before you turn it on:
+
+- The sign-in can change the account that Farstep runs in, with all permissions in
+  `packages/server/src/lib/cloudflare-scopes.json` that this copy uses.
+- Each admin of this Farstep can then update it without an approval on Cloudflare. An update always
+  installs the newest version of the repository that this copy came from.
+
+You approve on Cloudflare again when the sign-in ended, or when a new version needs a permission that
+it does not have. To remove it, turn the choice off: Farstep forgets it and tells Cloudflare to end it.
+
+The images are built before anything changes, so an update that fails before that leaves the old
+version as it was. The app says which of the two happened, and **Try again** starts from the beginning.
+
+It works for a copy that `npx farstep` or `bun run setup` put there from an unchanged commit of GitHub, with
+this version or a later one. A copy from GitHub Actions updates with **Sync fork**. The first update
+to a version that has the button must still use `npx farstep update`.
+
+After an update in the app, the copy on your machine is older than what runs. `npx farstep update` gets
+the newest code first. `bun run setup` in a checkout stops when its code is older.
+
+The object that keeps the update runs the old code until the apps stop asking it for a moment. So the
+Vault Worker, which is the new one at once, says which version runs (`asRunning`).
+
+The code: `packages/server/src/lib/Updates.ts` (the steps), `packages/server/src/builder/update.sh` and
+`scripts/update/run.sh` (what runs in the container).
+
 To work in a checkout of your own instead (you need Bun 1.4.4 or later):
 
 ```sh
@@ -85,7 +136,7 @@ Cloudflare's own CLI). It asks only for what Farstep uses: Workers, containers,
 R2, Artifacts, AI Gateway, Secrets Store (for the deploy's own state), DNS and
 routes for your own domain, and Access. Only if you answered yes, it also asks to
 create API tokens, and for what those tokens can hold (analytics for the cost; KV, D1
-and Queues for deploys). The lists are `SCOPES` and `EXTRA_SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
+and Queues for deploys). The lists are in `packages/server/src/lib/cloudflare-scopes.json`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
 with the name of the copy, not in `.env`. Or paste an API token instead, which `setup` keeps in `.env`. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
@@ -121,7 +172,7 @@ Flags: `--stage <name>` (default `prod`), `--yes` (ask nothing, use `.env`
 and the environment), `--check` (run every check and save `.env`, but do not
 deploy).
 
-To update later: `npx farstep update`, or in your own checkout
+To update later: the button in the app, `npx farstep update`, or in your own checkout
 `git pull && bun install && bun run setup`. Both reuse `.env`.
 
 ## Path B: fork and let GitHub Actions deploy
@@ -288,7 +339,7 @@ The Mac app works with any deployment. On the web, open Settings > General > Mac
 The app updates itself from the same public feed. While it is open, it looks for a
 new build every half hour. The build goes in when you quit the app, or when the
 Mac has not been used for 15 minutes (the app opens again on the same chat).
-**Update** at the bottom of the sidebar installs it at once.
+**Settings > General > Updates** installs it at once.
 
 ## Remove it
 

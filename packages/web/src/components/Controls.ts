@@ -1,3 +1,4 @@
+import { AskCard, type AskChoice, type AskFact } from "@farstep/contract/Ask";
 import {
   ALWAYS_ASKED,
   ALWAYS_ASKED_LABELS,
@@ -10,18 +11,21 @@ import {
   mcpToolKey,
   resolveControls,
   PLAN_KEY,
+  ruleFor,
   TOOL_KEYS,
   ToolRule,
+  WEB_KEYS,
+  webPatch,
+  webRuleOf,
 } from "@farstep/contract/Controls";
 import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
 import { McpConnection } from "@farstep/contract/Project";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
+import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   AnswerApproval,
@@ -30,10 +34,12 @@ import {
   ListCustomizations,
   SetControls,
 } from "../client/Rpc.ts";
+import { choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
+import { readable } from "../ui/Readable.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
-import { FocusField } from "./Focus.ts";
 import { clockOf } from "./Merging.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /* ---------- Words ---------- */
 
@@ -66,14 +72,50 @@ const scopeHint: Record<ControlsScope, string> = {
   chat: "Only this chat. Changes apply from the next message.",
 };
 
+/* ---------- Tools ---------- */
+
+interface RuleRow {
+  readonly label: string;
+  readonly keys: ReadonlyArray<string>;
+}
+
+const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: ReadonlyArray<RuleRow> }> =
+  [
+    {
+      title: "Workspace",
+      rows: [
+        { label: "Run commands", keys: ["bash"] },
+        { label: "Change files", keys: ["edit"] },
+        { label: "Read files", keys: ["read"] },
+        { label: "Search the web and read pages", keys: WEB_KEYS },
+        { label: "Run small programs that call tools", keys: ["code_mode"] },
+      ],
+    },
+    {
+      title: "GitHub and Linear",
+      rows: [
+        { label: "Read GitHub", keys: ["github"] },
+        { label: "Change GitHub", keys: ["github_write"] },
+        { label: "Read Linear", keys: ["linear"] },
+        { label: "Change Linear", keys: ["linear_write"] },
+      ],
+    },
+  ];
+
+const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
+
+/** Sets the rule of a row in one layer. Null takes it away. */
+const rulePatch = (keys: ReadonlyArray<string>, rule: ToolRule | null): ControlsPatch =>
+  isWeb(keys) ? webPatch(rule) : { rules: Object.fromEntries(keys.map((key) => [key, rule])) };
+
 /* ---------- Editor ---------- */
 
 const EditorMessage = UiSchema.TaggedEnum({
-  ToggledWebSearch: { on: Schema.Boolean },
   ToggledSkills: { on: Schema.Boolean },
+  ToggledGoOn: { on: Schema.Boolean },
   ToggledSkill: { name: Schema.String, on: Schema.Boolean },
   ToggledServer: { name: Schema.String, on: Schema.Boolean },
-  PickedRule: { key: Schema.String, rule: Schema.String },
+  PickedRule: { keys: Schema.Array(Schema.String), rule: Schema.String },
   ExpandedServer: { name: Schema.String },
   ClearedLayer: {
     servers: Schema.Array(Schema.String),
@@ -97,24 +139,45 @@ const switchButton = (h: H, label: string, on: boolean, message: EditorMsg) =>
     .on("click", message)
     .children(h.span.class("switch-knob"));
 
-const ruleSelect = (h: H, key: string, label: string, own: ToolRule | undefined) =>
-  h.select
-    .class("controls-rule")
-    .attr("aria-label", `${label}: rule`)
-    .on("change", ({ value }) => EditorMessage.PickedRule({ key, rule: value }))
-    .children(
-      h.option
-        .attr("value", "")
-        .selected(own === undefined)
-        .children("Default"),
-      ToolRule.literals.map((rule) =>
-        h.option
-          .key(rule)
-          .attr("value", rule)
-          .selected(own === rule)
-          .children(ruleLabel[rule]),
-      ),
-    );
+const ruleText = { ...ruleLabel, mixed: "Mixed" };
+
+/** What a layer says about the tools of one row, or null when it says nothing. */
+const layerRule = (layer: Controls, keys: ReadonlyArray<string>) =>
+  isWeb(keys) ? webRuleOf(layer) : ruleFor(resolveControls(layer), keys[0] ?? "");
+
+/** One row of tools: where its rule comes from, and the choice of this layer. */
+const ruleRow = (h: H, view: ControlsView, scope: ControlsScope, { label, keys }: RuleRow) => {
+  const own = layerRule(layerOf(view, scope) ?? {}, keys);
+  const project = scope === "chat" && view.project !== null ? layerRule(view.project, keys) : null;
+  const below = project ?? (scope === "general" ? null : layerRule(view.general, keys));
+
+  return row(
+    h,
+    keys.join(" "),
+    label,
+    null,
+    fromNote(
+      h,
+      scope,
+      sourceOf(view, (layer) => layerRule(layer, keys) !== null),
+    ),
+    Dropdown(h, {
+      key: `rule-${keys.join(" ")}`,
+      props: {
+        label: `${label}: rule`,
+        options: [
+          { value: "", label: below === null ? "Default" : `Default (${ruleText[below]})` },
+          // Two web rules that differ, from before they were one row.
+          ...(own === "mixed" ? [{ value: "mixed", label: "Mixed", disabled: true }] : []),
+          ...ToolRule.literals.map((rule) => ({ value: rule, label: ruleLabel[rule] })),
+        ],
+        value: own ?? "",
+        look: "controls-rule",
+      },
+      onEmit: { Picked: ({ value }) => EditorMessage.PickedRule({ keys, rule: value }) },
+    }),
+  );
+};
 
 const fromNote = (h: H, scope: ControlsScope, source: ControlsScope | null) =>
   source === null || source === scope
@@ -195,19 +258,20 @@ export const ControlsEditor = Html.component({
   .make({
     init: () => ({ open: null, error: null }),
     update: {
-      ToggledWebSearch: ($, { on }) => $.run(save($.props, { webSearch: on })),
       ToggledSkills: ($, { on }) => $.run(save($.props, { skills: on })),
+      ToggledGoOn: ($, { on }) => $.run(save($.props, { goOn: on })),
       ToggledSkill: ($, { name, on }) => $.run(save($.props, { skill: { [name]: on } })),
       ToggledServer: ($, { name, on }) => $.run(save($.props, { servers: { [name]: on } })),
-      PickedRule: ($, { key, rule }) => {
+      PickedRule: ($, { keys, rule }) => {
         const decoded = Option.getOrNull(Schema.decodeUnknownOption(ToolRule)(rule));
 
-        return $.run(save($.props, { rules: { [key]: decoded } }));
+        return $.run(save($.props, rulePatch(keys, decoded)));
       },
       ExpandedServer: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
       ClearedLayer: ($, { servers, rules, skill }) => {
         const patch: ControlsPatch = {
           webSearch: null,
+          goOn: null,
           skills: null,
           skill: Object.fromEntries(skill.map((name) => [name, null])),
           servers: Object.fromEntries(servers.map((name) => [name, null])),
@@ -230,44 +294,47 @@ export const ControlsEditor = Html.component({
           const scope = props.scope;
           const own = layerOf(view, scope) ?? {};
           const effective = resolveControls(view.general, view.project, view.chat);
-          const searchSource = sourceOf(view, (layer) => layer.webSearch !== undefined);
           const skillsSource = sourceOf(view, (layer) => layer.skills !== undefined);
           const active = props.servers.filter((server) => server.status !== "pending");
 
           return h.div.class("controls", props.compact && "compact").children(
-            h.div
-              .class("controls-section")
-              .children(
-                h.div
-                  .class("controls-section-head")
-                  .children(h.span.class("controls-section-title").children("Capabilities")),
-                row(
+            h.div.class("controls-section").children(
+              h.div
+                .class("controls-section-head")
+                .children(h.span.class("controls-section-title").children("Capabilities")),
+              row(
+                h,
+                "go-on",
+                "Go on after a usage limit",
+                props.compact
+                  ? null
+                  : "Work that a limit stopped goes on by itself when it resets.",
+                fromNote(
                   h,
-                  "web",
-                  "Web search",
-                  props.compact ? null : "Search the web and read pages.",
-                  fromNote(h, scope, searchSource),
-                  switchButton(
-                    h,
-                    "Web search",
-                    effective.webSearch,
-                    EditorMessage.ToggledWebSearch({ on: !effective.webSearch }),
-                  ),
+                  scope,
+                  sourceOf(view, (layer) => layer.goOn !== undefined),
                 ),
-                row(
+                switchButton(
                   h,
-                  "skills",
-                  "Skills",
-                  props.compact ? null : "Agents load the project's skills when a task fits.",
-                  fromNote(h, scope, skillsSource),
-                  switchButton(
-                    h,
-                    "Skills",
-                    effective.skills,
-                    EditorMessage.ToggledSkills({ on: !effective.skills }),
-                  ),
+                  "Go on after a usage limit",
+                  effective.goOn,
+                  EditorMessage.ToggledGoOn({ on: !effective.goOn }),
                 ),
               ),
+              row(
+                h,
+                "skills",
+                "Skills",
+                props.compact ? null : "Agents load the project's skills when a task fits.",
+                fromNote(h, scope, skillsSource),
+                switchButton(
+                  h,
+                  "Skills",
+                  effective.skills,
+                  EditorMessage.ToggledSkills({ on: !effective.skills }),
+                ),
+              ),
+            ),
 
             props.skills.length === 0 || !effective.skills
               ? null
@@ -342,20 +409,9 @@ export const ControlsEditor = Html.component({
                         expanded && on
                           ? h.div.class("controls-tools").children(
                               tools.map((tool) => {
-                                const key = mcpToolKey(server.name, tool);
+                                const keys = [mcpToolKey(server.name, tool)];
 
-                                return row(
-                                  h,
-                                  key,
-                                  tool,
-                                  null,
-                                  fromNote(
-                                    h,
-                                    scope,
-                                    sourceOf(view, (layer) => layer.rules?.[key] !== undefined),
-                                  ),
-                                  ruleSelect(h, key, tool, own.rules?.[key]),
-                                );
+                                return ruleRow(h, view, scope, { label: tool, keys });
                               }),
                             )
                           : null,
@@ -363,25 +419,16 @@ export const ControlsEditor = Html.component({
                   }),
                 ),
 
-            h.div.class("controls-section").children(
-              h.div
-                .class("controls-section-head")
-                .children(h.span.class("controls-section-title").children("Built-in tools")),
-              ...Object.entries(TOOL_KEYS).map(([key, label]) =>
-                row(
-                  h,
-                  key,
-                  label,
-                  null,
-                  fromNote(
-                    h,
-                    scope,
-                    sourceOf(view, (layer) => layer.rules?.[key] !== undefined),
-                  ),
-                  ruleSelect(h, key, label, own.rules?.[key]),
+            h.div
+              .class("controls-section")
+              .children(
+                h.div
+                  .class("controls-section-head")
+                  .children(h.span.class("controls-section-title").children("Built-in tools")),
+                ...ruleGroups.flatMap((group) =>
+                  group.rows.map((item) => ruleRow(h, view, scope, item)),
                 ),
               ),
-            ),
 
             h.div.class("controls-foot").children(
               model.error === null
@@ -444,51 +491,26 @@ const notSaved = <M>(h: Html.H<M>, failed: boolean) =>
         .children("Could not save. Try again.")
     : null;
 
-/** Both web tools go on and off together, with the old switch for web search. */
-const WEB_KEYS = ["web_search", "web_fetch"];
+/** Tools whose calls auto mode checks when they have no rule. The others only read. */
+const isGuarded = (keys: ReadonlyArray<string>) =>
+  keys.some((key) => key === "bash" || key === "edit");
 
-interface RuleRow {
-  readonly label: string;
-  readonly keys: ReadonlyArray<string>;
-}
+/** "auto" is a tool with no rule. */
+const Choice = Schema.Literals(["auto", ...ToolRule.literals]);
 
-const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: ReadonlyArray<RuleRow> }> =
-  [
-    {
-      title: "Workspace",
-      rows: [
-        { label: "Run commands", keys: ["bash"] },
-        { label: "Change files", keys: ["edit"] },
-        { label: "Read files", keys: ["read"] },
-        { label: "Search the web and read pages", keys: WEB_KEYS },
-        { label: "Run small programs that call tools", keys: ["code_mode"] },
-      ],
-    },
-    {
-      title: "GitHub and Linear",
-      rows: [
-        { label: "Read GitHub", keys: ["github"] },
-        { label: "Change GitHub", keys: ["github_write"] },
-        { label: "Read Linear", keys: ["linear"] },
-        { label: "Change Linear", keys: ["linear_write"] },
-      ],
-    },
-  ];
+type Choice = typeof Choice.Type;
 
-const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
+const choiceLabel: Readonly<Record<Choice, string>> = { auto: "Auto", ...ruleLabel };
 
 /** The rule of a row, or null when its keys have different ones. */
-const ruleOf = (own: Controls, keys: ReadonlyArray<string>): ToolRule | null => {
-  if (isWeb(keys) && own.webSearch === false) return "deny";
+const ruleOf = (own: Controls, keys: ReadonlyArray<string>): Choice | null => {
+  const rule = layerRule(own, keys) ?? (isGuarded(keys) ? "auto" : "allow");
 
-  const rules = new Set(keys.map((key) => own.rules?.[key] ?? "allow"));
-  const [rule] = rules;
-
-  return rules.size === 1 && rule !== undefined ? rule : null;
+  return rule === "mixed" ? null : rule;
 };
 
 const RulesMessage = UiSchema.TaggedEnum({
-  PickedRule: { keys: Schema.Array(Schema.String), rule: ToolRule },
+  PickedRule: { keys: Schema.Array(Schema.String), rule: Choice },
   Saved: { ok: Schema.Boolean },
 });
 
@@ -503,15 +525,11 @@ export const ToolRules = Html.component({
     init: () => ({ failed: false }),
     update: {
       PickedRule: ($, { keys, rule }) => {
-        // Allow is what a tool does with no rule.
-        const rules = Object.fromEntries(keys.map((key) => [key, rule === "allow" ? null : rule]));
+        // What a tool does with no rule: a check of each call, or a plain yes.
+        const none = isGuarded(keys) ? "auto" : "allow";
+        const saved = rule === none || rule === "auto" ? null : rule;
 
-        return $.run(
-          saveGeneral(
-            isWeb(keys) ? { webSearch: rule !== "deny", rules } : { rules },
-            RulesMessage.Saved,
-          ),
-        );
+        return $.run(saveGeneral(rulePatch(keys, saved), RulesMessage.Saved));
       },
       Saved: ($, { ok }) => $.evolve({ failed: !ok }),
     },
@@ -532,7 +550,9 @@ export const ToolRules = Html.component({
                   ? segments(
                       h,
                       item.label,
-                      ToolRule.literals.map((rule) => [rule, ruleLabel[rule]] as const),
+                      (isGuarded(item.keys) ? Choice : ToolRule).literals.map(
+                        (rule) => [rule, choiceLabel[rule]] as const,
+                      ),
                       ruleOf(own, item.keys),
                       (rule) => RulesMessage.PickedRule({ keys: item.keys, rule }),
                     )
@@ -543,7 +563,7 @@ export const ToolRules = Html.component({
               ? h.p
                   .class("st-note")
                   .children(
-                    "Agents always ask before they merge a change or edit a project's settings.",
+                    "Auto runs normal work and asks you about a call that could do harm you did not ask for. Agents always ask before they merge a change or edit a project's settings.",
                   )
               : null,
           ),
@@ -594,24 +614,22 @@ export const ThinkingSection = Html.component({
                   ? "Each model uses its own default."
                   : "Longer is slower and uses more tokens.",
             },
-            h.select
-              .class("st-select")
-              .attr("aria-label", "How long agents think")
-              .on("change", ({ value }) => ThinkingMessage.PickedEffort({ effort: value }))
-              .children(
-                h.option
-                  .key("auto")
-                  .attr("value", "")
-                  .selected(effort === undefined)
-                  .children("Auto"),
-                Effort.literals.map((level) =>
-                  h.option
-                    .key(level)
-                    .attr("value", level)
-                    .selected(effort === level)
-                    .children(EFFORT_LABELS[level]),
-                ),
-              ),
+            Dropdown(h, {
+              key: "effort",
+              props: {
+                label: "How long agents think",
+                options: [
+                  { value: "", label: "Auto" },
+                  ...Effort.literals.map((level) => ({
+                    value: level,
+                    label: EFFORT_LABELS[level],
+                  })),
+                ],
+                value: effort ?? "",
+                look: "st-select",
+              },
+              onEmit: { Picked: ({ value }) => ThinkingMessage.PickedEffort({ effort: value }) },
+            }),
           ),
           notSaved(h, model.failed),
         ),
@@ -677,12 +695,15 @@ export const ProjectControlsPage = Html.component({
 
 /* ---------- Approval card ---------- */
 
+const Decision = Schema.Literals(["once", "always", "deny"]);
+
+type Decision = typeof Decision.Type;
+
 const ApprovalMessage = UiSchema.TaggedEnum({
-  Answered: { decision: Schema.Literals(["once", "always", "deny"]) },
-  /** Deny asks for a reason first; an empty one is fine. */
-  ClickedDeny: {},
-  ChangedReason: { text: Schema.String },
-  CancelledDeny: {},
+  Picked: { index: Schema.Number },
+  /** A no, with what the agent should do in place of the call. */
+  SentOwn: {},
+  ChangedOwn: { text: Schema.String },
   Sent: { ok: Schema.Boolean },
 });
 
@@ -695,104 +716,96 @@ const planOf = (input: string) =>
     onSome: ({ plan }) => plan,
   });
 
-const planText = {
-  once: "Plan approved",
-  always: "Plan approved, edits accepted",
-  deny: "Plan: changes asked",
-};
-
 const decisionText = { once: "Allowed once", always: "Allowed in this chat", deny: "Denied" };
-
-/** Show a tool call's input as the owner reads it: a command, or a short JSON. */
-const CommandInput = Schema.fromJsonString(Schema.Struct({ command: Schema.String }));
 
 const JsonInput = Schema.fromJsonString(Schema.Json);
 
-const inputPreview = (input: string) =>
-  Option.match(Schema.decodeUnknownOption(CommandInput)(input), {
-    onSome: (value) => value.command,
-    onNone: () =>
-      Option.match(Schema.decodeUnknownOption(JsonInput)(input), {
-        onSome: (value) => JSON.stringify(value, null, 2).slice(0, 600),
-        onNone: () => input.slice(0, 600),
-      }),
+/** The exact input, all of it, as a person reads it. */
+const inputText = (input: string) =>
+  Option.match(Schema.decodeUnknownOption(JsonInput)(input), {
+    onSome: readable,
+    onNone: () => input,
   });
 
 const GrantInput = Schema.fromJsonString(GrantRequest);
 
 /** What a yes to a time-limited grant means, with the end in the reader's own time. */
-const grantAsked = (tool: string, input: string) =>
+const grantFacts = (tool: string, input: string): ReadonlyArray<AskFact> =>
   tool === `mcp__project__${GRANT_TOOL}`
     ? Option.match(Schema.decodeUnknownOption(GrantInput)(input), {
-        onNone: () => null,
+        onNone: () => [],
         onSome: ({ until, allPaths }) =>
-          `Until ${clockOf(Date.parse(until), Date.now())}, finished changes in this project merge without a question to you when their checks pass.${allPaths ? " This includes the files that always ask, such as migrations and sign-in code." : " Files that always ask, such as migrations and sign-in code, still ask."} You can end it at any time.`,
+          [
+            `Until ${clockOf(Date.parse(until), Date.now())}, finished changes in this project merge without a question to you when their checks pass.`,
+            allPaths
+              ? "This includes the files that always ask, such as migrations and sign-in code."
+              : "Files that always ask, such as migrations and sign-in code, still ask.",
+          ].map((text) => ({ label: null, text, tone: "plain" as const })),
       })
-    : null;
+    : [];
 
-const CALL_WORDS = {
-  once: "Allow once",
-  always: "Allow in this chat",
-  deny: "Deny",
-  reason: "What to do instead (optional)",
+const says = (label: string): AskChoice => ({ label, says: "" });
+
+/** The words for a question from a server that did not write them. */
+const plainCard = (tool: string, stopped: boolean): AskCard => {
+  const label =
+    ALWAYS_ASKED_LABELS.get(tool) ??
+    Object.entries(TOOL_KEYS).find(([key]) => key === tool)?.[1] ??
+    tool;
+
+  const plan = tool === PLAN_KEY;
+
+  return {
+    question: plan ? "Start this plan?" : `Allow: ${label}?`,
+    link: null,
+    facts: [],
+    code: null,
+    covered: plan,
+    once: says(plan ? "Start it" : "Allow once"),
+    always:
+      plan || ALWAYS_ASKED.includes(tool)
+        ? null
+        : says(stopped ? "Allow calls like this" : "Allow in this chat"),
+    deny: says(plan ? "Change the plan" : "Deny"),
+  };
 };
 
-const PLAN_WORDS = {
-  once: "Approve",
-  always: null,
-  deny: "Change the plan",
-  reason: "What to change",
+const answersOf = (card: AskCard) => {
+  const { always, deny, once } = card;
+
+  const all: ReadonlyArray<readonly [Decision, AskChoice | null]> = [
+    ["once", once],
+    ["always", always],
+    ["deny", deny],
+  ];
+
+  return all.flatMap(([decision, choice]) => (choice === null ? [] : [{ decision, choice }]));
 };
 
-const headOf = (plan: boolean, label: string, done: "once" | "always" | "deny" | null) => {
-  if (plan) return done === null ? "The plan" : planText[done];
+const cardFor = (props: {
+  readonly card: AskCard | null;
+  readonly reason: string | null;
+  readonly tool: string;
+}) => props.card ?? plainCard(props.tool, props.reason !== null);
 
-  return done === null ? `Allow: ${label}?` : `${label}: ${decisionText[done].toLowerCase()}`;
-};
-
-const answerOf = (key: string) => {
-  switch (key) {
-    case "1":
-      return ApprovalMessage.Answered({ decision: "once" });
-    case "2":
-      return ApprovalMessage.Answered({ decision: "always" });
-    case "3":
-      return ApprovalMessage.ClickedDeny();
-    default:
-      return undefined;
-  }
-};
-
-/** One answer, with the number key that picks it. */
-const choice = (
-  h: Html.H<typeof ApprovalMessage.Type>,
-  label: string,
-  number: number,
-  look: string | null,
-  answer: typeof ApprovalMessage.Type,
+const send = (
+  props: { readonly threadId: string; readonly approvalId: string },
+  decision: Decision,
+  reason?: string,
 ) =>
-  h.button
-    .key(label)
-    .class("button", look)
-    .attr("type", "button")
-    .on("click", answer)
-    .children(label, h.kbd.class("button-key").children(String(number)));
+  AnswerApproval.make({
+    threadId: ThreadId.make(props.threadId),
+    approvalId: props.approvalId,
+    decision,
+    reason,
+  }).pipe(
+    Command.match({
+      onSuccess: () => ApprovalMessage.Sent({ ok: true }),
+      onFailure: () => ApprovalMessage.Sent({ ok: false }),
+    }),
+  );
 
-/** A question that comes in takes the focus, so 1, 2 and 3 answer it. Not from half a message. */
-const FocusQuestion = Mount.make("FocusQuestion", {}, (card: HTMLDivElement) =>
-  // On a chat that opens, the message box takes the focus first.
-  Effect.map(Effect.sleep(50), () => {
-    const at = globalThis.document.activeElement;
-    const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement;
-
-    if (!typing || (at.matches(".composer-input") && at.value.trim() === ""))
-      card.focus({ preventScroll: true });
-
-    return Component.noop;
-  }),
-);
-
-/** An agent asked to run a tool: allow it once, for the chat, or deny it. */
+/** An agent asked to run a tool: the person picks an answer, or writes what to do instead. */
 export const ApprovalCard = Html.component({
   name: "ApprovalCard",
   props: Schema.Struct({
@@ -800,144 +813,121 @@ export const ApprovalCard = Html.component({
     approvalId: Schema.String,
     tool: Schema.String,
     input: Schema.String,
-    done: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
+    /** Why auto mode stopped the call; null when a rule asks. */
+    reason: Schema.NullOr(Schema.String),
+    card: Schema.NullOr(AskCard),
+    done: Schema.NullOr(Decision),
   }),
   model: Schema.Struct({
-    sent: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
-    error: Schema.NullOr(Schema.String),
-    /** What to tell the agent, while the owner denies the call. */
-    reason: Schema.NullOr(Schema.String),
+    sent: Schema.NullOr(Decision),
+    failed: Schema.Boolean,
+    own: Schema.String,
   }),
   message: ApprovalMessage,
 })
   .make({
-    init: () => ({ sent: null, error: null, reason: null }),
+    init: () => ({ sent: null, failed: false, own: "" }),
     update: {
-      ClickedDeny: ($) => $.evolve({ reason: "" }),
-      ChangedReason: ($, { text }) => $.evolve({ reason: text }),
-      CancelledDeny: ($) => $.evolve({ reason: null }),
-      Answered: ($, { decision }) =>
-        $.evolve({ sent: decision, error: null }).run(
-          AnswerApproval.make({
-            threadId: ThreadId.make($.props.threadId),
-            approvalId: $.props.approvalId,
-            decision,
-            reason: $.model.reason ?? undefined,
-          }).pipe(
-            Command.match({
-              onSuccess: () => ApprovalMessage.Sent({ ok: true }),
-              onFailure: () => ApprovalMessage.Sent({ ok: false }),
-            }),
-          ),
-        ),
-      Sent: ($, { ok }) =>
-        ok ? $.model : $.evolve({ sent: null, error: "Could not send the answer." }),
+      ChangedOwn: ($, { text }) => $.evolve({ own: text }),
+      SentOwn: ($) =>
+        $.evolve({ sent: "deny", failed: false }).run(send($.props, "deny", $.model.own)),
+      Picked: ($, { index }) => {
+        const answer = answersOf(cardFor($.props))[index];
+
+        return answer === undefined
+          ? $.model
+          : $.evolve({ sent: answer.decision, failed: false }).run(send($.props, answer.decision));
+      },
+      Sent: ($, { ok }) => (ok ? $.model : $.evolve({ sent: null, failed: true })),
     },
     view: (h, model) => {
       const props = h.props;
       const done = props.done ?? model.sent;
       const plan = props.tool === PLAN_KEY;
-      const words = plan ? PLAN_WORDS : CALL_WORDS;
-      const always = ALWAYS_ASKED.includes(props.tool) ? null : words.always;
+      const card = cardFor(props);
+      const answers = answersOf(card);
+      const head = h.p.class("ask-question").children(card.question);
 
-      const label =
-        ALWAYS_ASKED_LABELS.get(props.tool) ??
-        Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ??
-        props.tool;
+      if (done !== null)
+        return h.div.class("ask closed").children(
+          head,
+          card.code === null ? null : h.code.class("ask-ran").children(card.code),
+          // The answer of a card with words of its own is the message under it.
+          props.card === null ? h.p.class("ask-ended").children(decisionText[done]) : null,
+        );
 
-      const card = h.div.class("mcp-input approval", done !== null && "closed");
+      return h.div
+        .class("ask")
+        .attr("role", "group")
+        .attr("aria-label", card.question)
+        .attr("tabindex", "-1")
+        .onMount(FocusQuestion())
+        .on(
+          "keydown",
+          ({ key }) => {
+            const index = pickedBy(key, answers.length);
 
-      const asking =
-        done !== null
-          ? card
-          : card
-              .attr("tabindex", "-1")
-              .onMount(FocusQuestion())
-              .on(
-                "keydown",
-                ({ key }) => {
-                  // Without an "allow in this chat", 2 has nothing to press.
-                  if (model.reason !== null || (key === "2" && always === null)) return undefined;
-
-                  return answerOf(key);
-                },
-                { preventDefault: true },
-              );
-
-      return asking.children(
-        h.div
-          .class("mcp-input-head")
-          .children(
-            icon(h, plan ? "report" : "lock", 15),
-            h.span.children(headOf(plan, label, done)),
-          ),
-        plan
-          ? Markdown.view(
-              h,
-              MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
-            ).class("prose approval-plan")
-          : done !== null
+            return index === null ? undefined : ApprovalMessage.Picked({ index });
+          },
+          { preventDefault: true },
+        )
+        .children(
+          head,
+          props.reason === null
             ? null
-            : grantAsked(props.tool, props.input) !== null
-              ? h.p.class("approval-text").children(grantAsked(props.tool, props.input))
-              : h.pre.class("approval-input").children(inputPreview(props.input)),
-        done !== null
-          ? null
-          : h.div.class("button-row end").children(
-              model.error === null
-                ? null
-                : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
-              ...(model.reason === null
-                ? [
-                    choice(h, words.deny, 3, "button-quiet", ApprovalMessage.ClickedDeny()),
-                    always === null
-                      ? null
-                      : choice(
-                          h,
-                          always,
-                          2,
-                          null,
-                          ApprovalMessage.Answered({ decision: "always" }),
-                        ),
-                    choice(
-                      h,
-                      words.once,
-                      1,
-                      "button-primary",
-                      ApprovalMessage.Answered({ decision: "once" }),
-                    ),
-                  ]
-                : [
-                    h.input
-                      .key("reason")
-                      .class("input approval-reason")
-                      .onMount(FocusField())
-                      .attr("placeholder", words.reason)
-                      .attr("aria-label", words.reason)
-                      .value(model.reason)
-                      .on("input", ({ value }) => ApprovalMessage.ChangedReason({ text: value }))
-                      .on(
-                        "keydown",
-                        ({ key, composing }) => {
-                          if (composing) return undefined;
-
-                          if (key === "Escape") return ApprovalMessage.CancelledDeny();
-
-                          return key === "Enter"
-                            ? ApprovalMessage.Answered({ decision: "deny" })
-                            : undefined;
-                        },
-                        { preventDefault: true },
-                      ),
-                    h.button
-                      .key("deny")
-                      .class("button button-primary")
-                      .attr("type", "button")
-                      .on("click", ApprovalMessage.Answered({ decision: "deny" }))
-                      .children(plan ? "Send" : "Deny"),
-                  ]),
-            ),
-      );
+            : h.p
+                .class("ask-stopped")
+                .children(
+                  icon(h, "failed", 15, 2),
+                  h.span.children(
+                    h.span.class("ask-stopped-by").children("Auto mode stopped this. "),
+                    props.reason,
+                  ),
+                ),
+          plan
+            ? Markdown.view(
+                h,
+                MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
+              ).class("prose approval-plan")
+            : null,
+          factRows(h, [...card.facts, ...grantFacts(props.tool, props.input)]),
+          card.code === null ? null : h.pre.class("approval-input").children(card.code),
+          card.link === null
+            ? null
+            : h.a
+                .class("ask-link")
+                .attr("href", card.link.url)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .children(card.link.label, icon(h, "external", 13)),
+          // A command shows already, with all that the call sets.
+          plan || (card.code !== null && card.covered)
+            ? null
+            : h.details
+                .class("ask-input")
+                .attr("open", card.covered ? undefined : "")
+                .children(
+                  h.summary.children("Exact input"),
+                  h.pre.class("approval-input").children(inputText(props.input)),
+                ),
+          choiceRows(
+            h,
+            answers.map(({ choice }) => choice),
+            (index) => ApprovalMessage.Picked({ index }),
+            {
+              hint: plan ? "Say what to change" : "No, do this instead",
+              text: model.own,
+              changed: (text) => ApprovalMessage.ChangedOwn({ text }),
+              send: ApprovalMessage.SentOwn(),
+            },
+          ),
+          model.failed
+            ? h.p
+                .class("ask-error bad")
+                .attr("role", "alert")
+                .children("Could not send the answer. Try again.")
+            : null,
+        );
     },
   })
   .pipe(Component.provide([AnswerApproval.layer]));

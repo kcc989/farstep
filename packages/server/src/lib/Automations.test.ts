@@ -63,8 +63,8 @@ const happened = (
   ...over,
 });
 
-/** A project with no presets, where each job runs at once. */
-const project = () => {
+/** A project with no presets, where each job runs at once. `threads`: how a thread is now. */
+const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map()) => {
   const stored = new Map<string, unknown>([["automations-ready", true]]);
   const jobs: Array<Job> = [];
   const started: Array<Work> = [];
@@ -100,7 +100,7 @@ const project = () => {
     kv,
     now: () => clock,
     newId: () => AutomationId.make(`auto_${(made += 1)}`),
-    thread: (id) => Effect.succeed(summaryOf(id)),
+    thread: (id) => Effect.succeed(summaryOf(id, threads.get(id))),
     isConversation: Effect.succeed(false),
     start: (work) =>
       Effect.gen(function* () {
@@ -125,6 +125,12 @@ const project = () => {
       }),
     later: (job) => Effect.sync(() => void jobs.push(job)),
     arm: (id, schedule) => Effect.sync(() => void armed.set(id, schedule?.cron ?? null)),
+    mcp: {
+      listen: () => Effect.succeed(null),
+      keep: () => Effect.void,
+      problems: Effect.succeed(new Map()),
+      adopt: Effect.succeed([]),
+    },
   });
 
   const add = async (draft: Partial<AutomationDraft>) => {
@@ -277,6 +283,36 @@ describe("automations", () => {
       runs: 4,
       on: Trigger.cases.Schedule.make({ cron: "0 9 * * *", timeZone: "UTC" }),
     });
+  });
+
+  it("has a routine once, and waits for the work of its last run", async () => {
+    const threads = new Map<string, Partial<ThreadSummary>>([["thr_1", { state: "Working" }]]);
+    const { automations, started } = project(threads);
+
+    const weekly = draftOf({
+      on: Trigger.cases.Schedule.make({ cron: "0 6 * * 2", timeZone: "UTC" }),
+    });
+
+    const turnOn = () => run(automations.save(null, weekly, "person", true, "dead-code"));
+
+    await turnOn();
+    await turnOn();
+
+    const [routine, ...others] = await run(automations.list);
+
+    expect(others).toEqual([]);
+
+    // SAFETY: the list has the routine that was just saved.
+    const { id } = routine as Automation;
+
+    await run(automations.tick(id));
+    await run(automations.tick(id));
+    expect(started).toHaveLength(1);
+    expect((await run(automations.runs(id)))[0]).toMatchObject({ outcome: "skipped" });
+
+    threads.set("thr_1", { state: "Resolved" });
+    await run(automations.tick(id));
+    expect(started).toHaveLength(2);
   });
 
   it("keeps the timer in step with a schedule", async () => {

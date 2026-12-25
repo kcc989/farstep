@@ -1,4 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
+import { inboxCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -15,11 +16,13 @@ import { Html } from "effect/ui/html";
 import { readDraft } from "../client/Drafts.ts";
 import {
   DeleteProject,
+  GetInbox,
   GetMe,
   ListCredentials,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
+import { UpdateLine } from "./DeploymentUpdate.ts";
 import { FocusField } from "./Focus.ts";
 import * as Session from "../client/Session.ts";
 import { AppRoute, Section } from "../routes.ts";
@@ -36,7 +39,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedChatMenu: {},
   /** The menu of the person signed in, at the foot of the sidebar. */
   ToggledUserMenu: {},
-  ClickedKeys: {},
   ClickedSignOut: {},
   ClickedPin: { id: Schema.String, pinned: Schema.Boolean },
   /** The icon and color of a project, in its menu. */
@@ -58,7 +60,6 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   Navigated: {},
   Collapsed: {},
   Searched: {},
-  AskedKeys: {},
 });
 
 const Navigation = Router.navigable(AppRoute);
@@ -90,6 +91,8 @@ const navRow = (
     readonly active: boolean;
     /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
+    /** How many things in it need the person. */
+    readonly count?: number;
   },
 ) =>
   h.a
@@ -102,6 +105,12 @@ const navRow = (
       h.span.class("side-icon").children(icon(h, options.glyph, 18)),
       h.span.class("side-label").children(options.label),
       options.fresh === true ? h.span.class("side-hint").children(NEW_KEYS) : null,
+      options.count === undefined || options.count === 0
+        ? null
+        : h.span
+            .class("side-count")
+            .attr("aria-label", `${options.count} need you`)
+            .children(String(options.count)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -297,18 +306,20 @@ const group = (h: H, label: string, rows: ReadonlyArray<View.Content<Msg, never>
         .children(h.div.class("side-group-label").children(label), ...rows);
 
 /** A page of the account's settings, from the menu of the person signed in. */
-const userMenuLink = (h: H, href: string, glyph: IconName, label: string, meta?: string) =>
+const userMenuLink = (
+  h: H,
+  href: string,
+  glyph: IconName,
+  label: string,
+  meta: View.Input<Msg, never> = null,
+) =>
   h.a
     .key(label)
     .class("msg-menu-item")
     .attr("role", "menuitem")
     .attr("href", href)
     .on("click", SidebarMessage.ClickedLink())
-    .children(
-      icon(h, glyph, 15),
-      h.span.class("side-label").children(label),
-      meta === undefined ? null : h.span.class("side-meta signal").children(meta),
-    );
+    .children(icon(h, glyph, 15), h.span.class("side-label").children(label), meta);
 
 /** Everything that belongs to the person and not to one project. */
 const userMenu = (h: H, email: string, renewals: number) =>
@@ -323,20 +334,16 @@ const userMenu = (h: H, email: string, renewals: number) =>
         renewals === 0 ? AppRoute.General.href() : AppRoute.Models.href(),
         "gear",
         "Settings",
-        renewals === 0 ? undefined : `${renewals} to renew`,
+        renewals === 0 ? null : h.span.class("side-meta signal").children(`${renewals} to renew`),
       ),
-      userMenuLink(h, AppRoute.Plugins.href(), "plug", "Plugins"),
       userMenuLink(h, AppRoute.Usage.href(), "chart", "Usage"),
-      h.button
-        .class("msg-menu-item")
-        .attr("type", "button")
-        .attr("role", "menuitem")
-        .on("click", SidebarMessage.ClickedKeys())
-        .children(
-          icon(h, "menu", 15),
-          h.span.class("side-label").children("Keyboard shortcuts"),
-          h.span.class("side-meta").children(KEYS_KEYS),
-        ),
+      userMenuLink(
+        h,
+        AppRoute.Shortcuts.href(),
+        "keyboard",
+        "Keyboard shortcuts",
+        h.span.class("side-meta").children(KEYS_KEYS),
+      ),
       h.div.class("user-menu-line").attr("role", "separator"),
       menuItem(h, "logOut", "Sign out", SidebarMessage.ClickedSignOut()),
     );
@@ -362,6 +369,7 @@ export const SidebarNoDeps = Html.component({
   events: SidebarEvents,
   queries: {
     projects: { query: ListProjects, args: () => ({}) },
+    inbox: { query: GetInbox, args: () => ({}) },
     me: { query: GetMe, args: () => ({}) },
     credentials: { query: ListCredentials, args: () => ({}) },
   },
@@ -384,7 +392,6 @@ export const SidebarNoDeps = Html.component({
       }),
     ClosedChatMenu: ($) => $.evolve({ chatMenu: null, confirmDelete: false }),
     ToggledUserMenu: ($) => $.evolve({ userMenu: (open) => !open, chatMenu: null }),
-    ClickedKeys: ($) => $.evolve({ userMenu: false }).emit(SidebarEvents.AskedKeys()),
     ClickedSignOut: ($) =>
       $.evolve({ userMenu: false }).run(Session.SignOut.make().pipe(Command.asNoop)),
     ClickedPin: ($, { id, pinned }) =>
@@ -551,10 +558,23 @@ export const SidebarNoDeps = Html.component({
             h.span.class("side-hint").children(`${MOD}K`),
           ),
         navRow(h, {
+          href: AppRoute.Inbox.href(),
+          label: "Inbox",
+          glyph: "inbox",
+          active: section === "inbox",
+          count: inboxCount(AsyncResult.getOrElse(h.queries.inbox, () => null)?.items ?? []),
+        }),
+        navRow(h, {
           href: AppRoute.Projects.href(),
           label: "Projects",
           glyph: "projects",
           active: section === "projects" || section === "newProject",
+        }),
+        navRow(h, {
+          href: AppRoute.Plugins.href(),
+          label: "Plugins",
+          glyph: "plug",
+          active: section === "plugins" && h.props.projectId === null,
         }),
       ),
       h.nav
@@ -575,6 +595,10 @@ export const SidebarNoDeps = Html.component({
             ? null
             : h.div.class("side-error").attr("role", "alert").children(model.error),
         ),
+      UpdateLine(h, {
+        key: "update",
+        onEmit: { Navigated: () => SidebarMessage.ClickedLink() },
+      }),
       account,
     );
   },
@@ -585,6 +609,7 @@ export const Sidebar = SidebarNoDeps.pipe(
     UpdateProject.layer,
     DeleteProject.layer,
     ListProjects.layer,
+    GetInbox.layer,
     ListCredentials.layer,
     GetMe.layer,
   ]),

@@ -4,14 +4,15 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Git from "./Git.ts";
+import * as McpServer from "./McpServer.ts";
 import * as Memory from "./Memory.ts";
+import * as RareTools from "./RareTools.ts";
 import type * as MemoryRepo from "./MemoryRepo.ts";
 
 /**
  * The built-in `memory` MCP server. Every thread reaches it like any MCP server
  * (Mode A through the gateway loopback, Mode B at mcp.farstep.internal/memory), so
  * agents read and change memory on demand instead of only through the prompt.
- * It speaks the stateless JSON form of MCP's streamable HTTP transport.
  */
 
 /** Who is calling: the thread behind the MCP request. */
@@ -147,13 +148,8 @@ const Args = Schema.Struct({
 
 type Args = typeof Args.Type;
 
-interface ToolResult {
-  readonly text: string;
-  readonly isError: boolean;
-}
-
-const ok = (text: string): ToolResult => ({ text, isError: false });
-const fail = (text: string): ToolResult => ({ text, isError: true });
+const ok = (text: string): McpServer.ToolResult => ({ text, isError: false });
+const fail = (text: string): McpServer.ToolResult => ({ text, isError: true });
 
 const SEARCH_LIMIT = 40;
 
@@ -319,15 +315,8 @@ const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefin
   });
 
 /** A tools/call request: the tool's name and its arguments as the model wrote them. */
-export const ToolCall = Schema.Struct({
-  name: Schema.String,
-  arguments: Schema.optional(Schema.Unknown),
-});
-
-export type ToolCall = typeof ToolCall.Type;
-
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, call: ToolCall) =>
+export const callTool = (deps: Deps, call: McpServer.ToolCall) =>
   Effect.gen(function* () {
     const name = call.name;
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
@@ -394,93 +383,14 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     return fail(`No tool named ${name}.`);
   }).pipe(Effect.catch((error) => Effect.succeed(fail(`Memory is unavailable: ${error.message}`))));
 
-export const Request = Schema.Struct({
-  jsonrpc: Schema.optional(Schema.String),
-  id: Schema.optional(Schema.Union([Schema.String, Schema.Number, Schema.Null])),
-  method: Schema.String,
-  params: Schema.optional(
-    Schema.Struct({
-      name: Schema.optional(Schema.String),
-      arguments: Schema.optional(Schema.Unknown),
-      protocolVersion: Schema.optional(Schema.String),
-    }),
-  ),
-});
-
-export type Request = typeof Request.Type;
-
-/** A POSTed body: one message or a batch. Parse it with this before calling handle. */
-export const Body = Schema.Union([Request, Schema.Array(Request)]);
-
-export type Body = typeof Body.Type;
-
-type Response = { readonly jsonrpc: "2.0"; readonly id: string | number | null } & (
-  | { readonly result: object }
-  | { readonly error: { readonly code: number; readonly message: string } }
-);
-
-const PROTOCOL = "2025-06-18";
-
-/** The answer to a body that is not JSON-RPC. */
-export const invalidRequest: Response = {
-  jsonrpc: "2.0",
-  id: null,
-  error: { code: -32600, message: "Invalid request" },
-};
-
-/** Answer one JSON-RPC message; null for a notification, which gets no answer. */
-const answer = (deps: Deps, request: Request) =>
-  Effect.gen(function* () {
-    const id = request.id ?? null;
-
-    if (request.id === undefined) return null;
-
-    if (request.method === "initialize")
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? PROTOCOL,
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-memory", version: "1.0.0" },
-          instructions: "General and project memory. View before a task; save lasting facts.",
-        },
-      } satisfies Response;
-
-    if (request.method === "ping") return { jsonrpc: "2.0", id, result: {} } satisfies Response;
-
-    if (request.method === "tools/list")
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } } satisfies Response;
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool(deps, {
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      } satisfies Response;
-    }
-
-    return {
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    } satisfies Response;
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (deps: Deps, body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(deps, body);
-
-    const answers = yield* Effect.forEach(body, (message) => answer(deps, message));
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (deps: Deps, body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-memory",
+      instructions: "General and project memory. View before a task; save lasting facts.",
+      tools: Effect.sync(() => RareTools.marked(Memory.MEMORY_SERVER, TOOLS, "chat")),
+      call: (call) => callTool(deps, call),
+    },
+    body,
+  );

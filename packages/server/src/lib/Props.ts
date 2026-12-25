@@ -112,19 +112,32 @@ export const UpcallBody = Schema.TaggedUnion({
   MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },
   /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
   CommitChecks: { repository: Schema.String, sha: Schema.String },
-  /** A try to merge a change ended. `ticket` is null when a person pressed Merge. */
+  /** The next free number for a change stored in Farstep; the answer is the number. */
+  ChangeNumber: {},
+  /** A try to merge a change ended. */
   MergeEnded: {
     threadId: ThreadId,
     repository: Schema.String,
-    ticket: Schema.NullOr(Schema.String),
+    ticket: Schema.String,
     head: Schema.String,
     result: MergeResult,
   },
-  /** The project chat finished with a message: its routes are compared with System One's. */
-  Routed: {
+  /**
+   * A person wrote to the project chat: System One looks where the message goes. With `on` the
+   * message goes there, and the answer's text says where. Empty: the project chat decides.
+   */
+  Route: {
     threadId: Schema.String,
     requestId: Schema.String,
     message: Schema.String,
+    before: Schema.Array(
+      Schema.Struct({ from: Schema.Literals(["person", "project chat"]), text: Schema.String }),
+    ),
+  },
+  /** The project chat is done with a message. */
+  Routed: {
+    threadId: Schema.String,
+    requestId: Schema.String,
   },
   /** A thread sent a message to another thread of its project. */
   Relay: {

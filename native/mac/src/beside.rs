@@ -15,6 +15,7 @@ pub const ROOM: f32 = 1100.0;
 /// After two states changed places: gives back to `s` what belongs to the app and not to a page.
 pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.drafts, &mut other.drafts);
+    std::mem::swap(&mut s.first, &mut other.first);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
     std::mem::swap(&mut s.connect, &mut other.connect);
     std::mem::swap(&mut s.browser_sign_in, &mut other.browser_sign_in);
@@ -23,6 +24,10 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.update, &mut other.update);
     std::mem::swap(&mut s.layer, &mut other.layer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
+    std::mem::swap(&mut s.model_menu, &mut other.model_menu);
+    std::mem::swap(&mut s.select, &mut other.select);
+    std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
+    std::mem::swap(&mut s.alone, &mut other.alone);
     (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
@@ -56,8 +61,19 @@ pub fn point(s: &mut State, right: bool) {
 
 /// Puts the side under the pointer in use, unless something of the other side is open over the app.
 pub fn follow(s: &mut State) {
-    if s.layer.is_none() && s.share.is_none() && !s.tools_open && !s.usage_open {
+    let menu = s.model_menu.is_some() || s.select.is_some() || s.thread_menu.is_some();
+    if s.layer.is_none() && !menu && s.share.is_none() && !s.tools_open && !s.usage_open {
         turn(s, s.pointer);
+    }
+}
+
+/// Files from another app are dragged over the window, or no more.
+pub fn files_near(s: &mut State, near: bool) {
+    // Under a layer no message box takes them.
+    let near = near && s.layer.is_none();
+    (s.files_near, s.files_over) = (near, false);
+    if let Some(other) = s.beside.as_deref_mut() {
+        (other.files_near, other.files_over) = (near, false);
     }
 }
 
@@ -106,6 +122,15 @@ pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: Str
     }
 }
 
+/// `open_thread`, with the thread's changes open beside its chat.
+pub fn open_changes(s: &mut State, room: bool, project_id: String, thread_id: String) {
+    open_thread(s, room, project_id, thread_id.clone());
+    on_side(s, room, |s| {
+        s.changes_of = Some(thread_id);
+        crate::review::open_asked(s);
+    });
+}
+
 /// Shows the thread on the right side as the whole page.
 pub fn expand(s: &mut State) {
     let route = s.side(true).route.clone();
@@ -117,6 +142,9 @@ pub fn expand(s: &mut State) {
 pub fn close(s: &mut State) {
     turn(s, false);
     s.pointer = false;
+    s.model_menu = None;
+    s.select = None;
+    s.thread_menu = None;
     if let Some(mut other) = s.beside.take() {
         // Its loader and its stream stop at their next event.
         other.live.generation.fetch_add(1, Ordering::SeqCst);
@@ -125,10 +153,19 @@ pub fn close(s: &mut State) {
     }
 }
 
-/// The page goes to `route`: a second thread stays only beside another chat (`besideFits`).
+/// Whether a thread can stay beside the page `route`: the inbox, which is of all projects, or
+/// another chat of the thread's own project (`besideFits`).
+fn fits(route: &Route, thread: &Route) -> bool {
+    match route {
+        Route::Inbox => true,
+        Route::Thread(..) | Route::Project(_) => route.project_id() == thread.project_id() && route != thread,
+        _ => false,
+    }
+}
+
+/// The page goes to `route`: a second thread that does not belong there closes.
 pub fn page_goes(s: &mut State, route: &Route) {
-    let fits = matches!(route, Route::Thread(..) | Route::Project(_));
-    if !s.right && s.beside.as_ref().is_some_and(|other| !fits || other.route == *route) {
+    if !s.right && s.beside.as_ref().is_some_and(|other| !fits(route, &other.route)) {
         close(s);
     }
 }
@@ -150,8 +187,17 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{on_side, turn};
+    use super::{fits, on_side, turn};
     use crate::app::{Route, State};
+
+    #[test]
+    fn a_thread_stays_beside_its_own_project_only() {
+        let thread = |project: &str, id: &str| Route::Thread(project.into(), id.into());
+        let open = thread("a", "1");
+        assert!([Route::Inbox, Route::Project("a".into()), thread("a", "2")].iter().all(|page| fits(page, &open)));
+        let others = [Route::Home, Route::Project("b".into()), thread("b", "2"), open.clone()];
+        assert!(!others.iter().any(|page| fits(page, &open)));
+    }
 
     #[test]
     fn a_turn_keeps_what_belongs_to_the_app() {

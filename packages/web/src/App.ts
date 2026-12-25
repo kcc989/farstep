@@ -1,6 +1,7 @@
-import { NoteTimeZone } from "./client/Rpc.ts";
+import { ListProjects, NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
@@ -15,22 +16,25 @@ import {
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
-import { NewProjectDialog } from "./components/NewProject.ts";
-import { ArtifactPage } from "./components/Artifact.ts";
-import { ChecksPage } from "./components/Checks.ts";
-import { PluginsPage } from "./components/Plugins.ts";
-import { RunsPage } from "./components/Runs.ts";
-import { UsagePage } from "./components/Usage.ts";
+import { InboxPage } from "./components/Inbox.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
-import { KeysSheet } from "./components/Keys.ts";
-import { AccountSettingsWindow } from "./components/AccountSettings.ts";
-import { ProjectSettingsWindow } from "./components/SettingsWindow.ts";
+import {
+  ThreadPage,
+  ArtifactPage,
+  ChecksPage,
+  PluginsPage,
+  RunsPage,
+  SharedPage,
+  WelcomePage,
+  NewProjectDialog,
+  AccountSettingsWindow,
+  ProjectSettingsWindow,
+  untilLoaded,
+  untilOpened,
+} from "./components/Lazy.ts";
 import { Sidebar } from "./components/Sidebar.ts";
-import { SharedPage } from "./components/Shared.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
-import { ThreadPage } from "./components/ThreadPage.ts";
-import { WelcomePage } from "./components/Welcome.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { resizer } from "./ui/Resizer.ts";
 import { icon, mark } from "./ui/Icons.ts";
@@ -54,11 +58,17 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledCollapsed: {},
   OpenedSearch: {},
   ClosedWindow: {},
-  LeftWindow: {},
+  Navigated: {},
   ClosedSearch: {},
   ToggledKeys: {},
-  OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  OpenedBeside: {
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** Its changes open with it. */
+    changes: Schema.optionalKey(Schema.Boolean),
+  },
   ClosedBeside: {},
+  DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
@@ -87,15 +97,27 @@ const loadSignIn = LoadSignIn.make().pipe(
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
-/** The pages with a chat: another thread can stand beside them. */
-const besideFits = (route: AppRoute) =>
-  AppRoute.guards.Thread(route) || AppRoute.guards.Project(route) || AppRoute.guards.Chat(route);
+/**
+ * A thread stands beside the inbox, which is of all projects, or beside a chat of its own project
+ * that is not the thread itself.
+ */
+const besideFits = (
+  route: AppRoute,
+  beside: { readonly projectId: string; readonly threadId: string },
+) =>
+  AppRoute.guards.Inbox(route) ||
+  (AppRoute.guards.Project(route) && route.params.projectId === beside.projectId) ||
+  (AppRoute.guards.Thread(route) &&
+    route.params.projectId === beside.projectId &&
+    route.params.threadId !== beside.threadId);
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
   what: typeof Pressed.Type,
   key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
 ) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
+
+const Navigation = Router.navigable(AppRoute);
 
 const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
 
@@ -130,9 +152,14 @@ export const App = Html.component({
     collapsed: Schema.Boolean,
     search: Schema.Boolean,
     /** A second thread, shown beside the page. */
-    beside: Schema.NullOr(Schema.Struct({ projectId: Schema.String, threadId: Schema.String })),
-    /** The list of keyboard shortcuts is open. */
-    keys: Schema.Boolean,
+    beside: Schema.NullOr(
+      Schema.Struct({
+        projectId: Schema.String,
+        threadId: Schema.String,
+        /** When the person asked for its changes: each time opens them again. Null: only the chat. */
+        changesAt: Schema.NullOr(Schema.Number),
+      }),
+    ),
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
@@ -150,6 +177,11 @@ export const App = Html.component({
       query: NotificationFeed,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
     },
+    // On a phone the sidebar is closed, so its button says that something waits.
+    projects: {
+      query: ListProjects,
+      args: ({ model }) => (model.session === "ready" ? {} : undefined),
+    },
   },
 })
   .make({
@@ -162,7 +194,6 @@ export const App = Html.component({
         collapsed: false,
         search: false,
         beside: null,
-        keys: false,
         token: "",
         tokenError: null,
         server: apiUrl(),
@@ -181,10 +212,7 @@ export const App = Html.component({
         if (isWindow(route)) return $.evolve({ route, drawer: false, search: false });
 
         // The page now shows the thread that was beside it, or is no place for one.
-        const keeps =
-          beside !== null &&
-          besideFits(route) &&
-          !(AppRoute.guards.Thread(route) && route.params.threadId === beside.threadId);
+        const keeps = beside !== null && besideFits(route, beside);
 
         const next = $.evolve({
           route,
@@ -203,17 +231,36 @@ export const App = Html.component({
       OpenedBeside: ($, beside) =>
         $.evolve({
           drawer: false,
-          beside: { projectId: beside.projectId, threadId: beside.threadId },
+          beside: {
+            projectId: beside.projectId,
+            threadId: beside.threadId,
+            changesAt: beside.changes === true ? Date.now() : null,
+          },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
-      ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
+      DeletedThread: ($, { threadId }) =>
+        $.evolve({ beside: (beside) => (beside?.threadId === threadId ? null : beside) }),
+      ToggledKeys: ($) => {
+        const { route, shown } = $.model;
+        const next = $.evolve({ search: false });
+        const navigated = Command.map(() => AppMessage.Navigated());
+
+        if (AppRoute.guards.Shortcuts(route))
+          return next.run(Router.replace(AppRoute, shown).pipe(navigated));
+
+        if (accountSettingsOf(route) !== null)
+          return next.run(Navigation.Shortcuts.replace({}).pipe(navigated));
+
+        // Another window can hold a form that is not saved: it stays.
+        return isWindow(route) ? $.model : next.run(Navigation.Shortcuts.push({}).pipe(navigated));
+      },
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
       // Back to the page under the window. Opened by its address, there is none in the history.
       ClosedWindow: ($) =>
         $.run(
-          Router.replace(AppRoute, $.model.shown).pipe(Command.map(() => AppMessage.LeftWindow())),
+          Router.replace(AppRoute, $.model.shown).pipe(Command.map(() => AppMessage.Navigated())),
         ),
-      LeftWindow: ($) => $.model,
+      Navigated: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice }) => {
@@ -317,6 +364,7 @@ export const App = Html.component({
     view: (h, model) => {
       if (AppRoute.guards.Shared(model.route))
         return SharedPage(h, {
+          fallback: untilLoaded(h),
           key: `s-${model.route.params.token}`,
           props: { token: model.route.params.token },
         });
@@ -528,10 +576,21 @@ export const App = Html.component({
       const place = pluginsOf(model.shown);
 
       const plugins = () =>
-        place === null ? null : PluginsPage(h, { key: "plugins", props: place });
+        place === null
+          ? null
+          : PluginsPage(h, { fallback: untilLoaded(h), key: "plugins", props: place });
 
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
+        Inbox: () =>
+          InboxPage(h, {
+            key: "inbox",
+            props: { threadId: model.beside?.threadId ?? null },
+            onEmit: {
+              Beside: ({ changes, projectId, threadId }) =>
+                AppMessage.OpenedBeside({ projectId, threadId, changes }),
+            },
+          }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
@@ -553,7 +612,7 @@ export const App = Html.component({
         Automations: () => null,
         Schedules: () => null,
         SignInOn: () => null,
-        Welcome: () => WelcomePage(h, { key: "welcome" }),
+        Welcome: () => WelcomePage(h, { fallback: untilLoaded(h), key: "welcome" }),
         Settings: () => null,
         General: () => null,
         Tools: () => null,
@@ -566,15 +625,23 @@ export const App = Html.component({
         Controls: () => null,
         Preferences: () => null,
         Models: () => null,
-        Usage: () => UsagePage(h, { key: "usage" }),
-        Runs: () => RunsPage(h, { key: "runs", props: { projectId: null, threadId: null } }),
+        Usage: () => null,
+        Shortcuts: () => null,
+        Runs: () =>
+          RunsPage(h, {
+            fallback: untilLoaded(h),
+            key: "runs",
+            props: { projectId: null, threadId: null },
+          }),
         ThreadRuns: ({ params }) =>
           RunsPage(h, {
+            fallback: untilLoaded(h),
             key: `runs-${params.threadId}`,
             props: { projectId: params.projectId, threadId: params.threadId },
           }),
         Checks: ({ params }) =>
           ChecksPage(h, {
+            fallback: untilLoaded(h),
             key: `checks-${params.projectId}-${params.repository}`,
             props: { projectId: params.projectId, repository: params.repository },
           }),
@@ -586,15 +653,18 @@ export const App = Html.component({
             props: { projectId: params.projectId },
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
             },
           }),
         Thread: ({ params }) =>
           ThreadPage(h, {
+            fallback: untilLoaded(h),
             key: `t-${params.threadId}`,
             props: { projectId: params.projectId, threadId: ThreadId.make(params.threadId) },
           }),
         Artifact: ({ params }) =>
           ArtifactPage(h, {
+            fallback: untilLoaded(h),
             key: `a-${params.projectId}-${params.artifactId}`,
             props: { projectId: params.projectId, artifactId: params.artifactId },
           }),
@@ -608,6 +678,10 @@ export const App = Html.component({
             ),
       });
 
+      const waits = AsyncResult.getOrElse(h.queries.projects, () => []).some(
+        (project) => project.state === "WaitingOnYou",
+      );
+
       return h.div
         .class(
           "shell",
@@ -620,10 +694,10 @@ export const App = Html.component({
           h.header.class("topbar").children(
             h.button
               .class("icon-button")
-              .attr("aria-label", "Open menu")
+              .attr("aria-label", waits ? "Open menu. Something needs you" : "Open menu")
               .attr("aria-expanded", model.drawer ? "true" : "false")
               .on("click", AppMessage.ToggledDrawer())
-              .children(icon(h, "menu", 18)),
+              .children(icon(h, "menu", 18), waits ? h.span.class("dot-signal") : null),
             h.a.class("topbar-brand").attr("href", AppRoute.Home.href()).children("Farstep"),
             h.a
               .class("icon-button topbar-new")
@@ -639,7 +713,6 @@ export const App = Html.component({
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
                 Searched: () => AppMessage.OpenedSearch(),
-                AskedKeys: () => AppMessage.ToggledKeys(),
               },
             }),
           ),
@@ -669,17 +742,20 @@ export const App = Html.component({
                       .on("click", AppMessage.ClosedBeside())
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
-                      key: `beside-${model.beside.threadId}`,
+                      fallback: untilLoaded(h),
+                      key: `beside-${model.beside.threadId}-${model.beside.changesAt ?? ""}`,
                       props: {
                         projectId: model.beside.projectId,
                         threadId: ThreadId.make(model.beside.threadId),
                         beside: true,
+                        changes: model.beside.changesAt !== null,
                       },
                     }),
                   ),
           ),
           isNewProject(model.route)
             ? NewProjectDialog(h, {
+                fallback: untilOpened(h),
                 key: "new-project",
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
               })
@@ -687,6 +763,7 @@ export const App = Html.component({
           settings === null
             ? null
             : ProjectSettingsWindow(h, {
+                fallback: untilOpened(h),
                 key: `settings-${settings.projectId}`,
                 props: settings,
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
@@ -694,6 +771,7 @@ export const App = Html.component({
           accountSettings === null
             ? null
             : AccountSettingsWindow(h, {
+                fallback: untilOpened(h),
                 key: "account-settings",
                 props: accountSettings,
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
@@ -703,13 +781,6 @@ export const App = Html.component({
                 key: "search",
                 props: { projectId: focus.projectId },
                 onEmit: { Closed: () => AppMessage.ClosedSearch() },
-              })
-            : null,
-          model.keys
-            ? KeysSheet(h, {
-                key: "keys",
-                props: {},
-                onEmit: { Closed: () => AppMessage.ToggledKeys() },
               })
             : null,
         );
@@ -725,5 +796,6 @@ export const App = Html.component({
       UseToken.layer,
       NotificationFeed.layer,
       NoteTimeZone.layer,
+      ListProjects.layer,
     ]),
   );

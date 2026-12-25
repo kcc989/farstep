@@ -91,7 +91,7 @@ const daysBack = () =>
     new Date(Date.now() - (USAGE_DAYS - 1 - index) * 86_400_000).toISOString().slice(0, 10),
   );
 
-/** Settings > Account > Usage: tokens and cost by day, project and model. */
+/** Settings > Usage: tokens and cost by day, project and model. */
 export const UsagePage = Html.component({
   name: "UsagePage",
   model: Schema.Struct({ refreshing: Schema.Boolean }),

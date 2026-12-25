@@ -12,7 +12,7 @@ description: What projects, threads, workspaces and environments are, and what h
 | **Project chat** | The chat you use to give a project work. Its agent, the orchestrator, answers small questions and starts threads for the rest. |
 | **Thread**       | One piece of work. It has its own conversation, branch and workspace.                                                          |
 | **Workspace**    | The files a thread works on, with a git checkout of the project's repositories.                                                |
-| **Container**    | The temporary machine that runs a workspace. It stops after 15 minutes with no use and starts again when you come back.        |
+| **Container**    | The temporary machine that runs a workspace. It stops after 5 minutes with no use and starts again when you come back.         |
 | **Environment**  | The template for a project's containers: setup script, variables, network access and secrets.                                  |
 
 ## What happens to a message
@@ -40,7 +40,9 @@ You can write to any thread directly. You do not have to go through the project 
 
 Farstep keeps the conversation, the queue and the state of each thread on the server. A thread commits and pushes its work after each turn.
 
-If a container stops in the middle of a task, the thread starts a new one, gets its files back and continues. The conversation shows "Resumed after the container stopped."
+If a container stops in the middle of a task, the thread starts a new one, gets its files back and continues. The conversation shows "The workspace restarted, and the agent went on with its work."
+
+If a turn fails, the thread says what happened and what you can do. Open **Details** for the technical text. Press **Try again** to give the same message to the agent again.
 
 If a sign-in fails, the thread waits. It continues where it stopped after you sign in again.
 

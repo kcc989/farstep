@@ -7,7 +7,7 @@ use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, co
 use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, spinner, staged_files};
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
-    stage_files, start_voice, stop_thread,
+    start_voice, stop_thread,
 };
 use crate::beside::on_side;
 use crate::generated::contract::{ContextUsage, ThreadKind, ThreadState};
@@ -52,7 +52,7 @@ fn context_of(s: &State) -> Option<&ContextUsage> {
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
 fn send_button(p: &Palette, enabled: bool) -> El {
     let (fill, ink) = if enabled { (p.primary.c(), p.on_primary.c()) } else { (p.track.c(), p.ink3.c()) };
-    el().size(32.0, 32.0).radius(999.0).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
+    el().size(32.0, 32.0).radius(tokens::RADIUS_PILL).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
 }
 
 /// Whether the open thread has a workspace, where `!` runs a command.
@@ -182,9 +182,9 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let meter = el()
         .w_full()
         .h(6.0)
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .fill(p.track.c())
-        .child(el().w((248.0 * share) as f32).h(6.0).radius(999.0).fill(p.ink3.c()));
+        .child(el().w((248.0 * share) as f32).h(6.0).radius(tokens::RADIUS_PILL).fill(p.ink3.c()));
     let mut compact = button(p, "Compact", false, 32.0).w_full().mt(4.0).key("usage-compact");
     compact = if context.is_some() {
         compact.on_press(|s: &mut State| {
@@ -217,15 +217,21 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
-pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
+fn almost_full(s: &State, p: &Palette) -> Option<El> {
     context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
-    let style = sans(13.0, 19.5, 400.0);
+    let style = sans(tokens::TYPE_META, 18.75, 400.0);
     Some(
-        row().w_full().mb(8.0).px(18.0).gap(4.0).child(label("Context is almost full.", style, p.ink3.c())).child(
-            super::parts::underlined("Compact now", style, p.signal.c())
-                .key("compact-now")
-                .on_press(|s: &mut State| send_text(s, "/compact".into(), Vec::new())),
-        ),
+        row()
+            .pl(8.0)
+            .gap(4.0)
+            .shrink()
+            .min_w(0.0)
+            .child(label("Context is almost full.", style, p.ink3.c()).shrink().truncate())
+            .child(
+                super::parts::underlined("Compact now", style, p.signal.c())
+                    .key("compact-now")
+                    .on_press(|s: &mut State| send_text(s, "/compact".into(), Vec::new())),
+            ),
     )
 }
 
@@ -233,18 +239,24 @@ pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
 fn foot(s: &State, p: &Palette) -> El {
     let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
     if let Some(reason) = &s.send_error {
-        foot = foot.child(label(reason.as_str(), sans(12.5, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate());
+        foot = foot.child(
+            label(reason.as_str(), sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate(),
+        );
     }
     let typed = s.draft.text.trim_start();
-    if s.send_error.is_none() && has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![") {
+    let in_shell = has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![");
+    if s.send_error.is_none() && !in_shell {
+        foot = foot.children(almost_full(s, p));
+    }
+    if s.send_error.is_none() && in_shell {
         let hint = "Runs in the workspace. The agent sees the output.";
-        foot = foot.child(label(hint, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
+        foot = foot.child(label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
     }
     foot = foot.child(el().grow(1.0));
     if s.route == Route::Home {
         return foot.child(home_model_picker(s, p));
     }
-    if s.data.thread.is_none() {
+    if s.data.thread.is_none() && !crate::first::waits(s) {
         return foot;
     }
     foot.child(model_picker(s, p)).child(usage_ring(s, p))
@@ -254,7 +266,7 @@ fn foot(s: &State, p: &Palette) -> El {
 fn mic(p: &Palette) -> El {
     el().size(32.0, 32.0)
         .center()
-        .radius(999.0)
+        .radius(tokens::RADIUS_PILL)
         .hover_fill(p.sunken.c())
         .child(icon(&icons::MIC, 16.0, p.ink3.c()))
         .key("voice-mic")
@@ -303,7 +315,7 @@ fn voice_bar(s: &State, p: &Palette) -> El {
         el().size(32.0, 32.0).center().child(spinner(16.0, p, p.ink3.c()))
     } else {
         el().size(32.0, 32.0)
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .fill(p.ink.c())
             .center()
             .child(icon(&icons::CHECK_W24, 16.0, p.sheet.c()))
@@ -321,12 +333,34 @@ fn voice_bar(s: &State, p: &Palette) -> El {
         .child(act)
 }
 
+/// `.drop-hint`: while files are dragged over the window, the message box says that they go here.
+fn drop_hint(s: &State, p: &Palette) -> Option<El> {
+    let over = s.files_over;
+    if !over && !s.files_near {
+        return None;
+    }
+    let (text, ink) =
+        if over { ("Drop to add to your message", p.ink.c()) } else { ("Drop files here to add them", p.ink2.c()) };
+    let hint = row()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .gap(8.0)
+        .radius(tokens::RADIUS_COMPOSER)
+        .child(icon(&icons::PLUS_W2, 16.0, ink))
+        .child(label(text, sans(14.0, 16.0, 500.0), ink));
+    Some(if over {
+        hint.fill(p.sunken.c()).border(2.0, p.ink.c())
+    } else {
+        hint.fill(p.raised.c()).border(2.0, p.ink3.c()).border_dash(6.0, 5.0)
+    })
+}
+
 /// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let suggestion = crate::layer::suggested(s);
     let placeholder = suggestion.unwrap_or(placeholder);
     let right = s.right;
-    let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
+    let input = text_input(&s.draft, sans(tokens::TYPE_PROSE, 23.25, 400.0))
         .key(s.at("composer"))
         .label(placeholder)
         .grow(1.0)
@@ -347,7 +381,13 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let act = if working && empty {
         let square = el().size(11.0, 11.0).radius(2.5).fill(p.sheet.c());
-        el().size(32.0, 32.0).radius(999.0).fill(p.ink.c()).center().child(square).key("stop").on_press(stop_thread)
+        el().size(32.0, 32.0)
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.ink.c())
+            .center()
+            .child(square)
+            .key("stop")
+            .on_press(stop_thread)
     } else {
         send_button(p, !empty).key("send").on_press(|s: &mut State| send(s))
     };
@@ -356,9 +396,9 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .px(7.0)
             .mb(4.0)
             .center()
-            .radius(6.0)
+            .radius(tokens::RADIUS_SMALL)
             .fill(p.sunken.c())
-            .child(label("Tab", sans(11.5, 14.0, 500.0), p.ink3.c()))
+            .child(label("Tab", sans(tokens::TYPE_MICRO, 14.0, 500.0), p.ink3.c()))
             .key("suggested")
             .on_press(|s: &mut State, tx: &mut Tx| {
                 crate::layer::take_suggestion(s, tx);
@@ -385,16 +425,13 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .gap(10.0)
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
-            // A drag from another app sends no hover, so the side in use may be the other one.
-            .on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
-                on_side(s, right, |s| stage_files(s, paths));
-            })
             .children(super::slash::view(s, p))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
-            .child(line.key("composer-line")),
+            .child(line.key("composer-line"))
+            .children(drop_hint(s, p)),
         p.composer,
     )
     .key(s.at("composer-box"));
-    col().w_full().children(almost_full(s, p)).child(card).child(foot(s, p))
+    col().w_full().child(card).child(foot(s, p))
 }

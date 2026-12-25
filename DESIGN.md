@@ -1,0 +1,379 @@
+---
+name: Farstep
+description: A quiet gray workspace for coding agents, where color says only what needs you.
+colors:
+  forest: "#2F8A57"
+  signal: "#2350E6"
+  signal-dark: "#7C9BFF"
+  notice: "#2F62D9"
+  danger: "#C93A27"
+  danger-dark: "#F0705E"
+  canvas: "#F3F5F3"
+  canvas-dark: "#131413"
+  side: "#F3F5F3"
+  side-dark: "#232524"
+  sheet: "#FFFFFF"
+  sheet-dark: "#181918"
+  raised: "#FFFFFF"
+  raised-dark: "#222423"
+  sunken: "#F7FAF8"
+  sunken-dark: "#121312"
+  bubble: "#EFF1EF"
+  bubble-dark: "#2A2C2A"
+  line: "#E6E8E7"
+  line-dark: "#292B2A"
+  track: "#E1E4E2"
+  track-dark: "#323432"
+  ink: "#171716"
+  ink-dark: "#EDEDEA"
+  prose: "#25251F"
+  prose-dark: "#E2E2DD"
+  ink-2: "#55554F"
+  ink-2-dark: "#B0B0AA"
+  ink-3: "#73736E"
+  ink-3-dark: "#86867F"
+  on-ink: "#FFFFFF"
+  on-ink-dark: "#171716"
+  code-keyword: "#7A3E9D"
+  code-keyword-dark: "#C9A3E6"
+  code-string: "#3D6B3A"
+  code-string-dark: "#A3C99B"
+  code-number: "#8A5A00"
+  code-number-dark: "#DCB878"
+  hue-gray: "#66665F"
+  hue-gray-dark: "#A5A59E"
+  hue-violet: "#6D4AD8"
+  hue-violet-dark: "#A78BFA"
+  hue-blue: "#1F74B8"
+  hue-blue-dark: "#6CB2F5"
+  hue-teal: "#0F7A6B"
+  hue-teal-dark: "#4CC9B0"
+  hue-green: "#3E7D24"
+  hue-green-dark: "#86CB6C"
+  hue-orange: "#B3560F"
+  hue-orange-dark: "#F2A065"
+  hue-pink: "#B93A7E"
+  hue-pink-dark: "#EE8FBE"
+typography:
+  title:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "26px"
+    fontWeight: 600
+    lineHeight: 1.1
+    letterSpacing: "-0.02em"
+  card-title:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "20px"
+    fontWeight: 600
+    lineHeight: 1.3
+  heading:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "18px"
+    fontWeight: 600
+    lineHeight: 1.4
+  prose:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "15.5px"
+    fontWeight: 400
+    lineHeight: 1.5
+  ui:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.5
+  control:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "13px"
+    fontWeight: 500
+    lineHeight: 1.5
+  meta:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "12.5px"
+    fontWeight: 400
+    lineHeight: 1.5
+  code:
+    fontFamily: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace'
+    fontSize: "12.5px"
+    fontWeight: 400
+    lineHeight: 1.5
+  micro:
+    fontFamily: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1.4
+rounded:
+  small: "6px"
+  control: "8px"
+  button: "9px"
+  card: "12px"
+  sheet: "14px"
+  composer: "18px"
+  window: "20px"
+  pill: "999px"
+spacing:
+  hair: "2px"
+  xs: "4px"
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
+  xl: "16px"
+  page: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.on-ink}"
+    typography: "{typography.control}"
+    rounded: "{rounded.button}"
+    padding: "0 14px"
+    height: "36px"
+  button:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.ink}"
+    typography: "{typography.control}"
+    rounded: "{rounded.button}"
+    padding: "0 14px"
+    height: "36px"
+  send-button:
+    backgroundColor: "{colors.forest}"
+    textColor: "#FFFFFF"
+    rounded: "{rounded.pill}"
+    size: "32px"
+  icon-button:
+    rounded: "{rounded.control}"
+    size: "36px"
+  composer:
+    backgroundColor: "{colors.raised}"
+    rounded: "{rounded.composer}"
+    padding: "10px"
+    width: "720px"
+  input:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.button}"
+    padding: "8px 12px"
+    height: "38px"
+  card:
+    backgroundColor: "{colors.raised}"
+    rounded: "{rounded.card}"
+    padding: "16px 18px"
+  side-row:
+    textColor: "{colors.ink}"
+    typography: "{typography.ui}"
+    rounded: "{rounded.button}"
+    padding: "0 10px"
+    height: "34px"
+  pill:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.pill}"
+    padding: "0 9px"
+    height: "24px"
+---
+
+# Design System: Farstep
+
+The values come from `packages/design/src/Tokens.ts`. When this file and the tokens differ, the
+tokens are right: correct this file.
+
+## Overview
+
+**Creative North Star: "The Quiet Desk"**
+
+Farstep is a place to give work away and come back to it. The chat is the page. Everything around it is quiet gray, set in one friendly sans, and drawn with hairlines. When something waits for the person, one blue dot says so, and it is easy to find because little else has color.
+
+The look is flat and light. A surface stands apart by its shade and a one pixel line, not by a heavy shadow. Controls stay small and plain, and show more only when the pointer or a press asks for it. The fun is in small things: three dots that swell while an agent works, a light that passes over the words of what it does now, a press that answers.
+
+It is not a dashboard and not a terminal. It does not use decoration to say that it is about AI, and it does not copy the colors of another product.
+
+**Key Characteristics:**
+
+- Gray surfaces with a hint of green, in light and dark.
+- Color has a job, or it is not there.
+- One sans for all text, weights 400, 500 and 600.
+- Hairlines and shade in place of depth.
+- Small motion that answers the person or shows live work.
+- The web app and the Mac app look the same.
+
+## Colors
+
+Grays that hold a hint of Forest green, one blue that asks for attention, and nothing else by default.
+
+### Primary
+
+- **Forest** (#2F8A57): the send button and the logo. The mark is the same in light and dark. It also colors the three dots of an agent at work and the icon of an open pull request.
+
+### Secondary
+
+- **Signal blue** (#2350E6, dark #7C9BFF): what needs the person. The dot of a waiting thread or project, "Waits for you", links that act at once, and the focus ring.
+- **Notice blue** (#2F62D9): a fill with white text, for counts and the button "New messages".
+
+### Tertiary
+
+- **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
+- **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
+- **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
+
+### Neutral
+
+- **Ink** (#171716, dark #EDEDEA): titles, controls and the primary button.
+- **Prose ink** (#25251F, dark #E2E2DD): the text of an agent.
+- **Second ink** (#55554F, dark #B0B0AA) and **third ink** (#73736E, dark #86867F): supporting text, then labels, times and hints.
+- **Sheet** (#FFFFFF, dark #181918): the chat and the pages. **Side** (#F3F5F3, dark #232524) is the sidebar, which in dark is lighter than the chat.
+- **Raised** (#FFFFFF, dark #222423): cards, menus and the message box. **Sunken** (#F7FAF8, dark #121312): fields, code and notices.
+- **Hairline** (#E6E8E7, dark #292B2A): all borders and dividers. **Track** (#E1E4E2, dark #323432): what is off.
+
+### Named Rules
+
+**The Three Jobs Rule.** Color has three jobs: Forest for the send button and the logo, blue for what needs the person, and the project's own color for its icon and the owner's messages in it. All else stays gray.
+
+**The Ink Action Rule.** The main button of a card or a form is ink, not green. Green on a button means send.
+
+A weather card is a picture of the sky, so it keeps its own colors with white text.
+
+## Typography
+
+**Body Font:** Figtree (with ui-sans-serif and system-ui)
+**Label/Mono Font:** Geist Mono (with ui-monospace, SF Mono)
+
+Figtree is round and light, so small gray text stays friendly. Size and shade make the hierarchy. Weight goes no higher than 600.
+
+### Hierarchy
+
+- **Title** (600, 26px, 1.1, -0.02em): the one title of a page.
+- **Card title** (600, 20px, 1.3): the name of a settings page, a large number on a card.
+- **Heading** (600, 18px, 1.4): a section of a page. A heading in the text of an agent has the size of the prose, because an answer does not have large headings.
+- **Prose** (400, 15.5px, 1.5): the text of an agent, the owner's messages and the message box.
+- **UI** (400, 14px, 1.5): rows, menus, settings.
+- **Control** (500, 13px): buttons, tabs, segments.
+- **Meta** (400, 12.5px): times, hints, the second line of a row.
+- **Code** (400, 12.5px, Geist Mono): code, commands, branches, files.
+- **Micro** (500, 11px): counts, badges and letters in a small tile. Nothing is smaller.
+
+Numbers that change, such as time and cost, use tabular figures.
+
+### Named Rules
+
+**The One Sans Rule.** All text is Figtree. Code, branches, commands and file names are Geist Mono. There is no serif anywhere, the name of the product included.
+
+**The Small Set Rule.** A text size or a corner is one of the tokens. Do not write a number of pixels between two of them.
+
+Three places have sizes of their own: the headings of farstep.dev, the titles of the pages that agents make (24px to 30px), and the temperature on a weather card (44px).
+
+## Layout
+
+- The sidebar (264px) stands flush beside the sheet, split by a hairline. The person can resize and collapse it, and the panel at the right too.
+- The chat is one centered column: 680px for the text, 720px for the message box. Pages are at most 824px wide, with 24px between their parts.
+- The bar of the chat and the bar of the panel are two bars with a line between them. Do not merge them.
+- One turn of an agent reads as one piece: 10px between its parts, 28px around a message of the owner.
+- Space inside a control or a row is 6, 8 or 12px. Lists are rows with hairlines, not cards in a grid.
+- Below 760px the sidebar is a drawer, the panel covers the chat, and windows, the model menu and dropdowns come up from the foot of the screen.
+- Tools of a message show on hover and take no room in the text.
+
+## Elevation & Depth
+
+Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft and small, and each one includes its own hairline. In dark, a faint light on the top edge does the work of the shadow.
+
+### Shadow Vocabulary
+
+- **Group** (`--shadow-group`): a set of rows in a box. Almost only the hairline.
+- **Control** (`--shadow-control`): buttons, chips, the chosen segment.
+- **Composer** (`--shadow-composer`): the message box.
+- **Card** (`--shadow-card`): a card that stands alone, such as a pull request.
+- **Lift** (`--shadow-lift`): the pull request chip and the arrow, which float on the text of a chat. A soft shadow and almost no line.
+- **Float** (`--e2`): menus and windows, the only things above the page.
+
+### Named Rules
+
+**The Hairline Rule.** If a surface needs a border, it is one pixel, on all sides, in the line color. A colored edge on one side is never an accent.
+
+## Shapes
+
+- Corners are soft and follow size: 6px for a chip in the text, a key or a small tile, 8px for icon buttons and tabs, 9px for buttons, fields and rows of the sidebar, 12px for cards and menus, 18px for the message box and messages, 20px for windows. A shape under 5px, such as the stop square or a bar of a chart, is a drawing and keeps its own corner.
+- Full rounds (999px) are for send, chips, pills, dots and switches.
+- Icons are outlines on a 24 unit grid, drawn at about 17px with a 1.8 stroke and round ends.
+- The logo is the plain circle with three steps. In the app it has no tile behind it.
+
+## Components
+
+### Buttons
+
+Small and plain. One primary button in a card at most.
+
+- **Primary:** ink with on-ink text, 36px high, 0 14px. Hover: 86% opacity.
+- **Default:** raised, with the control shadow. Hover: sunken. In windows of settings it is a soft gray fill with no edge.
+- **Quiet:** no fill and no edge, for the second choice, such as "Dismiss".
+- **Icon:** 36px square, 8px corners, gray icon. Hover: a gray fill.
+- **States:** a press scales to 0.97 (0.95 for an icon). Disabled is 45% opacity. Focus is a 2px signal ring with a 2px gap.
+- **Removal:** the words are red. The button is not a red fill.
+
+### Message box
+
+The heart of the product. One raised box with round 18px corners that grows with the text. It holds the plus, the text, the microphone and a round send button: Forest when there is something to send, gray when not. While the agent works, the same place holds Stop, in ink, because a stop is not a send. The model and the usage ring stand below the box as small plain text.
+
+### Messages
+
+The owner's message is a bubble at the right in the project's color. The agent's answer has no bubble and no label: it is text on the page. Its steps fold into one gray line in the past tense ("Ran 2 commands"), which opens on a press.
+
+### Status
+
+- **Working:** three dots that swell in turn, the action and the time ("Running a command 6m 38s"). Green in the chat, gray in lists.
+- **Waiting on you:** a blue dot. **Ready for review:** an outline check. **Landing:** a merge mark. **Idle:** a hollow dot. **Resolved:** a check. **Lost sign-in:** a small red alert.
+- Any other short wait is a thin spinner.
+
+### Chips and pills
+
+A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono) holds a value that a person can remove.
+
+### Cards
+
+Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
+
+A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question, and the answer stands under it as the person's message.
+
+### Fields
+
+Sunken, 9px corners, inner hairline, 38px high. Focus darkens the line and adds a soft signal ring of 3px. A segmented control has a sunken track with a raised choice. A switch is ink when on.
+
+A choice from a list is a field that opens a menu (`Dropdown.ts` in the web app, `select.rs` in the Mac app), not the select of the browser or the system.
+
+### Navigation
+
+Rows of 34px with an icon and a name. Hover and the chosen row are gray fills, never a color or an edge. A blue dot at the end says that something in it waits.
+
+### Menus and windows
+
+Raised, with the float shadow. A menu grows from its button (0.96 to 1), a window settles (0.97 to 1), and both close at once. Settings are one window with a search field and few pages. Do not add a page when a row does it.
+
+### Errors and empty states
+
+An error is a sunken box with a small red icon: what failed, what to do, and the technical text behind "Details". An empty state says what will be here and gives the action that starts it.
+
+### Motion
+
+- 150ms for a hover, a press and a menu, 200ms for a window, 300ms for a sheet on a phone. Only opacity and transform move.
+- Nothing that a key opens moves, and closing is always at once.
+- With reduced motion nothing moves or loops. Signs of work pulse in place.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** take each color, size, radius and duration from `packages/design/src/Tokens.ts`. Add a token there when none fits.
+- **Do** check light and dark, and a phone width, for each change of what people see.
+- **Do** make the same change in the web app and the Mac app.
+- **Do** show the state of a thread with its glyph and its word, so that color is never the only sign.
+- **Do** write labels in sentence case, with a verb that says what happens: "Review changes", "Go on without a revert".
+- **Do** give each button with only an icon a label for screen readers.
+- **Do** show models with the stacked layers icon, and providers with their own logos on a white tile.
+
+### Don't:
+
+- **Don't** use a sparkle icon for AI.
+- **Don't** put a colored line on the left edge of a comment, card or notice.
+- **Don't** use a serif font.
+- **Don't** color rows, tabs, buttons or the sidebar for looks.
+- **Don't** add depth: no glow, no gradient on a surface, no large shadow on a thing that does not float.
+- **Don't** take colors from Claude or another product.
+- **Don't** use a wrench icon for tools.
+- **Don't** put more controls in the message box. It holds the plus, the text, the microphone and send. The model, the effort and the usage ring stand below it.
+- **Don't** move the search palette, or anything that a key opens.

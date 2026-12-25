@@ -2,13 +2,13 @@ import { Card, CARDS_SERVER, type Game, formatCard, skyLabel } from "@farstep/co
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as McpServer from "./McpServer.ts";
 
 /**
  * The built-in `cards` MCP server: tools that answer with a card (see the
  * contract's Card.ts). Each tool reads a public source that needs no key:
- * Open-Meteo for weather, ESPN's scoreboard for games, OpenStreetMap for
- * places. To add a card: add its case to the contract's Card, a tool here, and
+ * Open-Meteo for weather, ESPN for games and standings, OpenStreetMap for
+ * places. Standings are text with no card. To add a card: add its case to the contract's Card, a tool here, and
  * a view in each client.
  */
 
@@ -206,7 +206,7 @@ const weather = (input: typeof WeatherInput.Type) =>
 
 /* ---------- Scores (ESPN scoreboard) ---------- */
 
-/** The leagues the scores tool knows, as the path of ESPN's scoreboard. */
+/** The leagues that the scores and standings tools know, as their path at ESPN. */
 export const LEAGUES: ReadonlyMap<string, string> = new Map([
   ["nfl", "football/nfl"],
   ["nba", "basketball/nba"],
@@ -420,14 +420,21 @@ const ScoresInput = Schema.Struct({
   date: Schema.optional(Schema.String),
 });
 
+const leaguePath = (league: string) => {
+  const path = LEAGUES.get(league.trim().toLowerCase());
+
+  return path === undefined
+    ? Effect.fail(
+        new CardError({
+          message: `No league "${league}". The leagues are: ${[...LEAGUES.keys()].join(", ")}. For another league, search the web.`,
+        }),
+      )
+    : Effect.succeed(path);
+};
+
 const scores = (input: typeof ScoresInput.Type) =>
   Effect.gen(function* () {
-    const path = LEAGUES.get(input.league.trim().toLowerCase());
-
-    if (path === undefined)
-      return yield* new CardError({
-        message: `No league "${input.league}". The leagues are: ${[...LEAGUES.keys()].join(", ")}. For another league, search the web.`,
-      });
+    const path = yield* leaguePath(input.league);
 
     const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date ?? "") ? (input.date ?? "") : "";
 
@@ -438,6 +445,152 @@ const scores = (input: typeof ScoresInput.Type) =>
     );
 
     return scoresCard(input.league, board, input.team ?? "", date);
+  });
+
+/* ---------- Standings (ESPN) ---------- */
+
+const Table = Schema.Struct({
+  seasonDisplayName: Schema.optional(Schema.String),
+  entries: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        team: Schema.Struct({ displayName: Schema.optional(Schema.String) }),
+        stats: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              type: Schema.optional(Schema.String),
+              displayValue: Schema.optional(Schema.String),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+
+const Standings = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  children: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.optional(Schema.String),
+        standings: Schema.optional(Table),
+        /** The divisions of a conference that has them. */
+        children: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              name: Schema.optional(Schema.String),
+              standings: Schema.optional(Table),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+
+export type Standings = typeof Standings.Type;
+
+/** ESPN's fields and their column titles. Soccer tables count points, the others wins. */
+const SOCCER_COLUMNS = [
+  ["gamesplayed", "Played"],
+  ["wins", "W"],
+  ["ties", "D"],
+  ["losses", "L"],
+  ["pointdifferential", "GD"],
+  ["points", "Pts"],
+] as const;
+
+const COLUMNS = [
+  ["total", "Record"],
+  ["winpercent", "Pct"],
+  ["gamesbehind", "GB"],
+  ["home", "Home"],
+  ["road", "Away"],
+  ["lasttengames", "Last 10"],
+  ["streak", "Streak"],
+] as const;
+
+/** More rows than this are too many for one answer: the agent names a group first. */
+const MAX_ROWS = 60;
+
+/** A league's tables as text, best team first; `only` keeps the groups or teams that it names. */
+export const standingsText = (league: string, found: Standings, only: string) => {
+  const groups = (found.children ?? [])
+    .flatMap((group) => [group, ...(group.children ?? [])])
+    .flatMap(({ name, standings }) => {
+      const rows = (standings?.entries ?? []).map(({ team, stats }) => ({
+        team: team.displayName ?? "Team",
+        stats: new Map((stats ?? []).map((stat) => [stat.type ?? "", stat.displayValue ?? ""])),
+      }));
+
+      if (rows.length === 0) return [];
+
+      const soccer = rows.some((row) => row.stats.has("rank"));
+
+      const place = (row: (typeof rows)[number]) =>
+        Number(row.stats.get(soccer ? "rank" : "playoffseed") || Number.POSITIVE_INFINITY);
+
+      return [
+        {
+          name: name ?? league,
+          season: standings?.seasonDisplayName ?? "",
+          columns: (soccer ? SOCCER_COLUMNS : COLUMNS).filter(([key]) =>
+            rows.some((row) => (row.stats.get(key) ?? "") !== ""),
+          ),
+          rows: rows.toSorted((a, b) => place(a) - place(b)),
+        },
+      ];
+    });
+
+  const title = found.name ?? league;
+  const names = groups.map((group) => group.name).join(", ");
+  const wanted = only.trim().toLowerCase();
+
+  const kept = groups.filter(
+    (group) =>
+      wanted === "" ||
+      group.name.toLowerCase().includes(wanted) ||
+      group.rows.some((row) => row.team.toLowerCase().includes(wanted)),
+  );
+
+  if (groups.length === 0) return `${title} has no standings now.`;
+
+  if (kept.length === 0) return `Nothing in ${title} is named "${only}". Its groups: ${names}.`;
+
+  if (kept.reduce((sum, group) => sum + group.rows.length, 0) > MAX_ROWS)
+    return `${title} is too large to show whole. Call standings again with \`only\`: a team, or one of ${names}.`;
+
+  return [
+    `${title} standings, read from ESPN just now.`,
+    ...kept.map(({ name, season, columns, rows }) =>
+      [
+        `${name}${season === "" || season === name ? "" : ` (${season})`}`,
+        `| # | Team | ${columns.map(([, label]) => label).join(" | ")} |`,
+        `|${"---|".repeat(columns.length + 2)}`,
+        ...rows.map(
+          (row, index) =>
+            `| ${index + 1} | ${row.team} | ${columns.map(([key]) => row.stats.get(key) ?? "").join(" | ")} |`,
+        ),
+      ].join("\n"),
+    ),
+  ].join("\n\n");
+};
+
+const StandingsInput = Schema.Struct({
+  league: Schema.String,
+  only: Schema.optional(Schema.String),
+});
+
+const standings = (input: typeof StandingsInput.Type) =>
+  Effect.gen(function* () {
+    const found = yield* getJson(
+      Standings,
+      `https://site.api.espn.com/apis/v2/sports/${yield* leaguePath(input.league)}/standings`,
+      "The standings source",
+    );
+
+    return standingsText(input.league, found, input.only ?? "");
   });
 
 /* ---------- Map (OpenStreetMap search) ---------- */
@@ -572,6 +725,19 @@ export const TOOLS = [
     ["league"],
   ),
   tool(
+    "standings",
+    "The current table of one league, by conference or group, from a live source. It has all that a question on standings, a team's record or its place needs, so no web search is needed. It shows no card: put the table in your answer.",
+    {
+      league: { type: "string", enum: [...LEAGUES.keys()] },
+      only: {
+        type: "string",
+        description:
+          'Keep only the group with this name or this team: "Eastern", "Celtics". A college league needs one.',
+      },
+    },
+    ["league"],
+  ),
+  tool(
     "map",
     "Show a map card with a pin on each place. Returns each place's address and coordinates. Use it when the owner asks where something is, or to see places together.",
     {
@@ -589,7 +755,7 @@ export const TOOLS = [
 const invalid = (name: string) =>
   new CardError({ message: `The arguments of ${name} do not match its schema.` });
 
-const run = (call: ToolCall) => {
+const run = (call: McpServer.ToolCall) => {
   const input = call.arguments ?? {};
 
   if (call.name === "weather")
@@ -604,6 +770,12 @@ const run = (call: ToolCall) => {
       onSome: scores,
     });
 
+  if (call.name === "standings")
+    return Option.match(Schema.decodeUnknownOption(StandingsInput)(input), {
+      onNone: () => Effect.fail(invalid(call.name)),
+      onSome: standings,
+    });
+
   if (call.name === "map")
     return Option.match(Schema.decodeUnknownOption(MapInput)(input), {
       onNone: () => Effect.fail(invalid(call.name)),
@@ -614,7 +786,7 @@ const run = (call: ToolCall) => {
 };
 
 /** Run one tool. A failure is text for the model, which then answers without the card. */
-export const callTool = (call: ToolCall) =>
+export const callTool = (call: McpServer.ToolCall) =>
   run(call).pipe(
     Effect.map((text) => ({ text, isError: false })),
     Effect.catch((error) =>
@@ -641,59 +813,15 @@ export const refresh = (name: string, input: string, date: string | undefined) =
     });
   });
 
-const answer = (request: Request) =>
-  Effect.gen(function* () {
-    if (request.id === undefined) return null;
-
-    const id = request.id;
-
-    if (request.method === "initialize")
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: {
-          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "farstep-cards", version: "1.0.0" },
-          instructions:
-            "Cards for weather, scores and maps. Each tool shows a card and returns its facts.",
-        },
-      };
-
-    if (request.method === "ping") return { jsonrpc: "2.0" as const, id, result: {} };
-
-    if (request.method === "tools/list")
-      return { jsonrpc: "2.0" as const, id, result: { tools: TOOLS } };
-
-    if (request.method === "tools/call") {
-      const result = yield* callTool({
-        name: request.params?.name ?? "",
-        arguments: request.params?.arguments,
-      });
-
-      return {
-        jsonrpc: "2.0" as const,
-        id,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
-      };
-    }
-
-    return {
-      jsonrpc: "2.0" as const,
-      id,
-      error: { code: -32601, message: `Method not found: ${request.method}` },
-    };
-  });
-
-const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
-
 /** Answer a parsed body. Null when nothing needs an answer. */
-export const handle = (body: Body) =>
-  Effect.gen(function* () {
-    if (!isBatch(body)) return yield* answer(body);
-
-    const answers = yield* Effect.forEach(body, answer);
-    const out = answers.filter((item) => item !== null);
-
-    return out.length === 0 ? null : out;
-  });
+export const handle = (body: McpServer.Body) =>
+  McpServer.handle(
+    {
+      name: "farstep-cards",
+      instructions:
+        "Cards for weather, scores and maps. Each tool shows a card and returns its facts.",
+      tools: Effect.succeed(TOOLS),
+      call: callTool,
+    },
+    body,
+  );

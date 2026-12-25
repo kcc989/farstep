@@ -5,7 +5,8 @@ use rune::{El, ScrollSpec, col, el, row};
 
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
-use crate::app::{State, ago};
+use crate::app::{Route, State, ago};
+use crate::document;
 use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -13,22 +14,25 @@ use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
 
 pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
-    let meta = sans(12.5, 18.75, 400.0);
+    let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
     let id = artifact_id.to_owned();
     let on = page::tab_of(s, artifact_id).is_some();
-    // A page from the list has no tab that says its name.
-    let back = (!on).then(|| icon_button(p, &icons::BACK).help("All pages").key("page-back").on_press(page::close));
+    let in_thread = matches!(s.route, Route::Thread(..));
+    // A page from the list, or beside a thread, has no tab that says its name.
+    let named = !on || in_thread;
+    let hint = if in_thread { "Close" } else { "All pages" };
+    let back = named.then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
     let title = view
-        .filter(|_| !on)
+        .filter(|_| named)
         .map(|view| label(&view.summary.title, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate());
     let name = view.map(|view| page::tab_name(&view.summary.title)).unwrap_or_default();
     let head = row()
         .w_full()
         .h(40.0)
-        .pl(if on { 12.0 } else { 4.0 })
+        .pl(if named { 4.0 } else { 12.0 })
         .pr(10.0)
         .gap(8.0)
         .items_center()
@@ -48,6 +52,9 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
         Some((_, Some(None))) => wait("This page could not be loaded."),
+        Some((frame, Some(Some(view)))) if document::text_of(view).is_some() => {
+            super::document::body(s, p, &frame.document, view)
+        }
         Some((frame, Some(Some(_)))) => {
             frame.dark.set(p.canvas == tokens::DARK.canvas);
             el().w_full().grow(1.0).min_h(0.0).native_view(&frame.slot)
@@ -76,7 +83,7 @@ fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(says, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-        .child(label(fault, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+        .child(label(fault, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
     row()
         .key("page-fault")
         .w_full()
@@ -115,7 +122,7 @@ fn question(p: &Palette, call: &Call) -> El {
     } else {
         format!("This page wants to call {} on {}", call.tool, call.server)
     };
-    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(12.5, 18.75, 400.0) };
+    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(tokens::TYPE_CODE, 18.75, 400.0) };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
     col()
         .w_full()
@@ -197,7 +204,7 @@ pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &Ar
                 .min_w(0.0)
                 .gap(1.0)
                 .child(label(&change.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate()),
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate()),
         )
         .key(format!("page-open-{id}"));
     let (open, artifact) = (artifact_id.to_owned(), artifact_id.to_owned());

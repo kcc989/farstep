@@ -58,7 +58,8 @@ flowchart LR
    a Worker secret, readable by `Project`, `Credential`, `Egress` and `McpGateway` only.
 5. The owner token is a bearer token. `Api` stores only its SHA-256 hash.
 6. Containers start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
-   data out.
+   data out. All threads of a project can start from one saved disk, the ready workspace. No agent runs in
+   the container that makes it, which has no sign-in and pushes nothing (`Ready.ts`).
 7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
    secret, no network API for the program and no public URL. The `Thread` DO makes the
    program's tool calls, after the same gate as any other call.
@@ -104,6 +105,11 @@ flowchart LR
 16. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
     an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
     Who can read those files can change the account.
+    An update from the app keeps no such access. An admin approves a sign-in on Cloudflare's page for
+    each update. The Vault keeps it sealed, and gives it to a temporary container that runs only the setup of
+    the new version from GitHub. At the end it deletes the container and revokes the sign-in, also when
+    the update failed. There is no refresh token. The temporary Worker's name is one that a deploy step
+    cannot touch (rule 13). No tool of an agent starts an update.
 17. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
     settings there run in every thread. Agents change them only with `customize`
     ([agent-tools.md](agent-tools.md)), which asks a person before each change that later agents read or run.
@@ -119,6 +125,9 @@ flowchart LR
     repository refuses the push. The key of a git step in the workspace cannot merge.
     A merge needs a person, the project's merge rule or a grant, and only a person changes the
     rule or gives a grant (see [merging](merging.md)).
+
+20. In auto mode, a second model checks each call that is not plainly safe, against what the person
+    asked for ([auto mode](auto-mode.md)). It can be wrong, so no rule above depends on it.
 
 ## Canary
 

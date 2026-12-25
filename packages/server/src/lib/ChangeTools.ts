@@ -1,3 +1,4 @@
+import type { AskCard } from "@farstep/contract/Ask";
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import {
   changesOf,
@@ -6,16 +7,27 @@ import {
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
-import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
+import {
+  isRunning,
+  isVerifier,
+  mergeProblem,
+  type Review as AgentReview,
+  type ReviewAgent,
+  VERIFIER,
+} from "@farstep/contract/ReviewAgent";
 import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
+import type { MergeAsked } from "./MergeQueue.ts";
+import { NO_PROOF } from "./MergeRule.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
+import type { Requested } from "./Reviews.ts";
 
 /**
  * The change and CI tools of the `project` server. A change is a pull request on a Git host or a
@@ -49,19 +61,57 @@ export interface Deps {
     repository: string,
   ) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
-  readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  readonly approve: (
+    tool: string,
+    input: string,
+    about?: AskCard,
+    /** The change that a yes puts in the merge queue. */
+    merge?: MergeAsked,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /**
+   * The words with which the owner asked for this merge, in the caller's chat, the project chat
+   * or the change's thread. Null: they did not, or a change like this needs a yes on a card.
+   */
+  readonly asked: (
+    thread: ThreadSummary,
+    repository: string,
+    input: string,
+    /** Only words after this time count. */
+    since: number,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /**
+   * What is substantially different since the owner's last yes to this merge, and when that work
+   * came. Null: there was no yes, or it still holds.
+   */
+  readonly changedSince: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<
+    { readonly reason: string; readonly since: number } | null,
+    never,
+    RuntimeContext
+  >;
   /** Why the merge rule, or a grant, does not let this change in; null when it does. */
   readonly mergeProblem: (
     threadId: string,
     repository: string,
     hasChecks: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Whether a person's yes put this change in the merge queue already. */
+  readonly mergeAllowed: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** Whether the thread works for a goal that asks before each merge. */
+  readonly goalAsks: (threadId: string) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Put a thread's change in the merge queue. A string is why not. */
   readonly queueMerge: (
     threadId: string,
     repository: string,
     allowed: MergeAllowed,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take a thread's changes out of the merge queue. Gives how many were in it. */
+  readonly stopMerge: (threadId: string) => Effect.Effect<number, never, RuntimeContext>;
   /** Merge a change that no thread made, at this commit. The owner approved it. */
   readonly mergePull: (
     slug: string,
@@ -72,6 +122,9 @@ export interface Deps {
   readonly reviews: (
     threadId: string,
   ) => Effect.Effect<ReadonlyArray<AgentReview>, never, RuntimeContext>;
+  /** The project's review agents that are on. */
+  readonly reviewAgents: Effect.Effect<ReadonlyArray<ReviewAgent>, never, RuntimeContext>;
+  readonly requestReview: (threadId: string) => Effect.Effect<Requested, never, RuntimeContext>;
   readonly checks: (
     repository: string,
     sha: string,
@@ -99,7 +152,7 @@ export interface Deps {
 const change = {
   type: "string",
   description:
-    "Which change: a thread id, or owner/name#12 for a pull request (merge request on GitLab). Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
+    "Which change: a thread id, or owner/name#12 for a pull request (merge request on GitLab), or #12 for a change request stored in Farstep. Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
 };
 
 /** The JSON Schema of a tool's arguments, by name. */
@@ -108,7 +161,11 @@ export interface Properties {
     readonly type: string;
     readonly description?: string;
     readonly enum?: ReadonlyArray<string>;
-    readonly items?: { readonly type: string };
+    readonly items?: {
+      readonly type: string;
+      readonly properties?: Properties;
+      readonly required?: ReadonlyArray<string>;
+    };
     readonly additionalProperties?: { readonly type: string };
   };
 }
@@ -127,6 +184,8 @@ export const tool = (
 });
 
 export const MERGE_TOOL = "change_merge";
+
+export const REVIEW_TOOL = "change_review";
 
 export const TOOLS = [
   tool(
@@ -173,9 +232,19 @@ export const TOOLS = [
     false,
   ),
   tool(
-    MERGE_TOOL,
-    "Merge a change. The project's merge rule or a grant of the owner can allow it; else the owner is asked, for exactly the commit that is at its tip now. It goes into the merge queue, which brings it up to date, runs its checks again and then merges it. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. Call this only when the owner wants the merge.",
+    REVIEW_TOOL,
+    "Start a review of a change with the project's review agents. They run by themselves when a turn ends, so call this only when a review is missing or did not finish. A commit that has a result is not reviewed again: you get that result.",
     { change },
+    [],
+    false,
+  ),
+  tool(
+    MERGE_TOOL,
+    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which brings the change up to date, waits for its checks and then merges it. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
+    {
+      change,
+      stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
+    },
     [],
     false,
   ),
@@ -217,6 +286,7 @@ export const Args = Schema.Struct({
   repository: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   check: Schema.optional(Schema.String),
+  stop: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -242,6 +312,9 @@ const nameOf = (thread: ThreadSummary, item: ThreadChange, hosts: ReadonlyArray<
 
   return changesOf(thread).length > 1 ? `${thread.id}:${item.repository}` : thread.id;
 };
+
+/** The number of a change stored in Farstep, also with its repository before it. */
+const NUMBER_REF = /^[\w.-]*#(\d+)$/;
 
 const PR_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 
@@ -276,6 +349,24 @@ export const targetOf = (deps: Deps, name: string) =>
       };
 
       return target;
+    }
+
+    const counted = NUMBER_REF.exec(wanted)?.[1];
+
+    if (counted !== undefined) {
+      for (const thread of threads) {
+        const made = changesOf(thread).find((item) => item.number === Number(counted));
+
+        if (made !== undefined) {
+          const target: Target = { host: null, change: made, thread };
+
+          return target;
+        }
+      }
+
+      return yield* refused(
+        `No change stored in Farstep has the number ${counted}. A pull request is owner/name#${counted}, and issues share these numbers.`,
+      );
     }
 
     const [, holder = wanted, repository = null] = STORED_REF.exec(wanted) ?? [];
@@ -406,7 +497,7 @@ const list = (deps: Deps) =>
         .filter((item) => item.url === null && item.state === "open")
         .map(
           (item) =>
-            `- ${nameOf(thread, item, [])} ${thread.title} (${item.repository}, ${item.files} files, +${item.insertions} -${item.deletions})`,
+            `- ${nameOf(thread, item, [])}${item.number === undefined ? "" : ` #${item.number}`} ${thread.title} (${item.repository}, ${item.files} files, +${item.insertions} -${item.deletions})`,
         ),
     );
 
@@ -446,6 +537,34 @@ const reviewsOf = (deps: Deps, target: Target) =>
           ),
         );
 
+const review = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const { thread } = target;
+
+    if (thread === undefined)
+      return fail("Review agents look only at changes of this project's threads.");
+
+    const asked = yield* deps.requestReview(thread.id);
+
+    if (asked.starts === "no") return fail(asked.why);
+
+    if (asked.starts === "later")
+      return ok(
+        thread.id === deps.caller
+          ? "The review starts when your turn ends and your change is open. Finish your work and end your turn: serious findings come back to you."
+          : `The thread "${thread.title}" still works. The review starts when its turn ends.`,
+      );
+
+    const now = yield* reviewsOf(deps, target);
+    const found = ReviewAgents.describe(now, Date.now());
+
+    return ok(
+      now.some((item) => isRunning(item, Date.now()))
+        ? `${found}\n\nSerious findings go to the thread of the change by themselves. Do not wait for the review and do not ask the owner about it.`
+        : found || "No review agent looks at this change: its files do not fit their paths.",
+    );
+  });
+
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
@@ -456,7 +575,7 @@ const read = (deps: Deps, target: Target) =>
 
       return ok(
         [
-          `${thread.title} (change request, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
+          `${thread.title} (change request${item.number === undefined ? "" : ` #${item.number}`}, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
           thread.report?.summary ?? "No report yet.",
           describeCi(target, yield* ciOf(deps, target)),
           ...agents,
@@ -536,6 +655,17 @@ const comment = (target: Target, text: string) =>
     return ok(`Commented: ${url}`);
   });
 
+const stopMerge = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const taken = target.thread === undefined ? 0 : yield* deps.stopMerge(target.thread.id);
+
+    return taken === 0
+      ? fail(`${refOf(target)} is not in the merge queue. If it is still open, nothing merges it.`)
+      : ok(`${refOf(target)} is out of the merge queue. It merges only when the owner asks again.`);
+  });
+
+const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);
+
 const merge = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const pull = target.host !== null ? yield* target.host.pull(target.slug, target.number) : null;
@@ -553,7 +683,8 @@ const merge = (deps: Deps, target: Target) =>
 
     if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
 
-    const findings = mergeProblem(yield* reviewsOf(deps, target), Date.now());
+    const reviews = yield* reviewsOf(deps, target);
+    const findings = mergeProblem(reviews);
 
     if (findings !== null) return fail(findings);
 
@@ -563,10 +694,20 @@ const merge = (deps: Deps, target: Target) =>
     const { thread } = target;
     const repository = target.host === null ? target.change.repository : target.slug;
 
-    if (
-      thread !== undefined &&
-      (yield* deps.mergeProblem(thread.id, repository, ci.state !== "none")) === null
-    ) {
+    // The owner pressed Merge in the app: no second question about it.
+    if (thread !== undefined && (yield* deps.mergeAllowed(thread.id, repository)))
+      return ok(
+        thread.id === deps.caller
+          ? "The owner allowed this merge, and the change is in the merge queue. It merges after this turn: end your turn now, and change nothing more."
+          : `The owner allowed this merge, and the change is in the merge queue. The thread "${thread.title}" shows the result. Do not wait for it.`,
+      );
+
+    const ruled =
+      thread === undefined
+        ? null
+        : yield* deps.mergeProblem(thread.id, repository, ci.state !== "none");
+
+    if (thread !== undefined && ruled === null) {
       const problem = yield* deps.queueMerge(
         thread.id,
         repository,
@@ -582,17 +723,76 @@ const merge = (deps: Deps, target: Target) =>
         : fail(`Not merged: ${problem}`);
     }
 
-    // The commit is in what the owner approves: a later push asks again.
-    const verdict = yield* deps.approve(
-      MERGE_TOOL,
-      JSON.stringify({
-        change: refOf(target),
-        title: pull?.title ?? thread?.title ?? "",
-        commit: ci.sha,
-      }),
-    );
+    // The commit is in what the owner approves. Only a substantial change after it asks again.
+    const input = JSON.stringify({
+      change: refOf(target),
+      title: pull?.title ?? thread?.title ?? "",
+      // The owner can say "merge #12".
+      ...(target.host === null && target.change.number !== undefined
+        ? { number: target.change.number }
+        : undefined),
+      commit: ci.sha,
+    });
 
-    if (!verdict.ok) return fail(verdict.message);
+    // Only the queue waits for checks, so words are enough only for what goes in it.
+    const changed = thread === undefined ? null : yield* deps.changedSince(thread.id, repository);
+
+    const words =
+      thread === undefined
+        ? null
+        : yield* deps.asked(thread, repository, input, changed?.since ?? 0);
+
+    if (words === null) {
+      const on = yield* deps.reviewAgents;
+
+      // Only the proof is missing: the verifier gives it, so the owner gets no question.
+      if (thread !== undefined && ruled === NO_PROOF && on.some(isVerifier)) {
+        const tried = reviews.some((item) => item.agentId === VERIFIER.id && item.head === ci.sha);
+
+        const asked = tried ? null : yield* deps.requestReview(thread.id);
+
+        const runs =
+          asked?.starts === "later" ||
+          (yield* reviewsOf(deps, target)).some(
+            (item) => item.agentId === VERIFIER.id && isRunning(item, Date.now()),
+          );
+
+        if (runs)
+          return ok(
+            `Not merged yet: the merge rule needs proof that the change works, and the ${VERIFIER.name} gets it without the owner. When it passes, a finished change merges by itself. Do not wait for it and do not ask the owner.`,
+          );
+      }
+
+      const card = ApprovalCards.mergeCard(
+        {
+          title: pull?.title ?? thread?.title ?? refOf(target),
+          link:
+            target.host === null || pull === null
+              ? null
+              : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
+          base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
+          commit: ci.sha,
+          checks: ci.state,
+          reviews,
+          reviewable: on.length > 0,
+          queued: thread !== undefined,
+          changed: changed?.reason ?? null,
+          forGoal: thread !== undefined && (yield* deps.goalAsks(thread.id)),
+        },
+        Date.now(),
+      );
+
+      const verdict = yield* deps.approve(
+        MERGE_TOOL,
+        input,
+        card,
+        thread === undefined
+          ? undefined
+          : { threadId: thread.id, repository, head: ci.sha, patch: patchOf(target) },
+      );
+
+      if (!verdict.ok) return fail(verdict.message);
+    }
 
     if (thread !== undefined) {
       const problem = yield* deps.queueMerge(
@@ -600,16 +800,19 @@ const merge = (deps: Deps, target: Target) =>
         repository,
         MergeAllowed.cases.Approval.make({
           head: ci.sha,
-          patch: target.host === null ? (target.change.patch ?? null) : null,
+          patch: patchOf(target),
         }),
       );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
 
+      const why =
+        words === null ? "Approved" : `The owner asked for this merge in words ("${words}")`;
+
       return ok(
         thread.id === deps.caller
-          ? "Approved. The change merges after this turn: end it now, and change nothing more."
-          : `Approved, and in the merge queue. The thread "${thread.title}" shows the result; read it with thread_read.`,
+          ? `${why}. The change merges after this turn, when its checks pass: end your turn now, and change nothing more.`
+          : `${why}. It is in the merge queue, which waits for its checks and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
     }
 
@@ -716,8 +919,10 @@ export const call = (deps: Deps, name: string, args: Args) =>
         return yield* diff(deps, target, args.offset ?? 0);
       case "change_comment":
         return yield* comment(target, args.text ?? "");
+      case REVIEW_TOOL:
+        return yield* review(deps, target);
       case MERGE_TOOL:
-        return yield* merge(deps, target);
+        return yield* args.stop === true ? stopMerge(deps, target) : merge(deps, target);
       case "ci_status":
         return yield* status(deps, target);
       case "ci_log":

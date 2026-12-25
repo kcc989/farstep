@@ -17,8 +17,8 @@ import { AppRoute, PluginsTab } from "../routes.ts";
 import { segments, toggle } from "../ui/Settings.ts";
 import { AgentEdits } from "./AgentEdits.ts";
 import { McpPage, monogram, shortUrl, statusText } from "./Mcp.ts";
-import { McpEvents } from "./McpEvents.ts";
 import { SkillsPage } from "./Skills.ts";
+import { Dropdown } from "./Dropdown.ts";
 
 /* ---------- What one project uses of the person's connections ---------- */
 
@@ -258,12 +258,6 @@ const ProjectConnections = Html.component({
                         .on("click", GatewayMessage.AllowedAll({ id: connection.id }))
                         .children("Allow all, also new ones"),
                 ),
-            !on || connection.status !== "active"
-              ? null
-              : McpEvents(h, {
-                  key: `events-${connection.id}`,
-                  props: { projectId: h.props.projectId, connectionId: connection.id },
-                }),
           );
       };
 
@@ -397,24 +391,19 @@ export const PluginsPage = Html.component({
               h.h1.class("page-title").children("Plugins"),
               h.p.class("page-sub").children("What agents can use besides their own tools."),
             ),
-          h.select
-            .class("plug-scope")
-            .attr("aria-label", "Show for")
-            .on("change", ({ value }) => Message.PickedScope({ projectId: value }))
-            .children(
-              h.option
-                .key("all")
-                .attr("value", "")
-                .selected(projectId === null)
-                .children("All projects"),
-              projects.map((project) =>
-                h.option
-                  .key(project.id)
-                  .attr("value", project.id)
-                  .selected(project.id === projectId)
-                  .children(project.name),
-              ),
-            ),
+          Dropdown(h, {
+            key: "scope",
+            props: {
+              label: "Show for",
+              options: [
+                { value: "", label: "All projects" },
+                ...projects.map((project) => ({ value: project.id, label: project.name })),
+              ],
+              value: projectId ?? "",
+              look: "plug-scope",
+            },
+            onEmit: { Picked: ({ value }) => Message.PickedScope({ projectId: value }) },
+          }),
         ),
         segments(h, "Part", TABS, tab, (next) => Message.PickedTab({ tab: next })),
         tab === "changes"

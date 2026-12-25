@@ -6,6 +6,7 @@ import {
   serverOf,
 } from "@farstep/contract/Project";
 import type { ThreadChange } from "@farstep/contract/Thread";
+import * as Schema from "effect/Schema";
 import * as Box from "./Box.ts";
 import * as CodeRepo from "./CodeRepo.ts";
 
@@ -38,7 +39,8 @@ export const placesOf = (repos: ReadonlyArray<Repository>): ReadonlyArray<Place>
     first: index === 0,
   }));
 
-const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
+/** Quoted for the shell. */
+export const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
 
 /** The remote a workspace clones: the Git host, or the proxy's for a repository stored in Farstep. */
 export const remoteOf = (repo: Repository) => {
@@ -56,6 +58,28 @@ export const defaultOf = (saved: string) =>
 /** Clone a repository to read, unless it is there. */
 export const clone = (place: Place) =>
   `{ [ -d ${pathOf(place)}/.git ] || git clone -q ${quote(remoteOf(place.repo))} ${pathOf(place)}; }`;
+
+/**
+ * Clone a repository with its default branch checked out, for the ready workspace. A stored one
+ * gets the remote names of `checkout`, which goes on from here in a thread.
+ */
+export const cloneDefault = (place: Place) =>
+  isStored(place.repo)
+    ? [
+        `git clone -q -o base ${quote(remoteOf(place.repo))} ${pathOf(place)}`,
+        `cd ${pathOf(place)}`,
+        `git checkout -q -B ${quote(place.repo.defaultBranch)} ${quote(`base/${place.repo.defaultBranch}`)}`,
+      ].join(" && ")
+    : [
+        clone(place),
+        `cd ${pathOf(place)}`,
+        `D=$(${defaultOf(place.repo.defaultBranch)})`,
+        'git checkout -q -B "$D" "origin/$D"',
+      ].join(" && ");
+
+/** Move the local default branch of a clone that is not new, as a new clone would have it. */
+export const freshDefault = (place: Place) =>
+  `( cd ${pathOf(place)} && R=origin; git remote get-url base >/dev/null 2>&1 && R=base; D=$(git symbolic-ref -q --short "refs/remotes/$R/HEAD" | sed "s|^$R/||"); [ -z "$D" ] || git branch -q -f "$D" "$R/$D" ) >/dev/null 2>&1 || true`;
 
 export interface Worker {
   readonly threadId: string;
@@ -103,7 +127,10 @@ export const checkout = (place: Place, worker: Worker, copied: boolean) => {
    * the default branch.
    */
   const choices = [
-    ...(copied ? [[on("origin", branch), start(`origin/${branch}`)]] : []),
+    // A clone that came with a ready workspace does not know the copy yet.
+    ...(copied
+      ? [[`${on("origin", branch)} && git fetch -q origin`, start(`origin/${branch}`)]]
+      : []),
     [on("base", branch), start(`base/${branch}`)],
     ...(base === null || worker.baseThread === null
       ? []
@@ -183,6 +210,54 @@ export const mark = (place: Place, branch: string) =>
 
 export const markOf = (output: string) =>
   new RegExp(`^mark:([0-9a-f]{40,64}|${NO_WORK})$`, "m").exec(output)?.[1] ?? null;
+
+/** A repository as its files are now. `tree` names their content, also what is not committed. */
+export const Files = Schema.Struct({
+  repository: Schema.String,
+  branch: Schema.String,
+  /** The branch that the work goes into, and the commit where the two part. */
+  base: Schema.String,
+  from: Schema.NullOr(Schema.String),
+  head: Schema.String,
+  tree: Schema.String,
+  dirty: Schema.Boolean,
+});
+
+export type Files = typeof Files.Type;
+
+/** Read a repository, which it does not change. Prints what `filesOf` reads. Files that git ignores do not count. */
+export const files = (place: Place, branch: string) =>
+  [
+    enter(place, branch),
+    NOW,
+    'echo "on:$(git branch --show-current)"',
+    'echo "into:$D"',
+    'echo "from:$(git merge-base HEAD "$B/$D" 2>/dev/null)"',
+    'echo "head:$(git rev-parse HEAD)"',
+    'echo "tree:$(git rev-parse "$H^{tree}")"',
+    '[ -z "$(git status --porcelain)" ] || echo dirty',
+  ].join("\n");
+
+/** What `files` said. Null: the thread has no checkout of the repository in the workspace. */
+export const filesOf = (repository: string, output: string): Files | null => {
+  const line = (name: string) =>
+    new RegExp(`^${name}:(.+)$`, "m").exec(output)?.[1]?.trim() ?? null;
+
+  const head = line("head");
+  const tree = line("tree");
+
+  return head === null || tree === null || !/^[0-9a-f]{40,64}$/.test(tree)
+    ? null
+    : {
+        repository,
+        branch: line("on") ?? "",
+        base: line("into") ?? "",
+        from: line("from"),
+        head,
+        tree,
+        dirty: /^dirty$/m.test(output),
+      };
+};
 
 /**
  * Shell: T is the tree of the thread's work at a mark, on the part of the base that the branch

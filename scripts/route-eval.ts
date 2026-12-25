@@ -2,7 +2,7 @@
 /**
  * Routing eval: runs the project chat's real orchestrator and worker prompts
  * on labeled cases (scripts/route-eval/cases.ts) against a real model, and scores
- * the tool calls of the project chat and the message blocks of the workers.
+ * the tool calls of the project chat and of the workers.
  *
  *   bun scripts/route-eval.ts                        # Claude sign-in via the `claude` CLI
  *   bun scripts/route-eval.ts --backend openrouter --model anthropic/claude-sonnet-5.5
@@ -17,16 +17,25 @@
  * short calls per repeat.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
-import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
+import { newsText } from "../packages/server/src/lib/News.ts";
+import {
+  ORCHESTRATOR_ROLE,
+  RESOLVED_LISTED,
+  threadList,
+  WORKER_ROLE,
+} from "../packages/server/src/lib/Routing.ts";
+import { revisionOf, suiteOf } from "./offline-eval/revision.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
-import { judge, outcomeOf, type Outcome, type Reply, type Verdict } from "./route-eval/score.ts";
-import { answer, type Caller, type Handoff, toolsOf } from "./route-eval/tools.ts";
+import { judge, outcomeOf, type Outcome, type Verdict, whyFailed } from "./route-eval/score.ts";
+import { type Caller, summariesOf, toolsOf } from "./route-eval/tools.ts";
+import { type Reply, resultOf, stepsOf, turnOf } from "./route-eval/turn.ts";
 
 const args = process.argv.slice(2);
 
@@ -46,9 +55,11 @@ const only = flag("only", "")
   .filter((part) => part !== "");
 
 const out = flag("out", "");
+const resolvedListed = Number(flag("resolved-listed", String(RESOLVED_LISTED)));
 
-const line = (summary: ThreadFixture) =>
-  `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report ?? "no report yet"}`;
+/** The list that the server puts in the prompt, over the threads of the eval. */
+const listOf = (threads: ReadonlyArray<ThreadFixture>) =>
+  threadList(summariesOf(threads), resolvedListed);
 
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
@@ -64,7 +75,7 @@ const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<Thread
       { key: "project", text: PROJECT },
       {
         key: "threads",
-        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${threads.map(line).join("\n")}`,
+        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
         list: true,
       },
     ]),
@@ -78,19 +89,30 @@ interface Prompt {
   readonly caller: Caller;
 }
 
+/** The eval has no workspace, so a worker says what it would build. */
+const ONLY_TOOLS =
+  "You have no workspace in this turn, only Farstep's tools. Do what you can do with them now. When you know enough to build the rest, report as if you built it, and say exactly what it shows.";
+
 const promptOf = (testCase: Case): Prompt => {
   if (testCase.kind === "orchestrator") {
     const from = THREADS.find((thread) => thread.id === testCase.from);
 
     const text =
       from === undefined
-        ? testCase.message
+        ? testCase.news === undefined
+          ? testCase.message
+          : newsText([testCase.news])
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
       system: systemOf("orchestrator", THREADS),
       turns: [...(testCase.history ?? []), { role: "user", text }],
-      caller: { kind: "orchestrator", words: from === undefined ? testCase.message : "" },
+      caller: {
+        kind: "orchestrator",
+        words: from === undefined ? testCase.message : "",
+        waiting: testCase.waiting,
+        busy: testCase.busy,
+      },
     };
   }
 
@@ -98,12 +120,16 @@ const promptOf = (testCase: Case): Prompt => {
 
   return {
     system: systemOf("worker", others),
-    caller: { kind: "worker", words: "" },
+    caller: { kind: "worker", words: "", said: testCase.said },
     turns: [
       ...(testCase.history ?? []),
       {
         role: "user",
-        text: `${testCase.task}\n\n(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`,
+        text: `${testCase.task}\n\n${
+          testCase.goesOn === true
+            ? `(You are in the middle of this work. So far: ${testCase.work}\n${ONLY_TOOLS})`
+            : `(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`
+        }`,
       },
     ],
   };
@@ -158,49 +184,53 @@ const argsOf = (text: string) =>
   );
 
 const openrouter = async ({ system, turns, caller }: Prompt): Promise<Reply> => {
-  const handoffs: Array<Handoff> = [];
-  const texts: Array<string> = [];
+  const turn = turnOf(caller, "every");
 
   const messages: Array<object> = [
     { role: "system", content: system },
-    ...turns.map((turn) => ({ role: turn.role, content: turn.text })),
+    ...turns.map((item) => ({ role: item.role, content: item.text })),
   ];
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const message = await complete(messages, caller);
+    const text = message.content ?? "";
     const calls = message.tool_calls ?? [];
 
-    texts.push(message.content ?? "");
+    const { answered, ended } = turn.take({
+      text,
+      calls: calls.map(({ function: called }) => ({
+        name: called.name,
+        args: argsOf(called.arguments),
+      })),
+    });
 
-    if (calls.length === 0) break;
+    if (ended) break;
 
-    messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
-
-    for (const { id, function: called } of calls) {
-      const result = answer(caller, called.name, argsOf(called.arguments), handoffs);
-
-      if (result.handoff !== null) handoffs.push(result.handoff);
-
-      messages.push({
+    messages.push(
+      { role: "assistant", content: text, tool_calls: calls },
+      ...answered.map((result, index) => ({
         role: "tool",
-        tool_call_id: id,
+        tool_call_id: calls[index]?.id,
         content: result.isError ? `Error: ${result.text}` : result.text,
-      });
-    }
+      })),
+    );
   }
 
-  return { text: texts.join("\n\n"), handoffs };
+  return turn.reply();
 };
 
-/** The options that give the CLI the eval's tools, which write their handoffs to `log`. */
-const toolArgs = (log: string, caller: Caller) => [
+/** The options that give the CLI the eval's tools. */
+const toolArgs = (caller: Caller) => [
   "--mcp-config",
   JSON.stringify({
     mcpServers: {
       project: {
         command: "bun",
         args: [join(import.meta.dirname, "route-eval/mcp.ts")],
-        env: { ROUTE_EVAL_LOG: log, ROUTE_EVAL_KIND: caller.kind, ROUTE_EVAL_WORDS: caller.words },
+        env: {
+          ROUTE_EVAL_CALLER: JSON.stringify(caller),
+          ROUTE_EVAL_THREADS: process.env["ROUTE_EVAL_THREADS"] ?? "0",
+        },
       },
     },
   }),
@@ -208,8 +238,23 @@ const toolArgs = (log: string, caller: Caller) => [
   "mcp__project__*",
 ];
 
+/** What the CLI says that its runs cost, at the prices of the API. */
+let spent = 0;
+
+/** All that the model read in these runs, also from the cache. */
+let tokensRead = 0;
+
+/** The prompt of a large project is too long for an argument: Linux takes 128 KiB. */
+const systemFile = (system: string) => {
+  const path = join(tmpdir(), `route-eval-${createHash("sha256").update(system).digest("hex")}.md`);
+
+  writeFileSync(path, system);
+
+  return path;
+};
+
 /** `claude -p` takes one prompt: earlier turns go in front, like a carried conversation. */
-const claudeText = ({ system, turns, caller }: Prompt, log: string) =>
+const claudeOutput = ({ system, turns, caller }: Prompt) =>
   new Promise<string>((resolve, reject) => {
     const earlier = turns.slice(0, -1);
     const last = turns.at(-1)?.text ?? "";
@@ -226,17 +271,18 @@ const claudeText = ({ system, turns, caller }: Prompt, log: string) =>
         prompt,
         "--model",
         model,
-        "--system-prompt",
-        system,
+        "--system-prompt-file",
+        systemFile(system),
         "--tools",
         "",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--no-session-persistence",
         "--strict-mcp-config",
         "--setting-sources",
         "",
-        ...toolArgs(log, caller),
+        ...toolArgs(caller),
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -246,39 +292,56 @@ const claudeText = ({ system, turns, caller }: Prompt, log: string) =>
     child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
     child.on("error", reject);
     child.on("close", () => {
-      try {
-        // SAFETY: `claude -p --output-format json` prints one result object; both fields are optional.
-        const result = JSON.parse(stdout) as { result?: string; is_error?: boolean };
+      const result = resultOf(stdout);
 
-        if (result.is_error === true) reject(new Error(result.result ?? "claude failed"));
-        else resolve(result.result ?? "");
-      } catch {
-        reject(new Error(stdout.slice(0, 400) || "claude gave no output"));
-      }
+      spent += result?.total_cost_usd ?? 0;
+      tokensRead +=
+        (result?.usage?.input_tokens ?? 0) +
+        (result?.usage?.cache_creation_input_tokens ?? 0) +
+        (result?.usage?.cache_read_input_tokens ?? 0);
+
+      if (result === null) reject(new Error(stdout.slice(0, 400) || "claude gave no output"));
+      else if (result.is_error === true) reject(new Error(result.result ?? "claude failed"));
+      else resolve(stdout);
     });
   });
 
+/** The CLI goes on after a call that ends the turn in Farstep, so the steps after it are left out. */
 const claude = async (prompt: Prompt): Promise<Reply> => {
-  const folder = mkdtempSync(join(tmpdir(), "route-eval-"));
-  const log = join(folder, "handoffs.jsonl");
+  const turn = turnOf(prompt.caller, "any");
 
-  try {
-    writeFileSync(log, "");
+  for (const step of stepsOf(await claudeOutput(prompt))) if (turn.take(step).ended) break;
 
-    const text = await claudeText(prompt, log);
-
-    // SAFETY: route-eval/mcp.ts writes one Handoff a line.
-    const handoffs = readFileSync(log, "utf8")
-      .split("\n")
-      .flatMap((row) => (row === "" ? [] : [JSON.parse(row) as Handoff]));
-
-    return { text, handoffs };
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+  return turn.reply();
 };
 
 const call = backend === "openrouter" ? openrouter : claude;
+
+/** The turn of a worker that got the answer it asked another thread for. Null: it did not ask. */
+const afterAnswer = async (testCase: Case, prompt: Prompt, first: Reply): Promise<Reply | null> => {
+  if (testCase.kind !== "worker" || testCase.answer === undefined) return null;
+
+  const { from, text } = testCase.answer;
+  const asked = first.calls.find(({ handoff }) => handoff?.to === from)?.handoff;
+  const peer = THREADS.find((thread) => thread.id === from);
+
+  if (asked === undefined || asked === null || peer === undefined) return null;
+
+  return call({
+    ...prompt,
+    turns: [
+      ...prompt.turns,
+      {
+        role: "assistant",
+        text: `${first.text}\n\n(Message sent to ${from}: ${asked.text})`.trim(),
+      },
+      {
+        role: "user",
+        text: `Message from the thread "${peer.title}" (id ${from}):\n\n${text}\n\n(${ONLY_TOOLS})`,
+      },
+    ],
+  });
+};
 
 interface Run {
   readonly id: string;
@@ -286,6 +349,8 @@ interface Run {
   readonly attempt: number;
   readonly ms: number;
   readonly reply: Reply | null;
+  /** The turn after another thread's answer. */
+  readonly second: Reply | null;
   readonly error: string | null;
   readonly outcome: Outcome | null;
   readonly verdict: Verdict | null;
@@ -310,7 +375,8 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
   for (let tries = 0; ; tries += 1) {
     try {
       const reply = await call(prompt);
-      const outcome = outcomeOf(testCase, reply);
+      const second = await afterAnswer(testCase, prompt, reply);
+      const outcome = outcomeOf(testCase, reply, second);
 
       return {
         id: testCase.id,
@@ -318,6 +384,7 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
         attempt,
         ms: Date.now() - start,
         reply,
+        second,
         error: null,
         outcome,
         verdict: judge(testCase, outcome),
@@ -331,6 +398,7 @@ const runOne = async ({ testCase, attempt }: (typeof jobs)[number]): Promise<Run
         attempt,
         ms: Date.now() - start,
         reply: null,
+        second: null,
         error: String(error),
         outcome: null,
         verdict: null,
@@ -369,17 +437,19 @@ const categories = [...new Set(selected.map((testCase) => testCase.category))];
 
 report.push(
   `\nRouting eval: ${backend} ${model}, ${selected.length} cases x ${repeat}\n`,
-  "| Category | Runs | Route right | Route + handoff right |",
-  "| --- | --- | --- | --- |",
+  "| Category | Runs | Threads right | Parts right | All right |",
+  "| --- | --- | --- | --- | --- |",
 );
 
 for (const category of [...categories, "all"]) {
   const inCategory = runs.filter((run) => category === "all" || run.category === category);
   const routeOk = inCategory.filter((run) => run.verdict?.routeOk === true).length;
+  const split = inCategory.flatMap((run) => run.verdict?.assignment ?? []);
+  const partsOk = split.filter((assignment) => assignment.ok).length;
   const handoffOk = inCategory.filter((run) => run.verdict?.handoffOk === true).length;
 
   report.push(
-    `| ${category} | ${inCategory.length} | ${pct(routeOk, inCategory.length)} | ${pct(handoffOk, inCategory.length)} |`,
+    `| ${category} | ${inCategory.length} | ${pct(routeOk, inCategory.length)} | ${pct(partsOk, split.length)} | ${pct(handoffOk, inCategory.length)} |`,
   );
 }
 
@@ -387,11 +457,22 @@ const titleIssues = runs.flatMap((run) => run.verdict?.titleProblems ?? []);
 const titles = runs.reduce((sum, run) => sum + (run.outcome?.titles.length ?? 0), 0);
 const badForm = runs.filter((run) => run.outcome?.badForm === true).length;
 const errors = runs.filter((run) => run.error !== null);
+const medianMs = runs.map(({ ms }) => ms).toSorted((a, b) => a - b)[runs.length >> 1] ?? 0;
+
+const count = (test: (verdict: Verdict) => boolean) =>
+  runs.filter((run) => run.verdict !== null && test(run.verdict)).length;
 
 report.push(
   `\nTitles: ${titles - titleIssues.length} of ${titles} follow the title rules.`,
   `Replies with no text, a route block, or no worker report: ${badForm} of ${runs.length}.`,
+  `The same part for several threads: ${count(({ assignment }) => (assignment?.shared.length ?? 0) > 0)} runs. Several messages to one thread: ${count(({ repeated }) => repeated.length > 0)} runs.`,
+  `Threads stopped or resolved unasked: ${count(({ ended }) => ended.length > 0)} runs.`,
   `Errors: ${errors.length}.`,
+  ...(backend === "claude"
+    ? [
+        `Cost: $${spent.toFixed(2)}, as the CLI counts it. Read: ${Math.round(tokensRead / runs.length / 1000)}K tokens a run. Median time of a run: ${(medianMs / 1000).toFixed(1)} s.`,
+      ]
+    : []),
 );
 
 const failures = runs
@@ -402,14 +483,10 @@ if (failures.length > 0) report.push("\nFailures:");
 
 for (const run of failures) {
   const testCase = CASES.find((item) => item.id === run.id);
-  const want = testCase?.expect.map((routes) => `[${routes.join(",")}]`).join(" or ");
 
-  const why =
-    run.verdict?.routeOk === true
-      ? `handoff misses ${run.verdict.missing.join(", ")}`
-      : `routed [${run.outcome?.routes.join(",")}], want ${want}`;
+  if (testCase === undefined || run.outcome === null || run.verdict === null) continue;
 
-  report.push(`- ${run.id}: ${why}`);
+  report.push(`- ${run.id}: ${whyFailed(testCase, run.outcome, run.verdict)}`);
 }
 
 report.push(
@@ -419,4 +496,16 @@ report.push(
 
 console.log(report.join("\n"));
 
-if (out !== "") writeFileSync(out, JSON.stringify({ backend, model, repeat, runs }, null, 2));
+if (out !== "") {
+  // Names what was tested, for a comparison of saved results (docs/offline-eval.md).
+  const tested = { revision: revisionOf(join(import.meta.dirname, "..")), suite: suiteOf("route") };
+
+  writeFileSync(
+    out,
+    JSON.stringify(
+      { backend, model, repeat, ...tested, threads: THREADS.length, resolvedListed, runs },
+      null,
+      2,
+    ),
+  );
+}

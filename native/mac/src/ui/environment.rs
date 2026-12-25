@@ -1,17 +1,19 @@
 //! Settings, Project, Environment (`Environment.ts`): the container template every
 //! thread of the project starts from.
 
-use rune::{El, PopupMenu, Tx, col, el, row, text_input};
+use rune::{El, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, list_box, quiet_button, segmented, setting_head, window_head, window_page,
+    button, elevate, icon, label, list_box, quiet_button, save_actions, segmented, setting_head, window_head,
+    window_page,
 };
-use crate::app::{DEFAULT_SIZE, State, fill_forms, run_then_reload, save_environment};
+use crate::app::{DEFAULT_SIZE, State, run_then_reload, save_environment};
 use crate::generated::contract::{ClearSetupCache, GetSetupCachePayload, NetworkAccess, WorkspaceSize};
 use crate::generated::icons;
 use crate::generated::network::PACKAGE_MANAGER_HOSTS;
 use crate::generated::tokens::{self, Palette};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 const GITHUB: &str = "GITHUB_TOKEN";
@@ -19,9 +21,9 @@ const GITHUB: &str = "GITHUB_TOKEN";
 /// `SIZE_LABEL`, in `WorkspaceSize.literals` order.
 const SIZES: [(WorkspaceSize, &str, &str); 5] = [
     (WorkspaceSize::Basic, "basic", "1/4 vCPU, 1 GB memory, 4 GB disk"),
-    (WorkspaceSize::Standard1, "standard-1", "1/2 vCPU, 4 GB memory, 8 GB disk"),
-    (WorkspaceSize::Standard2, "standard-2", "1 vCPU, 6 GB memory, 12 GB disk"),
-    (WorkspaceSize::Standard3, "standard-3", "2 vCPU, 8 GB memory, 16 GB disk"),
+    (WorkspaceSize::Standard1, "standard-1", "4 vCPU, 4 GB memory, 8 GB disk"),
+    (WorkspaceSize::Standard2, "standard-2", "4 vCPU, 6 GB memory, 12 GB disk"),
+    (WorkspaceSize::Standard3, "standard-3", "4 vCPU, 8 GB memory, 16 GB disk"),
     (WorkspaceSize::Standard4, "standard-4", "4 vCPU, 12 GB memory, 20 GB disk"),
 ];
 
@@ -32,19 +34,28 @@ fn size_title(size: WorkspaceSize, text: &str) -> String {
 fn pick_size(s: &mut State, tx: &mut Tx) {
     let selected = SIZES.iter().find(|(size, ..)| *size == s.env_size).map_or("standard-1", |(_, id, _)| id);
     let items = SIZES.iter().map(|(size, id, text)| ((*id).to_owned(), size_title(*size, text)));
-    tx.popup_menu(PopupMenu::picker(items, selected), "env-size", |s: &mut State, picked, _| {
-        if let Some((size, ..)) = SIZES.iter().find(|(_, id, _)| Some(*id) == picked) {
+    crate::select::open(s, tx, "env-size", Options::new(items, selected), |s: &mut State, picked| {
+        if let Some((size, ..)) = SIZES.iter().find(|(_, id, _)| *id == picked) {
             s.env_size = *size;
         }
     });
 }
 
+/// Whether the page holds something that is not saved. A project's first environment always does.
+fn env_changed(s: &State) -> bool {
+    let Some(env) = &s.data.environment else { return true };
+    env.name != s.env_name.text
+        || env.size.unwrap_or(DEFAULT_SIZE) != s.env_size
+        || env.setup_script != s.env_setup.text
+        || env.allowed_hosts != s.env_hosts
+        || env.env_vars.as_deref().unwrap_or_default() != s.env_vars.text.as_str()
+        || env.network.unwrap_or(NetworkAccess::Limited) != s.env_network
+        || env.package_managers.unwrap_or(true) != s.env_package_managers
+        || env.web_pages.unwrap_or(true) != s.env_web_pages
+}
+
 pub fn view(s: &State, p: &Palette) -> El {
-    let actions = row()
-        .gap(8.0)
-        .items_center()
-        .child(button(p, "Discard", false, 36.0).on_press(fill_forms))
-        .child(button(p, "Save", true, 36.0).on_press(save_environment));
+    let actions = save_actions(s, p, env_changed(s), save_environment);
     let head = window_head(
         p,
         "Default environment",
@@ -206,16 +217,13 @@ pub fn view(s: &State, p: &Palette) -> El {
             p.ink3.c(),
         ));
     }
-    let mut items = vec![head, pair, setup, variables, network, secrets_section];
-    if let Some(notice) = &s.env_notice {
-        items.insert(1, label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-    }
-    window_page(items)
+    let items = vec![pair, setup, variables, network, secrets_section];
+    window_page(head, items)
 }
 
 /// `.secret-row`: name, hosts, a masked value and the actions.
 fn secret_row(p: &Palette, name: &str, host: &str, set: bool, removable: bool) -> El {
-    let small = mono(12.5, 18.75, 400.0);
+    let small = mono(tokens::TYPE_CODE, 18.75, 400.0);
     let value = if set {
         label("••••••••", small.tracking(1.5), p.ink3.c())
     } else {
@@ -235,7 +243,13 @@ fn secret_row(p: &Palette, name: &str, host: &str, set: bool, removable: bool) -
         .pl(16.0)
         .gap(12.0)
         .items_center()
-        .child(label(name, mono(12.5, 18.75, 500.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(120.0).truncate())
+        .child(
+            label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(120.0)
+                .truncate(),
+        )
         .child(label(host, small, p.ink3.c()).grow(1.4).flex_basis(0.0).min_w(120.0).truncate())
         .child(row().w(96.0).child(value))
         .child(actions)
@@ -251,7 +265,7 @@ fn code_editor(
     field: fn(&mut State) -> &mut rune::TextEdit,
 ) -> El {
     let lines = edit.text.lines().count().max(5);
-    let code = mono(12.5, 22.0, 400.0);
+    let code = mono(tokens::TYPE_CODE, 22.0, 400.0);
     let gutter =
         col().pl(20.0).pr(12.0).items_end().children((1..=lines).map(|n| label(n.to_string(), code, p.ink3.c())));
     let input = text_input(edit, code)
@@ -311,8 +325,8 @@ fn limited(s: &State, p: &Palette) -> El {
             col()
                 .w_full()
                 .gap(2.0)
-                .child(label(*name, sans(12.5, 18.75, 500.0), p.ink2.c()))
-                .child(label(hosts.join("  "), mono(12.5, 18.75, 400.0), p.ink3.c()).wrap())
+                .child(label(*name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c()))
+                .child(label(hosts.join("  "), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).wrap())
         });
         body = body.child(
             col()
@@ -331,20 +345,35 @@ fn limited(s: &State, p: &Palette) -> El {
         let remove = el()
             .size(22.0, 22.0)
             .center()
-            .radius(999.0)
+            .radius(tokens::RADIUS_PILL)
             .hover_fill(p.sunken.c())
             .child(icon(&icons::CLOSE_W2, 12.0, p.ink3.c()))
             .on_press(move |s: &mut State| s.env_hosts.retain(|item| *item != gone));
         elevate(
-            row().key(host.clone()).h(30.0).pl(10.0).pr(4.0).gap(6.0).items_center().radius(999.0).fill(p.raised.c()),
+            row()
+                .key(host.clone())
+                .h(30.0)
+                .pl(10.0)
+                .pr(4.0)
+                .gap(6.0)
+                .items_center()
+                .radius(tokens::RADIUS_PILL)
+                .fill(p.raised.c()),
             p.control,
         )
-        .child(label(host, mono(12.5, 16.0, 400.0), p.ink.c()))
+        .child(label(host, mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink.c()))
         .child(remove)
     });
-    let add =
-        row().w(180.0).h(30.0).px(12.0).items_center().radius(999.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(
-            text_input(&s.host_draft, mono(12.5, 16.0, 400.0))
+    let add = row()
+        .w(180.0)
+        .h(30.0)
+        .px(12.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(
+            text_input(&s.host_draft, mono(tokens::TYPE_CODE, 16.0, 400.0))
                 .key("host-draft")
                 .label("Add a host")
                 .placeholder("Add a host, *.example.com", p.ink3.c())
@@ -365,7 +394,7 @@ fn limited(s: &State, p: &Palette) -> El {
             check_row(p, s.env_web_pages, "Read web pages of other hosts")
                 .on_press(|s: &mut State| s.env_web_pages = !s.env_web_pages),
         )
-        .child(label(WEB_PAGES_NOTE, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap())
+        .child(label(WEB_PAGES_NOTE, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap())
 }
 
 /// "184 MB", "1.2 GB", "12 KB" (`formatBytes` on this page).

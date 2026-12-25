@@ -109,6 +109,24 @@ const signInAgain = () => {
   globalThis.location.reload();
 };
 
+/** Sent when the server got another version than the one this page came with. */
+export const NEW_VERSION = "farstep-new-version";
+
+let version: string | null = null;
+
+export const isOutdated = { now: false };
+
+export const noteVersion = (seen: string | undefined) => {
+  if (seen === undefined || seen === version) return;
+
+  if (version !== null && !isOutdated.now) {
+    isOutdated.now = true;
+    globalThis.dispatchEvent(new Event(NEW_VERSION));
+  }
+
+  version ??= seen;
+};
+
 /**
  * fetch for Api calls. When the Access sign-in has run out, Access answers an
  * Api call on this origin with a redirect to its login page, which the browser

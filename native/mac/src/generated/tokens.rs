@@ -37,6 +37,9 @@ pub struct Palette {
     pub diff_add: Rgba,
     pub diff_del: Rgba,
     pub diff_del_ink: Rgba,
+    pub code_keyword: Rgba,
+    pub code_string: Rgba,
+    pub code_number: Rgba,
     pub side: Rgba,
     pub side_hover: Rgba,
     pub side_selected: Rgba,
@@ -51,6 +54,7 @@ pub struct Palette {
     pub group: &'static [Shadow],
     pub control: &'static [Shadow],
     pub composer: &'static [Shadow],
+    pub lift: &'static [Shadow],
 }
 
 pub const LIGHT: Palette = Palette {
@@ -84,6 +88,9 @@ pub const LIGHT: Palette = Palette {
     diff_add: Rgba::hex(0x171716, 0.045),
     diff_del: Rgba::hex(0xC93A27, 0.070),
     diff_del_ink: Rgba::hex(0x9E2F20, 1.0),
+    code_keyword: Rgba::hex(0x7A3E9D, 1.0),
+    code_string: Rgba::hex(0x3D6B3A, 1.0),
+    code_number: Rgba::hex(0x8A5A00, 1.0),
     side: Rgba::hex(0xF3F5F3, 1.0),
     side_hover: Rgba::hex(0xEBEDEC, 1.0),
     side_selected: Rgba::hex(0xE0E3E1, 1.0),
@@ -120,6 +127,10 @@ pub const LIGHT: Palette = Palette {
         Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x171716, 0.040), inset: false },
         Shadow { x: 0.0, y: 4.0, blur: 14.0, spread: -6.0, color: Rgba::hex(0x171716, 0.080), inset: false },
     ],
+    lift: &[
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0x171716, 0.050), inset: false },
+        Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: 0.0, color: Rgba::hex(0x171716, 0.120), inset: false },
+    ],
 };
 
 pub const DARK: Palette = Palette {
@@ -153,6 +164,9 @@ pub const DARK: Palette = Palette {
     diff_add: Rgba::hex(0xFFFFFF, 0.050),
     diff_del: Rgba::hex(0xF0705E, 0.100),
     diff_del_ink: Rgba::hex(0xF0907F, 1.0),
+    code_keyword: Rgba::hex(0xC9A3E6, 1.0),
+    code_string: Rgba::hex(0xA3C99B, 1.0),
+    code_number: Rgba::hex(0xDCB878, 1.0),
     side: Rgba::hex(0x232524, 1.0),
     side_hover: Rgba::hex(0x2D2F2D, 1.0),
     side_selected: Rgba::hex(0x393B3A, 1.0),
@@ -185,6 +199,10 @@ pub const DARK: Palette = Palette {
         Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0xFFFFFF, 0.100), inset: false },
         Shadow { x: 0.0, y: 4.0, blur: 14.0, spread: -6.0, color: Rgba::hex(0x000000, 0.450), inset: false },
     ],
+    lift: &[
+        Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, color: Rgba::hex(0xFFFFFF, 0.050), inset: false },
+        Shadow { x: 0.0, y: 2.0, blur: 10.0, spread: 0.0, color: Rgba::hex(0x000000, 0.400), inset: false },
+    ],
 };
 
 pub const FONT_SANS: &str = "Figtree";
@@ -193,18 +211,23 @@ pub const FONT_MONO: &str = "Geist Mono";
 pub const TYPE_TITLE: f32 = 26.0;
 pub const TYPE_TITLE_OVERVIEW: f32 = 28.0;
 pub const TYPE_CARD_TITLE: f32 = 20.0;
+pub const TYPE_HEADING: f32 = 18.0;
 pub const TYPE_PROSE: f32 = 15.5;
 pub const TYPE_PROSE_LEADING: f32 = 1.50;
 pub const TYPE_UI: f32 = 14.0;
 pub const TYPE_UI_LEADING: f32 = 1.50;
+pub const TYPE_CONTROL: f32 = 13.0;
 pub const TYPE_META: f32 = 12.5;
 pub const TYPE_CODE: f32 = 12.5;
+pub const TYPE_MICRO: f32 = 11.0;
 
+pub const RADIUS_SMALL: f32 = 6.0;
 pub const RADIUS_CONTROL: f32 = 8.0;
 pub const RADIUS_BUTTON: f32 = 9.0;
 pub const RADIUS_CARD: f32 = 12.0;
 pub const RADIUS_SHEET: f32 = 14.0;
 pub const RADIUS_COMPOSER: f32 = 18.0;
+pub const RADIUS_WINDOW: f32 = 20.0;
 pub const RADIUS_PILL: f32 = 999.0;
 
 pub const MOTION_MS: f32 = 150.0;

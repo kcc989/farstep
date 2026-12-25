@@ -1,0 +1,6 @@
+[
+  { "t": 1.5, "type": "tap", "key": "version" },
+  { "t": 3.0, "type": "tap", "key": "deployment-changes" },
+  { "t": 3.8, "type": "tap", "key": "deployment-update" },
+  { "t": 5.6, "type": "mark", "name": "end" }
+]

@@ -1,0 +1,52 @@
+---
+import Icon from "./Icon.astro";
+import Tip from "./Tip.astro";
+
+/** The small buttons under an answer in a thread, or over a message in a chat. */
+interface Props {
+  place: "thread" | "chat";
+  time?: string;
+}
+
+const { place, time } = Astro.props;
+const react = "React with an emoji. Agents see it.";
+---
+
+{place === "thread" ? (
+  <div class="turn-tools turn-tools-shown">
+    <Tip class="turn-tool" icon="smile" size={16} label="React" tip={react} />
+    <button class="turn-tool" type="button" aria-label="Copy" title="Copy" data-copy-turn>
+      <Icon name="copy" size={16} />
+    </button>
+    <Tip
+      class="turn-tool"
+      icon="reload"
+      size={16}
+      label="Retry"
+      tip="Ask the agent to answer again."
+    />
+    <Tip
+      class="turn-tool"
+      icon="fork"
+      size={16}
+      label="Fork from here"
+      tip="Start a new thread with a copy of this one, up to here."
+    />
+    {time !== undefined && <span class="turn-time">{time}</span>}
+  </div>
+) : (
+  <div class="msg-actions">
+    {time !== undefined && <span class="msg-time">{time} ago</span>}
+    <Tip class="msg-action" icon="smile" size={16} label="React" tip={react} />
+    <Tip
+      class="msg-action"
+      icon="reply"
+      size={16}
+      label="Reply"
+      tip="Answer this message. The agent sees which one you mean."
+    />
+    <button class="msg-action" type="button" aria-label="Copy" title="Copy" data-copy-turn>
+      <Icon name="copy" size={16} />
+    </button>
+  </div>
+)}

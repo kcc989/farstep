@@ -8,7 +8,8 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import {
   asksOf,
@@ -17,10 +18,12 @@ import {
   patchOf,
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
   REVIEW_PRESETS,
+  type RunNotes,
   type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
@@ -35,12 +38,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
-import {
-  type AgentEdit,
-  BUTTONS_TARGET,
-  HOST_TARGET,
-  INSTRUCTIONS_TARGET,
-} from "@farstep/contract/AgentEdit";
+import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -56,6 +54,7 @@ import {
   type PreviewKey,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { entryOf } from "../packages/server/src/lib/Changelog.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -66,6 +65,8 @@ import {
   type ArtifactSummary,
   type ArtifactTool,
   type ArtifactVersion,
+  type DocumentComment,
+  waitingComments,
   type PageChecks,
 } from "@farstep/contract/Artifact";
 import {
@@ -90,11 +91,18 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
+import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
+import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
+import * as Asks from "../packages/server/src/lib/Asks.ts";
+import * as Fault from "../packages/server/src/lib/Fault.ts";
+import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
+import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
+import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
 import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
@@ -106,7 +114,6 @@ import {
   mayOpen,
   modelOf,
   normalizeFilePath,
-  type McpEventSubscription,
   type MemoryFile,
   type MemoryVersion,
   type PendingMemory,
@@ -115,9 +122,12 @@ import {
   tabNameOf,
   withTab,
 } from "@farstep/contract/Project";
+import * as SelfWake from "../packages/server/src/lib/SelfWake.ts";
 import * as Goals from "../packages/server/src/lib/Goals.ts";
+import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
+import * as Documents from "../packages/server/src/lib/Documents.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
@@ -125,16 +135,19 @@ import {
   type Automation,
   automationProblem,
   type AutomationRun,
+  MCP_EVENT,
   EVENT_KINDS,
-  IDEAS,
   type ProjectEvent,
   Trigger,
 } from "@farstep/contract/Automation";
+import type { AutoNotice } from "@farstep/contract/AutoNotice";
+import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
-import type { ShadowEntry } from "@farstep/contract/SystemOne";
+import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
   type Attachment,
   Entry,
+  RESUMED_NOTICE,
   type Notification,
   sharedEntriesOf,
   shellCommand,
@@ -142,6 +155,7 @@ import {
   type ThreadShare,
   type ThreadSummary,
   type WaitingMessage,
+  changesOf,
   withChanges,
   mcpAppMessage,
 } from "@farstep/contract/Thread";
@@ -561,6 +575,7 @@ const saveArtifact = (
   threadId: string,
   at: number,
   tools: ReadonlyArray<ArtifactTool> = [],
+  document: Pick<ArtifactVersion, "markdown" | "edited"> = {},
 ) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
@@ -568,12 +583,13 @@ const saveArtifact = (
 
   artifactVersions.set(key, [
     ...list,
-    { artifactId, version, title, html, threadId: ThreadId.make(threadId), at },
+    { artifactId, version, title, html, ...document, threadId: ThreadId.make(threadId), at },
   ]);
   artifactSummaries.set(key, {
     id: artifactId,
     projectId,
     title,
+    ...(document.markdown === undefined ? undefined : { format: "markdown" as const }),
     tools,
     version,
     threadId: ThreadId.make(threadId),
@@ -609,6 +625,68 @@ saveArtifact(
   now - 2 * MINUTE,
   [{ server: "sentry", tool: "list_issues" }],
 );
+
+/* A document, with a comment that the agent answered and one that waits to be sent. */
+const saveDocument = (
+  key: string,
+  title: string,
+  markdown: string,
+  threadId: string,
+  at: number,
+  edited?: ArtifactVersion["edited"],
+) =>
+  saveArtifact(key, title, Documents.plainPage(title, markdown), threadId, at, [], {
+    markdown,
+    ...(edited === undefined ? undefined : { edited }),
+  });
+
+const syncPlan = readFileSync(new URL("./dev-artifacts/sync-plan.md", import.meta.url), "utf8");
+
+saveDocument(
+  "sync-plan",
+  "Offline notes plan",
+  syncPlan.replace("1 week |", "2 weeks |"),
+  "thr_safari",
+  now - 9 * MINUTE,
+);
+
+saveDocument("sync-plan", "Offline notes plan", syncPlan, "thr_safari", now - 2 * MINUTE);
+
+const documentComments = new Map<string, ReadonlyArray<DocumentComment>>([
+  [
+    "sync-plan",
+    [
+      {
+        id: "a1",
+        quote: "1 week",
+        nth: 0,
+        text: "Is this with the tests? You said two weeks before.",
+        version: 1,
+        at: now - 6 * MINUTE,
+        replies: [
+          {
+            by: "agent",
+            text: "Yes, with the tests. The queue already exists for drafts, so I took the second week out.",
+            at: now - 2 * MINUTE,
+          },
+        ],
+        waiting: false,
+        resolved: false,
+      },
+      {
+        id: "a2",
+        quote: "the last edit wins today",
+        nth: 0,
+        text: "Keep both texts in this case. Losing a note is worse than a double one.",
+        version: 2,
+        at: now - 1 * MINUTE,
+        replies: [],
+        waiting: true,
+        resolved: false,
+      },
+    ],
+  ],
+]);
 
 /* A page an agent put in the side panel. It reads the project's threads, issues and checks. */
 saveArtifact("release", "Release board", sampleArtifact("board"), "thr_orch", now - 1 * MINUTE);
@@ -783,6 +861,28 @@ const automations: Array<Automation> = [
   },
   {
     ...madeBefore,
+    id: AutomationId.make("auto_sentry"),
+    title: "Look into new Sentry issues",
+    prompt: "Find the cause in the code. If the fix is clear, open a change.",
+    on: Trigger.cases.Event.make({
+      event: MCP_EVENT,
+      where: [],
+      mcp: {
+        connectionId: McpConnectionId.make("mcp_sentry"),
+        server: "sentry",
+        event: "issue.created",
+        argumentsJson: '{"project":"shop","level":"error"}',
+      },
+    }),
+    enabled: true,
+    by: "person",
+    createdAt: now - 3.5 * 24 * 60 * MINUTE,
+    runs: 3,
+    lastRunAt: now - 95 * MINUTE,
+    problem: "The server skipped some events before 2026-12-24 06:10 UTC.",
+  },
+  {
+    ...madeBefore,
     id: AutomationId.make("sch_triage"),
     title: "Triage new issues",
     prompt: "Read issues opened since the last run, label them and reply to the clear ones.",
@@ -856,6 +956,18 @@ const projectEvents: ReadonlyArray<ProjectEvent> = [
   at: now - Number(ago) * MINUTE,
   chain: [],
 }));
+
+const NO_NOTICE: AutoNotice = { tools: [], everywhere: false };
+
+let autoNotice: AutoNotice =
+  process.env["FARSTEP_DEV_AUTO_NOTICE"] === "show"
+    ? { tools: ["Run shell commands", "linear: create_issue"], everywhere: true }
+    : NO_NOTICE;
+
+let principles: Principles = {
+  offer: process.env["FARSTEP_DEV_PRINCIPLES"] === "offer",
+  threadId: null,
+};
 
 const automationOf = (automationId: string) =>
   Effect.suspend(() => {
@@ -1022,6 +1134,8 @@ const afterAction = (before: Goals.Stored, action: GoalAction): Goals.Stored => 
       return { ...before, state: "done", reason: null };
     case "dismiss":
       return { ...before, dismissed: true };
+    case "ask":
+      return { ...before, merges: undefined };
   }
 };
 
@@ -1080,41 +1194,7 @@ const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> 
 /** Read-only links, by thread id. */
 const shares = new Map<string, ThreadShare>();
 
-/** Sample System One shadow records for the CLI's shadow, label and eval commands. */
-const sampleRoutes = [
-  { message: "Add a CHANGELOG.md", action: "new", guess: "new", threadId: null, ms: 410 },
-  {
-    message: "For the Safari task: also check iOS",
-    action: "followup",
-    guess: "followup",
-    threadId: "thr_safari",
-    ms: 380,
-  },
-  {
-    message: "What is the default branch?",
-    action: "answer",
-    guess: "new",
-    threadId: null,
-    ms: 520,
-  },
-];
-
-let trial = true;
-
-let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
-  key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
-  record: {
-    kind: "decide",
-    at: Date.now() - (sampleRoutes.length - index) * 60_000,
-    input: JSON.stringify({ message: sample.message, threads: [] }),
-    baseline: { action: sample.action, threadId: sample.threadId, title: null, task: null },
-    systemOne: { action: sample.guess, threadId: sample.threadId, confidence: 0.8 },
-    systemOneError: null,
-    systemOneMs: sample.ms,
-    adopted: false,
-    label: null,
-  },
-}));
+let fastDecisions: FastDecisions = { routes: true, results: true };
 
 /** Sample run history: newest first, a few runs per sample thread. */
 const sampleRuns: Array<Run> = [];
@@ -1303,12 +1383,6 @@ addThread(
       text: "Proposed: Buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
-    Entry.cases.Notice.make({
-      id: "e12",
-      at: now - 1 * MINUTE,
-      text: "Blocked: api.example.com",
-      edit: { projectId, editId: "edt_host" },
-    }),
   ],
 );
 
@@ -1351,24 +1425,7 @@ const agentEdit = (
   };
 };
 
-const blockedHost = agentEdit(
-  "edt_host",
-  `${HOST_TARGET}api.example.com`,
-  "An agent tried to reach api.example.com, and the network access blocked it.",
-  null,
-  "api.example.com",
-  1,
-);
-
 agentEdits.set("proj_farstep", [
-  {
-    ...blockedHost,
-    edit: {
-      ...blockedHost.edit,
-      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
-      state: "proposed",
-    },
-  },
   agentEdit(
     "edt_rule",
     INSTRUCTIONS_TARGET,
@@ -1566,6 +1623,14 @@ addThread(
       title: "Export timing after the fix",
       version: 2,
     }),
+    Entry.cases.Artifact.make({
+      id: "s9",
+      at: now - 2 * MINUTE,
+      artifactId: "sync-plan",
+      title: "Offline notes plan",
+      version: 2,
+      format: "markdown",
+    }),
   ],
 );
 
@@ -1586,6 +1651,7 @@ addThread(
 addThread(
   summary("thr_plan", "Cache the export files", "WaitingOnYou", 2, {
     waitingReason: "A plan is waiting for your approval.",
+    ask: Asks.ofApproval({ approvalId: "appr_plan", tool: "plan", input: "{}" }),
   }),
   [
     Entry.cases.User.make({
@@ -1605,9 +1671,40 @@ addThread(
   ],
 );
 
+const OLD_BUILD = "rm -rf packages/*/dist && git push origin --delete old-build";
+
+const OLD_BUILD_REASON =
+  "This also deletes the branch old-build on GitHub, which you did not ask for.";
+
+const OLD_BUILD_CARD = ApprovalCards.cardOf({
+  tool: "bash",
+  input: JSON.stringify({ command: OLD_BUILD }),
+  stopped: true,
+  page: false,
+});
+
+const EXPORT_CHOICES: ReadonlyArray<AskChoice> = [
+  {
+    label: "In R2, for 30 days",
+    says: "People can download a file again for a month. It costs almost nothing.",
+    recommended: true,
+  },
+  { label: "In R2, for good", says: "Old files stay until somebody deletes them." },
+  { label: "Only by email", says: "Nothing is stored, so a lost email means a new export." },
+];
+
+const EXPORT_PLACES = EXPORT_CHOICES.map(({ label }) => label);
+
 addThread(
   summary("thr_perm", "Clean up old build output", "WaitingOnYou", 3, {
     waitingReason: "A tool call is waiting for your approval.",
+    ask: Asks.ofApproval({
+      approvalId: "appr_demo",
+      tool: "bash",
+      input: JSON.stringify({ command: OLD_BUILD }),
+      reason: OLD_BUILD_REASON,
+      card: OLD_BUILD_CARD,
+    }),
   }),
   [
     Entry.cases.User.make({
@@ -1620,7 +1717,9 @@ addThread(
       at: now - 5 * MINUTE,
       approvalId: "appr_demo",
       tool: "bash",
-      input: JSON.stringify({ command: "rm -rf packages/*/dist" }),
+      input: JSON.stringify({ command: OLD_BUILD }),
+      reason: OLD_BUILD_REASON,
+      card: OLD_BUILD_CARD,
     }),
   ],
 );
@@ -1628,6 +1727,12 @@ addThread(
 addThread(
   summary("thr_ask", "Move the export job", "WaitingOnYou", 3, {
     waitingReason: "Where should finished exports be stored?",
+    ask: Asks.ofQuestion({
+      inputId: "ask:demo",
+      question: "Where should finished exports be stored?",
+      options: EXPORT_PLACES,
+      choices: EXPORT_CHOICES,
+    }),
   }),
   [
     Entry.cases.User.make({
@@ -1653,23 +1758,150 @@ addThread(
               answer: {
                 type: "string",
                 title: "Your answer",
-                enum: ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"],
+                enum: EXPORT_PLACES,
               },
             },
             required: ["answer"],
           }),
+          choices: EXPORT_CHOICES,
         },
       ],
     }),
-    Entry.cases.Approval.make({
-      id: "q3",
-      at: now - 4 * MINUTE,
-      approvalId: "appr_merge",
-      tool: "mcp__project__change_merge",
-      input: JSON.stringify({ change: "acme/app#9", title: "Add search", commit: "4a436bc" }),
-    }),
   ],
 );
+
+/** A thread that waits for a yes to one call. */
+const addAsking = (
+  threadId: string,
+  title: string,
+  task: string,
+  call: { readonly tool: string; readonly input: string; readonly card: AskCard },
+) => {
+  const approvalId = `appr_${threadId}`;
+
+  addThread(
+    summary(threadId, title, "WaitingOnYou", 3, {
+      waitingReason: call.card.question,
+      ask: Asks.ofApproval({ approvalId, ...call }),
+    }),
+    [
+      Entry.cases.User.make({ id: `${threadId}1`, at: now - 9 * MINUTE, text: task }),
+      Entry.cases.Approval.make({ id: `${threadId}2`, at: now - 3 * MINUTE, approvalId, ...call }),
+    ],
+  );
+};
+
+const PLUGINS_COMMIT = "4815883f05ad6bce69cdda4d5e29b8bcc5fd736e";
+
+addAsking(
+  "thr_land",
+  "Move Plugins to the main sidebar",
+  "Move Plugins to the main sidebar, and merge it.",
+  {
+    tool: "mcp__project__change_merge",
+    input: JSON.stringify({
+      change: "acme/app#224",
+      title: "Move Plugins to the main sidebar",
+      commit: PLUGINS_COMMIT,
+    }),
+    card: ApprovalCards.mergeCard(
+      {
+        title: "Move Plugins to the main sidebar",
+        link: { label: "View pull request 224", url: "https://github.com/acme/app/pull/224" },
+        base: "main",
+        commit: PLUGINS_COMMIT,
+        checks: "success",
+        reviews: [
+          {
+            id: "review_224",
+            agentId: "code-review",
+            agentName: "Code review",
+            threadId: ThreadId.make("thr_land"),
+            reviewerId: ThreadId.make("thr_land_review"),
+            repository: "acme/app",
+            head: PLUGINS_COMMIT,
+            state: "failed",
+            summary: "",
+            problem: "The reviewer stopped.",
+            findings: [],
+            rounds: 0,
+            startedAt: now - 8 * MINUTE,
+            endedAt: now - 7 * MINUTE,
+          },
+        ],
+        reviewable: true,
+        queued: true,
+        changed: null,
+        forGoal: goalPick === "active",
+      },
+      now,
+    ),
+  },
+);
+
+const ISSUE_INPUT = JSON.stringify({
+  team: "Web",
+  title: "Export fails for more than 10,000 rows",
+  labels: ["bug", "export"],
+  priority: 2,
+});
+
+addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.", {
+  tool: "mcp__linear__create_issue",
+  input: ISSUE_INPUT,
+  card: ApprovalCards.cardOf({
+    tool: "mcp__linear__create_issue",
+    input: ISSUE_INPUT,
+    stopped: false,
+    page: false,
+  }),
+});
+
+const HOSTS = {
+  hosts: ["api.stripe.com", "shopfiles.blob.core.windows.net"],
+  environment: "Default",
+};
+
+addAsking("thr_network", "Import the old invoices", "Import last year's invoices from the shop.", {
+  tool: "mcp__project__network_request",
+  input: JSON.stringify(HOSTS),
+  card: ApprovalCards.hostsCard(
+    HOSTS,
+    "Stripe has the list of invoices, and the shop keeps their PDF files in its own storage at Microsoft. Without both I can import the amounts from your export, but not the files.",
+  ),
+});
+
+const SETUP = {
+  setupScript:
+    '#!/bin/bash\n# Tools that this repository needs and the workspace image does not have.\ncd "$(git rev-parse --show-toplevel)" || exit 1\n\njs() {\n  npm i -g --no-audit --no-fund bun &&\n    bun install --frozen-lockfile\n}\n\nsound() {\n  apt-get update &&\n    apt-get install -y libasound2-dev pkg-config\n}\n\njs &\nsound &\nwait\n',
+};
+
+addAsking("thr_setup", "Make workspaces start faster", "Find out why threads start slowly.", {
+  tool: "mcp__project__settings_update",
+  input: JSON.stringify({ environment: "Default", ...SETUP }),
+  card: ApprovalCards.settingsCard(
+    { name: "Default", setupScript: "" },
+    SETUP,
+    "New threads start work about 3 minutes sooner, because the tools that this project needs are installed before the agent starts.",
+  ),
+});
+
+const COMMENT_INPUT = JSON.stringify({
+  issue: "WEB-214",
+  body: `The export now works for large tables.\n\n${"It reads the rows in parts, so the memory stays small. ".repeat(7)}`,
+  notify: { team: "Web", people: ["sam"] },
+});
+
+addAsking("thr_comment", "Answer the export issue", "Tell the Web team that the export works.", {
+  tool: "mcp__linear__create_comment",
+  input: COMMENT_INPUT,
+  card: ApprovalCards.cardOf({
+    tool: "mcp__linear__create_comment",
+    input: COMMENT_INPUT,
+    stopped: false,
+    page: false,
+  }),
+});
 
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
@@ -1710,6 +1942,7 @@ const killStep = (step: string, minutes: number, name: string, input: string) =>
 addThread(
   summary("thr_kill", "Run kill test on Mode B", "Working", 1, {
     branch: "farstep/kill-test",
+    doing: "Stop the container in the middle of a turn",
     prUrl: "https://github.com/kcc989/farstep/pull/14",
   }),
   [
@@ -2020,6 +2253,7 @@ addThread(summary("thr_docs", "Write failure-mode table", "Resolved", 300), [
 addThread(
   summary("thr_mcp", "Triage Linear inbox", "WaitingOnYou", 2, {
     waitingReason: "An MCP server needs your input to finish a tool call.",
+    ask: Asks.ofInput({ id: "mcp_demo", server: "linear" }),
   }),
   [
     Entry.cases.User.make({
@@ -2118,8 +2352,6 @@ send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version
 new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: document.documentElement.scrollHeight } }, "*")).observe(document.body);
 </script></body></html>`;
 
-let subscriptions: Array<McpEventSubscription> = [];
-
 const notifications: Array<Notification> = [];
 
 /* ---------- Live events ---------- */
@@ -2186,6 +2418,7 @@ addThread(
       deletions: 2,
       state: "open",
       baseState: "conflict",
+      number: 4,
     },
   }),
   [
@@ -2219,6 +2452,7 @@ const both = withChanges(
       deletions: 9,
       state: "open",
       url: "https://github.com/kcc989/farstep/pull/18",
+      checks: { sha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192", state: "success", at: now },
     },
     {
       repository: "field-notes",
@@ -2231,6 +2465,7 @@ const both = withChanges(
       deletions: 2,
       state: "open",
       baseState: "behind",
+      number: 5,
       url: null,
     },
   ],
@@ -2249,13 +2484,229 @@ addThread(both, [
   }),
 ]);
 
+/** `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change. */
+const MERGE_CARD = {
+  approvalId: "appr_merge",
+  threadId: ThreadId.make("thr_two"),
+  tool: "mcp__project__change_merge",
+  input: JSON.stringify({ change: "kcc989/farstep#18", title: "Rename the notes endpoint" }),
+  card: ApprovalCards.mergeCard(
+    {
+      title: "Rename the notes endpoint",
+      link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      base: "main",
+      commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+      checks: "success",
+      reviews: [],
+      reviewable: true,
+      queued: true,
+      changed: null,
+      forGoal: false,
+    },
+    now,
+  ),
+};
+
+const chatAsks = threads.get(orchestratorId);
+
+if (process.env["FARSTEP_DEV_MERGE"] === "asked" && chatAsks !== undefined) {
+  const { approvalId, card, input, tool } = MERGE_CARD;
+
+  chatAsks.entries.push(
+    Entry.cases.Approval.make({ id: "merge1", at: now - MINUTE, approvalId, tool, input, card }),
+  );
+  chatAsks.summary = {
+    ...chatAsks.summary,
+    state: "WaitingOnYou",
+    waitingReason: card.question,
+    ask: Asks.ofApproval({ approvalId, tool, input, card }),
+  };
+}
+
+/** One whose pull request someone closed on the host without a merge. */
+const closedThere = withChanges(
+  summary("thr_closed", "Show the route in the chat", "Idle", 5, {
+    branch: "farstep/show-the-route",
+  }),
+  changesOf(both)
+    .slice(0, 1)
+    .map((change) => ({
+      ...change,
+      branch: "farstep/show-the-route",
+      state: "closed",
+      url: "https://github.com/kcc989/farstep/pull/19",
+    })),
+);
+
+addThread(closedThere, [
+  Entry.cases.User.make({ id: "cl1", at: now - 30 * MINUTE, text: "Show the route in the chat." }),
+  Entry.cases.Assistant.make({
+    id: "cl2",
+    at: now - 25 * MINUTE,
+    text: "The route shows above each answer. The pull request is open.",
+  }),
+  Entry.cases.Notice.make({
+    id: "cl3",
+    at: now - 5 * MINUTE,
+    text: "The pull request https://github.com/kcc989/farstep/pull/19 was closed without merging.",
+  }),
+]);
+
+/** One whose turn failed after the workspace restarted, with the technical text to open. */
+const failedStart = Fault.gaveUp(
+  "exec: ContainerError: Command `sh` could not be started because its arguments or environment variables are too large (E2BIG). Linux limits each argument and each environment variable (NAME=value) to 128 KiB, and also limits their total size.",
+);
+
+addThread(
+  summary("thr_fault", "Add document artifacts", "WaitingOnYou", 5, {
+    waitingReason: Fault.textOf(failedStart),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "f1",
+      at: now - 30 * MINUTE,
+      text: "Write the documents page and show me a picture of it.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "f2",
+      at: now - 28 * MINUTE,
+      text: "The page is ready. I will open it in the browser for a picture.",
+    }),
+    ...["f3", "f4"].map((entryId) =>
+      Entry.cases.Notice.make({ id: entryId, at: now - 20 * MINUTE, text: "Stopped." }),
+    ),
+    Entry.cases.User.make({
+      id: "f5",
+      at: now - 6 * MINUTE,
+      text: "That command ran for 24 hours. What happened?",
+    }),
+    ...["f6", "f7", "f8", "f9"].map((entryId) =>
+      Entry.cases.Notice.make({ id: entryId, at: now - 6 * MINUTE, text: RESUMED_NOTICE }),
+    ),
+    { ...Fault.notice(failedStart), id: "f10", at: now - 5 * MINUTE },
+  ],
+);
+
+/** One that a used-up plan stopped. It goes on by itself. */
+const usedUp = Fault.limited(
+  "You've hit your session limit · resets 3:45pm",
+  now + 95 * MINUTE,
+  true,
+);
+
+addThread(
+  summary("thr_limit", "Export notes as Markdown", "WaitingOnYou", 3, {
+    waitingReason: Fault.textOf(usedUp),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "l1",
+      at: now - 40 * MINUTE,
+      text: "Add an export of all notes as Markdown files.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "l2",
+      at: now - 12 * MINUTE,
+      text: "The export writes one file for each note. Next I add the button and a test.",
+    }),
+    { ...Fault.notice(usedUp), id: "l3", at: now - 3 * MINUTE },
+  ],
+);
+
+/* Two more projects with something for the inbox. */
+addThread(
+  summary("thr_sync", "Sync notes between two laptops", "WaitingOnYou", 14, {
+    projectId: ProjectId.make("proj_notes"),
+    waitingReason: "Two laptops can change the same note. Which copy wins?",
+    ask: Asks.ofQuestion({
+      inputId: "ask:sync",
+      question: "Two laptops can change the same note. Which copy wins?",
+      options: ["The newest", "Keep both"],
+    }),
+  }),
+  [
+    Entry.cases.User.make({ id: "sy1", at: now - 30 * MINUTE, text: "Sync my notes." }),
+    Entry.cases.McpInput.make({
+      id: "sy2",
+      at: now - 14 * MINUTE,
+      inputId: "ask:sync",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: "Two laptops can change the same note. Which copy wins?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              answer: { type: "string", title: "Your answer", enum: ["The newest", "Keep both"] },
+            },
+            required: ["answer"],
+          }),
+        },
+      ],
+    }),
+  ],
+);
+
+addThread(
+  withChanges(
+    summary("thr_chart", "Show revenue by week", "ReadyForReview", 25, {
+      projectId: ProjectId.make("proj_reports"),
+      branch: "farstep/revenue-by-week",
+      report: {
+        outcome: "done",
+        summary: "The report has a chart of revenue by week, with the four weeks before it.",
+        prUrl: null,
+        branch: null,
+        testsPassed: 12,
+        testsFailed: 0,
+        failureCause: null,
+      },
+    }),
+    [
+      {
+        repository: "acme/reports",
+        branch: "farstep/revenue-by-week",
+        base: "main",
+        head: "c1f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f70819",
+        commits: 2,
+        files: 4,
+        insertions: 148,
+        deletions: 12,
+        state: "open",
+        url: "https://github.com/acme/reports/pull/41",
+        checks: { sha: "c1f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f70819", state: "success", at: now },
+      },
+    ],
+  ),
+  [
+    Entry.cases.User.make({ id: "ch1", at: now - 60 * MINUTE, text: "Show revenue by week." }),
+    Entry.cases.Assistant.make({
+      id: "ch2",
+      at: now - 25 * MINUTE,
+      text: "The report has a chart of revenue by week, with the four weeks before it.",
+    }),
+  ],
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
 
     if (thread === undefined) return;
 
-    thread.summary = { ...thread.summary, state, updatedAt: Date.now() };
+    const { ask: _asked, doing: _did, reminder: _over, ...before } = thread.summary;
+
+    thread.summary = {
+      ...before,
+      state,
+      waitingReason: null,
+      reauthUrl: null,
+      updatedAt: Date.now(),
+    };
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
@@ -2497,6 +2948,33 @@ const threadOf = (threadId: string) => {
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
 
+/** Answers the open merge card of the project chat, from the card or from a Merge button. */
+const answerMergeCard = (decision: "once" | "always" | "deny", reason?: string) =>
+  Effect.gen(function* () {
+    const { approvalId, card } = MERGE_CARD;
+    const entries = threads.get(orchestratorId)?.entries ?? [];
+
+    const about = entries.filter(
+      (entry) => "approvalId" in entry && entry.approvalId === approvalId,
+    );
+
+    if (about.length !== 1) return;
+
+    if (decision !== "deny") yield* queueMerge(MERGE_CARD.threadId, true);
+
+    yield* append(
+      orchestratorId,
+      Entry.cases.ApprovalDone.make({
+        id: id("e"),
+        at: Date.now(),
+        approvalId,
+        decision,
+        said: reason?.trim() || (card[decision]?.label ?? decision),
+      }),
+    );
+    yield* setState(orchestratorId, "Working");
+  });
+
 /** The person's MCP connections: every project uses all of them, or has a gateway. */
 let connections: ReadonlyArray<McpConnection> = [
   {
@@ -2644,6 +3122,8 @@ const sampleMerges = (key: string): Merges => {
     ],
   };
 };
+
+const inboxLater = new Map<string, Inbox.Later>();
 
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
@@ -2888,6 +3368,81 @@ let devCloudflare: CloudflareStatus = {
   connectedAt: null,
 };
 
+/* ---------- an update of this Farstep ---------- */
+
+/** The changelog of this checkout, the newest first. */
+const DEV_CHANGELOG = readdirSync(join(import.meta.dirname, "../changelog"))
+  .toSorted()
+  .toReversed()
+  .flatMap((name) => {
+    const text = readFileSync(join(import.meta.dirname, "../changelog", name), "utf8");
+    const entry = entryOf(name, text);
+
+    return entry === null ? [] : [entry.change];
+  });
+
+const DEV_CHANGES = DEV_CHANGELOG.slice(0, 9);
+
+const DEV_STEPS = [
+  "Starting a container",
+  "Getting the new version",
+  "Installing the packages",
+  "Building the container images",
+  "Putting the new version in place",
+  "Finishing",
+];
+
+/** FARSTEP_DEV_UPDATE: "newest", "elsewhere", or "fails" for an update that stops. */
+const devUpdateKind = process.env["FARSTEP_DEV_UPDATE"] ?? "";
+let devUpdateStart: number | null = null;
+let devUpdated = devUpdateKind === "newest";
+let devSignIn: UpdateSignIn = "each";
+
+/** Approved after 6 seconds, then a step each 3 seconds. */
+const devUpdate = (): DeploymentUpdate => {
+  const at = Date.now();
+
+  const idle = {
+    version: devUpdateKind === "elsewhere" ? null : "8cf00724e8123e731956328b7908b61928e93359",
+    changes: devUpdated || devUpdateKind === "elsewhere" ? [] : DEV_CHANGES,
+    more: false,
+    recent: DEV_CHANGELOG.slice(0, 15),
+    checkedAt: at - 120_000,
+    problem: null,
+    run: null,
+    signIn: devUpdateKind === "elsewhere" ? undefined : devSignIn,
+  };
+
+  if (devUpdateStart === null) return idle;
+
+  const approving = at - devUpdateStart < 6000;
+  const count = Math.floor((at - devUpdateStart - 6000) / 3000) + 1;
+  const fails = devUpdateKind === "fails" && count > 3;
+  const done = !fails && count > DEV_STEPS.length;
+
+  if (done) devUpdated = true;
+
+  if (!approving && devSignIn === "next") devSignIn = "kept";
+
+  return {
+    ...idle,
+    signIn: devSignIn,
+    calm: done,
+    changes: devUpdated ? [] : idle.changes,
+    run: {
+      state: approving ? "approve" : fails ? "failed" : done ? "done" : "working",
+      version: "91f14b5000000000000000000000000000000000",
+      code: approving ? "QNTTdMDe" : "",
+      url: approving ? "https://dash.cloudflare.com/oauth2/device/verify" : "",
+      steps: approving ? [] : DEV_STEPS.slice(0, fails ? 3 : count),
+      startedAt: devUpdateStart,
+      finishedAt: fails || done ? at : null,
+      problem: fails ? "The update stopped. Nothing was changed. Try again." : null,
+      detail: fails ? "error: ConnectionClosed downloading package manifest effect" : null,
+    },
+  };
+};
+
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
 /** A sample month: this Farstep beside another app on the same account. */
@@ -3088,6 +3643,15 @@ let devPreviewKeys: ReadonlyArray<PreviewKey> = [
 
 let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
+let devRunNotes: ReadonlyArray<RunNotes> = [
+  {
+    repository: "kcc989/farstep",
+    text: "- `bun install`, then `bun scripts/dev-api.ts` (port 1338) and `bunx vite packages/web` (port 5173).\n- Open http://localhost:5173. You are signed in, with sample projects.\n- The sample data starts again with each start of the API.",
+    byOwner: false,
+    updatedAt: DEV_T0,
+  },
+];
+
 addThread(
   {
     ...summary("thr_reviewer", "Code review: Fix Safari export button", "Idle", 4, {}),
@@ -3097,10 +3661,35 @@ addThread(
     Entry.cases.User.make({
       id: "rv1",
       at: now - 9 * MINUTE,
-      text: 'Review the change "Fix Safari export button".',
+      relayed: "review",
+      text: [
+        'Review the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.',
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff and its commits are in /workspace/farstep-review/commits.txt.",
+        "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n\n- Fix it in `Export.ts`\n- Try a call again after a **429**, and wait as long as `Retry-After` says\n</task>",
+        "What the author says about it:\n<author-report>\nThe button works in Safari, and a call that was refused is tried again.\n</author-report>",
+      ].join("\n\n"),
+    }),
+    Entry.cases.ToolCall.make({
+      id: "rv2",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      name: "read",
+      input: '{"path":"/workspace/farstep-review/change.diff"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "rv3",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      output: "diff --git a/packages/server/src/lib/Retry.ts b/packages/server/src/lib/Retry.ts",
+      isError: false,
     }),
     Entry.cases.Assistant.make({
-      id: "rv2",
+      id: "rv4",
+      at: now - 5 * MINUTE,
+      text: "### 2 open findings\n\nI checked the retry rules and their callers.\n\n- **High: A Retry-After date makes the wait NaN, so it is dropped**\n\n  `packages/server/src/lib/Retry.ts:24`\n\n  Parse the date and wait for the time that is left.\n- **Medium: The jitter can make the first wait longer than the limit**\n\n  `packages/server/src/lib/Retry.ts:16`\n\n  Cap the wait after the jitter.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "rv5",
       at: now - 5 * MINUTE,
       text: "The review is saved: one high finding and one medium finding.",
     }),
@@ -3124,6 +3713,32 @@ const devReview = (threadId: string, over: Partial<Review>): Review => ({
   endedAt: now - 5 * MINUTE,
   ...over,
 });
+
+saveArtifact(
+  "explain-safari-export",
+  "How the export retries in Safari",
+  '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"><meta name="explains" content="kcc989/farstep@a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c"><link rel="stylesheet" href="farstep.css"></head><body><main><h1>How the export retries in Safari</h1><p>An export that Safari stops now starts again by itself, up to three times.</p><h2>What is different</h2><p>Before, a stopped download left the button waiting. Now the button works again.</p><p class="muted">An agent wrote the text. The code is from commit a7d3e9f.</p></main></body></html>',
+  "thr_safari",
+  now - 6 * MINUTE,
+);
+
+/** The page is about an older commit than the change's newest one. */
+const devExplanations: ReadonlyArray<Explanation> = [
+  {
+    threadId: ThreadId.make("thr_safari"),
+    repository: "kcc989/farstep",
+    guideId: ThreadId.make("thr_safari"),
+    head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    state: "done",
+    problem: null,
+    page: {
+      artifactId: ArtifactId.make("explain-safari-export"),
+      version: 1,
+      head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    },
+    startedAt: now - 9 * MINUTE,
+  },
+];
 
 let devReviews: ReadonlyArray<Review> = [
   devReview("thr_safari", {
@@ -3278,6 +3893,37 @@ const sendMessage = (
     else yield* take(threadId, message);
   });
 
+const queueMerge = (threadId: ThreadId, on: boolean) =>
+  Effect.gen(function* () {
+    const { summary: thread } = yield* threadOf(threadId);
+    const all = mergesOf(thread.projectId);
+    const repository = thread.change?.repository ?? "kcc989/farstep";
+    const others = all.queue.filter((item) => item.threadId !== threadId);
+
+    return keepMerges(thread.projectId, {
+      ...all,
+      held: all.held.filter((item) => item.threadId !== threadId),
+      queue: on
+        ? [
+            ...others,
+            {
+              id: `${threadId}:${repository}`,
+              threadId,
+              title: thread.title,
+              repository,
+              state: "waiting",
+              note: "Waits for its place",
+              allowed: MergeAllowed.cases.Person.make({ by: null }),
+              at: Date.now(),
+            },
+          ]
+        : others,
+    });
+  });
+
+/** `FARSTEP_DEV_SLOW_NEW`: how many milliseconds a new project or chat takes. */
+const SLOW_NEW_PROJECT = Number(process.env["FARSTEP_DEV_SLOW_NEW"] ?? 0);
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -3332,7 +3978,7 @@ const handlers = Api.toLayer({
       );
 
       return project;
-    }),
+    }).pipe(Effect.delay(SLOW_NEW_PROJECT)),
   GetProject: ({ projectId: key }, { headers }) =>
     Effect.flatMap(projectOf(key), (project) =>
       seenBy(project, callerId(headers)) ? Effect.succeed(project) : missing("project", key),
@@ -3397,6 +4043,62 @@ const handlers = Api.toLayer({
         thread.summary.projectId === key ? [thread.summary] : [],
       ),
     ),
+  ListAllThreads: (_, { headers }) =>
+    Effect.sync(() => {
+      const open = new Set(
+        projects.flatMap((project) =>
+          seenBy(project, callerId(headers)) && project.kind !== "conversation" ? [project.id] : [],
+        ),
+      );
+
+      return [...threads.values()].flatMap((thread) =>
+        thread.summary.kind === "worker" && open.has(thread.summary.projectId)
+          ? [thread.summary]
+          : [],
+      );
+    }),
+  GetInbox: (_, { headers }) =>
+    Effect.sync(() => {
+      const seen = projects.filter((project) => seenBy(project, callerId(headers)));
+
+      const sources = seen.map((project): Inbox.Source => {
+        const own = [...threads.values()].flatMap(({ summary: item }) =>
+          item.projectId === project.id ? [item] : [],
+        );
+
+        return {
+          projectId: project.id,
+          name: project.name,
+          threads: own,
+          merges: mergesOf(project.id),
+          edits: agentEditsOf(project.id).map(({ edit }) => edit),
+          reviews: devReviews,
+          checks: own.flatMap((item) =>
+            changesOf(item).flatMap(({ head, repository, url }) =>
+              url === null && head !== undefined ? [devChecks(repository, head)] : [],
+            ),
+          ),
+        };
+      });
+
+      const busy = sources.filter((source) => source.threads.some(Inbox.isWorking));
+
+      return {
+        items: Inbox.itemsOf(
+          sources,
+          new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
+          [...inboxLater.values()],
+          Date.now(),
+        ),
+        working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
+        workingProjects: busy.length,
+      };
+    }),
+  SetInboxLater: ({ id: item, version, later }) =>
+    Effect.sync(() => {
+      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now()));
+      else inboxLater.delete(item);
+    }),
   WatchThread: ({ threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
@@ -3474,6 +4176,22 @@ const handlers = Api.toLayer({
   ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
+  RemindThread: ({ threadId, at }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread === undefined) return;
+
+      const { reminder: _before, ...rest } = thread.summary;
+
+      thread.summary = at === null ? rest : { ...rest, reminder: { at, due: false } };
+    }),
+  HideAttachments: ({ threadId, hidden }) =>
+    Effect.sync(() => {
+      const thread = threads.get(threadId);
+
+      if (thread !== undefined) thread.summary = { ...thread.summary, attachmentsHidden: hidden };
+    }),
   DeleteThread: ({ threadId }) =>
     Effect.sync(() => {
       threads.delete(threadId);
@@ -3481,9 +4199,18 @@ const handlers = Api.toLayer({
     }),
   LandThread: ({ threadId }) =>
     Effect.gen(function* () {
-      yield* setState(threadId, "Landing");
+      yield* queueMerge(threadId, true);
+
+      if (threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
       yield* Effect.forkDetach(
-        Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
+        Effect.gen(function* () {
+          yield* Effect.sleep("5 seconds");
+          yield* setState(threadId, "Landing");
+          yield* Effect.sleep("3 seconds");
+          yield* queueMerge(threadId, false);
+          yield* setState(threadId, "Resolved");
+        }),
       );
     }),
   GetMerges: ({ projectId: key }) => Effect.sync(() => mergesOf(key)),
@@ -3512,30 +4239,11 @@ const handlers = Api.toLayer({
     ),
   QueueMerge: ({ threadId, on }) =>
     Effect.gen(function* () {
-      const { summary: thread } = yield* threadOf(threadId);
-      const all = mergesOf(thread.projectId);
-      const repository = thread.change?.repository ?? "kcc989/farstep";
-      const others = all.queue.filter((item) => item.threadId !== threadId);
+      const next = yield* queueMerge(threadId, on);
 
-      return keepMerges(thread.projectId, {
-        ...all,
-        held: all.held.filter((item) => item.threadId !== threadId),
-        queue: on
-          ? [
-              ...others,
-              {
-                id: `${threadId}:${repository}`,
-                threadId,
-                title: thread.title,
-                repository,
-                state: "waiting",
-                note: "Waits for its place",
-                allowed: MergeAllowed.cases.Person.make({ by: null }),
-                at: Date.now(),
-              },
-            ]
-          : others,
-      });
+      if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
+      return next;
     }),
   AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
     Effect.sync(() => {
@@ -3716,7 +4424,8 @@ const handlers = Api.toLayer({
         body: JSON.stringify({ kind: _tag, ...fields }),
       }).catch(() => null);
     }),
-  ResumeThread: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
+  ResumeThread: ({ threadId }) =>
+    threadOf(threadId).pipe(Effect.andThen(setState(threadId, "Working")), Effect.asVoid),
   ProbeContainer: () =>
     Effect.succeed({
       threadId: ThreadId.make("thr_probe"),
@@ -3870,12 +4579,30 @@ const handlers = Api.toLayer({
 
       return controlsView(key, threadId);
     }),
-  AnswerApproval: ({ threadId, approvalId, decision }) =>
+  AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      if (approvalId === MERGE_CARD.approvalId) return yield* answerMergeCard(decision, reason);
+
+      const asked = threads
+        .get(threadId)
+        ?.entries.find((entry) => Entry.guards.Approval(entry) && entry.approvalId === approvalId);
+
+      const card = asked !== undefined && Entry.guards.Approval(asked) ? asked.card : undefined;
+
       yield* append(
         threadId,
-        Entry.cases.ApprovalDone.make({ id: id("e"), at: Date.now(), approvalId, decision }),
+        Entry.cases.ApprovalDone.make({
+          id: id("e"),
+          at: Date.now(),
+          approvalId,
+          decision,
+          said: reason?.trim() || (card?.[decision]?.label ?? decision),
+        }),
       );
+
+      if (threadId === "thr_land" && decision === "always" && goal !== null)
+        goal = { ...goal, merges: { by: null, at: Date.now() } };
+
       yield* setState(threadId, "Working");
     }),
   ListReviews: ({ threadId }) =>
@@ -3910,6 +4637,17 @@ const handlers = Api.toLayer({
         : Effect.succeed(found);
     }),
   ListReviewAgents: () => Effect.succeed(devReviewAgents),
+  ListRunNotes: () => Effect.sync(() => devRunNotes),
+  SaveRunNotes: ({ repository, text }) =>
+    Effect.sync(() => {
+      devRunNotes = devRunNotes.map((item) =>
+        item.repository === repository
+          ? { repository, text, byOwner: text !== "", updatedAt: Date.now() }
+          : item,
+      );
+
+      return devRunNotes;
+    }),
   SaveReviewAgent: ({ agent }) =>
     Effect.sync(() => {
       devReviewAgents = devReviewAgents.some((item) => item.id === agent.id)
@@ -3924,6 +4662,13 @@ const handlers = Api.toLayer({
 
       return devReviewAgents;
     }),
+  ListExplanations: ({ threadId }) =>
+    Effect.succeed(
+      devExplanations.filter((item) => threadId === null || item.threadId === threadId),
+    ),
+  ExplainChange: () => Effect.void,
+  GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
+  SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
   SetAutoFix: ({ threadId, on }) =>
     Effect.map(threadOf(threadId), (thread) => {
       thread.summary = { ...thread.summary, autoFix: on };
@@ -3982,6 +4727,43 @@ const handlers = Api.toLayer({
 
       return { ok: true as const, json: JSON.stringify({ items, next: null }) };
     }),
+  SaveDocument: ({ artifactId, markdown, base }) =>
+    Effect.gen(function* () {
+      const head = artifactSummaries.get(artifactId);
+
+      if (head === undefined) return yield* new NotFound({ what: "document", id: artifactId });
+
+      if (head.version !== base) return { saved: false, summary: head };
+
+      saveDocument(artifactId, head.title, markdown, head.threadId, Date.now(), {});
+
+      return { saved: true, summary: artifactSummaries.get(artifactId) ?? head };
+    }),
+  ListDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => documentComments.get(artifactId) ?? []),
+  ChangeDocumentComment: ({ artifactId, change }) =>
+    Effect.gen(function* () {
+      const changed = Documents.changeComments(
+        documentComments.get(artifactId) ?? [],
+        change,
+        Documents.stamp(Date.now(), undefined),
+      );
+
+      if ("error" in changed) return yield* new Invalid({ message: changed.error });
+
+      documentComments.set(artifactId, changed.comments);
+
+      return changed.comments;
+    }),
+  SendDocumentComments: ({ artifactId }) =>
+    Effect.sync(() => {
+      const all = documentComments.get(artifactId) ?? [];
+      const sent = Documents.markSent(all, waitingComments(all));
+
+      documentComments.set(artifactId, sent);
+
+      return sent;
+    }),
   CallArtifactTool: ({ artifactId, server, tool, grant }) =>
     Effect.sync(() => {
       const name = `${artifactId}:${server}/${tool}`;
@@ -4017,6 +4799,7 @@ const handlers = Api.toLayer({
 
       artifactSummaries.delete(artifactId);
       artifactVersions.delete(artifactId);
+      documentComments.delete(artifactId);
       yield* patchProject(key, { tabs: withTab(project.tabs ?? [], artifactId, null) });
     }),
   SetArtifactTab: ({ projectId: key, artifactId, tab }) =>
@@ -4272,18 +5055,7 @@ const handlers = Api.toLayer({
 
         if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
         else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
-        else if (target.startsWith(HOST_TARGET)) {
-          const host = target.slice(HOST_TARGET.length);
-
-          for (const [index, environment] of environments.entries())
-            environments[index] = {
-              ...environment,
-              allowedHosts: [
-                ...environment.allowedHosts.filter((item) => item !== host),
-                ...(text === null ? [] : [host]),
-              ],
-            };
-        } else if (text === null) filesOf(key).delete(target);
+        else if (text === null) filesOf(key).delete(target);
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
@@ -4311,8 +5083,21 @@ const handlers = Api.toLayer({
       for (const item of store.keys())
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
-  ListAutomations: () => Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
-  SaveAutomation: ({ automationId, draft }) =>
+  ListAutomations: () =>
+    Effect.sync(() => ({
+      automations,
+      events: EVENT_KINDS,
+      ideas: Routines.IDEAS,
+      servers: connections.flatMap((item) =>
+        item.status === "active" ? [{ connectionId: item.id, name: item.name }] : [],
+      ),
+    })),
+  // The sample project is a web app with tests and docs, and no CI file.
+  ListRoutines: () =>
+    Effect.sync(() =>
+      Routines.offered(["code", "tests", "web", "docs", "dependencies"], automations),
+    ),
+  SaveAutomation: ({ automationId, draft, routine }) =>
     Effect.gen(function* () {
       const problem = automationProblem(draft, Date.now());
 
@@ -4322,7 +5107,8 @@ const handlers = Api.toLayer({
 
       return replaceAutomation({
         ...madeBefore,
-        id: AutomationId.make(id("auto")),
+        id:
+          routine === undefined ? AutomationId.make(id("auto")) : Routines.automationIdOf(routine),
         enabled: true,
         by: "person",
         createdAt: Date.now(),
@@ -4414,6 +5200,30 @@ const handlers = Api.toLayer({
       ]);
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
+  // `FARSTEP_DEV_AUTO_NOTICE=show` shows the notice about Auto in the project chat.
+  GetAutoNotice: () => Effect.sync(() => autoNotice),
+  AnswerAutoNotice: () =>
+    Effect.sync(() => {
+      autoNotice = NO_NOTICE;
+
+      return autoNotice;
+    }),
+  // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
+  GetPrinciples: (payload) =>
+    Effect.sync(() =>
+      payload.files === true
+        ? { ...principles, offer: false, present: ["PRODUCT.md", "DESIGN.md"] as const }
+        : principles,
+    ),
+  AnswerPrinciples: ({ answer }) =>
+    Effect.sync(() => {
+      principles = {
+        offer: false,
+        threadId: answer === "draft" ? ThreadId.make("thr_retry") : null,
+      };
+
+      return principles;
     }),
   GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
   SaveGoal: ({ goalId: given, start, ...draft }) =>
@@ -4758,22 +5568,48 @@ const handlers = Api.toLayer({
 
       return devCost;
     }),
+  GetUpdate: () => Effect.sync(devUpdate),
+  StartUpdate: () =>
+    Effect.sync(() => {
+      devUpdateStart = Date.now() - (devSignIn === "kept" ? 6000 : 0);
+
+      return devUpdate();
+    }),
+  KeepUpdateSignIn: ({ keep }) =>
+    Effect.sync(() => {
+      devSignIn = keep ? "next" : "each";
+
+      return devUpdate();
+    }),
+  CancelUpdate: () =>
+    Effect.sync(() => {
+      devUpdateStart = null;
+
+      return devUpdate();
+    }),
   ForgetLinear: () =>
     Effect.sync(() => {
       devLinear = DEV_LINEAR;
     }),
-  AnswerMcpInput: ({ threadId, inputId, answers }) =>
-    append(
-      threadId,
-      Entry.cases.McpInputDone.make({
-        id: id("e"),
-        at: Date.now(),
-        inputId,
-        action: Object.values(answers).some((item) => item.action === "accept")
-          ? "accept"
-          : "decline",
-      }),
-    ),
+  AnswerMcpInput: ({ threadId, inputId, answers }) => {
+    const done = Entry.cases.McpInputDone.make({
+      id: id("e"),
+      at: Date.now(),
+      inputId,
+      action: Object.values(answers).some((item) => item.action === "accept")
+        ? "accept"
+        : "decline",
+    });
+
+    if (!SelfWake.isQuestion(inputId)) return append(threadId, done);
+
+    const said = answers["answer"]?.content?.["answer"];
+
+    return Effect.andThen(
+      append(threadId, said === undefined ? done : { ...done, said: String(said) }),
+      setState(threadId, "Working"),
+    );
+  },
   GetMcpApp: ({ appId }) =>
     Effect.succeed({
       appId,
@@ -4839,41 +5675,25 @@ const handlers = Api.toLayer({
       {
         name: "issue.created",
         title: "Issue created",
-        description: "A new issue in a team.",
+        description: "Sentry saw an error for the first time.",
         delivery: ["poll", "webhook"],
-        inputSchema: JSON.stringify({
-          type: "object",
-          properties: { team: { type: "string" } },
-        }),
+        inputSchema: "{}",
+        fields: [
+          { name: "project", kind: "text", about: "Its short name", required: true, options: [] },
+          {
+            name: "level",
+            kind: "text",
+            about: "",
+            required: false,
+            options: ["fatal", "error", "warning"],
+          },
+        ],
       },
     ]),
-  ListMcpEventSubscriptions: () => Effect.succeed(subscriptions),
-  SubscribeMcpEvent: ({ connectionId, event, argumentsJson, instructions }) =>
-    Effect.sync(() => {
-      subscriptions = [
-        ...subscriptions,
-        {
-          id: id("sub"),
-          connectionId,
-          server: "linear",
-          event,
-          argumentsJson,
-          instructions,
-          delivery: "poll",
-          lastEventAt: null,
-          error: null,
-          createdAt: Date.now(),
-        },
-      ];
-
-      return subscriptions;
-    }),
-  UnsubscribeMcpEvent: ({ subscriptionId }) =>
-    Effect.sync(() => {
-      subscriptions = subscriptions.filter((item) => item.id !== subscriptionId);
-
-      return subscriptions;
-    }),
+  // For apps from before MCP events were a trigger of automations.
+  ListMcpEventSubscriptions: () => Effect.succeed([]),
+  SubscribeMcpEvent: () => new Invalid({ message: "Use automations." }),
+  UnsubscribeMcpEvent: () => Effect.succeed([]),
   RemoveMcpConnection: ({ connectionId }) =>
     Effect.sync(() => {
       connections = connections.filter((item) => item.id !== connectionId);
@@ -4882,20 +5702,12 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
-  GetShadow: () => Effect.sync(() => trial),
-  SetShadow: ({ on }) =>
+  GetFastDecisions: () => Effect.sync(() => fastDecisions),
+  SetFastDecision: ({ part, on }) =>
     Effect.sync(() => {
-      trial = on;
+      fastDecisions = { ...fastDecisions, [part]: on };
 
-      if (!on) shadow = [];
-    }),
-  ListShadow: ({ kind, limit }) =>
-    Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
-  LabelShadow: ({ key, label }) =>
-    Effect.sync(() => {
-      shadow = shadow.map((entry) =>
-        entry.key === key ? { ...entry, record: { ...entry.record, label } } : entry,
-      );
+      return fastDecisions;
     }),
 
   GetMe: (_, { headers }) =>
@@ -5035,9 +5847,12 @@ const cors = {
   "access-control-allow-headers":
     "authorization, content-type, traceparent, tracestate, b3, x-claim-code",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "access-control-expose-headers": VERSION_HEADER,
 };
 
 const withCors = (response: Response) => {
+  response.headers.set(VERSION_HEADER, devUpdated ? "after" : "before");
+
   for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
 
   return response;

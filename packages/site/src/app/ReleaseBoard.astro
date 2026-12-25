@@ -1,0 +1,37 @@
+---
+/** The page that an agent made: what is left for the release. */
+interface Props {
+  /** The sample project's own page: search is done when its change is merged. */
+  live?: boolean;
+}
+
+const { live = false } = Astro.props;
+
+const tasks = [
+  { name: "Pay with a saved card", done: true },
+  { name: "Search in under a second", done: !live, by: "merged" },
+  { name: "Sign-in on Safari", done: false },
+  { name: "Receipt by email", done: false },
+];
+
+const left = tasks.filter((task) => !task.done).length;
+---
+
+<div
+  class="sample-page"
+  style={`--done: ${(100 * (tasks.length - left)) / tasks.length}%`}
+  data-tasks
+>
+  <p class="sample-page-count">
+    <strong data-left>{left}</strong> left for the release
+  </p>
+  <div class="sample-page-bar">
+    <span></span>
+  </div>
+  {tasks.map((task) => (
+    <label>
+      <input type="checkbox" checked={task.done} data-done-by={live ? task.by : undefined} />
+      <span>{task.name}</span>
+    </label>
+  ))}
+</div>

@@ -1,5 +1,7 @@
 import { Api } from "@farstep/contract/Api";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
@@ -20,7 +22,10 @@ export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
+export const CommentsTag = Query.Tag("comments");
 const MergesTag = Query.Tag("merges");
+
+const InboxTag = Query.Tag("inbox");
 
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
@@ -57,6 +62,33 @@ export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/List
   staleTime: "3 seconds",
   persist: true,
   refetchInterval: "4 seconds",
+}) {}
+
+/** For search: read when it opens, and not kept or asked again. */
+export class ListAllThreads extends UiRpc.QueryService<ListAllThreads>()("farstep/ListAllThreads", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListAllThreads",
+  tags: [ThreadsTag],
+  staleTime: "10 seconds",
+}) {}
+
+/** What needs the person, of all projects: the page, and the number in the sidebar. */
+export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetInbox",
+  tags: [InboxTag, ThreadsTag, MergesTag],
+  staleTime: "5 seconds",
+  persist: true,
+  refetchInterval: "20 seconds",
+}) {}
+
+export class SetInboxLater extends UiRpc.CommandService<SetInboxLater>()("farstep/SetInboxLater", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetInboxLater",
+  invalidates: () => [InboxTag],
 }) {}
 
 export class WatchThread extends UiRpc.StreamService<WatchThread>()("farstep/WatchThread", {
@@ -402,6 +434,23 @@ export class StarThread extends UiRpc.CommandService<StarThread>()("farstep/Star
   invalidates: () => [ThreadsTag],
 }) {}
 
+export class RemindThread extends UiRpc.CommandService<RemindThread>()("farstep/RemindThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "RemindThread",
+  invalidates: () => [ThreadsTag, InboxTag],
+}) {}
+
+export class HideAttachments extends UiRpc.CommandService<HideAttachments>()(
+  "farstep/HideAttachments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "HideAttachments",
+    invalidates: () => [ThreadsTag],
+  },
+) {}
+
 export class DeleteThread extends UiRpc.CommandService<DeleteThread>()("farstep/DeleteThread", {
   group: Api,
   client: ApiClient,
@@ -611,6 +660,48 @@ export class SetArtifactTab extends UiRpc.CommandService<SetArtifactTab>()(
   { group: Api, client: ApiClient, tag: "SetArtifactTab", invalidates: () => [ProjectsTag] },
 ) {}
 
+export class ListDocumentComments extends UiRpc.QueryService<ListDocumentComments>()(
+  "farstep/ListDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListDocumentComments",
+    tags: [CommentsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "60 seconds",
+  },
+) {}
+
+export class ChangeDocumentComment extends UiRpc.CommandService<ChangeDocumentComment>()(
+  "farstep/ChangeDocumentComment",
+  { group: Api, client: ApiClient, tag: "ChangeDocumentComment", invalidates: () => [CommentsTag] },
+) {}
+
+export class SendDocumentComments extends UiRpc.CommandService<SendDocumentComments>()(
+  "farstep/SendDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SendDocumentComments",
+    invalidates: () => [CommentsTag, ThreadsTag],
+  },
+) {}
+
+export class SaveDocument extends UiRpc.CommandService<SaveDocument>()("farstep/SaveDocument", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveDocument",
+  invalidates: () => [ArtifactsTag],
+}) {}
+
+/** An agent of the chat beside the document answered a comment: read the comments again. */
+export class ReadCommentsAgain extends Command.Service<ReadCommentsAgain>()(
+  "farstep/ReadCommentsAgain",
+  { args: {}, success: Schema.Void, invalidates: () => [CommentsTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
 /** A thread just saved a page: read the project's tabs and its pages again. */
 export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/ReadPagesAgain", {
   args: {},
@@ -698,6 +789,15 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
     refetchInterval: "30 seconds",
   },
 ) {}
+
+/** It reads the project's code, so it is not asked again and again. */
+export class ListRoutines extends UiRpc.QueryService<ListRoutines>()("farstep/ListRoutines", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRoutines",
+  tags: [AutomationsTag],
+  staleTime: "5 minutes",
+}) {}
 
 export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
   "farstep/ListAutomationRuns",
@@ -822,6 +922,28 @@ export class ActOnGoal extends UiRpc.CommandService<ActOnGoal>()("farstep/ActOnG
   invalidates: () => [GoalTag],
 }) {}
 
+/* Principles. */
+
+export const PrinciplesTag = Query.Tag("principles");
+
+export class GetPrinciples extends UiRpc.QueryService<GetPrinciples>()("farstep/GetPrinciples", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPrinciples",
+  tags: [PrinciplesTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerPrinciples extends UiRpc.CommandService<AnswerPrinciples>()(
+  "farstep/AnswerPrinciples",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerPrinciples",
+    invalidates: () => [PrinciplesTag, ThreadsTag],
+  },
+) {}
+
 /* Project storage. */
 
 export const FilesTag = Query.Tag("files");
@@ -899,6 +1021,30 @@ export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
     tag: "ListModelEfforts",
     tags: [ModelSettingsTag],
     staleTime: "1 hour",
+  },
+) {}
+
+export const FastDecisionsTag = Query.Tag("fast-decisions");
+
+export class GetFastDecisions extends UiRpc.QueryService<GetFastDecisions>()(
+  "farstep/GetFastDecisions",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetFastDecisions",
+    tags: [FastDecisionsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SetFastDecision extends UiRpc.CommandService<SetFastDecision>()(
+  "farstep/SetFastDecision",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetFastDecision",
+    mode: "queue",
+    invalidates: () => [FastDecisionsTag],
   },
 ) {}
 
@@ -1009,7 +1155,7 @@ export class DecideAgentEdit extends UiRpc.CommandService<DecideAgentEdit>()(
     client: ApiClient,
     tag: "DecideAgentEdit",
     // It can change a file or the project's instructions.
-    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag],
+    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag, InboxTag],
   },
 ) {}
 
@@ -1067,36 +1213,13 @@ export class CompleteMcpArgument extends UiRpc.CommandService<CompleteMcpArgumen
   { group: Api, client: ApiClient, tag: "CompleteMcpArgument" },
 ) {}
 
-export const McpEventsTag = Query.Tag("mcp-events");
-
 export class ListMcpEvents extends UiRpc.QueryService<ListMcpEvents>()("farstep/ListMcpEvents", {
   group: Api,
   client: ApiClient,
   tag: "ListMcpEvents",
-  tags: [McpEventsTag],
+  tags: [],
   staleTime: "5 minutes",
 }) {}
-
-export class ListMcpEventSubscriptions extends UiRpc.QueryService<ListMcpEventSubscriptions>()(
-  "farstep/ListMcpEventSubscriptions",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListMcpEventSubscriptions",
-    tags: [McpEventsTag],
-    staleTime: "30 seconds",
-  },
-) {}
-
-export class SubscribeMcpEvent extends UiRpc.CommandService<SubscribeMcpEvent>()(
-  "farstep/SubscribeMcpEvent",
-  { group: Api, client: ApiClient, tag: "SubscribeMcpEvent", invalidates: () => [McpEventsTag] },
-) {}
-
-export class UnsubscribeMcpEvent extends UiRpc.CommandService<UnsubscribeMcpEvent>()(
-  "farstep/UnsubscribeMcpEvent",
-  { group: Api, client: ApiClient, tag: "UnsubscribeMcpEvent", invalidates: () => [McpEventsTag] },
-) {}
 
 export const ControlsTag = Query.Tag("controls");
 
@@ -1115,9 +1238,29 @@ export class SetControls extends UiRpc.CommandService<SetControls>()("farstep/Se
   invalidates: () => [ControlsTag],
 }) {}
 
+/** The one notice about tools on Allow since before auto mode checked calls. */
+export class GetAutoNotice extends UiRpc.QueryService<GetAutoNotice>()("farstep/GetAutoNotice", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetAutoNotice",
+  tags: [ControlsTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerAutoNotice extends UiRpc.CommandService<AnswerAutoNotice>()(
+  "farstep/AnswerAutoNotice",
+  { group: Api, client: ApiClient, tag: "AnswerAutoNotice", invalidates: () => [ControlsTag] },
+) {}
+
 export class AnswerApproval extends UiRpc.CommandService<AnswerApproval>()(
   "farstep/AnswerApproval",
-  { group: Api, client: ApiClient, tag: "AnswerApproval", invalidates: () => [ThreadsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerApproval",
+    // A yes to a merge puts the change in the queue.
+    invalidates: () => [ThreadsTag, MergesTag],
+  },
 ) {}
 
 /* The GitHub App. */
@@ -1336,6 +1479,53 @@ export class DisconnectCloudflareCost extends UiRpc.CommandService<DisconnectClo
   },
 ) {}
 
+const UpdateTag = Query.Tag("update");
+
+/** The version of this Farstep, and an update that goes on. The server is away for a moment then. */
+export class GetUpdate extends UiRpc.QueryService<GetUpdate>()("farstep/GetUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetUpdate",
+  tags: [UpdateTag],
+  staleTime: "30 seconds",
+  refetchInterval: (result) => {
+    const state = Option.getOrNull(AsyncResult.value(result))?.run?.state;
+
+    return state === "approve" || state === "working" ? "3 seconds" : "30 minutes";
+  },
+}) {}
+
+export class LookForUpdate extends UiRpc.CommandService<LookForUpdate>()("farstep/LookForUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
+
+export class StartUpdate extends UiRpc.CommandService<StartUpdate>()("farstep/StartUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
+
+export class KeepUpdateSignIn extends UiRpc.CommandService<KeepUpdateSignIn>()(
+  "farstep/KeepUpdateSignIn",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "KeepUpdateSignIn",
+    invalidates: () => [UpdateTag],
+  },
+) {}
+
+export class CancelUpdate extends UiRpc.CommandService<CancelUpdate>()("farstep/CancelUpdate", {
+  group: Api,
+  client: ApiClient,
+  tag: "CancelUpdate",
+  invalidates: () => [UpdateTag],
+}) {}
+
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
 
@@ -1421,6 +1611,21 @@ export class SaveReviewAgent extends UiRpc.CommandService<SaveReviewAgent>()(
   },
 ) {}
 
+export class ListRunNotes extends UiRpc.QueryService<ListRunNotes>()("farstep/ListRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRunNotes",
+  tags: [ReviewsTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class SaveRunNotes extends UiRpc.CommandService<SaveRunNotes>()("farstep/SaveRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveRunNotes",
+  invalidates: () => [ReviewsTag],
+}) {}
+
 export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()(
   "farstep/DeleteReviewAgent",
   {
@@ -1430,6 +1635,28 @@ export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()
     invalidates: () => [ReviewsTag],
   },
 ) {}
+
+/* ---------- pages that explain a change ---------- */
+
+/** One is made in minutes. */
+export class ListExplanations extends UiRpc.QueryService<ListExplanations>()(
+  "farstep/ListExplanations",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListExplanations",
+    tags: [ReviewsTag],
+    staleTime: "3 seconds",
+    refetchInterval: "6 seconds",
+  },
+) {}
+
+export class ExplainChange extends UiRpc.CommandService<ExplainChange>()("farstep/ExplainChange", {
+  group: Api,
+  client: ApiClient,
+  tag: "ExplainChange",
+  invalidates: () => [ReviewsTag, ArtifactsTag],
+}) {}
 
 /* ---------- people ---------- */
 
