@@ -585,7 +585,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
     let results = results_of(&entries);
     let reacted = reactions::by_id(&entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let mut blocks = blocks_of(&entries);
+    let open: std::collections::HashSet<&str> =
+        entries.iter().filter(|entry| ask::waits(&entries, entry)).map(steady_id).collect();
+    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(&entries).into_iter().partition(|(id, _)| open.contains(id));
     let unsent = crate::first::unsent(s);
     let working =
         crate::first::waits(s) || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
@@ -607,6 +609,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
     if working && matches!(blocks.last(), Some((_, Block::Steps(calls))) if calls.is_empty()) {
         blocks.pop();
     }
+    let last = blocks.len();
+    blocks.extend(waits);
     let kinds: Vec<Turn> = (blocks.iter().enumerate())
         .map(|(index, (_, block))| match block {
             Block::User(..) | Block::Said(..) => Turn::User,
@@ -780,7 +784,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
-            Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == kinds.len() && at_rest),
+            Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == last && at_rest),
             Block::Ask(entry) => ask::view(s, p, &entries, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };

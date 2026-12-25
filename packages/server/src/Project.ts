@@ -1886,7 +1886,7 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: [...shots],
             }),
           ),
-        taskOf: (id) => threads.getByName(id).firstUserText(),
+        askedOf: (id) => threads.getByName(id).requests(),
         filesOf,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
@@ -2205,6 +2205,9 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       let pullsLookedAt = 0;
+
+      /** The approvals whose thread was asked if they still hold it. */
+      const looked = new Set<string>();
 
       /** Something happened in this project: what Farstep itself does then, and the automations. */
       const emit = (
@@ -3194,6 +3197,16 @@ This project is shared, so it has no general memory: use only the project scope,
             const { held, queue, records } = yield* merges.state;
             const parts = { held, queue, records };
             const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
+
+            // A question that a finished thread left behind. The next list has the news.
+            for (const { ask, id, report, state } of all) {
+              if (state !== "WaitingOnYou" || ask?.kind !== "approval") continue;
+
+              if (report?.outcome !== "done" || looked.has(ask.id)) continue;
+
+              looked.add(ask.id);
+              yield* kv.state.waitUntil(threads.getByName(id).closeLeftOver().pipe(Effect.ignore));
+            }
 
             return {
               threads: all.filter(

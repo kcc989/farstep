@@ -64,8 +64,15 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+  The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
+  to decide yet. The Threads tab counts it.
+- Each item says what the person can do (`asks`), and has a button that does it or that goes to the
+  place. A press opens the thread anew at its end, with the message box ready, also when it is
+  open beside the list already.
+- A thread whose last turn failed has **Try again** (`retry` on its summary). One at a usage limit has not:
+  the same turn fails again.
 - An approval or a question has its buttons in the inbox only when all of it can be read there
-  (`ask.whole`). Else the item opens the thread.
+  (`ask.whole`). Else the item opens the thread, and only the no is there: a no is safe unread.
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - The server says what each item is about (`asks`) and names its buttons by what they open or do
   (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
@@ -375,6 +382,13 @@ happens after it. The last row takes the person's own words.
   and values.
 - A change of the environment and a request for an address need a reason from the agent, in words for
   a person who has not seen the work. The card asks about what the change does (`settingsCard`).
+- A card that waits stands at the end of the chat, whatever came after it, so it is where the person looks
+  and where the inbox leads.
+- A question about a call ends when nobody needs the answer (`withdraw` in `lib/Approvals.ts`): the
+  agent reports its work as done, or the same call runs. The card then says "No longer needed", and nothing
+  runs by it. The agent hears of the open question at its first report of a turn, and can say
+  that it is blocked. Merges, settings and the other tools in `ALWAYS_ASKED` keep their card.
+  `closeLeftOver` does the same for threads that finished before this rule, when the inbox is read.
 - The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
   all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.

@@ -1683,6 +1683,39 @@ const OLD_BUILD_CARD = ApprovalCards.cardOf({
   page: false,
 });
 
+/** A long script, and the agent went on with other work after it asked. */
+const FILL_INPUT = JSON.stringify({
+  description: "Fill the test database with sample notes",
+  command: [
+    "python3 - <<'PY'",
+    "import json, urllib.request",
+    "",
+    'url = "https://notes-test.example.com/api/notes"',
+    "",
+    "notes = [",
+    ...Array.from(
+      { length: 24 },
+      (_, at) => `    {"title": "Sample note ${at + 1}", "tags": ["test"]},`,
+    ),
+    "]",
+    "",
+    "for note in notes:",
+    "    body = json.dumps(note).encode()",
+    '    urllib.request.urlopen(urllib.request.Request(url, body, method="POST"))',
+    "PY",
+  ].join("\n"),
+});
+
+const FILL_REASON = "This writes 24 notes to a server that you did not name.";
+
+const fillCard = {
+  approvalId: "appr_fill",
+  tool: "bash",
+  input: FILL_INPUT,
+  reason: FILL_REASON,
+  card: ApprovalCards.cardOf({ tool: "bash", input: FILL_INPUT, stopped: true, page: false }),
+};
+
 const EXPORT_CHOICES: ReadonlyArray<AskChoice> = [
   {
     label: "In R2, for 30 days",
@@ -1720,6 +1753,32 @@ addThread(
       input: JSON.stringify({ command: OLD_BUILD }),
       reason: OLD_BUILD_REASON,
       card: OLD_BUILD_CARD,
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_fill", "Add sample notes for tests", "WaitingOnYou", 4, {
+    projectId: ProjectId.make("proj_notes"),
+    waitingReason: fillCard.card.question,
+    ask: Asks.ofApproval(fillCard),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "s1",
+      at: now - 30 * MINUTE,
+      text: "Add sample notes for the search tests.",
+    }),
+    Entry.cases.Approval.make({ id: "s2", at: now - 25 * MINUTE, ...fillCard }),
+    Entry.cases.Assistant.make({
+      id: "s3",
+      at: now - 20 * MINUTE,
+      text: "I wrote the search tests against a list in the test file, so they run with no server.\n\n- The tests look for a word in the title, a word in the text and a tag.\n- A search with no result shows the empty state.\n- A search with two words finds notes that have both.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "s4",
+      at: now - 4 * MINUTE,
+      text: "All 12 tests pass. Only the notes on the test server are missing: the page that lists them stays empty until they are there.",
     }),
   ],
 );
@@ -2560,6 +2619,7 @@ const failedStart = Fault.gaveUp(
 addThread(
   summary("thr_fault", "Add document artifacts", "WaitingOnYou", 5, {
     waitingReason: Fault.textOf(failedStart),
+    retry: true,
   }),
   [
     Entry.cases.User.make({
@@ -3664,9 +3724,8 @@ addThread(
       relayed: "review",
       text: [
         'Review the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.',
-        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff and its commits are in /workspace/farstep-review/commits.txt.",
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff.",
         "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n\n- Fix it in `Export.ts`\n- Try a call again after a **429**, and wait as long as `Retry-After` says\n</task>",
-        "What the author says about it:\n<author-report>\nThe button works in Safari, and a call that was refused is tried again.\n</author-report>",
       ].join("\n\n"),
     }),
     Entry.cases.ToolCall.make({
