@@ -1245,6 +1245,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         /** Give no access until this time: the organization's spend limit is reached. 0 ends it. */
         pause: (until: number) => state.storage.put("paused-until", until).pipe(Effect.orDie),
 
+        /** Whether the organization's spend limit holds this back now. */
+        paused: () => Effect.map(pausedUntil, (until) => until > Date.now()),
+
         /** Claude Code's rate-limit headers, seen by the egress proxy on a Claude turn. */
         noteLimits: (windows: ReadonlyArray<UsageWindow>) =>
           windows.length === 0

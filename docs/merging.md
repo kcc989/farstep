@@ -2,7 +2,8 @@
 
 A project has a **merge rule**. It says when a finished change merges with no question. A person
 can also give a **grant**: until a time, finished changes merge with no question. Changes that may
-merge go through a **merge queue**, one at a time for each repository.
+merge go through a **merge queue**. What a person said yes to merges when its checks pass; the
+others go one at a time for each repository.
 
 ## Who can change what
 
@@ -80,11 +81,29 @@ A yes and the queue are one thing, wherever the person says it:
 - **Merge** in the Threads panel, in the inbox or on the thread answers the open cards about the change,
   in every chat of the project that waits for the person (`answerCards`).
 - `change_merge` for a change that a person put in the queue already asks nothing.
+- A card ends with no answer when its change is merged or closed in another place, such as on GitHub
+  (see [Inbox](architecture.md#inbox)). `change_merge` with `stop` ends the open cards too.
 
 ## The queue
 
-`lib/MergeQueue.ts` runs in the `Project` object. It gives the change at the front a ticket, and the
-change's thread does the merge (`lib/MergeTicket.ts`):
+`lib/MergeQueue.ts` runs in the `Project` object. It gives a change a ticket, and the change's thread
+does the merge (`lib/MergeTicket.ts`).
+
+**A person's yes** (words, a card or a button) gives a `direct` ticket. It waits for no other merge:
+
+1. Wait for the checks of the commit, if they still run. The base does not come in first.
+2. Ask the project once more (`MayMerge`), and merge exactly that commit.
+3. Only when its checks failed, or the host refuses twice (a conflict, or a rule that the branch must
+   be up to date), merge the newest base into the branch, push, and go back to step 1.
+
+Before, a yes also brought in the base first. Each update runs all checks again, and in a busy
+repository the base moves on before they end. On 2026-12-25 four green changes with a yes took 15
+minutes or more, each behind the one before. The price: two changes that pass alone can fail together. The
+checks of the default branch find that after the merge, and the person can revert it (below). A
+repository that wants no such risk turns on the host's rule that a branch must be up to date.
+
+**The rule or a grant**: no person looked at the change, so these merge one at a time, on top of the
+newest base:
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
@@ -122,8 +141,7 @@ rule and a grant all put it in the queue. Only a change that no thread made merg
 
 **Merge** on a thread's page (`LandThread`) is for a person who sees the checks and reviews there. If
 its checks failed already, a review has an open finding, or the host refused the last try, that does
-not stop the merge: the ticket is `asIs`. It skips steps 1 and 2, does not wait for another merge,
-and lets the host merge it later when the host's own rules allow. After a repair the change is new,
+not stop the merge: the ticket is `asIs`. It waits for no checks, and lets the host merge it later when the host's own rules allow. After a repair the change is new,
 so it has to pass as usual. **Merge** in the inbox and the Threads panel (`QueueMerge`) never does
 this, because the row does not show what is wrong.
 

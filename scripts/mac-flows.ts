@@ -32,8 +32,12 @@ const FLOWS = {
   routine: { scene: "automations", shows: "Not run yet" },
   // The arguments of a server's event come from the server.
   "server-event": { scene: "automations", shows: "warning" },
+  // The verifier's line opens, then one of its scenarios.
+  "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
+  // From no Cloudflare account to the first live address.
+  deploys: { scene: "deploys", shows: "farstep.example.workers.dev" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.

@@ -18,6 +18,7 @@ import {
 import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
@@ -240,7 +241,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which brings the change up to date, waits for its checks and then merges it. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
+    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which waits for the checks of its newest commit and then merges it, also when it is behind its base. So do not bring in the base or push again first when nothing conflicts: that starts all checks again. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
     {
       change,
       stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
@@ -409,6 +410,16 @@ export const refOf = (target: Target) =>
   target.host !== null
     ? `${target.slug}#${target.number}`
     : nameOf(target.thread, target.change, []);
+
+const MergeInput = Schema.fromJsonString(Schema.Struct({ change: Schema.String }));
+
+/** The pull request that the input of a merge card names, if it is one. */
+export const pullIn = (input: string) => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(MergeInput)(input));
+  const [, slug = "", number = ""] = PR_REF.exec(asked?.change ?? "") ?? [];
+
+  return slug === "" ? null : { slug, number: Number(number) };
+};
 
 type CheckRow = Check;
 
@@ -660,8 +671,12 @@ const stopMerge = (deps: Deps, target: Target) =>
     const taken = target.thread === undefined ? 0 : yield* deps.stopMerge(target.thread.id);
 
     return taken === 0
-      ? fail(`${refOf(target)} is not in the merge queue. If it is still open, nothing merges it.`)
-      : ok(`${refOf(target)} is out of the merge queue. It merges only when the owner asks again.`);
+      ? fail(
+          `${refOf(target)} is not in the merge queue, and no card asks for its merge. If it is still open, nothing merges it.`,
+        )
+      : ok(
+          `${refOf(target)} does not merge now: it is out of the merge queue, and no card asks for it. It merges only when the owner asks again.`,
+        );
   });
 
 const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);

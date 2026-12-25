@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use crate::generated::contract::{
-    ChangeRequestState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
+    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
     ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
 use crate::thread_menu::is_aside;
@@ -93,6 +93,23 @@ pub fn word(thread: &ThreadSummary, change: &ThreadChange) -> &'static str {
 /// The checks of the newest commit of a change stored in Farstep.
 pub fn checks_of<'a>(checks: &'a [CheckSummary], change: &ThreadChange) -> Option<&'a CheckSummary> {
     checks.iter().find(|item| item.repository == change.repository && Some(&item.sha) == change.head.as_ref())
+}
+
+/// How the checks of one change ended, and in a few words (`checksResult`).
+pub fn checks_result(states: &[CheckState]) -> (CheckState, String) {
+    let count = |state: CheckState| states.iter().filter(|item| **item == state).count();
+    let (failed, runs, passed) = (count(CheckState::Failure), count(CheckState::Pending), count(CheckState::Success));
+    if failed > 0 {
+        return (CheckState::Failure, format!("{failed} of {} failed", states.len()));
+    }
+    if runs > 0 {
+        return (CheckState::Pending, format!("{runs} of {} running", states.len()));
+    }
+    match (passed, states.len() - passed) {
+        (_, 0) => (CheckState::Success, format!("{passed} passed")),
+        (0, skipped) => (CheckState::Neutral, format!("{skipped} skipped")),
+        (_, skipped) => (CheckState::Success, format!("{passed} passed, {skipped} skipped")),
+    }
 }
 
 /// What the checks of one change say (`checksWord`).
@@ -186,6 +203,19 @@ pub fn number(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same cases as in `Checks.test.ts`.
+    #[test]
+    fn a_skipped_check_does_not_count_as_passed() {
+        use CheckState::{Failure, Neutral, Pending, Success};
+        let is = |states: &[CheckState], state, says: &str| {
+            assert!(checks_result(states) == (state, says.to_owned()), "{says}");
+        };
+        is(&[Success, Pending, Failure], Failure, "1 of 3 failed");
+        is(&[Success, Pending], Pending, "1 of 2 running");
+        is(&[Neutral, Neutral, Success, Success], Success, "2 passed, 2 skipped");
+        is(&[Neutral], Neutral, "1 skipped");
+    }
 
     fn thread(more: serde_json::Value) -> ThreadSummary {
         let mut all = serde_json::json!({

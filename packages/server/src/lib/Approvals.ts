@@ -22,6 +22,7 @@ import { CALL_LIMIT, type Answered, type Opinion } from "./AutoMode.ts";
 import type * as Kv from "./Kv.ts";
 import { MergeAsked } from "./MergeQueue.ts";
 import { isSafe } from "./SafeCalls.ts";
+import type { Over } from "./Settled.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import * as ArtifactsMcp from "./ArtifactsMcp.ts";
 import { sha256Hex } from "./Crypto.ts";
@@ -286,6 +287,26 @@ export const make = (deps: Deps) => {
     .list(PendingApproval, "appr:")
     .pipe(Effect.map((rows) => rows.map(([, item]) => item).filter((item) => !fromPage(item))));
 
+  /** Close these questions with no answer. The agent gets a turn only for one that tells it something. */
+  const closeCards = (over: ReadonlyArray<Over>) =>
+    Effect.gen(function* () {
+      for (const { done, how, id, tell } of over) {
+        if (Option.isNone(yield* deps.kv.get(PendingApproval, key(id)))) continue;
+
+        const closed = Entry.cases.ApprovalDone.make({
+          id: "",
+          at: 0,
+          approvalId: id,
+          decision: done ? "once" : "deny",
+          withdrawn: true,
+          over: how,
+        });
+
+        yield* deps.kv.remove(key(id));
+        yield* tell === null ? deps.append(closed) : deps.enqueue(`appr-${id}`, tell, closed);
+      }
+    });
+
   /** File the question for the owner, and tell the agent to wait for the answer. */
   const ask = (
     tool: string,
@@ -310,6 +331,16 @@ export const make = (deps: Deps) => {
       const pending = merge === undefined ? asked : { ...asked, merge };
 
       const entry = { id: "", at: 0, approvalId, tool, input: shown, card };
+
+      // The change moved on since an older card: only the newest one can still be answered.
+      if (merge !== undefined)
+        yield* closeCards(
+          (yield* waits).flatMap((item) =>
+            item.merge?.threadId === merge.threadId && item.merge.repository === merge.repository
+              ? [{ id: item.approvalId, done: false, how: "A newer card asks this.", tell: null }]
+              : [],
+          ),
+        );
 
       yield* deps.kv.put(
         PendingApproval,
@@ -721,7 +752,51 @@ export const make = (deps: Deps) => {
   /** The questions that the agent waits for. */
   const open = waits.pipe(Effect.orDie);
 
-  return { gate, gateApp, approve, answer, saidYes, mergeAsked, merging, leftOver, withdraw, open };
+  const close = (over: ReadonlyArray<Over>) =>
+    closeCards(over).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+  /** The owner's rules or a later yes answer some open questions now: close these. */
+  const closeRuled = Effect.gen(function* () {
+    const controls = yield* deps.controls;
+    const grants = yield* deps.grants;
+
+    const over = (yield* waits).flatMap(({ approvalId: id, tool }): ReadonlyArray<Over> => {
+      if (refusal(controls, tool) !== null)
+        return [{ id, done: false, how: "The settings turn this off now.", tell: denyText(tool) }];
+
+      const allowed =
+        !ALWAYS_ASKED.includes(tool) &&
+        (ruleFor(controls, tool) === "allow" || grants.always.includes(tool));
+
+      return allowed
+        ? [
+            {
+              id,
+              done: true,
+              how: "This needs no question any more.",
+              tell: `The owner allows ${tool} in this chat now. Run the call that waited again with the same input, and go on with the task.`,
+            },
+          ]
+        : [];
+    });
+
+    yield* closeCards(over);
+  }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+  return {
+    gate,
+    gateApp,
+    approve,
+    answer,
+    saidYes,
+    mergeAsked,
+    merging,
+    leftOver,
+    withdraw,
+    open,
+    close,
+    closeRuled,
+  };
 };
 
 /** The person reads the card and the agent's last words one after the other. */

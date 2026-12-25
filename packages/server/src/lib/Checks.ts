@@ -2,9 +2,11 @@ import { RepositoryHost } from "@farstep/contract/Project";
 import {
   Action,
   CI_FILE,
+  DEPLOY_ACTION,
   LOG_LIMIT,
   type Check,
   type CheckSummary,
+  type DeployPlan,
   type Preview,
   type Pipeline,
   type PipelineState,
@@ -307,6 +309,34 @@ export const defaultSteps = (
   return { install, checks, deploy };
 };
 
+/** The files that can say how a repository deploys and whose text matters. */
+export const PLAN_FILES = [CI_FILE, "package.json"] as const;
+
+/**
+ * How a repository deploys, by the same order as a pipeline: its CI file, the `deploy` script,
+ * then the tool whose file it has. `texts` holds the files of PLAN_FILES that it has.
+ */
+export const deployHow = (
+  paths: ReadonlyArray<string>,
+  texts: Readonly<Partial<Record<(typeof PLAN_FILES)[number], string>>>,
+): DeployPlan["how"] => {
+  if (paths.includes(CI_FILE)) {
+    const file = texts[CI_FILE];
+
+    if (file === undefined) return "unknown";
+
+    return /\bdeploy["']?\s*:\s*true\b/.test(file) ? "actions" : "none";
+  }
+
+  const deploy = defaultSteps(texts["package.json"] ?? null, null, { tool: null })?.deploy;
+
+  if (deploy != null) return "script";
+
+  if (WRANGLER_FILES.some((file) => paths.includes(file))) return "wrangler";
+
+  return CF_FILES.some((file) => paths.includes(file)) ? "cf" : "none";
+};
+
 export const NO_CHECKS_NOTE = `No checks are set up. Add ${CI_FILE}, or lint, typecheck, test or build scripts in package.json.`;
 
 // oxlint-disable-next-line no-control-regex -- terminal color and cursor codes start with ESC.
@@ -400,6 +430,17 @@ export const closeSteps = (
 
     return item;
   });
+
+/** Whether a pipeline deployed to production: null when it did not have to, or still runs. */
+export const deployed = (pipeline: Pipeline): boolean | null => {
+  const step = pipeline.steps.find((item) => item.kind === "deploy");
+
+  if (step?.state === "success") return true;
+
+  if (pipeline.state !== "failure") return null;
+
+  return step !== undefined || pipeline.action === DEPLOY_ACTION.name ? false : null;
+};
 
 /** A failed step fails the pipeline, also when the CI file caught the error. */
 export const endState = (

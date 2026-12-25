@@ -11,6 +11,10 @@ import { type After, MergeResult, Ticket } from "./MergeQueue.ts";
  * its commit. Each `look` is one job of the thread, a minute apart: bring the change up to date
  * with its base, wait for the checks of exactly that commit, ask the project once more, merge
  * that commit, and say how it ended. The ticket stays until the project knows the end.
+ *
+ * A `direct` ticket, which a person said yes to, merges as soon as the checks of its commit
+ * passed. It gets newer work of the base only when it does not merge without: each update
+ * runs all checks again, and in a busy repository the base moves on before they end.
  */
 
 const Held = Schema.Struct({
@@ -48,6 +52,12 @@ const MAX_UPDATES = 3;
 
 /** About a minute: a host refuses for a moment while it works out if the change can merge. */
 const MAX_REFUSALS = 5;
+
+/** A host also refuses for a moment when another merge moved the base. */
+const RETRY_MS = 3_000;
+
+/** So many refusals are not for a moment: the newest base can be what is missing. */
+const FOLLOW_AFTER = 2;
 
 /** What became of the change when the newest base was merged into it. */
 export type Followed =
@@ -213,6 +223,7 @@ export const make = (deps: Deps) => {
                 ticket: { ...ticket, head: found.head },
                 followed: true,
                 updates: now.updates + 1,
+                refusals: 0,
                 pushedAt: deps.now(),
               });
 
@@ -226,7 +237,9 @@ export const make = (deps: Deps) => {
         }
       });
 
-      if (!now.followed && ticket.asIs !== true) {
+      const isDirect = ticket.direct === true;
+
+      if (!now.followed && ticket.asIs !== true && !isDirect) {
         const ended = yield* follow;
 
         if (ended !== null) return ended;
@@ -243,6 +256,13 @@ export const make = (deps: Deps) => {
 
       if (checks === null || checks.state === "pending") return AGAIN;
 
+      // Newer work of the base can have the fix.
+      if (checks.state === "failure" && isDirect && !now.followed) {
+        const ended = yield* follow;
+
+        if (ended !== null) return ended;
+      }
+
       if (checks.state === "failure")
         return yield* end(now, head, MergeResult.cases.ChecksFailed.make({ text: checks.text }));
 
@@ -254,7 +274,7 @@ export const make = (deps: Deps) => {
       }
 
       // The checks took a while. What merges is what they tested, on the newest base.
-      if (now.followed && ticket.asIs !== true && now.updates < MAX_UPDATES) {
+      if (now.followed && ticket.asIs !== true && !isDirect && now.updates < MAX_UPDATES) {
         const ended = yield* follow;
 
         if (ended !== null) return ended;
@@ -285,15 +305,30 @@ export const make = (deps: Deps) => {
           return yield* end(now, head, MergeResult.cases.Conflict.make({ base: merging.base }));
         case "moved":
           return yield* end(now, head, MergeResult.cases.Moved.make({}));
-        case "refused":
+        case "refused": {
+          const refusals = now.refusals + 1;
+
+          if (refusals >= MAX_REFUSALS)
+            return yield* end(
+              now,
+              head,
+              MergeResult.cases.Refused.make({ reason: merging.reason }),
+            );
+
           // A host refuses for a moment while it works out if the change can merge.
-          if (now.refusals + 1 < MAX_REFUSALS) {
-            yield* save({ ...now, followed: true, refusals: now.refusals + 1 });
+          yield* save({ ...now, followed: now.followed || !isDirect, refusals });
 
-            return AGAIN;
-          }
+          // It conflicts with the base, or the host wants the newest base in it.
+          if (
+            isDirect &&
+            ticket.asIs !== true &&
+            refusals >= FOLLOW_AFTER &&
+            now.updates < MAX_UPDATES
+          )
+            return (yield* follow) ?? AGAIN;
 
-          return yield* end(now, head, MergeResult.cases.Refused.make({ reason: merging.reason }));
+          return AGAIN;
+        }
       }
     });
 
@@ -339,7 +374,9 @@ export const make = (deps: Deps) => {
       if (still?.ticket.id === now.ticket.id) {
         const waited = deps.now() - Math.max(still.at, still.pushedAt);
 
-        yield* deps.later(waited < SOON_FOR_MS ? SOON_MS : LATER_MS);
+        const isFirstRefusal = now.refusals === 0 && still.refusals === 1;
+
+        yield* deps.later(isFirstRefusal ? RETRY_MS : waited < SOON_FOR_MS ? SOON_MS : LATER_MS);
       }
 
       return true;

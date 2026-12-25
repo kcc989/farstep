@@ -115,6 +115,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
       }),
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
+    noProblems: () => Effect.void,
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
     askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),

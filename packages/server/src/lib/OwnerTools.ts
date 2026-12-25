@@ -24,14 +24,20 @@ import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { type HostsRequest, hostsCard, settingsCard } from "./ApprovalCards.ts";
+import { deploysCard, type HostsRequest, hostsCard, settingsCard } from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
+import { missingOf, type Place } from "./PreviewTools.ts";
 
 /**
  * The tools of the `project` server that deal with time, the project's settings and the
  * owner: reminders, automations, the environment, and questions.
  */
+
+/** A secret that an agent asks the owner for. */
+export const SecretAsked = Schema.Struct({ name: Schema.String, host: Schema.String });
+
+export type SecretAsked = typeof SecretAsked.Type;
 
 export interface Deps {
   readonly now: () => number;
@@ -74,6 +80,9 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** Whether the project may deploy, and to which account. */
+  readonly place: Effect.Effect<Place, never, RuntimeContext>;
+  readonly setDeploys: (on: boolean) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
@@ -96,7 +105,16 @@ export interface Deps {
   readonly ask: (
     question: string,
     options: ReadonlyArray<AskChoice>,
+    secret?: SecretAsked,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** The calling thread's open questions and approval cards, in the words of the cards. */
+  readonly openAsks: Effect.Effect<
+    ReadonlyArray<{ readonly id: string; readonly question: string }>,
+    never,
+    RuntimeContext
+  >;
+  /** Take one of them back. */
+  readonly withdraw: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   /** The agent's emoji on the message of this turn. A string is why not. */
   readonly react: (
     emoji: string,
@@ -121,6 +139,8 @@ const HOSTS_LIMIT = 5;
 const REASON_LIMIT = 300;
 
 export const REACT_TOOL = "react";
+
+export const WITHDRAW_TOOL = "ask_withdraw";
 
 const AUTOMATION_FIELDS = {
   title: text,
@@ -236,6 +256,19 @@ export const CHAT_TOOLS = [
     true,
   ),
   tool(
+    WITHDRAW_TOOL,
+    "Take back an open question or approval card of this chat that needs no answer any more: the owner answered it elsewhere, or the work no longer needs it. It then leaves their inbox too. Never use it to get around an answer that you still need.",
+    {
+      question: {
+        type: "string",
+        description: "Words from the question. Omit it when only one is open.",
+      },
+    },
+    [],
+    // It only takes back what this chat asked.
+    true,
+  ),
+  tool(
     REACT_TOOL,
     "Put one emoji on the message you are answering, or take yours off with remove. See the Reactions section of your instructions.",
     {
@@ -283,7 +316,7 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories and its environment (setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, whether it deploys to the connected Cloudflare account, and its environment (setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
@@ -308,7 +341,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's environment. The owner is always asked first, on a card with your reason. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's environment, or turn its deploys to the connected Cloudflare account on or off. The owner is always asked first, on a card with your reason. Give only what changes, and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -316,6 +349,11 @@ export const PROJECT_TOOLS = [
       addHosts: { type: "array", items: text, description: "Hosts to allow." },
       removeHosts: { type: "array", items: text },
       setVariables: { type: "object", additionalProperties: text },
+      deploys: {
+        type: "boolean",
+        description:
+          "Whether the project deploys to the Cloudflare account of this Farstep: previews of changes, and production after a merge.",
+      },
       reason: {
         type: "string",
         description: `For the owner, who has not seen your work and may not write code: what gets better for them, and what the change does. One or two plain sentences of at most ${REASON_LIMIT} characters, with no names of tools, packages or files. Such as "New threads start work about 3 minutes sooner, because the tools that this project needs are installed first."`,
@@ -368,6 +406,7 @@ export const Args = Schema.Struct({
   addHosts: Schema.optional(Schema.Array(Schema.String)),
   removeHosts: Schema.optional(Schema.Array(Schema.String)),
   setVariables: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  deploys: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
@@ -564,11 +603,13 @@ const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
     const project = yield* deps.project;
     const environment = yield* deps.environment;
+    const place = yield* deps.place;
 
     const about = [
       `Project: ${project.name}`,
       `Instructions:\n${project.instructions || "(none)"}`,
       `Repositories: ${project.repositories.map((repo) => repo.slug).join(", ") || "(none)"}`,
+      `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
 
     if (environment === null)
@@ -652,6 +693,32 @@ const reasonOf = (args: Args) => {
 
 const REASON_WANTED = `Give a reason of at most ${REASON_LIMIT} characters.`;
 
+const setDeploys = (deps: Deps, on: boolean, reason: string) =>
+  Effect.gen(function* () {
+    const place = yield* deps.place;
+
+    if (place.on === on) return ok(`Deploys are ${on ? "on" : "off"} already.`);
+
+    if (on && place.account === null) return fail(missingOf(place) ?? "");
+
+    // The account is a part of what the yes is for.
+    const verdict = yield* deps.approve(
+      SETTINGS_TOOL,
+      JSON.stringify({ deploys: on, account: place.account }),
+      deploysCard(on, place.account, reason),
+    );
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.setDeploys(on);
+
+    return ok(
+      on
+        ? "Deploys are on. New pushes to a change deploy its preview, and each merge deploys to production. For a change that is open already, use ci_start."
+        : "Deploys are off. The previews of open changes go away.",
+    );
+  });
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -663,12 +730,17 @@ const updateSettings = (deps: Deps, args: Args) =>
       setVariables: args.setVariables,
     };
 
-    if (Object.values(change).every((value) => value === undefined))
-      return fail("Give at least one change.");
+    const none = Object.values(change).every((value) => value === undefined);
+
+    if (none && args.deploys === undefined) return fail("Give at least one change.");
+
+    if (!none && args.deploys !== undefined) return fail("Change deploys in a call of its own.");
 
     const reason = reasonOf(args);
 
     if (reason === null) return fail(REASON_WANTED);
+
+    if (args.deploys !== undefined) return yield* setDeploys(deps, args.deploys, reason);
 
     const environment = yield* deps.environment;
 
@@ -778,13 +850,35 @@ const requestSecret = (deps: Deps, args: Args) =>
     const problem = yield* deps.ask(
       `Add the secret ${name} for ${host} in the ${environment === null ? "project's environment (it has none yet)" : `environment "${environment.name}"`}, under Settings. Do not type the value in this chat. ${(args.reason ?? "").trim()}`,
       ["I added it", "Go on without it"].map((label) => ({ label, says: "" })),
+      { name, host },
     );
 
     return problem === null ? ok(ASKED) : fail(problem);
   });
 
-const ASKED =
-  "The owner has the question. End your turn now; the answer arrives as your next message.";
+const ASKED = `The owner has the question. End your turn now; the answer arrives as your next message. If it needs no answer any more later, take it back with ${WITHDRAW_TOOL}.`;
+
+const withdraw = (deps: Deps, words: string) =>
+  Effect.gen(function* () {
+    const open = yield* deps.openAsks;
+
+    const found = open.filter(({ question }) =>
+      question.toLowerCase().includes(words.trim().toLowerCase()),
+    );
+
+    const [only, ...more] = found;
+
+    if (open.length === 0) return ok("No question of this chat is open.");
+
+    if (only === undefined || more.length > 0)
+      return fail(
+        `Give words that only one open question has:\n${open.map(({ question }) => `- ${question}`).join("\n")}`,
+      );
+
+    yield* deps.withdraw(only.id);
+
+    return ok(`Taken back: ${only.question}`);
+  });
 
 const OPTIONS_LIMIT = 6;
 
@@ -845,6 +939,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case "secret_request":
         return yield* requestSecret(deps, args);
+
+      case WITHDRAW_TOOL:
+        return yield* withdraw(deps, args.question ?? "");
 
       case REACT_TOOL: {
         const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);

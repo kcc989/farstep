@@ -13,7 +13,15 @@ import {
   CommentChange,
   DocumentComment,
 } from "./Artifact.ts";
-import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
+import {
+  Action,
+  CheckSummary,
+  CommitRef,
+  DeployPlan,
+  Pipeline,
+  PipelineLog,
+  Preview,
+} from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -476,6 +484,23 @@ const ListChecks = Rpc.make("ListChecks", {
 const ListActions = Rpc.make("ListActions", {
   payload: { projectId: ProjectId, repository: Schema.String },
   success: Schema.Array(Action),
+  error: ApiError,
+});
+
+/** How each repository of a project deploys. */
+const ListDeployPlans = Rpc.make("ListDeployPlans", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(DeployPlan),
+  error: ApiError,
+});
+
+/**
+ * Start a thread that makes a repository ready to deploy, or that corrects its last deploy when
+ * that failed. While such a thread is open, the answer is that thread.
+ */
+const StartDeployHelp = Rpc.make("StartDeployHelp", {
+  payload: { projectId: ProjectId, repository: Schema.String },
+  success: Schema.Struct({ threadId: ThreadId }),
   error: ApiError,
 });
 
@@ -2176,6 +2201,8 @@ export class Api extends RpcGroup.make(
   GetChecks,
   ListChecks,
   ListActions,
+  ListDeployPlans,
+  StartDeployHelp,
   GetPreview,
   ListPreviewKeys,
   SavePreviewKey,

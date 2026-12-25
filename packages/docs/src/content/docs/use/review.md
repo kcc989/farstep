@@ -27,7 +27,7 @@ The thread of a review agent is read only: you see each step and the result. **S
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
-When a review ends, its result is on the change's card, in the panel at the right of the thread. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
+When a review ends, its result is on the change's card, in the panel at the right of the thread. Each agent has one line there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
@@ -95,7 +95,11 @@ After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is
 
 Press **Merge**, or type `/land`.
 
-The change goes in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
+The change merges at once when its checks passed, else as soon as they pass. It does not wait for other changes, and newer work on the default branch does not start its checks again. Only when it cannot merge without that work, Farstep brings the change up to date and runs its checks again. If the default branch fails after a merge, you can press **Revert**. To have each change tested with the newest work first, turn on "Require branches to be up to date before merging" on GitHub.
+
+Changes that merge by a rule or a grant, with no yes from you, go one at a time. Each is brought up to date and checked again first.
+
+If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
 After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If it finds one after the merge, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { ThreadId } from "./Ids.ts";
 
 /**
  * Checks and deploys for repositories stored in Farstep. A **pipeline** is one
@@ -125,6 +126,20 @@ export const DEPLOY_ACTION: Action = { name: "deploy", on: ["merge"] };
 /** Asks a pipeline of a change for the preview alone: another CI runs the checks. */
 export const PREVIEW_ONLY = "preview";
 
+/**
+ * How a repository deploys, read from the files of its default branch, so that a person sees
+ * before the first deploy whether there is one. `none`: nothing says how. `elsewhere`: its Git
+ * host runs its actions, not Farstep. `unknown`: the files could not be read, or there are none yet.
+ */
+export const DeployPlan = Schema.Struct({
+  repository: Schema.String,
+  how: Schema.Literals(["actions", "script", "wrangler", "cf", "none", "elsewhere", "unknown"]),
+  /** The open thread that sets up or corrects its deploy, when a person asked for one. */
+  helperId: Schema.NullOr(ThreadId),
+});
+
+export type DeployPlan = typeof DeployPlan.Type;
+
 export const Pipeline = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
@@ -161,3 +176,30 @@ export const LOG_LIMIT = 64 * 1024;
 
 /** Pipelines a repository keeps; older ones are deleted with their logs. */
 export const PIPELINES_KEPT = 50;
+
+/** One check of a change, as far as its result goes. */
+interface CheckResult {
+  readonly state: "pending" | "success" | "failure" | "neutral";
+}
+
+/** The checks of one change in a few words: what failed, then what runs, then what passed. */
+export const checksResult = (checks: ReadonlyArray<CheckResult>) => {
+  const count = (state: CheckResult["state"]) =>
+    checks.filter((check) => check.state === state).length;
+
+  if (count("failure") > 0)
+    return { state: "failure" as const, label: `${count("failure")} of ${checks.length} failed` };
+
+  if (count("pending") > 0)
+    return { state: "pending" as const, label: `${count("pending")} of ${checks.length} running` };
+
+  const parts = [
+    ...(count("success") > 0 ? [`${count("success")} passed`] : []),
+    ...(count("neutral") > 0 ? [`${count("neutral")} skipped`] : []),
+  ];
+
+  return {
+    state: count("success") > 0 ? ("success" as const) : ("neutral" as const),
+    label: parts.join(", "),
+  };
+};

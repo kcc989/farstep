@@ -1113,6 +1113,8 @@ pub enum Entry {
         said: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         withdrawn: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<String>,
     },
     #[serde(rename = "McpApp")]
     McpApp {
@@ -1531,6 +1533,32 @@ pub enum LifecycleEvent {
 pub struct Action {
     pub name: String,
     pub on: Vec<LifecycleEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeployPlanHow {
+    #[serde(rename = "actions")]
+    Actions,
+    #[serde(rename = "script")]
+    Script,
+    #[serde(rename = "wrangler")]
+    Wrangler,
+    #[serde(rename = "cf")]
+    Cf,
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "elsewhere")]
+    Elsewhere,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeployPlan {
+    pub repository: String,
+    pub how: DeployPlanHow,
+    #[serde(rename = "helperId", default)]
+    pub helper_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5318,6 +5346,28 @@ impl Rpc for ListActions {
     const TAG: &'static str = "ListActions";
     type Payload = ListActionsPayload;
     type Success = Vec<Action>;
+}
+
+pub type ListDeployPlansPayload = GetProjectPayload;
+
+/// The `ListDeployPlans` RPC.
+pub struct ListDeployPlans;
+
+impl Rpc for ListDeployPlans {
+    const TAG: &'static str = "ListDeployPlans";
+    type Payload = ListDeployPlansPayload;
+    type Success = Vec<DeployPlan>;
+}
+
+pub type StartDeployHelpPayload = ListActionsPayload;
+
+/// The `StartDeployHelp` RPC.
+pub struct StartDeployHelp;
+
+impl Rpc for StartDeployHelp {
+    const TAG: &'static str = "StartDeployHelp";
+    type Payload = StartDeployHelpPayload;
+    type Success = WatchThreadPayload;
 }
 
 pub type GetPreviewPayload = GetChangeDiffPayload;

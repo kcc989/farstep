@@ -22,6 +22,7 @@ mod cost;
 mod cron;
 mod customize;
 mod deployments;
+mod deploys;
 mod doc_text;
 mod document;
 mod drafts;
@@ -149,6 +150,8 @@ const SCENES: &[Scene] = &[
     ("app-general", |s| open_settings(s, Route::General)),
     ("automations", |s| open_window(s, Route::Automations("proj_farstep".into()))),
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
+    // The steps before a project can deploy.
+    ("deploys", |s| open_window(s, Route::Deploys("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
     // The diff of that change, and what changed since the last message.
@@ -171,6 +174,7 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
+        s.reviews.unfolded = s.data.reviews.iter().map(|review| review.id.clone()).collect();
     }),
     // A change that failed a scenario, with that scenario open.
     ("proof-open", |s| {

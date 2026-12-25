@@ -153,3 +153,26 @@ it("wakes the thread once, when CI ends, and not for a commit whose checks did n
   expect(heard).toHaveLength(1);
   expect(heard[0]).toContain("ci_log");
 });
+
+it("closes a question that something else answered, with a turn only when there is news", async () => {
+  const { heard, stored, wake } = setup();
+  const secret = { name: "KEY", host: "api.acme.com" };
+
+  await run(wake.ask("Add the secret?", [], secret));
+  await run(wake.ask("Which color?", []));
+
+  const [first, second] = await run(wake.questions);
+
+  expect(first?.secret).toEqual(secret);
+
+  await run(
+    wake.settle([
+      { id: first?.inputId ?? "", done: true, how: "", tell: "It is there." },
+      { id: second?.inputId ?? "", done: false, how: "", tell: null },
+    ]),
+  );
+
+  expect(heard).toEqual(["It is there."]);
+  expect(await run(wake.questions)).toEqual([]);
+  expect(stored.size).toBe(0);
+});

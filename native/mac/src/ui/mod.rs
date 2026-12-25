@@ -13,6 +13,7 @@ mod composer;
 mod context;
 pub(crate) mod controls;
 mod cost;
+mod deploys;
 mod document;
 mod edits;
 mod environment;
@@ -200,6 +201,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Environment(_)
         | Route::ProjectControls(_)
         | Route::ReviewAgents(_)
+        | Route::Deploys(_)
         | Route::Automations(_) => col(),
     };
 

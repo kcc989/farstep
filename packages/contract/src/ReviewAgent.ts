@@ -224,7 +224,10 @@ const proofCount = (proof: ReadonlyArray<Proof>) => {
   if (count("failed") > 0) return `${count("failed")} of ${proof.length} failed`;
 
   return count("blocked") > 0
-    ? `${count("blocked")} of ${proof.length} not run`
+    ? [
+        ...(count("passed") > 0 ? [`${count("passed")} passed`] : []),
+        `${count("blocked")} not run`,
+      ].join(", ")
     : `${proof.length} passed`;
 };
 

@@ -6,6 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
+import { SecretAsked } from "./OwnerTools.ts";
+import type { Over } from "./Settled.ts";
 
 /**
  * How a thread's agent waits without a running turn: reminders, the end of CI, the result of
@@ -44,6 +46,8 @@ const Question = Schema.Struct({
   question: Schema.String,
   options: Schema.optionalKey(Schema.Array(Schema.String)),
   choices: Schema.optionalKey(Schema.Array(AskChoice)),
+  /** The secret that it asks for: when that is there, nobody needs to answer. */
+  secret: Schema.optionalKey(SecretAsked),
 });
 
 /** What `ci_status` says about a change now. Null: it could not be read. */
@@ -247,7 +251,7 @@ export const make = (deps: Deps) => {
   );
 
   /** Show the owner a card: choices to press, or a field to fill in. */
-  const ask = (question: string, choices: ReadonlyArray<AskChoice>) =>
+  const ask = (question: string, choices: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
     Effect.gen(function* () {
       const options = choices.map((item) => item.label);
 
@@ -256,7 +260,9 @@ export const make = (deps: Deps) => {
 
       const inputId = `${QUESTION}${crypto.randomUUID()}`;
 
-      yield* kv.put(Question, inputId, { inputId, question, options, choices });
+      const asked = { inputId, question, options, choices };
+
+      yield* kv.put(Question, inputId, secret === undefined ? asked : { ...asked, secret });
       yield* deps.append(
         Entry.cases.McpInput.make({
           id: "",
@@ -325,7 +331,20 @@ export const make = (deps: Deps) => {
     for (const item of yield* questions) yield* deps.append(yield* close(item.inputId, "cancel"));
   }).pipe(Effect.orDie);
 
+  /** Close these questions with no answer. The agent gets a turn only for one that tells it something. */
+  const settle = (over: ReadonlyArray<Over>) =>
+    Effect.gen(function* () {
+      for (const { id, tell } of over) {
+        if (Option.isNone(yield* kv.get(Question, id))) continue;
+
+        const closed = yield* close(id, "cancel");
+
+        yield* tell === null ? deps.append(closed) : deps.enqueue("answer", id, tell, closed);
+      }
+    }).pipe(Effect.orDie);
+
   return {
+    settle,
     remind,
     ring,
     watch,
