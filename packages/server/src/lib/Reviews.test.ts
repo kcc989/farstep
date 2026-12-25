@@ -1,10 +1,11 @@
-import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
   mergeProblem,
   type Proof,
   proofState,
   REVIEW_PRESETS,
+  type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import type { ThreadSummary } from "@farstep/contract/Thread";
@@ -195,6 +196,24 @@ it("ends a reviewer whose thread is deleted while it starts", async () => {
 
   expect(flow.erased).toEqual(["thr_reviewer1"]);
   expect(await flow.list()).toEqual([]);
+});
+
+it("keeps the wish for another vendor when an older client saves, until a model is picked", async () => {
+  const { reviews } = await project();
+  const agent = REVIEW_PRESETS[0] ?? VERIFIER;
+
+  const saved = async (change: Partial<ReviewAgent>) =>
+    (await run(reviews.saveAgent({ ...agent, ...change })))?.find(({ id }) => id === agent.id)
+      ?.otherVendor;
+
+  expect(await saved({ otherVendor: true })).toBe(true);
+  expect(await saved({ name: "By an older app" })).toBe(true);
+  expect(await saved({ otherVendor: false })).toBeUndefined();
+
+  const model = { credentialId: CredentialId.make("cred_a"), model: "gpt-6-astra" };
+
+  await saved({ otherVendor: true });
+  expect(await saved({ model })).toBeUndefined();
 });
 
 it("starts a reviewer again after a start that failed, and gives up in the end", async () => {

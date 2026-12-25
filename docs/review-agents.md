@@ -86,6 +86,22 @@ can hold text that tries to steer the reviewer. So:
   `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
 
+## A model from another vendor
+
+An agent runs on the model of the project's threads, on one that the owner picked, or on **a model
+from another vendor** (`otherVendor`, off at first). For the last one, `offerOfOtherVendor` in the
+contract takes the first model of the owner's list (Settings > Models) that a working sign-in runs
+and whose vendor is not the one of the model that the author's thread runs on now.
+
+- The vendor comes from the model's id, not from the sign-in: Claude over OpenRouter is still
+  Anthropic (`vendorOf`).
+- With no such model, or when the id does not name a vendor, the agent runs on the model of the
+  project's threads. One sign-in is enough for all reviews.
+- It is read again for each round, because the author's model or the sign-ins can change.
+- It can use a paid key while the author runs on a plan. The setting says so.
+
+Whether another vendor finds more real problems is not measured yet, so no agent has it on.
+
 ## Proof that a change works
 
 A report is the author's own word. The verifier is a second agent that starts the software at
