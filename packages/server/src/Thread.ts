@@ -59,6 +59,7 @@ import {
   shellCommand,
   isEmoji,
   type Reaction,
+  asRead,
   autoFixes,
   changeAt,
   changesOf,
@@ -3409,7 +3410,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* Effect.forEach(problems, noted, { discard: true });
 
-          const summary = yield* setChanges(changes, { report });
+          const summary = yield* setChanges(changes, { report, unread: Date.now() });
 
           if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
             yield* autoFixArm.run;
@@ -4927,6 +4928,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           true,
         );
 
+      const markRead = (until: number) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          if (asRead(summary, until) !== summary)
+            yield* changeSummary((now) => asRead(now, until), true);
+        });
+
       /** The time of the person's own reminder came. A newer one, or none, has nothing to do here. */
       const asideJob = yield* Alchemy.makeCallback(
         "aside",
@@ -6007,6 +6016,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (source === "person" && before.summary.reminder?.due === true)
               yield* setReminder(null);
 
+            if (source === "person") yield* markRead(Date.now());
+
             // An edited or repeated message keeps what the project chat added to it.
             const passed = passedOn(
               forwarded ?? (source === "person" ? before.rewoundForward : undefined),
@@ -6975,6 +6986,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 .schedule("aside", { after: Math.max(0, at - Date.now()), payload: { at } })
                 .pipe(Effect.orDie);
           }),
+
+        markRead,
 
         hideAttachments: (attachmentsHidden: boolean) =>
           changeSummary((summary) => ({ ...summary, attachmentsHidden }), true).pipe(Effect.asVoid),

@@ -1,0 +1,6 @@
+[
+  { "t": 0.4, "type": "tap", "key": "side-inbox" },
+  { "t": 1.4, "type": "scroll", "x": 700, "y": 600, "dy": -2300 },
+  { "t": 2.4, "type": "tap", "key": "inbox-unread:thr_slow-read" },
+  { "t": 3.8, "type": "mark", "name": "end" }
+]

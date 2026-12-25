@@ -19,7 +19,9 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Unread messages**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+
+**Unread messages** has the threads that finished with an answer that you have not seen, and that need nothing else from you. Open the thread, and it moves to **Idle**. The blue number on the tab counts what needs you, and the gray one counts what is unread. In a shared project, an answer is read when one person has seen it.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 
@@ -42,6 +44,8 @@ Tell the chat when you want less news, such as "only write when something needs 
 ## See what needs you in all projects
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to merge. An item goes away by itself when it is done.
+
+Under these is **Unread messages**: answers that you have not seen and that need no action. They have a gray number of their own. Open the thread or press **Mark as read** to take one away.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
 - Press an item to open its thread beside the list.

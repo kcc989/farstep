@@ -447,6 +447,14 @@ export class StarThread extends UiRpc.CommandService<StarThread>()("farstep/Star
   invalidates: () => [ThreadsTag],
 }) {}
 
+/** The person saw the answer that came at `read`. */
+export class ReadThread extends UiRpc.CommandService<ReadThread>()("farstep/ReadThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "WarmThread",
+  invalidates: () => [ThreadsTag, InboxTag],
+}) {}
+
 export class RemindThread extends UiRpc.CommandService<RemindThread>()("farstep/RemindThread", {
   group: Api,
   client: ApiClient,

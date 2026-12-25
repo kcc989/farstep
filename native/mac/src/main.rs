@@ -353,6 +353,7 @@ fn with_look(spec: AppSpec<State>) -> App<State> {
     // The weight the web app draws: macOS smoothing makes light text on dark look bold.
     .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
+    .on_focus(app::focused)
     .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
 }
 

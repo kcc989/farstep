@@ -691,6 +691,8 @@ pub struct ThreadSummary {
     pub starred: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder: Option<ThreadReminder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<Num>,
     #[serde(rename = "attachmentsHidden", default, skip_serializing_if = "Option::is_none")]
     pub attachments_hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -799,8 +801,22 @@ pub struct InboxItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxUnread {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     pub items: Vec<InboxItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<Vec<InboxUnread>>,
     pub working: Num,
     #[serde(rename = "workingProjects")]
     pub working_projects: Num,
@@ -1170,6 +1186,14 @@ pub struct TranscribeSpeechPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscribeSpeechSuccess {
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WarmThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5166,8 +5190,6 @@ impl Rpc for StopThread {
     type Payload = StopThreadPayload;
     type Success = ();
 }
-
-pub type WarmThreadPayload = WatchThreadPayload;
 
 /// The `WarmThread` RPC.
 pub struct WarmThread;

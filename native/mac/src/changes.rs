@@ -140,6 +140,16 @@ pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
     thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
 }
 
+/// The thread has an answer to read and nothing to do (`isUnread`).
+pub fn is_unread(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
+    let queued = merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
+    thread.unread.is_some()
+        && matches!(thread.state, ThreadState::Idle | ThreadState::ReadyForReview)
+        && thread.reminder.is_none()
+        && !is_for_review(thread, merges)
+        && !queued
+}
+
 /// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has
 /// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
 /// request come with the change itself, as last read from its Git host.

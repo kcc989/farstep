@@ -151,6 +151,7 @@ import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
+  asRead,
   type Attachment,
   Entry,
   RESUMED_NOTICE,
@@ -2802,6 +2803,44 @@ addThread(
   ],
 );
 
+/** Two that ended with an answer and no change: nobody has read them. */
+const answered = (threadId: string, title: string, minutesAgo: number, text: string) => {
+  const at = now - minutesAgo * MINUTE;
+
+  addThread(
+    summary(threadId, title, "Idle", minutesAgo, {
+      unread: at,
+      report: {
+        outcome: "done",
+        summary: text,
+        branch: null,
+        prUrl: null,
+        testsPassed: null,
+        testsFailed: null,
+        failureCause: null,
+      },
+    }),
+    [
+      Entry.cases.User.make({ id: `${threadId}_1`, at: at - 9 * MINUTE, text: `${title}.` }),
+      Entry.cases.Assistant.make({ id: `${threadId}_2`, at, text }),
+    ],
+  );
+};
+
+answered(
+  "thr_slow",
+  "Find out why the build got slower",
+  14,
+  "The build takes 40 seconds more since Monday, because the icons are now made on each build. A cache for them brings it back to 2 minutes.",
+);
+
+answered(
+  "thr_fonts",
+  "Compare two ways to load fonts",
+  52,
+  "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -2817,6 +2856,10 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
       reauthUrl: null,
       updatedAt: Date.now(),
     };
+
+    if (before.kind === "worker" && before.state === "Working" && state === "Idle")
+      thread.summary = { ...thread.summary, unread: Date.now() };
+
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
@@ -4410,6 +4453,7 @@ const handlers = Api.toLayer({
 
       return {
         items,
+        unread: Inbox.unreadOf(sources),
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };
@@ -4478,7 +4522,15 @@ const handlers = Api.toLayer({
       return interrupt(threadId);
     }),
   // The dev server has no workspaces to start.
-  WarmThread: () => Effect.void,
+  WarmThread: ({ read, threadId }) =>
+    Effect.gen(function* () {
+      const thread = threads.get(threadId);
+
+      if (thread === undefined || read === undefined) return;
+
+      thread.summary = asRead(thread.summary, read);
+      yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
+    }),
   SendNow: ({ threadId, requestId }) =>
     Effect.gen(function* () {
       const waiting = waitingOf(threadId);

@@ -150,13 +150,14 @@ import {
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { clockOf, MergeButton } from "./Merging.ts";
-import { needYou, ThreadsPanel } from "./ThreadsPanel.ts";
+import { needYou, ThreadsPanel, unreadIn } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
   CompleteMcpArgument,
   DeleteThread,
   RenameThread,
+  ReadThread,
   StarThread,
   GetControls,
   GetMcpPrompt,
@@ -349,6 +350,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedUnshare: {},
   ClickedCopyShare: { url: Schema.String },
   ClickedStar: { starred: Schema.Boolean },
+  SawAnswer: { until: Schema.Number },
   ClickedRename: {},
   ChangedTitle: { text: Schema.String },
   SubmittedTitle: {},
@@ -3138,7 +3140,13 @@ const railTabName: Record<OwnTab, string> = {
 const railTabIcon = { threads: "threads", issues: "report", context: "book" } as const;
 
 /** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
-const panelToggle = (h: H, open: boolean, waiting: number) =>
+/** What the threads of a project have for the person: things to do, and answers to read. */
+interface ForPerson {
+  readonly waiting: number;
+  readonly unread: number;
+}
+
+const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
   h.button
     .class("icon-button panel-toggle", !open && "panel-toggle-open")
     .attr("type", "button")
@@ -3147,9 +3155,11 @@ const panelToggle = (h: H, open: boolean, waiting: number) =>
     .on("click", ThreadPageMessage.ToggledPanel())
     .children(
       icon(h, "panelRight", 17),
-      !open && waiting > 0
-        ? h.span.class("panel-toggle-dot").attr("aria-label", `${waiting} need you`)
-        : null,
+      open || waiting + unread === 0
+        ? null
+        : h.span
+            .class("panel-toggle-dot", waiting === 0 && "unread")
+            .attr("aria-label", waiting === 0 ? `${unread} unread` : `${waiting} need you`),
     );
 
 /**
@@ -3162,12 +3172,12 @@ const panelHead = (
   pages: ReadonlyArray<ProjectTab>,
   picked: boolean,
   full: boolean,
-  waiting: number,
+  counts: ForPerson,
 ) => [
   tab === null
     ? null
     : h.div.class("panel-head", picked && "rail-picked").children(
-        railTabs(h, tab, pages, waiting),
+        railTabs(h, tab, pages, counts),
         h.span.class("spacer"),
         h.button
           .class("icon-button panel-full-toggle")
@@ -3176,14 +3186,19 @@ const panelHead = (
           .attr("title", full ? "Show the chat again" : "Full screen")
           .on("click", ThreadPageMessage.ToggledPanelFull())
           .children(icon(h, full ? "shrink" : "expand", 16)),
-        panelToggle(h, true, waiting),
+        panelToggle(h, true, counts),
       ),
   // Shown by the styles while the panel is not on show.
-  panelToggle(h, false, waiting),
+  panelToggle(h, false, counts),
 ];
 
 /** Threads, Issues and Context, then the pages that have a tab: what the side panel can show. */
-const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<ProjectTab>, waiting: number) =>
+const railTabs = (
+  h: H,
+  tab: RailTab,
+  pages: ReadonlyArray<ProjectTab>,
+  { unread, waiting }: ForPerson,
+) =>
   h.div
     .class("rail-tabs", pages.length > 0 && "rail-tabs-more")
     .attr("role", "tablist")
@@ -3217,6 +3232,12 @@ const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<ProjectTab>, waiting:
                   .class("rail-tab-count")
                   .attr("aria-label", `${waiting} need you`)
                   .children(String(waiting))
+              : null,
+            item === "threads" && unread > 0
+              ? h.span
+                  .class("rail-tab-count unread")
+                  .attr("aria-label", `${unread} unread`)
+                  .children(String(unread))
               : null,
           ),
       ),
@@ -4029,6 +4050,12 @@ const chatTranscript = (
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
 
+/** Now, if the person has this window in front of them, and each time that they come back to it. */
+const inFront = Stream.succeed(null).pipe(
+  Stream.concat(Stream.fromEventListener(globalThis, "focus")),
+  Stream.filter(() => document.visibilityState === "visible" && document.hasFocus()),
+);
+
 const listOf = <A>(result: AsyncResult.AsyncResult<ReadonlyArray<A>, unknown>): ReadonlyArray<A> =>
   AsyncResult.getOrElse(result, () => []);
 
@@ -4535,6 +4562,15 @@ export const ThreadPageNoDeps = Html.component({
     ToggledMenu: ($, { id }) =>
       $.evolve({ menu: $.model.menu === id ? null : id, confirmDelete: false }),
     ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
+    SawAnswer: ($, { until }) =>
+      $.run(
+        ReadThread.make({ threadId: $.props.threadId, read: until }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.FinishedAction(),
+          }),
+        ),
+      ),
     ClickedStar: ($, { starred }) =>
       $.evolve({ menu: null }).run(
         StarThread.make({ threadId: subjectId($), starred }).pipe(
@@ -4936,7 +4972,13 @@ export const ThreadPageNoDeps = Html.component({
 
     return [Head.title(summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
-  subscriptions: ({ model, props }) => [
+  subscriptions: ({ model, props, queries }) => [
+    // While the answer stays unread, each return to the window counts, so a failed call is made again.
+    Subscription.make("read-answer", viewOf(queries.feed)?.summary?.unread ?? null, (until) =>
+      until === null
+        ? Stream.empty
+        : inFront.pipe(Stream.map(() => ThreadPageMessage.SawAnswer({ until }))),
+    ),
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
     ),
@@ -4957,6 +4999,7 @@ export const ThreadPageNoDeps = Html.component({
       (): ReadonlyArray<ThreadSummary> => [],
     );
 
+    const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
 
     // A shared project runs on the organization's keys only.
@@ -5176,17 +5219,10 @@ export const ThreadPageNoDeps = Html.component({
                   conversation,
                   // An open artifact stands in the panel's place, with its own bar.
                   orchestrator && model.artifact === null
-                    ? panelHead(
-                        h,
-                        railTab,
-                        pages,
-                        model.railPicked,
-                        model.panelFull,
-                        needYou(
-                          threads,
-                          AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
-                        ),
-                      )
+                    ? panelHead(h, railTab, pages, model.railPicked, model.panelFull, {
+                        waiting: needYou(threads, merges),
+                        unread: unreadIn(threads, merges),
+                      })
                     : orchestrator
                       ? null
                       : detailsToggles(h),
@@ -5767,6 +5803,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     React.layer,
     ResolveThread.layer,
     RenameThread.layer,
+    ReadThread.layer,
     StarThread.layer,
     DeleteThread.layer,
     LandThread.layer,

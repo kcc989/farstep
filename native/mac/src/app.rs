@@ -41,7 +41,9 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
-use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread};
+use crate::generated::contract::{
+    GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread, WarmThreadPayload,
+};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
@@ -273,6 +275,8 @@ pub struct State {
     pub right: bool,
     /// The pointer is over the right side.
     pub pointer: bool,
+    /// Another window or app has the keys, so nobody reads this one now.
+    pub behind: bool,
     /// Where the page goes after something the right side did.
     pub goes: Option<Route>,
     pub route: Route,
@@ -623,6 +627,7 @@ impl Default for State {
             beside: None,
             right: false,
             pointer: false,
+            behind: false,
             goes: None,
             under: None,
             page_is_old: false,
@@ -1755,7 +1760,39 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
-    poll_sides(s, clock, tx) || under || signed_in || version
+    let sides = poll_sides(s, clock, tx);
+    note_read(s) || sides || under || signed_in || version
+}
+
+/// `App::on_focus`. The next `poll` marks what is on show as read.
+pub fn focused(s: &mut State, focused: bool, tx: &mut rune::Tx) {
+    s.behind = !focused;
+    tx.wake_after(Duration::ZERO);
+}
+
+/// The unread answer of a thread that is on show in the front window: the person has seen it.
+fn note_read(s: &mut State) -> bool {
+    if s.behind {
+        return false;
+    }
+    let mut changed = false;
+    for right in [false, true] {
+        let side = s.side(right);
+        // What is on show can come from the cache, without the answer.
+        let thread = side.data.thread.as_ref().filter(|_| side.read && matches!(side.route, Route::Thread(..)));
+        let Some((thread_id, until)) = thread.and_then(|thread| Some((thread.id.clone(), thread.unread?))) else {
+            continue;
+        };
+        for right in [false, true] {
+            let side = s.side(right);
+            let known = side.data.threads.iter_mut().chain(&mut side.data.thread);
+            known.filter(|thread| thread.id == thread_id).for_each(|thread| thread.unread = None);
+        }
+        // The sidebar and the inbox are of the page.
+        on_side(s, false, |s| crate::inbox::read_answer(s, thread_id, until));
+        changed = true;
+    }
+    changed
 }
 
 /// Both sides, then where the right side sends the page.
@@ -2850,7 +2887,7 @@ pub fn warm_thread(s: &mut State) {
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
     crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
-        let _ = client().call::<WarmThread>(&WatchThreadPayload { thread_id });
+        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None });
     });
 }
 

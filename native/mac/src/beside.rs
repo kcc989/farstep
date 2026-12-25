@@ -28,7 +28,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.select, &mut other.select);
     std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
     std::mem::swap(&mut s.alone, &mut other.alone);
-    (s.appearance, s.pointer) = (other.appearance, other.pointer);
+    (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
 }

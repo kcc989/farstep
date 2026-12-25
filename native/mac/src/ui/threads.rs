@@ -25,14 +25,16 @@ use crate::thread_menu::{self, is_aside, is_due, reminder_text};
 enum Group {
     Waiting,
     Review,
+    Unread,
     Working,
     Idle,
     Aside,
 }
 
-const GROUPS: [(Group, &str); 5] = [
+const GROUPS: [(Group, &str); 6] = [
     (Group::Waiting, "Waiting on you"),
     (Group::Review, "Ready for review"),
+    (Group::Unread, "Unread messages"),
     (Group::Working, "Working"),
     (Group::Idle, "Idle"),
     (Group::Aside, "Reminder set"),
@@ -50,6 +52,7 @@ fn group_of(s: &State, thread: &ThreadSummary) -> Group {
         _ if is_due(thread) => Group::Waiting,
         ThreadState::Working | ThreadState::Landing => Group::Working,
         _ if queued(s, thread).is_some() => Group::Working,
+        _ if changes::is_unread(thread, s.data.merges.as_ref()) => Group::Unread,
         _ => Group::Idle,
     }
 }
@@ -73,6 +76,11 @@ pub fn need_you(s: &State) -> usize {
         thread.state != ThreadState::Resolved && matches!(group_of(s, thread), Group::Waiting | Group::Review)
     };
     workers(s).iter().filter(theirs).count() + broken(s).len()
+}
+
+/// How many answers in this project nobody has read (`unreadIn`). They ask for nothing.
+pub fn unread_in(s: &State) -> usize {
+    workers(s).iter().filter(|thread| changes::is_unread(thread, s.data.merges.as_ref())).count()
 }
 
 const FILTERS: [(Filter, &str, &str); 3] = [
@@ -219,7 +227,7 @@ fn line(s: &State, p: &Palette, room: bool, of: Line) -> El {
         .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
 }
 
-/// What the thread needs from the person, or does now.
+/// What the thread needs from the person, does now, or said in an answer to read.
 fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
     if thread.state == ThreadState::WaitingOnYou {
         return thread.ask.as_ref().map(|ask| ask.text.clone()).or_else(|| thread.waiting_reason.clone());
@@ -232,6 +240,10 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
         .map(|entry| entry.note.clone())
         .or_else(|| held().map(|held| held.reason.clone()))
         .or_else(|| thread.doing.clone())
+        .or_else(|| {
+            let report = thread.report.as_ref().filter(|_| changes::is_unread(thread, s.data.merges.as_ref()))?;
+            Some(report.summary.clone())
+        })
 }
 
 /// The newest page that the thread made (`.rail-thread-page`).
@@ -436,7 +448,7 @@ fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
     };
     let mut parts = Vec::new();
     for (group, title) in GROUPS {
-        if waiting_only && !matches!(group, Group::Waiting | Group::Review) {
+        if waiting_only && !matches!(group, Group::Waiting | Group::Review | Group::Unread) {
             continue;
         }
         let threads = of(group);

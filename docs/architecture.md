@@ -55,6 +55,12 @@ file is silent, the Claude Code Projects design applies.
   alarm makes it `due`: it is back in the lists, with a notification, until the person is done with it or
   writes in the thread. A thread that starts to wait for the person comes back early.
 
+- **Unread**: `unread` on the summary is the time of an answer that nobody read. The end of a worker's
+  turn sets it, but not a turn that only answered in the project chat, or with an emoji. An app that
+  shows the thread in the window in front takes it away (`read` of `WarmThread`), and so does a
+  message of a person. It is one mark for all people of a shared project. A thread that has only this
+  (`isUnread`) is under "Unread messages" in the Threads panel, and not under Idle.
+
 ## Inbox
 
 `GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
@@ -84,6 +90,8 @@ permission, and it does not count as a no of the person. A new kind of question 
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
+- Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
+  history and no Later, and a gray number beside the blue one. Older apps do not see them.
 - Each item says what the person can do (`asks`), and has a button that does it or that goes to the
   place. A press opens the thread anew at its end, with the message box ready, also when it is
   open beside the list already.
