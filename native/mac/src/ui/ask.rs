@@ -155,9 +155,20 @@ fn id_of(entry: &Entry) -> &str {
     }
 }
 
+/// How a question ended that nobody answered, because it was settled in another place.
+fn over<'a>(entries: &'a [Entry], id: &str) -> Option<&'a str> {
+    entries.iter().find_map(|other| match other {
+        Entry::ApprovalDone { approval_id, over, .. } if approval_id == id => over.as_deref(),
+        _ => None,
+    })
+}
+
 /// How a card was closed: the words for that, from a server that does not say the answer.
-fn closed(s: &State, entries: &[Entry], entry: &Entry) -> Option<&'static str> {
+fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str> {
     let id = id_of(entry);
+    if let Some(over) = over(entries, id) {
+        return Some(over);
+    }
     let done = entries.iter().find_map(|other| match other {
         Entry::ApprovalDone { approval_id, decision, .. } if approval_id == id => Some(*decision),
         _ => None,
@@ -425,11 +436,11 @@ fn exact_input(s: &State, p: &Palette, id: &str, input: &str, covered: bool) -> 
 }
 
 /// `ApprovalCard`: the words of the call, what it does exactly, and the answers.
-fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>) -> Option<El> {
+fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, over: Option<&str>) -> Option<El> {
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
     if ended.is_some() {
-        let ended = ended.filter(|_| card.is_none());
+        let ended = over.or(ended.filter(|_| card.is_none()));
         return Some(closed_card(p, &words.question, words.code.as_deref(), ended));
     }
     let plan = tool == PLAN_KEY;
@@ -506,7 +517,8 @@ fn open_card(p: &Palette) -> El {
 /// The card of an entry that `asks`, open or closed.
 pub fn view(s: &State, p: &Palette, entries: &[Entry], entry: &Entry) -> El {
     let ended = closed(s, entries, entry);
-    approval(s, p, entry, ended).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
+    let over = over(entries, id_of(entry));
+    approval(s, p, entry, ended, over).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
 }
 
 #[cfg(test)]

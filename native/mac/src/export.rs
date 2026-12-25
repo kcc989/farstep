@@ -91,6 +91,7 @@ fn entry_markdown(entry: &Entry, detail: Detail) -> Option<String> {
             Some(format!("## You · {}\n\n{said}", stamp(at.0)))
         }
         Entry::McpInputDone { .. } => None,
+        Entry::ApprovalDone { over: Some(over), .. } => full.then(|| format!("_Approval: {over}_")),
         Entry::ApprovalDone { decision, .. } => full.then(|| format!("_Approval: {}_", wire(decision))),
     }
 }

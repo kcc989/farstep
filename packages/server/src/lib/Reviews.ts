@@ -61,6 +61,8 @@ export interface Deps {
     thread: ThreadId,
     reason: string,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  /** No finding is open any more: a thread that waited for the owner because of them goes on. */
+  readonly noProblems: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Show the result in the reviewer's own thread. */
   readonly tell: (
     reviewer: ThreadId,
@@ -785,6 +787,9 @@ export const make = (deps: Deps) => {
 
         yield* save(after);
         yield* deps.later(threadId);
+
+        if ((yield* storedOf(threadId)).every((item) => openProblems(item) === 0))
+          yield* deps.noProblems(threadId);
 
         return publicOf(after);
       }),

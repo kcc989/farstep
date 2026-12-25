@@ -62,6 +62,24 @@ sign-ins, stopped threads, merges that broke the default branch, finished change
 due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
 threads, merges, reviews and checks that are there, so an item goes away when its cause does.
 
+A thread keeps its own open questions, so something must tell it when another place answered one:
+
+| Waits for the person                                  | Also ends when                                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Card to merge a change                                | the change is merged or closed anywhere, its thread is resolved or deleted, the merge is called off, or a newer card asks the same |
+| Card for hosts, settings, a secret or a time to merge | the settings say it already, or the time is over                                                                                   |
+| Card for a tool                                       | a rule or "Allow in this chat" on another card answers it                                                                          |
+| Question of an agent                                  | the person's words reach the thread, also through the project chat, or the agent takes it back (`ask_withdraw`)                    |
+| Thread that stopped because of its change             | the change is merged or closed; its checks pass; its findings are closed                                                           |
+| Lost sign-in, spend limit                             | the sign-in works again, or the limit is over: each thread that waits goes on                                                      |
+| Merge that broke the default branch                   | what failed (checks or deploy) passes there again                                                                                  |
+| Proposal of an agent                                  | someone made the same change by hand                                                                                               |
+
+`lib/Settled.ts` has the rules for cards. `Project.settleFor` runs them when a change ends, and
+`settleAll` when someone looks at the inbox or the project, at most each 15 seconds. That look also
+finds what an event missed. A card that ends so has `over` in place of an answer: it says how, it gives
+no permission, and it does not count as a no of the person. A new kind of question needs its rule there.
+
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
 - An approval or a question has its buttons in the inbox only when all of it can be read there

@@ -1083,6 +1083,8 @@ pub enum Entry {
         decision: EntryApprovalDoneDecision,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<String>,
     },
     #[serde(rename = "McpApp")]
     McpApp {

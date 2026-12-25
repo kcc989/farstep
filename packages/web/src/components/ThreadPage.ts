@@ -420,8 +420,10 @@ type Block =
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null;
+      readonly done: ApprovalDone | null;
     };
+
+type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
 
 const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   const blocks: Array<Block> = [];
@@ -456,7 +458,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
   };
 
-  const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
+  const decided = new Map<string, ApprovalDone>();
 
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
@@ -466,7 +468,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
   }
 
   for (const entry of entries) {
@@ -2808,7 +2810,7 @@ const approvalCard = (
   h: H,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
-  done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null,
+  done: ApprovalDone | null,
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
@@ -2819,7 +2821,8 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
-      done,
+      done: done?.decision ?? null,
+      over: done?.over ?? null,
     },
   });
 

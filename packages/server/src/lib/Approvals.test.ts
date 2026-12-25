@@ -288,4 +288,48 @@ describe("a merge that the person allowed", () => {
     expect([chat.done.length, chat.turns.length]).toEqual([1, 0]);
     expect(await run(chat.approvals.open)).toEqual([]);
   });
+
+  it("keeps only the newest card about a change", async () => {
+    const chat = setup({});
+    const old = await ask(chat, "acme/app");
+    const merge = { threadId: change, repository: "acme/app", head: "def", patch: null };
+
+    await run(chat.approvals.approve(MERGE, "newer commit", true, undefined, merge));
+
+    expect(chat.done).toMatchObject([{ approvalId: old, over: "A newer card asks this." }]);
+    expect(await run(chat.approvals.open)).toHaveLength(1);
+  });
+});
+
+describe("a question that something else answered", () => {
+  it("closes once, and gives no permission", async () => {
+    const { approvals, asked, done, turns } = setup({ rules: { bash: "ask" } });
+
+    await run(approvals.gate("bash", "{}"));
+
+    const id = asked[0]?.approvalId ?? "";
+    const over = [{ id, done: true, how: "It is done.", tell: "Go on." }];
+
+    await run(approvals.close(over));
+    await run(approvals.close(over));
+
+    expect(done).toMatchObject([{ approvalId: id, over: "It is done." }]);
+    expect(turns).toEqual(["Go on."]);
+    expect((await run(approvals.gate("bash", "{}"))).ok).toBe(false);
+  });
+
+  it("closes when the owner allows the tool on another card", async () => {
+    const { answer, approvals, done } = setup({ rules: { [KEY]: "ask" } });
+
+    await run(approvals.gate(KEY, '{"a":1}'));
+    await run(approvals.gate(KEY, '{"a":2}'));
+    await run(approvals.closeRuled);
+    expect(done).toEqual([]);
+
+    await answer("always");
+    await run(approvals.closeRuled);
+
+    expect(done).toHaveLength(2);
+    expect(await run(approvals.open)).toEqual([]);
+  });
 });

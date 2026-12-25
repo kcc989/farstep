@@ -106,10 +106,10 @@ export type ChatItem =
       readonly kind: "approval";
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Decision | null;
+      readonly done: ApprovalDone | null;
     };
 
-type Decision = Extract<Entry, { _tag: "ApprovalDone" }>["decision"];
+type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
 
 export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];
@@ -149,12 +149,12 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
 
   const answered = new Map<string, string>();
 
-  const decided = new Map<string, Decision>();
+  const decided = new Map<string, ApprovalDone>();
 
   for (const entry of entries) {
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
   }
 
   for (const entry of entries)

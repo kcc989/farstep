@@ -80,6 +80,8 @@ A yes and the queue are one thing, wherever the person says it:
 - **Merge** in the Threads panel, in the inbox or on the thread answers the open cards about the change,
   in every chat of the project that waits for the person (`answerCards`).
 - `change_merge` for a change that a person put in the queue already asks nothing.
+- A card ends with no answer when its change is merged or closed in another place, such as on GitHub
+  (see [Inbox](architecture.md#inbox)). `change_merge` with `stop` ends the open cards too.
 
 ## The queue
 

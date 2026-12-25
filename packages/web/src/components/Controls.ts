@@ -817,6 +817,8 @@ export const ApprovalCard = Html.component({
     reason: Schema.NullOr(Schema.String),
     card: Schema.NullOr(AskCard),
     done: Schema.NullOr(Decision),
+    /** Nobody answered: what it asks was settled in another place, and this says how. */
+    over: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     sent: Schema.NullOr(Decision),
@@ -853,7 +855,9 @@ export const ApprovalCard = Html.component({
           head,
           card.code === null ? null : h.code.class("ask-ran").children(card.code),
           // The answer of a card with words of its own is the message under it.
-          props.card === null ? h.p.class("ask-ended").children(decisionText[done]) : null,
+          props.over !== null || props.card === null
+            ? h.p.class("ask-ended").children(props.over ?? decisionText[done])
+            : null,
         );
 
       return h.div

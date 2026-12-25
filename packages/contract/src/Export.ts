@@ -60,7 +60,8 @@ const entryMarkdown = (entry: Entry, detail: ExportDetail): string | null => {
     McpInput: (value) => (full ? `_${value.server} asked for input for ${value.tool}_` : null),
     McpInputDone: (value) => answer(value),
     Approval: (value) => (full ? `_Approval asked for ${value.tool}_` : null),
-    ApprovalDone: (value) => answer(value) ?? (full ? `_Approval: ${value.decision}_` : null),
+    ApprovalDone: (value) =>
+      answer(value) ?? (full ? `_Approval: ${value.over ?? value.decision}_` : null),
     McpApp: () => null,
   });
 };

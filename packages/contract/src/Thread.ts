@@ -682,6 +682,8 @@ export const Entry = Schema.TaggedUnion({
     decision: Schema.Literals(["once", "always", "deny"]),
     /** The answer in the person's words, which the chat shows as their message. */
     said: Schema.optionalKey(Schema.String),
+    /** Nobody answered: what it asks was settled in another place, and this says how. */
+    over: Schema.optionalKey(Schema.String),
   },
   /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
   McpApp: {

@@ -142,7 +142,7 @@ import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
 import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
-import { REACT_TOOL } from "./lib/OwnerTools.ts";
+import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
@@ -170,6 +170,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as Settled from "./lib/Settled.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
@@ -254,6 +255,8 @@ const SEEN_ON = "react:seen";
 
 /** The turn in which the agent reacted: its emoji can be the whole answer. */
 const REACTED_IN = "react:turn";
+
+const MERGE_KEY = `mcp__${PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
 
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
@@ -780,6 +783,10 @@ const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
 
+/** Whether these are the owner's own words from the project chat, and not a question about the work. */
+const isPassedOn = (source: MessageSource, forwarded: Forwarded | undefined) =>
+  source === "route" && forwarded !== undefined && forwarded.question === undefined;
+
 /** The command of a message with `!`. Only a person runs one, and only where a workspace is. */
 const shellIn = (
   current: Meta,
@@ -803,6 +810,15 @@ const HEARD_LIMIT = 100;
 
 /** The messages before one that System One reads with it. */
 const SAID_BEFORE = 4;
+
+/** Why a finished change could not go on, so that the thread waits for the person. */
+const Stuck = Schema.Struct({
+  reason: Schema.String,
+  /** What can end the wait, but for a merge or a close: checks that pass, or findings that a person closes. */
+  by: Schema.Literals(["checks", "host", "review"]),
+});
+
+const STUCK = "stuck";
 
 const slug = (text: string) =>
   text
@@ -1468,6 +1484,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return ask === null ? now : { ...now, ask };
           });
+        });
+
+      /** Wait for the person because the change cannot go on. */
+      const waitWithChange = (reason: string, by: (typeof Stuck.Type)["by"]) =>
+        kv
+          .put(Stuck, STUCK, { reason, by })
+          .pipe(Effect.andThen(setState("WaitingOnYou", reason)), Effect.asVoid);
+
+      /** What the change waits for, or null when the thread waits for something else or works. */
+      const stuckBy = Effect.gen(function* () {
+        const { queue, summary, turn } = yield* meta;
+
+        if (summary.state !== "WaitingOnYou" || turn !== null || queue.length > 0) return null;
+
+        const stuck = Option.getOrNull(yield* kv.get(Stuck, STUCK));
+
+        return stuck !== null && summary.ask === undefined && stuck.reason === summary.waitingReason
+          ? stuck.by
+          : null;
+      });
+
+      /** What stopped the change is gone: it is for review again. */
+      const unstick = (by: (typeof Stuck.Type)["by"]) =>
+        Effect.gen(function* () {
+          if ((yield* stuckBy) === by) yield* setState(PullNews.restOf((yield* meta).summary));
         });
 
       const entriesAfter = (after: number, limit = 500) =>
@@ -4225,41 +4266,148 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
             yield* current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch;
 
-          const input = (yield* McpThread.openInputs(kv))[0];
-          const approval = (yield* approvals.open)[0];
-          const question = (yield* selfWake.questions)[0];
-          const now = yield* meta;
-          const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
-
-          if (approval !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              (approval.card?.question ?? "A tool call is waiting for your approval.").slice(
-                0,
-                300,
-              ),
-              null,
-              Asks.ofApproval(approval),
-            );
-          } else if (input !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              "An MCP server needs your input to finish a tool call.",
-              null,
-              Asks.ofInput(input),
-            );
-          } else if (question !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              question.question.slice(0, 300),
-              null,
-              Asks.ofQuestion(question),
-            );
-          }
+          yield* showOpenAsk;
         }
 
         return ended;
       });
+
+      /** Wait with the first open question of this chat. False: there is none. */
+      const showOpenAsk = Effect.gen(function* () {
+        const input = (yield* McpThread.openInputs(kv))[0];
+        const approval = (yield* approvals.open)[0];
+        const question = (yield* selfWake.questions)[0];
+        const now = yield* meta;
+
+        if (now.queue.length > 0 || now.summary.state === "Resolved") return false;
+
+        if (approval !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            (approval.card?.question ?? "A tool call is waiting for your approval.").slice(0, 300),
+            null,
+            Asks.ofApproval(approval),
+          );
+        else if (input !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            "An MCP server needs your input to finish a tool call.",
+            null,
+            Asks.ofInput(input),
+          );
+        else if (question !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            question.question.slice(0, 300),
+            null,
+            Asks.ofQuestion(question),
+          );
+        else return false;
+
+        return true;
+      });
+
+      /** The question that the thread shows can be closed by now: show the next one, or rest. */
+      const settleAsk = Effect.gen(function* () {
+        const { queue, summary, turn } = yield* meta;
+        const { ask } = summary;
+
+        if (summary.state !== "WaitingOnYou" || ask === undefined) return;
+
+        if (turn !== null || queue.length > 0) return;
+
+        const open = [
+          ...(yield* approvals.open).map((item) => item.approvalId),
+          ...(yield* McpThread.openInputs(kv)).map((item) => item.id),
+          ...(yield* selfWake.questions).map((item) => item.inputId),
+        ];
+
+        if (open.includes(ask.id)) return;
+
+        if (!(yield* showOpenAsk)) yield* setState(PullNews.restOf(summary));
+      });
+
+      /** The open questions of this chat's agent, but for the forms of MCP servers. */
+      const openAsks = Effect.gen(function* () {
+        const calls = (yield* approvals.open).map((item): Settled.Open => ({
+          id: item.approvalId,
+          tool: item.tool,
+          input: item.input,
+          question: item.card?.question ?? `Allow ${item.tool}?`,
+          merge: item.merge ?? null,
+          secret: null,
+        }));
+
+        const questions = (yield* selfWake.questions).map((item): Settled.Open => ({
+          id: item.inputId,
+          tool: null,
+          input: "",
+          question: item.question,
+          merge: null,
+          secret: item.secret ?? null,
+        }));
+
+        return [...calls, ...questions];
+      });
+
+      const closeAsks = (over: ReadonlyArray<Settled.Over>) =>
+        Effect.gen(function* () {
+          yield* approvals.close(over);
+          yield* selfWake.settle(over);
+          yield* settleAsk;
+        });
+
+      /** Close the cards of this chat that ask to merge this change. Gives how many. */
+      const closeMergeCards = (
+        threadId: string,
+        repository: string | null,
+        end: Omit<Settled.Over, "id">,
+      ) =>
+        Effect.gen(function* () {
+          const about = (yield* openAsks).filter(
+            ({ merge }) =>
+              merge?.threadId === threadId &&
+              (repository === null || sameRepo(merge.repository, repository)),
+          );
+
+          if (about.length > 0) yield* closeAsks(about.map(({ id }) => ({ id, ...end })));
+
+          return about.length;
+        });
+
+      let askedCardsAt = 0;
+
+      /** The cards to merge a pull request that no thread made: only its host knows its state. */
+      const closeHostCards = (told: boolean) =>
+        Effect.gen(function* () {
+          const cards = (yield* openAsks).filter(
+            ({ merge, tool }) => merge === null && tool === MERGE_KEY,
+          );
+
+          if (cards.length === 0) return;
+
+          if (!told && Date.now() - askedCardsAt < PullNews.LOOK_MS) return;
+
+          askedCardsAt = Date.now();
+
+          const { context } = yield* meta;
+
+          for (const { id, input } of cards) {
+            const named = ChangeTools.pullIn(input);
+            const repo = context?.repositories.find((item) => item.slug === named?.slug);
+
+            if (named === null || repo === undefined || serverOf(repo) === null) continue;
+
+            const end = yield* hostOf("system", repo)
+              .pull(repo.slug, named.number)
+              .pipe(
+                Effect.map((pull) => Settled.ofChange(pull.state)),
+                Effect.catchTag("HostRefused", () => Effect.succeed(null)),
+              );
+
+            if (end !== null) yield* closeAsks([{ id, ...end }]);
+          }
+        });
 
       const drive = yield* Alchemy.makeCallback(
         "drive",
@@ -4950,7 +5098,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if ((yield* meta).queue.length > 0)
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
 
-          yield* setState("WaitingOnYou", reason);
+          yield* waitWithChange(reason, "host");
         });
 
       /** A merge ended with the change in: what the thread does next. */
@@ -4975,6 +5123,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         yield* dropBox;
       });
 
+      /** The change is merged or closed: no card of its own thread asks to merge it any more. */
+      const closeOwnCards = (change: ThreadChange, now: ThreadChange["state"]) =>
+        Effect.gen(function* () {
+          const end = Settled.ofChange(now);
+
+          if (end !== null)
+            yield* closeMergeCards((yield* meta).summary.id, change.repository, end);
+        });
+
       /** One change is in, with the commit that its host names. The others may still wait. */
       const markMerged = (change: ThreadChange, head = change.head) =>
         Effect.gen(function* () {
@@ -4990,6 +5147,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? `Merged the change to ${change.repository}.`
               : "Merged.",
           );
+          yield* closeOwnCards(change, "merged");
         });
 
       /** Someone merged, closed or opened a pull request again on its host: follow that. */
@@ -5008,6 +5166,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else {
             yield* editChange(change.repository, { state: news.state, head: pull.head });
             yield* noted(news.text);
+            yield* closeOwnCards(change, news.state);
           }
 
           yield* keepPullNews(news.text);
@@ -5018,6 +5177,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             news,
             now.summary,
             now.turn !== null || now.queue.length > 0,
+            (yield* stuckBy) !== null,
           );
 
           if (next === "land") yield* closeLanded;
@@ -5039,6 +5199,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (change !== undefined && PullNews.isNewResult(change.checks, checks))
             yield* editChange(change.repository, { checks }, true);
+
+          const open = changesOf((yield* meta).summary).filter((item) => item.state === "open");
+
+          if (open.length > 0 && open.every((item) => item.checks?.state === "success"))
+            yield* unstick("checks");
 
           return ci;
         });
@@ -5474,7 +5639,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail${several ? ` in ${repository}` : ""}.`;
 
               yield* noted(text);
-              yield* setState("WaitingOnYou", text);
+              yield* waitWithChange(text, "checks");
 
               return "again" as const;
             }),
@@ -5649,7 +5814,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const text = plansGoals ? Goals.asRequest(given) : given;
 
             // The owner's own words answer open questions, and let the thread wake itself again.
-            if (source === "person") yield* selfWake.ownerWrote;
+            if (source === "person" || isPassedOn(source, forwarded)) yield* selfWake.ownerWrote;
 
             const before = yield* meta;
 
@@ -5987,16 +6152,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (SelfWake.isQuestion(inputId)) yield* selfWake.answer(inputId, answers);
             else yield* mcp.answer(inputId, answers);
 
-            const current = yield* meta;
-
-            if (
-              current.summary.state === "WaitingOnYou" &&
-              current.turn === null &&
-              current.queue.length === 0 &&
-              (yield* mcp.openInputs).length === 0
-            ) {
-              yield* setState("Idle");
-            }
+            yield* settleAsk;
           }),
 
         mcpApp: (appId: string) => mcp.app(appId),
@@ -6085,13 +6241,60 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const next = patchControls(current.controls ?? {}, patch);
 
             yield* saveMeta({ ...current, controls: next });
+            // A new rule can answer a question that waits.
+            yield* approvals.closeRuled;
+            yield* settleAsk;
 
             return next;
           }),
 
         /** The owner answered a tool approval. */
         answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
-          approvals.answer(approvalId, decision, reason),
+          approvals.answer(approvalId, decision, reason).pipe(
+            // "Allow in this chat" answers the other cards about the same tool.
+            Effect.andThen(approvals.closeRuled),
+            Effect.andThen(settleAsk),
+          ),
+
+        /** The questions of this chat that wait for the person. */
+        openAsks: () => openAsks,
+
+        /**
+         * Close the questions that something else answered. `controls` are the rules above this
+         * chat's own as they are now; `told`: a pull request changed on its host.
+         */
+        settle: (
+          over: ReadonlyArray<Settled.Over>,
+          controls: ReadonlyArray<Controls>,
+          told: boolean,
+        ) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // A turn that runs keeps the rules that it began with.
+            if (current.context !== null && current.turn === null)
+              yield* saveMeta({ ...current, context: { ...current.context, controls } });
+
+            yield* closeAsks(over);
+            yield* closeHostCards(told);
+            yield* approvals.closeRuled;
+            yield* settleAsk;
+          }),
+
+        /** Nobody wants this change merged now: no card asks for it. Gives how many did. */
+        callOffMerge: (threadId: ThreadId) =>
+          closeMergeCards(threadId, null, {
+            done: false,
+            how: "The merge was called off.",
+            tell: null,
+          }),
+
+        /** The agent takes one of its questions back. */
+        withdrawAsk: (id: string) =>
+          closeAsks([{ id, done: false, how: "The agent took this back.", tell: null }]),
+
+        /** No finding on this thread's change is open any more. */
+        noProblems: () => unstick("review"),
 
         /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
@@ -6301,6 +6504,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* queued.lookNow;
 
             if (
+              change?.url === null &&
+              change.head === ended.pipeline.sha &&
+              ended.pipeline.state === "success"
+            )
+              yield* unstick("checks");
+
+            if (
               change?.state !== "open" ||
               // A pull request's checks run on its Git host. Only its preview is built here.
               (change.url !== null && ended.pipeline.state !== "failure") ||
@@ -6341,14 +6551,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
-        waitForOwner: (reason: string) =>
+        waitForOwner: (reason: string, by: (typeof Stuck.Type)["by"]) =>
           Effect.gen(function* () {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
 
             const current = yield* meta;
 
             if (current.turn === null && current.queue.length === 0)
-              yield* setState("WaitingOnYou", reason);
+              yield* waitWithChange(reason, by);
           }),
 
         entries: (after: number) => entriesAfter(after),
@@ -6732,6 +6942,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         lookAtTicket: () => queued.lookNow,
 
         /** The checks of a commit on a Git host, such as the one that a merge left. */
+        /** Whether the checks of the default branch of a repository on a Git host pass now. */
+        branchPasses: (repository: string) =>
+          Effect.gen(function* () {
+            const { context } = yield* meta;
+            const repo = context?.repositories.find((item) => item.slug === repository);
+
+            if (repo === undefined || serverOf(repo) === null) return false;
+
+            const ci = yield* hostOf("system", repo).ci(repo.slug, repo.defaultBranch);
+
+            return ci.state === "success" && ci.problem === null;
+          }).pipe(Effect.catchTag("HostRefused", () => Effect.succeed(false))),
+
         commitChecks: (repository: string, commit: string) =>
           meta.pipe(
             Effect.flatMap(({ summary }) =>
@@ -7171,8 +7394,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         watchCi: (change: string) => selfWake.watch(change),
 
-        askOwner: (question: string, options: ReadonlyArray<AskChoice>) =>
-          selfWake.ask(question, options),
+        askOwner: (question: string, options: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
+          selfWake.ask(question, options, secret),
 
         /** Turn auto-fix on or off for the thread's pull request. */
         setAutoFix: (on: boolean) =>
