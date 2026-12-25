@@ -13,6 +13,7 @@ use rune::{
 use super::parts::{button, elevate, icon, label, quiet_button};
 use super::prose::prose;
 use crate::app::State;
+use crate::beside::on_side;
 use crate::doc_text::{self, At, DONE_TASK, Island, OPEN_TASK, Table};
 use crate::document::{self, About, Edit, Format, Pane, TableChange};
 use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
@@ -36,7 +37,7 @@ pub fn body(s: &State, p: &Palette, pane: &Pane, view: &ArtifactView) -> El {
         .children(edit.is_changed().then(|| save_bar(p, pane, edit.is_behind(view))))
         .children(notice)
         .child(tools(p, edit))
-        .children(edit.link.as_ref().map(|link| link_bar(p, link)))
+        .children(edit.link.as_ref().map(|link| link_bar(s, p, link)))
         .child(text(s, p, pane, edit, view))
         .child(foot(p, pane))
 }
@@ -150,20 +151,21 @@ fn tools(p: &Palette, edit: &Edit) -> El {
 }
 
 /// The address of a link on the selected text.
-fn link_bar(p: &Palette, link: &TextEdit) -> El {
+fn link_bar(s: &State, p: &Palette, link: &TextEdit) -> El {
+    let right = s.right;
     let input = text_input(link, sans(14.0, 21.0, 400.0))
-        .key("doc-link")
+        .key(s.at("doc-link"))
         .label("Address of the link")
         .single_line()
         .grow(1.0)
         .flex_basis(0.0)
         .placeholder("https://", p.ink3.c())
         .color(p.ink.c())
-        .on_edit_opt(document::link_typed)
-        .on_input_key(|s: &mut State, ev, tx: &mut Tx| {
+        .on_edit_opt(move |s: &mut State| document::link_typed(s.side(right)))
+        .on_input_key(move |s: &mut State, ev, tx: &mut Tx| {
             let ends = matches!(ev.key, Key::Enter | Key::Escape);
             if ends {
-                document::end_link(s, tx, ev.key == Key::Enter);
+                on_side(s, right, |s| document::end_link(s, tx, ev.key == Key::Enter));
             }
             ends
         });
@@ -186,7 +188,7 @@ fn link_bar(p: &Palette, link: &TextEdit) -> El {
 pub fn bubble(s: &State, p: &Palette, cx: &Cx<State>) -> Option<El> {
     let frame = s.page.frame.as_ref()?;
     let edit = frame.document.edit.as_ref()?;
-    let rect = cx.field_selection_bounds(&document::field_key(edit.at))?;
+    let rect = cx.field_selection_bounds(&s.at(&document::field_key(edit.at)))?;
     let field = edit.field();
     let formats = [
         (Face::Word("B", 700.0), "Make bold", Format::Bold),
@@ -278,13 +280,15 @@ fn task_box(p: &Palette, done: bool) -> Pixels {
     })
 }
 
-/// The look that a field of the text and a cell of a table share.
-fn dressed(p: &Palette, field: El, at: At, marked: Vec<TextHighlight>) -> El {
+/// The look that a field of the text and a cell of a table share. What a field does goes to its own
+/// side: the pointer can be over the other one while the person types.
+fn dressed(s: &State, p: &Palette, field: El, at: At, marked: Vec<TextHighlight>) -> El {
+    let right = s.right;
     let (open, done) = (task_box(p, false), task_box(p, true));
     let nothing = Pixels::new();
     nothing.set(1, 1, vec![0; 4]);
     field
-        .key(document::field_key(at))
+        .key(s.at(&document::field_key(at)))
         .w_full()
         .caret(p.ink.c(), p.ink.c().alpha(0.14))
         .rich_style(RichStyle {
@@ -307,14 +311,14 @@ fn dressed(p: &Palette, field: El, at: At, marked: Vec<TextHighlight>) -> El {
         .pill_colors(p.sunken.c(), Some(p.ink2.c()))
         .text_highlights(marked)
         .spellcheck(true)
-        .on_edit_opt(move |s: &mut State| document::field(s, at))
+        .on_edit_opt(move |s: &mut State| document::field(s.side(right), at))
         .on_focus_change(move |s: &mut State, focused, _: &mut Tx| {
-            if focused && let Some(edit) = document::edit(s) {
+            if focused && let Some(edit) = document::edit(s.side(right)) {
                 edit.at = at;
             }
         })
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
-            let Some(edit) = document::edit(s) else { return };
+            let Some(edit) = document::edit(s.side(right)) else { return };
             if matches!(tx.input_cause(), Some(InputCause::Typed | InputCause::ImeCommit))
                 && let Some(field) = edit.doc.field_mut(at)
             {
@@ -323,7 +327,7 @@ fn dressed(p: &Palette, field: El, at: At, marked: Vec<TextHighlight>) -> El {
             edit.doc.settle();
         })
         .on_input_press(move |s: &mut State, press, tx: &mut Tx| {
-            let Some(field) = document::field(s, at) else { return false };
+            let Some(field) = document::field(s.side(right), at) else { return false };
             let link = press.glyph_offset().filter(|_| press.mods().cmd).and_then(|offset| {
                 let link =
                     field.marks().iter().find(|mark| mark.range().contains(&offset) && mark.mark.link_url().is_some());
@@ -350,6 +354,7 @@ fn shared_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -> El {
+    let right = s.right;
     let doc = &edit.doc;
     let field = &doc.body;
     let titled = field.blocks().first() == Some(&Block::Heading(1));
@@ -380,8 +385,8 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
     let mut elsewhere: Vec<El> = Vec::new();
     for comment in open {
         match place(&comment.quote, comment.nth.0 as usize) {
-            Some(line) => cards.push((line, card(p, pane, comment, true))),
-            None => elsewhere.push(card(p, pane, comment, true)),
+            Some(line) => cards.push((line, card(s, p, pane, comment, true))),
+            None => elsewhere.push(card(s, p, pane, comment, true)),
         }
     }
     if let Some((quote, nth)) = asked {
@@ -422,7 +427,7 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         }
         while let Some((_, island)) = islands.pop_if(|(at, _)| *at == line) {
             let shown = match &doc.islands[island] {
-                Island::Table(table) => table_view(p, table, island, &marked_in),
+                Island::Table(table) => table_view(s, p, table, island, &marked_in),
                 Island::Raw(source) => prose(source, p),
             };
             below.push((end, el().w_full().key(format!("doc-island-{island}")).child(shown)));
@@ -453,7 +458,7 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
 
     let copied = doc.pill_texts();
     let font = sans(tokens::TYPE_PROSE, tokens::TYPE_PROSE * tokens::TYPE_PROSE_LEADING, 400.0);
-    let mut input = dressed(p, text_input(field, font), At::Body, marked_in(At::Body))
+    let mut input = dressed(s, p, text_input(field, font), At::Body, marked_in(At::Body))
         .label("Document text")
         .color(p.prose.c())
         .min_h(200.0)
@@ -461,32 +466,33 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         .code_block_style(CodeBlockStyle::new().padding(14.0, 12.0))
         .spans(spans)
         .pill_copy_text(move |id| copied.get(id).cloned())
-        .on_pill_press(|_: &mut State, id, press, tx: &mut Tx| {
+        .on_pill_press(move |s: &mut State, id, press, tx: &mut Tx| {
             let is_task = id == OPEN_TASK || id == DONE_TASK;
             if is_task {
-                tx.text_offset_at(document::field_key(At::Body), press.x, press.y, |s: &mut State, offset, _| {
-                    if let Some((field, offset)) = document::field(s, At::Body).zip(offset) {
+                let key = s.side(right).at(&document::field_key(At::Body));
+                tx.text_offset_at(key, press.x, press.y, move |s: &mut State, offset, _| {
+                    if let Some((field, offset)) = document::field(s.side(right), At::Body).zip(offset) {
                         doc_text::turn_task(field, field.line_of_byte(offset));
                     }
                 });
             }
             is_task
         })
-        .on_input_paste(|s: &mut State, content: &ClipboardContent, _: &mut Tx| {
+        .on_input_paste(move |s: &mut State, content: &ClipboardContent, _: &mut Tx| {
             // Text from an agent or a code editor is Markdown; from another place it has its own look.
             let markdown = content.html().is_none() && content.text().contains('\n');
-            if markdown && let Some(edit) = document::edit(s) {
+            if markdown && let Some(edit) = document::edit(s.side(right)) {
                 edit.doc.paste(content.text());
             }
             markdown
         })
-        .on_input_key(|s: &mut State, ev, tx: &mut Tx| {
+        .on_input_key(move |s: &mut State, ev, tx: &mut Tx| {
             let plain = !(ev.mods.cmd || ev.mods.shift || ev.mods.alt || ev.mods.ctrl);
-            let field = document::field(s, At::Body).filter(|_| plain);
+            let field = document::field(s.side(right), At::Body).filter(|_| plain);
             match (&ev.key, field) {
                 (Key::Enter, Some(field)) => doc_text::next_task(field),
                 (Key::Backspace, Some(field)) => doc_text::drop_task(field),
-                _ => shared_key(s, ev, tx),
+                _ => on_side(s, right, |s| shared_key(s, ev, tx)),
             }
         });
     // At one place they stand in the order in which they are added, and the space is the last.
@@ -514,7 +520,7 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
             .child(label(format!("{count} resolved"), sans(13.0, 16.0, 500.0), p.ink2.c()))
             .on_press(document::toggle_resolved)
     });
-    let closed = closed.into_iter().filter(|_| pane.resolved).map(|comment| card(p, pane, comment, true));
+    let closed = closed.into_iter().filter(|_| pane.resolved).map(|comment| card(s, p, pane, comment, true));
     let rest: Vec<El> = elsewhere.into_iter().chain(whole).chain(resolved).chain(closed).collect();
     let rest = (!rest.is_empty()).then(|| col().w_full().mt(28.0).gap(8.0).children(rest));
 
@@ -529,7 +535,8 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
 }
 
 /// A table with a field in each cell. A column is as wide as its longest text asks for.
-fn table_view(p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> Vec<TextHighlight>) -> El {
+fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> Vec<TextHighlight>) -> El {
+    let right = s.right;
     let widths: Vec<f32> = (0..table.columns())
         .map(|at| {
             let longest = table.rows.iter().filter_map(|row| row.get(at)).map(|cell| cell.text.chars().count()).max();
@@ -546,21 +553,23 @@ fn table_view(p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> 
                 _ => Align::Start,
             };
             let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
-            let input = dressed(p, text_input(cell, font), at, marked(at))
+            let input = dressed(s, p, text_input(cell, font), at, marked(at))
                 .label(if head { "Head of the column" } else { "Cell" })
                 .color(if head { p.ink.c() } else { p.prose.c() })
                 .align(align)
                 .indent_with_tab(false)
                 .on_input_key(move |s: &mut State, ev, tx: &mut Tx| {
-                    if let Some(edit) = document::edit(s) {
-                        edit.at = at;
-                    }
-                    match ev.key {
-                        Key::Tab => document::next_cell(s, tx, ev.mods.shift),
-                        Key::Enter if !ev.mods.shift => document::next_cell(s, tx, false),
-                        _ => return shared_key(s, ev, tx),
-                    }
-                    true
+                    on_side(s, right, |s| {
+                        if let Some(edit) = document::edit(s) {
+                            edit.at = at;
+                        }
+                        match ev.key {
+                            Key::Tab => document::next_cell(s, tx, ev.mods.shift),
+                            Key::Enter if !ev.mods.shift => document::next_cell(s, tx, false),
+                            _ => return shared_key(s, ev, tx),
+                        }
+                        true
+                    })
                 });
             col()
                 .key(format!("cell-{column}"))
@@ -592,7 +601,7 @@ fn said(p: &Palette, by: Option<&str>, text: &str, ink: rune::Color) -> El {
 }
 
 /// One comment with its answers (`card`).
-fn card(p: &Palette, pane: &Pane, comment: &DocumentComment, names: bool) -> El {
+fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: bool) -> El {
     let ink = if comment.resolved { p.ink3.c() } else { p.ink.c() };
     let quote = if comment.quote.is_empty() { "The whole document" } else { &comment.quote };
     let author = comment.author.as_ref().map(|author| author.name.as_str());
@@ -642,15 +651,16 @@ fn card(p: &Palette, pane: &Pane, comment: &DocumentComment, names: bool) -> El 
         .children(names.then(|| label(quote, META, p.ink3.c()).truncate().w_full().mb(4.0)))
         .child(said(p, author, &comment.text, ink))
         .children(replies)
-        .child(if answers { field_of(p, pane).mt(10.0) } else { foot })
+        .child(if answers { field_of(s, p, pane).mt(10.0) } else { foot })
 }
 
 /// The box for a new comment (`composer`).
-fn composer(_: &State, p: &Palette, pane: &Pane) -> El {
-    frame(p).key("doc-composer").child(field_of(p, pane))
+fn composer(s: &State, p: &Palette, pane: &Pane) -> El {
+    frame(p).key("doc-composer").child(field_of(s, p, pane))
 }
 
-fn field_of(p: &Palette, pane: &Pane) -> El {
+fn field_of(s: &State, p: &Palette, pane: &Pane) -> El {
+    let right = s.right;
     let Some((about, text)) = &pane.writing else { return el() };
     let (hint, name) = match about {
         About::Passage(..) => ("What should change here?", "Comment"),
@@ -658,18 +668,18 @@ fn field_of(p: &Palette, pane: &Pane) -> El {
         About::Comment(_) => ("Reply", "Reply"),
     };
     let input = text_input(text, sans(14.0, 21.0, 400.0))
-        .key("doc-comment")
+        .key(s.at("doc-comment"))
         .label(name)
         .w_full()
         .min_h(42.0)
         .max_len(document::TEXT_LIMIT)
         .placeholder(hint, p.ink3.c())
         .color(p.ink.c())
-        .on_edit(document::typed)
-        .on_key_preview(|s: &mut State, ev, _: &mut Tx| {
+        .on_edit(move |s: &mut State| document::typed(s.side(right)))
+        .on_key_preview(move |s: &mut State, ev, _: &mut Tx| {
             let adds = ev.key == Key::Enter && ev.mods.cmd;
             if adds {
-                document::submit(s);
+                on_side(s, right, document::submit);
             }
             adds
         });

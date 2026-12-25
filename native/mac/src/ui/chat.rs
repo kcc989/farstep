@@ -156,7 +156,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
 
 pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
     if crate::app::conversation_on_show(s).is_some() {
-        return super::thread::conversation(s, p, split, title_at);
+        return super::thread::conversation(s, p, split, window - sizes::sidebar(s), title_at);
     }
     let name = project_name(s);
     let room = window >= crate::beside::ROOM;

@@ -297,7 +297,7 @@ pub fn state_label(state: ThreadState) -> &'static str {
 /// both fit. In a small window and beside another chat (`split`) it waits, and opens over the chat.
 /// The review pane and a page of an agent take its place.
 fn details_on_show(s: &State, split: bool, room: f32) -> bool {
-    let taken = s.review.is_some() || (s.page.open.is_some() && !split);
+    let taken = s.review.is_some() || s.page.open.is_some();
     !taken && s.details.unwrap_or(!split && sizes::details_fit(room))
 }
 
@@ -316,10 +316,10 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
-    // The pane of a review takes the place of the rail, and of the chat where both do not fit.
-    // So does a page that an agent made.
-    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && !split);
-    let alone = (s.review.is_some() && split) || ((s.review.is_some() || page.is_some()) && room <= 660.0);
+    // The pane of a review takes the place of the rail, and of the chat where both do not fit or
+    // another chat stands beside. So does a page that an agent made.
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none());
+    let alone = (s.review.is_some() || page.is_some()) && (split || room <= 660.0);
     let details = details_on_show(s, split, room);
     let over = split || !sizes::details_fit(room);
     col().w_full().h_full().child(header(s, p, project, thread, title_at, details)).child(
@@ -343,8 +343,9 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
 }
 
 /// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
-/// and share, then the transcript at reading width with its steps. It has no rail.
-pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
+/// and share, then the transcript at reading width with its steps. It has no rail, but a page that
+/// the agent made opens beside the chat, or in its place where both do not fit in `room`.
+pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
     let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
     let head = row()
         .h(56.0)
@@ -357,7 +358,16 @@ pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply", split, false)))
+    let page = s.page.open.as_deref();
+    let alone = page.is_some() && (split || room <= 660.0);
+    col().w_full().h_full().child(head).child(
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .children((!alone).then(|| main(s, p, "Reply", split, false)))
+            .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id))),
+    )
 }
 
 /// `.thread-head`: crumb, title, state pill and Resolve. `details`: the thread's own panel is on show.
@@ -734,8 +744,6 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
             Block::Artifact { artifact_id, title, version, is_document } => {
-                // Only a thread has a place for the page beside its chat.
-                let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
                 let open = artifact_id.to_owned();
                 let (kind, glyph) =
                     if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
@@ -771,12 +779,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                         .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
                 )
                 .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-                if opens {
-                    card.key(format!("artifact-{id}"))
-                        .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
-                } else {
-                    card
-                }
+                card.key(format!("artifact-{id}"))
+                    .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
