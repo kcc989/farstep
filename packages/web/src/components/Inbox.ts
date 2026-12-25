@@ -18,6 +18,7 @@ import {
   ListProjects,
   QueueMerge,
   RemindThread,
+  ResumeThread,
   SetInboxLater,
 } from "../client/Rpc.ts";
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
@@ -53,6 +54,7 @@ const InboxMessage = UiSchema.TaggedEnum({
     editId: Schema.String,
     action: Schema.Literals(["apply", "dismiss"]),
   },
+  TriedAgain: { ...Item, threadId: Schema.String },
   FinishedReminder: { ...Item, threadId: Schema.String },
   ClickedLater: { ...Item, later: Schema.Boolean },
   ToggledSuggested: {},
@@ -122,18 +124,14 @@ const opens =
       ? undefined
       : InboxMessage.Opened({ projectId: item.projectId, threadId: item.threadId, changes });
 
-/** `label`: for a server that does not say what the button opens. */
-const openButton = (h: H, item: InboxItem, label: string) => {
-  // The thread can be open beside the list already, so its diff is what the press shows.
-  const changes = item.change !== null;
-
-  return h.a
-    .key("open")
+/** The thread can be open beside the list already: then a press goes to its end, or to its diff. */
+const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
+  h.a
+    .key(changes ? "changes" : "open")
     .class("button button-small")
     .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
     .on("click", opens(item, changes), { preventDefault: true })
-    .children(item.opens ?? label);
-};
+    .children(label);
 
 /** The answers to a call from a server that did not write them. */
 const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };
@@ -192,26 +190,24 @@ const askActions = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, neve
 
   if (ask === null || threadId === null) return [];
 
-  // A yes is only for what the person can read here.
+  const decide = (decision: "once" | "deny") =>
+    InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
+
+  const { deny, once } = ask.card ?? PLAIN;
+  const no = button(h, deny.label, decide("deny"), deny.says);
+
+  // A yes is only for what the person can read here. A no is safe at once.
   if (!isWhole(ask))
-    return [
-      openButton(h, item, ask.kind === "approval" ? "See all of it" : "Answer in the thread"),
-    ];
+    return ask.kind === "approval"
+      ? [no, openButton(h, item, item.opens ?? "See all of it")]
+      : [openButton(h, item, item.opens ?? "Answer in the thread")];
 
   if (ask.kind === "question")
     return ask.options.map((answer) =>
       button(h, answer, InboxMessage.Answered({ id, version, threadId, inputId: ask.id, answer })),
     );
 
-  const decide = (decision: "once" | "deny") =>
-    InboxMessage.Decided({ id, version, threadId, approvalId: ask.id, decision });
-
-  const { deny, once } = ask.card ?? PLAIN;
-
-  return [
-    button(h, deny.label, decide("deny"), deny.says),
-    button(h, once.label, decide("once"), once.says),
-  ];
+  return [no, button(h, once.label, decide("once"), once.says)];
 };
 
 /** What the person can do here. All other items open. */
@@ -230,10 +226,17 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
           .children("Sign in"),
       ];
     case "stopped":
-      return [openButton(h, item, "Open the thread")];
+      return [
+        openButton(h, item, item.opens ?? "Reply in the thread"),
+        ...(item.retry === true && threadId !== null
+          ? [button(h, "Try again", InboxMessage.TriedAgain({ id, version, threadId }))]
+          : []),
+      ];
     case "change":
       return [
-        openButton(h, item, "See the changes"),
+        openButton(h, item, item.opens ?? "See the changes", true),
+        // Something is wrong with it, and the agent corrects it.
+        ...(item.change?.tone === "danger" ? [openButton(h, item, "Reply in the thread")] : []),
         ...(item.change?.ready === true && threadId !== null
           ? [
               button(
@@ -246,7 +249,7 @@ const actionsOf = (h: H, item: InboxItem): ReadonlyArray<View.Content<Msg, never
       ];
     case "reminder":
       return [
-        openButton(h, item, "Open the thread"),
+        openButton(h, item, item.opens ?? "Open the thread"),
         ...(threadId === null
           ? []
           : [
@@ -446,6 +449,10 @@ export const InboxPage = Html.component({
             action,
           }).pipe(settled(id)),
         ),
+      TriedAgain: ($, { id, threadId, version }) =>
+        $.evolve(gone($.model.answered, { id, version })).run(
+          ResumeThread.make({ threadId: ThreadId.make(threadId) }).pipe(settled(id)),
+        ),
       FinishedReminder: ($, { id, threadId, version }) =>
         $.evolve(gone($.model.answered, { id, version })).run(
           RemindThread.make({ threadId: ThreadId.make(threadId), at: null }).pipe(settled(id)),
@@ -572,5 +579,6 @@ export const InboxPage = Html.component({
       DecideAgentEdit.layer,
       SetInboxLater.layer,
       RemindThread.layer,
+      ResumeThread.layer,
     ]),
   );

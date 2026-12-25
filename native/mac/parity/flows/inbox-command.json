@@ -1,0 +1,9 @@
+[
+  { "t": 0.4, "type": "tap", "key": "side-inbox" },
+  { "t": 1.6, "type": "scroll", "x": 500, "y": 600, "dy": -1500 },
+  { "t": 2.4, "type": "tap", "key": "inbox-thread:thr_fill-open" },
+  { "t": 4.0, "type": "scroll", "x": 1000, "y": 200, "dy": 1500 },
+  { "t": 4.6, "type": "scroll", "x": 500, "y": 600, "dy": -300 },
+  { "t": 5.4, "type": "tap", "key": "inbox-thread:thr_fill-open" },
+  { "t": 7.6, "type": "mark", "name": "end" }
+]

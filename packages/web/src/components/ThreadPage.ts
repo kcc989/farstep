@@ -187,7 +187,15 @@ import {
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
-import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
+import {
+  type Ended,
+  type ThreadLink,
+  chatItemsOf,
+  endOf,
+  quoteOf,
+  saysAgain,
+  waitsHere,
+} from "../ui/Chat.ts";
 import {
   PromptArgument,
   promptCommand,
@@ -420,7 +428,7 @@ type Block =
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null;
+      readonly done: Ended | null;
     };
 
 const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
@@ -456,7 +464,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
   };
 
-  const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
+  const decided = new Map<string, Ended>();
 
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
@@ -466,7 +474,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, endOf(entry));
   }
 
   for (const entry of entries) {
@@ -2808,7 +2816,7 @@ const approvalCard = (
   h: H,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
-  done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null,
+  done: Ended | null,
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
@@ -2991,18 +2999,20 @@ const transcript = (
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
   // The line under the transcript says that the agent thinks: a block with no step yet adds nothing.
-  const shown = blocks.filter(
+  const rest = blocks.filter((block) => !waitsHere(block));
+
+  const shown = rest.filter(
     (block, index) =>
       !working ||
       ui.detail !== "normal" ||
-      index < blocks.length - 1 ||
+      index < rest.length - 1 ||
       block.kind !== "steps" ||
       block.calls.length > 0,
   );
 
   const first = firstRow(shown.length, ui.older);
 
-  const rows = shown.slice(first).map((block, at) => {
+  const rows = [...shown.slice(first), ...blocks.filter(waitsHere)].map((block, at) => {
     const index = first + at;
     const next = shown[index + 1];
 
@@ -3468,11 +3478,12 @@ const chatTranscript = (
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
-  const items = chatItemsOf(entries);
+  const all = chatItemsOf(entries);
+  const items = all.filter((item) => !waitsHere(item));
 
   const first = firstRow(items.length, ui.older);
 
-  const rows = items.slice(first).map((item, at) => {
+  const rows = [...items.slice(first), ...all.filter(waitsHere)].map((item, at) => {
     const index = first + at;
 
     switch (item.kind) {
