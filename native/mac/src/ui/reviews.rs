@@ -482,7 +482,7 @@ pub fn stats(p: &Palette, change: &ThreadChange) -> Option<El> {
             .gap(12.0)
             .child(label(count(change.commits.0, "commit"), small, p.ink2.c()))
             .child(label(count(change.files.0, "file"), small, p.ink2.c()))
-            .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
+            .child(label(format!("+{}", change.insertions.0), small, p.diff_add_ink.c()))
             .child(label(format!("−{}", change.deletions.0), small, p.danger.c()))
     })
 }

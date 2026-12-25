@@ -2763,7 +2763,10 @@ const changeSheet = (
             h.p
               .class("pr-card-branch")
               .children(
-                `${change.branch} → ${change.base} · ${plural(change.files, "file")} · +${change.insertions} −${change.deletions}`,
+                `${change.branch} → ${change.base} · ${plural(change.files, "file")} · `,
+                h.span.class("change-add").children(`+${change.insertions}`),
+                " ",
+                h.span.class("change-del").children(`−${change.deletions}`),
               ),
           ),
           h.button
