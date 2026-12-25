@@ -30,6 +30,17 @@ const ServedConfig = Schema.Struct({
   sandboxUrl: Schema.optional(Schema.String),
 });
 
+const originOf = (url: string) =>
+  URL.canParse(url, globalThis.location.href)
+    ? new URL(url, globalThis.location.href).origin
+    : url.trim();
+
+/** What this device signs in with. It belongs to one server. */
+const SIGN_IN_KEYS = [TOKEN_KEY, ACCESS_ID_KEY, ACCESS_SECRET_KEY];
+
+/** Where the sign-in of a server waits while this device uses another one. */
+const waitingKey = (key: string, origin: string) => `${key}@${origin}`;
+
 /**
  * Learn the Api Worker's URL from the web Worker when nothing else names it.
  * The web Worker serves the Api on its own origin (/api), so a Cloudflare Access
@@ -48,8 +59,20 @@ export const loadServedUrl = Effect.gen(function* () {
 
   const saved = globalThis.localStorage.getItem(API_KEY);
 
-  if (saved !== null && direct !== "" && trimSlash(saved.trim()) === direct)
+  if (saved !== null && direct !== "" && trimSlash(saved.trim()) === direct) {
     globalThis.localStorage.removeItem(API_KEY);
+
+    // Both addresses are this deployment, so a sign-in that waits for this one is right again.
+    for (const key of SIGN_IN_KEYS) {
+      const waiting = waitingKey(key, originOf(apiUrl()));
+      const mine = globalThis.localStorage.getItem(waiting);
+
+      if (mine !== null && globalThis.localStorage.getItem(key) === null)
+        globalThis.localStorage.setItem(key, mine);
+
+      globalThis.localStorage.removeItem(waiting);
+    }
+  }
 }).pipe(Effect.ignore);
 
 /**
@@ -155,7 +178,33 @@ export const apiHeaders = (bearer: string = token() ?? "") => ({
   ...accessHeaders(),
 });
 
-export const setApiUrl = (url: string) => globalThis.localStorage.setItem(API_KEY, url.trim());
+/**
+ * Point this device at another server. The sign-in of the server before stays here for the way
+ * back, and never goes to the new one: this can be the only copy of the owner token.
+ */
+export const setApiUrl = (url: string) => {
+  const { localStorage } = globalThis;
+  const before = originOf(apiUrl());
+  const next = originOf(trimSlash(url.trim()));
+
+  // The Api's own address, which this page's server names, is the same deployment.
+  const ours = direct === "" ? [] : [originOf(served), originOf(direct)];
+
+  if (next !== before && !(ours.includes(next) && ours.includes(before)))
+    for (const key of SIGN_IN_KEYS) {
+      const mine = localStorage.getItem(key);
+      const theirs = localStorage.getItem(waitingKey(key, next));
+
+      if (mine !== null) localStorage.setItem(waitingKey(key, before), mine);
+
+      if (theirs === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, theirs);
+
+      localStorage.removeItem(waitingKey(key, next));
+    }
+
+  localStorage.setItem(API_KEY, url.trim());
+};
 
 export const token = () => globalThis.localStorage.getItem(TOKEN_KEY);
 
@@ -363,7 +412,6 @@ export const SignOut = Command.make("farstep/SignOut", {}, () =>
   }),
 );
 
-/** Point this device at another server, then reload. */
 /** Save this device's Access service token, then reload so every client uses it. */
 export const SaveAccessToken = Command.make(
   "farstep/SaveAccessToken",
@@ -375,6 +423,7 @@ export const SaveAccessToken = Command.make(
     }),
 );
 
+/** Point this device at another server, then reload. */
 export const SaveApiUrl = Command.make(
   "farstep/SaveApiUrl",
   { args: { url: Schema.String } },

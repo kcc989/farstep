@@ -1585,22 +1585,6 @@ pub fn run_jobs(s: &mut State, job: impl FnOnce(&Client, &dyn Fn(Update) -> bool
     });
 }
 
-/// Saves the server field in Connection details and loads the screen from the new server.
-pub fn save_server(s: &mut State) {
-    let url = s.server.text.trim().trim_end_matches('/').to_owned();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        s.device_notice = Some("Use a URL that starts with https://.".into());
-        return;
-    }
-    let mut saved = crate::config::read();
-    saved.here.api_url = Some(url);
-    s.device_notice = Some(match crate::config::write(&saved) {
-        Ok(()) => "Saved.".into(),
-        Err(e) => format!("Could not save: {e}"),
-    });
-    navigate(s, s.route.clone());
-}
-
 /// Saves the Cloudflare Access service token; an empty ID clears it (`SaveAccessToken`).
 pub fn save_access(s: &mut State) {
     let id = s.access_id.text.trim().to_owned();
