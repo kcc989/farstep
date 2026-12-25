@@ -518,8 +518,19 @@ All state is on the server. Web, desktop, mobile and CLI use one contract
 (`packages/contract`, Effect Schema + Effect RPC). View logic is Effect UI programs.
 One Tauri shell (desktop and mobile) loads the same web app. The Mac app is the exception:
 native Rust with Rune (`native/mac`), speaking the same RPC contract through types generated
-from it (`scripts/native-gen.ts`), and matched to the web app screen for screen. Notification events
-for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push delivery.
+from it (`scripts/native-gen.ts`), and matched to the web app screen for screen.
+
+Notifications for `WaitingOnYou` and `ReadyForReview` go to the `Owner` object of each person:
+
+- **Web Push** (`lib/WebPush.ts`, `lib/PushStore.ts`): the web app subscribes its browser and saves the
+  address at `/push`. `Owner.notify` encrypts the text for that browser and sends it, and the service
+  worker (`packages/web/public/sw.js`) shows it with no page open. Each person has one signing key, sealed
+  at rest. Only the push services of the browser makers are called. A subscription belongs to a signed-in
+  device: it goes when the device is signed out, when the person is removed, or when the push service
+  says that it ended.
+- **A page with no push** shows them itself from the stream `WatchNotifications`, while it is open.
+- **The Mac app** (`native/mac/src/notices.rs`) asks each of its deployments every 15 seconds. It has no
+  Apple push, so it must run.
 
 ## System One
 

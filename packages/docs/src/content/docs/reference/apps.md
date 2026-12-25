@@ -7,7 +7,7 @@ All the apps show the same projects and threads. Everything is on your server, s
 
 ## Web
 
-Open your deployment's address in any current browser. On a phone, add it to the home screen to use it like an app.
+Open your deployment's address in any current browser. On a phone, add it to the home screen to use it like an app and to [get notifications](/use/threads/#get-notified).
 
 ## Mac
 
@@ -18,6 +18,8 @@ The Mac app is a native app for macOS 13 or later.
 3. Back on the web, press **Open**. This connects the app to your server and signs you in. The app asks before it saves anything.
 
 To use more than one deployment, press **Open** in each one's **Settings > General > Mac app**, or press your name at the bottom left of the app and choose **Add a deployment**. The same menu switches between them and signs out of each one. Each deployment has its own sign-in, chats and drafts. **Settings > Account > Deployments** renames them.
+
+When you close the window, Farstep stays in the Dock and still sends notifications. Press its icon to open the window again, or quit with **⌘Q**.
 
 The app updates itself. It installs a new version when you quit, or after 15 minutes with no use. To install it at once, press **Update Farstep** at the bottom of the sidebar, then **Update**.
 

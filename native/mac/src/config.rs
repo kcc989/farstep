@@ -60,6 +60,11 @@ pub struct Config {
     /// The person turned off "Suggest the next message" on this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_suggestions: Option<bool>,
+    /// The person turned off the notifications of this kind on this Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_waiting_notices: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_review_notices: Option<bool>,
     /// The person wants every step of the agent's work open on this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_steps: Option<bool>,

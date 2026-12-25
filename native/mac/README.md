@@ -310,8 +310,9 @@ What still differs:
   chat's controls over the composer, with an editor of its own. Rule and effort menus use the system pop-up menu; Escape does not
   close the pop-over yet (press Tools or its close button).
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
-- Settings: the Mac app does not send notifications yet, so General has no switch for them.
-  A new passkey, the sign-in methods and the web addresses open or stay in the web app.
+- Notifications (`src/notices.rs`) are macOS's own, through `rune-notify`. They need the app bundle, so a
+  build from `cargo run` sends none. The app stays in the Dock when its window closes.
+- Settings: a new passkey, the sign-in methods and the web addresses open or stay in the web app.
 - Project settings: the model picks from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
   secret, Replace and Remove open no form yet. Plugins: a

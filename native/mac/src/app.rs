@@ -957,6 +957,7 @@ impl Default for Live {
 /// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
 pub fn setup(s: &mut State, waker: Waker) {
     crate::update::watch(s.update.clone(), waker.clone());
+    crate::notices::follow();
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
@@ -1785,6 +1786,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
 /// `App::on_focus`. The next `poll` marks what is on show as read.
 pub fn focused(s: &mut State, focused: bool, tx: &mut rune::Tx) {
     s.behind = !focused;
+    crate::notices::focused(focused);
     tx.wake_after(Duration::ZERO);
 }
 

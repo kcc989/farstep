@@ -130,6 +130,8 @@ import {
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
+  PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -7759,7 +7761,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RevokeDevice: (payload) =>
             Effect.flatMap(currentCaller, (who) =>
               people().revokeDevice(who.userId, payload.deviceId),
-            ).pipe(Effect.asVoid),
+            ).pipe(Effect.andThen(owner().forgetPush(payload.deviceId)), Effect.asVoid),
 
           NewDeviceToken: (payload) =>
             Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
@@ -7833,9 +7835,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const left = yield* people().spaceOf(payload.memberId);
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
@@ -8189,6 +8194,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : (yield* HttpServerResponse.json({ code })).pipe(
                   HttpServerResponse.setHeader("cache-control", "no-store"),
                 ),
+          );
+        }
+
+        // Where this browser or phone gets notifications while Farstep is closed (WebPush.ts).
+        if (url.pathname === PUSH_PATH && request.method === "GET")
+          return withCors(yield* HttpServerResponse.json({ publicKey: yield* owner().pushKey() }));
+
+        if (url.pathname === PUSH_PATH && request.method === "POST") {
+          const { deviceId } = yield* currentCaller;
+
+          const body = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(PushSubscriptionBody))),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const saved =
+            body !== null && (yield* owner().savePush({ ...body, deviceId, at: Date.now() }));
+
+          return withCors(
+            saved
+              ? HttpServerResponse.empty({ status: 204 })
+              : HttpServerResponse.text("Farstep does not know this push service.\n", {
+                  status: 400,
+                }),
           );
         }
 

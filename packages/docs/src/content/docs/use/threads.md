@@ -79,4 +79,10 @@ The project chat can also stop, resolve, reopen and rename threads. Tell it, for
 
 ## Get notified
 
-Open **Settings > General** and turn on notifications. You hear about threads that wait on you or are ready for review.
+Open **Settings > General** and turn on notifications on each device. You hear about threads that wait on you or are ready for review, also while Farstep is closed.
+
+- **Browser**: they come through your browser's push service, which cannot read them. On a laptop or desktop, the browser itself must run.
+- **iPhone and iPad**: first press **Share**, then **Add to Home Screen**. Open Farstep from there, sign in, and turn notifications on.
+- **Mac app**: they come from every deployment that you are signed in to, also while the window is closed. After you quit the app, none come.
+
+A device that you sign out gets no more notifications.

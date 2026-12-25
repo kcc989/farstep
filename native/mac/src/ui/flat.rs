@@ -9,7 +9,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
-const SUB: rune::tok::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
+pub const SUB: rune::tok::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
 
 /// `.st-body`: one page of the window, which scrolls.
 pub fn page(key: &'static str, sections: impl IntoIterator<Item = El>) -> El {

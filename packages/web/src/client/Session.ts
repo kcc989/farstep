@@ -4,6 +4,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
+import { endSubscription } from "./PushWorker.ts";
 
 const TOKEN_KEY = "farstep.token";
 const API_KEY = "farstep.api";
@@ -401,7 +402,9 @@ export class UseToken extends Command.Service<UseToken>()("farstep/UseToken", {
 
 /** Forget the token on this device and start over. */
 export const SignOut = Command.make("farstep/SignOut", {}, () =>
-  Effect.sync(() => {
+  Effect.promise(async () => {
+    // Nobody is signed in here after this, so nobody's threads may show.
+    await endSubscription().catch(() => undefined);
     clearToken();
 
     for (const key of keptKeys()) globalThis.localStorage.removeItem(key);

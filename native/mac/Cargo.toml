@@ -13,6 +13,8 @@ png = "0.18.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 # Rune is pre-release: pin a rev of its `dev` branch (never rewritten).
 rune = { git = "https://github.com/anomalyco/rune", rev = "cd842ba4d8ebfe06e99ce02c7d44a562d170eea7" }
+# System notifications, from the same rev as Rune.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "cd842ba4d8ebfe06e99ce02c7d44a562d170eea7" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_path_to_error = "0.1.20"
