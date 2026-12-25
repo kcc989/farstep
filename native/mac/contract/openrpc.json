@@ -25812,6 +25812,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "otherVendor": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -25906,6 +25909,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "otherVendor": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -25979,6 +25985,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "otherVendor": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -26053,6 +26062,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "otherVendor": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -26150,6 +26162,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "otherVendor": {
+                "type": "boolean"
               }
             },
             "required": [

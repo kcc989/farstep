@@ -10,6 +10,7 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
   offerFor,
+  offerOfOtherVendor,
   offersOf,
 } from "@farstep/contract/Credential";
 import {
@@ -157,12 +158,15 @@ interface Reader {
   readonly role: string;
   /** The owner's choice for it; null: none. */
   readonly model: ModelChoice | null;
+  /** With no choice: a model from another vendor than the one that made the change. */
+  readonly otherVendor: boolean;
   readonly target: ReviewAgents.Target;
 }
 
 const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   role: ReviewAgents.role(agent),
   model: agent.model,
+  otherVendor: agent.otherVendor === true,
   target,
 });
 
@@ -1817,13 +1821,29 @@ This project is shared, so it has no general memory: use only the project scope,
 
       /* ---------- review agents ---------- */
 
+      /**
+       * A model from another vendor than the one that a thread runs on now. A project with no
+       * such model still gets its review, on the model that it would have had.
+       */
+      const modelOfOther = (threadId: ThreadId, standard: ModelChoice | null) =>
+        Effect.gen(function* () {
+          const author = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+          const { listed } = yield* modelsNow;
+          const own = author?.model ?? standard ?? listed[0]?.choice;
+
+          return own === undefined
+            ? standard
+            : (offerOfOtherVendor(listed, own.model)?.choice ?? standard);
+        });
+
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = ({ role, model, target }: Reader) =>
+      const reviewContextNow = ({ role, model, otherVendor, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen = model ?? standard;
+          const chosen =
+            model ?? (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.

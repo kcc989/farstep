@@ -2212,6 +2212,8 @@ pub struct ReviewAgent {
     pub paths: Vec<String>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
+    #[serde(rename = "otherVendor", default, skip_serializing_if = "Option::is_none")]
+    pub other_vendor: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

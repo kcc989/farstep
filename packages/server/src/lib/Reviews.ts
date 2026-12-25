@@ -568,8 +568,14 @@ export const make = (deps: Deps) => {
     saveAgent: (agent: ReviewAgent) =>
       Effect.gen(function* () {
         const before = yield* agents;
-        const { kind: _kind, ...given } = agent;
+        const { kind: _kind, otherVendor, ...rest } = agent;
         const old = before.find((item) => item.id === agent.id);
+
+        // A client that does not know the field leaves it out, and a picked model ends it.
+        const given: ReviewAgent =
+          agent.model === null && (otherVendor ?? old?.otherVendor) === true
+            ? { ...rest, otherVendor: true }
+            : rest;
 
         if (
           old === undefined &&
