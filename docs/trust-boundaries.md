@@ -170,6 +170,11 @@ the CLI (`FARSTEP_ACCESS_CLIENT_ID` / `FARSTEP_ACCESS_CLIENT_SECRET`) send a
 service token instead. Shared thread links are for people who pass Access while it
 is on.
 
+A saved sign-in (device token, Access JWT, service token) belongs to one server. The Mac app keeps
+it by deployment: an address that a link, a web app or the person names gets it only when it has the
+same origin or brought the same token (`renew` and `serve_at` in `native/mac/src/deployments.rs`).
+The web app puts it aside when the person enters another server (`setApiUrl` in `client/Session.ts`).
+
 ## People
 
 Each person's requests act only in their own space. The Api resolves the
