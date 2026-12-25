@@ -126,6 +126,7 @@ import {
   sameRepo,
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
+  takesMessages,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -402,6 +403,16 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** The apps show no message box in such a thread. An older app still does. */
+const refuseReadOnly = ({ kind }: ThreadSummary) =>
+  takesMessages(kind)
+    ? Effect.void
+    : Effect.fail(
+        new Invalid({
+          message: "This thread is read only. Write to the thread whose change it checks.",
+        }),
+      );
 
 /** Where a sign-in goes: the origin of another address of this deployment. */
 const CarryBody = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
@@ -4555,6 +4566,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       },
     ) =>
       Effect.gen(function* () {
+        yield* refuseReadOnly(summary);
+
         const { attachments, requestId, source, text } = message;
         const project = projects.getByName(summary.projectId);
         const sharing = yield* project.sharing();
@@ -5218,6 +5231,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "Give one emoji." });
 
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              // A yes or no to the agent's question starts a turn, so it is a message too.
+              yield* refuseReadOnly(summary);
+
               const sharing = yield* projects.getByName(summary.projectId).sharing();
               const who = sharing === null ? null : yield* currentCaller;
 
@@ -5702,6 +5719,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SuggestNext: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (!takesMessages(summary.kind)) return null;
+
               const kept = yield* stub.suggestion(payload.after);
 
               if (kept !== undefined) return kept;
@@ -5737,6 +5757,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SendReview: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              yield* refuseReadOnly(summary);
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
@@ -5987,6 +6009,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RewindThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              yield* refuseReadOnly(summary);
 
               if (summary.kind === "orchestrator") {
                 const project = yield* projects.getByName(summary.projectId).get();
