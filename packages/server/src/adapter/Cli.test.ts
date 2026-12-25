@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
 import {
