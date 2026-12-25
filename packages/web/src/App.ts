@@ -670,9 +670,10 @@ export const App = Html.component({
         Project: ({ params }) =>
           ProjectPage(h, {
             key: `p-${params.projectId}`,
-            props: { projectId: params.projectId },
+            props: { projectId: params.projectId, split: model.beside?.threadId ?? null },
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+              Panel: () => AppMessage.ClosedBeside(),
               Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
             },
           }),
@@ -776,6 +777,7 @@ export const App = Html.component({
                       // The tabs of a thread stay on its side.
                       onEmit: {
                         Beside: (thread) => AppMessage.OpenedBeside(thread),
+                        Panel: () => AppMessage.ClosedBeside(),
                         Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
                       },
                     }),

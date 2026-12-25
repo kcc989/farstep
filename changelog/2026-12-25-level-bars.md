@@ -1,4 +1,5 @@
-Better: The bars are level when a thread stands beside the chat
+Better: A calmer top bar when a thread stands beside the chat
 
-One line goes across both sides now. The tabs of the thread are in the first bar, and a slim bar under
-it has the back arrow, the title and the menu.
+Threads, Issues and Context stay at the top when you open a thread, level with the chat's bar. The
+thread has a slim bar under it with its title, its tabs and the menu. All review agents share one tab,
+Reviews, and a list there picks the agent.

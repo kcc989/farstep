@@ -299,6 +299,13 @@ pub fn icon_button(p: &Palette, glyph: &'static Icon) -> El {
     ))
 }
 
+/// `.rail-tab`: a tab in a bar at the top. The one on show has a line around it.
+pub fn bar_tab(p: &Palette, height: f32, on: bool) -> El {
+    let tab = row().h(height).px(if height < 32.0 { 8.0 } else { 10.0 }).gap(7.0).items_center();
+    let tab = tab.radius(tokens::RADIUS_CONTROL);
+    if on { tab.fill(p.bubble.c()).border(1.0, p.bar_line.c()) } else { tab.hover_fill(p.sunken.c()) }
+}
+
 /// `.button`: 36px (32px small), raised with a control shadow, or ink for `.button-primary`.
 pub fn button(p: &Palette, text: &str, primary: bool, height: f32) -> El {
     let base = row().h(height).px(14.0).center().radius(tokens::RADIUS_BUTTON);

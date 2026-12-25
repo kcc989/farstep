@@ -73,7 +73,7 @@ use self::parts::icon_button;
 use crate::app::{Route, State, stage_files};
 use crate::beside::{on_side, point};
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::sizes::{self, Part};
 use crate::theme;
 
@@ -145,8 +145,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, window, page_room, title_at, open))
-                        .children(second.map(|second| beside(second, &p, sizes::beside(s, space))))
+                        .child(side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT, open))
+                        .children(second.map(|second| beside(page, second, &p, sizes::beside(s, space))))
                         .children(second.map(|_| {
                             let width = sizes::beside(s, space);
                             sizes::handle(&p, Part::Beside, width, space).pin(
@@ -175,8 +175,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
-/// over it puts it in use. `open` is the thread beside it.
-fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, open: Option<&str>) -> El {
+/// over it puts it in use. `bar`: the height of a thread's bar. `open` is the thread beside it.
+#[allow(clippy::too_many_arguments)]
+fn side(
+    s: &State,
+    p: &Palette,
+    split: bool,
+    window: f32,
+    room: f32,
+    title_at: f32,
+    bar: f32,
+    open: Option<&str>,
+) -> El {
     let right = s.right;
     let sheet = match &s.route {
         _ if s.data.denied => account::gate(s, p),
@@ -184,7 +194,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         Route::Projects => projects::list(s, p),
         Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
-        Route::Thread(..) => thread::view(s, p, split, room, title_at),
+        Route::Thread(..) => thread::view(s, p, split, room, title_at, bar),
         Route::Plugins(None, part) => plugins::view(s, p, None, *part),
         // These stand over the page (`window.rs`).
         Route::General
@@ -226,17 +236,25 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads in the thread's own bar.
-fn beside(s: &State, p: &Palette, width: f32) -> El {
+/// Beside the project chat, the bar of the side panel stays over it, level with the chat's bar.
+fn beside(page: &State, s: &State, p: &Palette, width: f32) -> El {
+    let panel = chat::has_panel(page).then(|| chat::panel_head(page, p, width - 1.0, 12.0, true));
+    let bar = if panel.is_some() { THREAD_BAR } else { tokens::BAR_HEIGHT };
     let close = icon_button(p, &icons::BACK)
+        .size(30.0, 30.0)
         .help("Back to the list")
         .key("beside-close")
         .on_press(crate::beside::close)
-        .pin(Some(8.0), Some(59.0), None, None);
-    side(s, p, true, crate::beside::ROOM, width, 48.0, None)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
-        .border_layout()
-        .grow(0.0)
-        .flex_basis(width)
+        .pin(Some(8.0), Some(((bar - 1.0 - 30.0) / 2.0).round()), None, None);
+    let thread = side(s, p, true, crate::beside::ROOM, width - 1.0, 44.0, bar, None);
+    col()
         .w(width)
-        .child(close)
+        .h_full()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.bar_line.c())
+        .border_layout()
+        .children(panel)
+        .child(row().w_full().grow(1.0).min_h(0.0).child(thread.child(close)))
 }
+
+/// The bar of a thread under the bar of the side panel: slimmer than that one.
+const THREAD_BAR: f32 = 38.0;

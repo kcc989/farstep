@@ -127,6 +127,8 @@ const FLOWS = {
   // The tab Chat leads back to the thread, whose chip with the result shows again beside the chat.
   // From one reviewer to the next, and to the diff: the bar and its tabs stay.
   "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
+  // The bar of the side panel stays over a thread: a press on a tab gives the panel its place back.
+  "panel-over": { scene: "chat", shows: "New issue", size: "1440x1000" },
   "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   // The tab with the pull requests: the open one with its runs, and the one that was merged before.
   "pull-requests": { scene: "thread", shows: "Earlier pull request", size: "1440x1400" },

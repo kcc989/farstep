@@ -325,6 +325,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
     change: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
   /** Show one run of the reviewer whose chat is on show; null: always the newest. */
+  PickedReviewer: { threadId: Schema.String },
   PickedRun: { run: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])) },
   ClosedReview: {},
   /** Only the chat, with nothing beside it but the thread's own panel. */
@@ -1432,9 +1433,14 @@ const reviewerName = (review: Review, reviews: ReadonlyArray<Review>) =>
     ? `${review.agentName}, ${review.repository.split("/").at(-1) ?? ""}`
     : review.agentName;
 
+/** The reviews that have a chat to look at, each in the same place when it runs again. */
+const reviewersOf = (reviews: ReadonlyArray<Review>) =>
+  reviews.filter(({ state }) => state !== "skipped").toSorted((a, b) => a.id.localeCompare(b.id));
+
 /**
  * The bar is a path: the project, the thread and, on the tab of a reviewer, that reviewer. Each part
- * before the last one leads up to it.
+ * before the last one leads up to it. Beside the chat it is slim: Back, the title, the tabs and the
+ * menu, which has the rest.
  */
 const header = (
   h: H,
@@ -1449,6 +1455,8 @@ const header = (
   edit: ThreadEdit,
   beside: boolean,
   browser: boolean,
+  /** The thread's tabs, when they stand in this bar. */
+  tabs: Content | null,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1548,7 +1556,7 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    // Beside the chat only the menu stays; the rest is in it.
+    tabs,
     own && !beside
       ? h.button
           .class("button-quiet")
@@ -1566,8 +1574,7 @@ const header = (
             .attr("aria-label", "Project settings")
             .attr("title", "Project settings")
             .children(icon(h, "gear", 17)),
-    // Beside the chat it stands in the first bar.
-    beside ? null : panel,
+    own && beside ? null : panel,
   );
 };
 
@@ -1611,12 +1618,23 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
 );
 
 /**
- * The one navigation of a thread, under its bar, or in the first bar beside the chat. The bar and the panel are of the thread on every
- * tab; a tab changes only what is between them. A new part of a thread gets a tab here, not a
- * link of its own. What opens beside the chat (a page, the browser) has a tab while it is open.
+ * The one navigation of a thread, under its bar, or in it beside the chat. The bar and the panel are
+ * of the thread on every tab; a tab changes only what is between them. A new part of a thread gets a
+ * tab here, not a link of its own. All review agents share one, so the row stays short. What opens
+ * beside the chat (a page, the browser) has a tab while it is open.
  */
 const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
+  const now = Date.now();
   const home = shown === thread.id;
+  const reviewers = reviewersOf(reviews);
+
+  /** What the tab stands for: a problem first, then a review that works. */
+  const first =
+    reviewers.find((review) => openProblems(review) > 0) ??
+    reviewers.find((review) => isRunning(review, now)) ??
+    reviewers.find(({ state }) => state !== "done") ??
+    reviewers[0];
+
   const changes = changesOf(thread);
   const all = [...changes, ...earlierOf(thread)];
   const hasChanges = changes.length > 0 || thread.branch !== null;
@@ -1669,19 +1687,25 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
           },
         ]
       : []),
-    ...reviews
-      // A skipped change never had a reviewer to look at.
-      .filter(({ state }) => state !== "skipped")
-      // Not by time: a tab keeps its place when its review runs again.
-      .toSorted((a, b) => a.id.localeCompare(b.id))
-      .map((review) => ({
-        key: review.id,
-        name: reviewerName(review, reviews),
-        title: `${review.agentName}: ${reviewLabel(review, Date.now())}`,
-        count: (review.runs?.length ?? 0) + 1,
-        glyph: reviewGlyph(h, review),
-        ...chat(review.reviewerId),
-      })),
+    ...(first === undefined
+      ? []
+      : [
+          {
+            key: "reviews",
+            name: reviewers.length > 1 ? "Reviews" : first.agentName,
+            title: reviewers
+              .map((review) => `${reviewerName(review, reviews)}: ${reviewLabel(review, now)}`)
+              .join("\n"),
+            // Several agents have a list of their own, and each its runs.
+            count: reviewers.length > 1 ? 0 : (first.runs?.length ?? 0) + 1,
+            glyph: reviewGlyph(h, first),
+            // The one on show stays: the bar over its chat has the way to the others.
+            ...chat(
+              reviewers.find(({ reviewerId }) => reviewerId === shown)?.reviewerId ??
+                first.reviewerId,
+            ),
+          },
+        ]),
     ...(pane === "page" || pane === "browser"
       ? [
           {
@@ -1696,8 +1720,8 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
       : []),
   ];
 
-  // One tab has nowhere to go. Beside the chat the bar is there anyway.
-  return parts.length < 2 && !beside
+  // One tab has nowhere to go.
+  return parts.length < 2
     ? null
     : h.nav
         .class("thread-tabs")
@@ -1707,12 +1731,14 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
             element
               .key(key)
               .class("rail-tab", on && "rail-tab-on")
+              // On a narrow thread the name of a tab does not show.
+              .attr("aria-label", name)
               .attr("title", title)
               .attr("aria-current", on ? "page" : "false")
               .onMount(TabInView())
               .children(
                 glyph,
-                name,
+                h.span.class("rail-tab-name").children(name),
                 "count" in part && part.count > 1
                   ? h.span.class("rail-tab-count").children(String(part.count))
                   : null,
@@ -1721,43 +1747,13 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
         );
 };
 
-/**
- * The bars of a thread. Beside the chat the first one is as high as the chat's own, so that one line
- * goes across both: the tabs stand in it, and the thread has a second bar under it.
- */
-const threadBars = (
-  h: H,
-  thread: ThreadSummary,
-  beside: boolean,
-  head: Content,
-  tabs: Content | null,
-): ReadonlyArray<Content | null> =>
-  beside && tabs !== null
-    ? [
-        h.div.class("beside-bar").children(
-          tabs,
-          h.a
-            .class("icon-button")
-            .attr(
-              "href",
-              AppRoute.Thread.href({
-                params: { projectId: thread.projectId, threadId: thread.id },
-              }),
-            )
-            .attr("aria-label", "Open as a full page")
-            .attr("title", "Open as a full page")
-            .children(icon(h, "expand", 16)),
-          detailsToggles(h),
-        ),
-        head,
-      ]
-    : [head, tabs];
-
 /** What the header needs to rename, pin or delete the thread. */
 type ThreadEdit = {
   readonly menuOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
+  /** The thread's own panel is open, which the menu says beside the chat. */
+  readonly details: boolean;
 };
 
 /** The header's "more" menu on a worker thread: the actions without their own button, then pin, rename, delete. */
@@ -1797,6 +1793,29 @@ const threadMenu = (
                     .children(icon(h, "trash", 15), "Delete thread"),
                 ]
               : [
+                  shown.beside
+                    ? h.a
+                        .class("msg-menu-item")
+                        .attr("role", "menuitem")
+                        .attr(
+                          "href",
+                          AppRoute.Thread.href({
+                            params: { projectId: summary.projectId, threadId: summary.id },
+                          }),
+                        )
+                        .children(icon(h, "expand", 15), "Open as a full page")
+                    : null,
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.SetDetails({ open: !edit.details }))
+                        .children(
+                          icon(h, "panelRight", 15),
+                          edit.details ? "Hide details" : "Show details",
+                        )
+                    : null,
                   shown.beside
                     ? h.button
                         .class("msg-menu-item")
@@ -2513,35 +2532,81 @@ const changeName = (h: H, change: ThreadChange, alone: boolean) =>
           : `${change.repository} #${prNumber(change.url)}`,
     );
 
-/** Over a reviewer's chat: which of its runs is on show, and the way to the others. */
-const runBar = (h: H, runs: ReadonlyArray<ChatRun>, run: ChatRun, past: boolean) =>
-  h.div
-    .key("run-bar")
-    .class("run-bar")
-    .children(
-      runs.length < 2
-        ? h.span.class("run-bar-name").children(runName(run))
-        : Dropdown(h, {
-            key: "runs",
-            props: {
-              label: "Run to show",
-              options: runs.toReversed().map((item) => ({ value: item.id, label: runName(item) })),
-              value: run.id,
-            },
-            onEmit: {
-              Picked: ({ value }) =>
-                ThreadPageMessage.PickedRun({ run: value === runs.at(-1)?.id ? null : value }),
-            },
-          }),
-      h.span.class("run-bar-time").children(`${ago(run.at, Date.now())} ago`),
-      past
-        ? h.button
-            .class("button button-quiet button-small")
-            .attr("type", "button")
-            .on("click", ThreadPageMessage.PickedRun({ run: null }))
-            .children("Go to the newest")
-        : null,
-    );
+/** Over a reviewer's chat: which reviewer and which of its runs is on show, and the way to the others. */
+const runBar = (
+  h: H,
+  {
+    past,
+    reviews,
+    run,
+    runs,
+    shown,
+  }: {
+    readonly runs: ReadonlyArray<ChatRun>;
+    readonly run: ChatRun | null;
+    readonly past: boolean;
+    readonly reviews: ReadonlyArray<Review>;
+    /** The reviewer on show. */
+    readonly shown: string;
+  },
+) => {
+  const reviewers = reviewersOf(reviews);
+  const several = reviewers.length > 1 && reviewers.some(({ reviewerId }) => reviewerId === shown);
+
+  return run === null && !several
+    ? null
+    : h.div
+        .key("run-bar")
+        .class("run-bar")
+        .children(
+          several
+            ? Dropdown(h, {
+                key: "reviewers",
+                props: {
+                  label: "Review agent to show",
+                  options: reviewers.map((review) => ({
+                    value: review.reviewerId,
+                    label: reviewerName(review, reviews),
+                  })),
+                  value: shown,
+                },
+                onEmit: {
+                  Picked: ({ value }) => ThreadPageMessage.PickedReviewer({ threadId: value }),
+                },
+              })
+            : null,
+          run === null
+            ? null
+            : runs.length < 2
+              ? h.span.class("run-bar-name").children(runName(run))
+              : Dropdown(h, {
+                  key: "runs",
+                  props: {
+                    label: "Run to show",
+                    options: runs
+                      .toReversed()
+                      .map((item) => ({ value: item.id, label: runName(item) })),
+                    value: run.id,
+                  },
+                  onEmit: {
+                    Picked: ({ value }) =>
+                      ThreadPageMessage.PickedRun({
+                        run: value === runs.at(-1)?.id ? null : value,
+                      }),
+                  },
+                }),
+          run === null
+            ? null
+            : h.span.class("run-bar-time").children(`${ago(run.at, Date.now())} ago`),
+          past
+            ? h.button
+                .class("button button-quiet button-small")
+                .attr("type", "button")
+                .on("click", ThreadPageMessage.PickedRun({ run: null }))
+                .children("Go to the newest")
+            : null,
+        );
+};
 
 /** The changes that the Changes tab can show, the newest first: those now, then the earlier ones. */
 const changesToRead = (summary: ThreadSummary | null) => {
@@ -3309,33 +3374,49 @@ const panelToggle = (h: H, open: boolean, waiting: number) =>
 
 /**
  * The bar of the side panel, over the panel and apart from the chat's own bar.
- * With the panel closed, only the button that opens it.
+ * With the panel closed, only the button that opens it. It stays when a thread takes the panel's place.
  */
 const panelHead = (
   h: H,
-  tab: RailTab | null,
-  pages: ReadonlyArray<ProjectTab>,
-  picked: boolean,
-  full: boolean,
-  waiting: number,
-) => [
-  tab === null
-    ? null
-    : h.div.class("panel-head", picked && "rail-picked").children(
-        railTabs(h, tab, pages, waiting),
-        h.span.class("spacer"),
-        h.button
-          .class("icon-button panel-full-toggle")
-          .attr("type", "button")
-          .attr("aria-label", full ? "Show the chat again" : "Full screen")
-          .attr("title", full ? "Show the chat again" : "Full screen")
-          .on("click", ThreadPageMessage.ToggledPanelFull())
-          .children(icon(h, full ? "shrink" : "expand", 16)),
-        panelToggle(h, true, waiting),
-      ),
-  // Shown by the styles while the panel is not on show.
-  panelToggle(h, false, waiting),
-];
+  {
+    full,
+    over,
+    pages,
+    picked,
+    tab,
+    waiting,
+  }: {
+    readonly tab: RailTab | null;
+    readonly pages: ReadonlyArray<ProjectTab>;
+    readonly picked: boolean;
+    readonly full: boolean;
+    readonly waiting: number;
+    /** The thread that has the panel's place, under this bar. */
+    readonly over: { readonly projectId: string; readonly threadId: string } | null;
+  },
+) => {
+  const name = over !== null ? "Open as a full page" : full ? "Show the chat again" : "Full screen";
+
+  return [
+    tab === null
+      ? null
+      : h.div.class("panel-head", picked && "rail-picked").children(
+          railTabs(h, tab, pages, waiting),
+          h.span.class("spacer"),
+          (over === null
+            ? h.button.attr("type", "button").on("click", ThreadPageMessage.ToggledPanelFull())
+            : h.a.attr("href", AppRoute.Thread.href({ params: over }))
+          )
+            .class("icon-button panel-full-toggle")
+            .attr("aria-label", name)
+            .attr("title", name)
+            .children(icon(h, full ? "shrink" : "expand", 16)),
+          panelToggle(h, true, waiting),
+        ),
+    // Shown by the styles while the panel is not on show.
+    panelToggle(h, false, waiting),
+  ];
+};
 
 /** Threads, Issues and Context, then the pages that have a tab: what the side panel can show. */
 const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<ProjectTab>, waiting: number) =>
@@ -4278,6 +4359,8 @@ const ThreadPageEvents = UiSchema.TaggedEnum({
     /** Of a reviewer: the run that opens. */
     run: Schema.NullOr(Schema.Number),
   },
+  /** The side panel takes its place back from the thread beside the page. */
+  Panel: {},
   /** This thread is no more: it cannot stay beside the page. */
   Deleted: { threadId: Schema.String },
 });
@@ -4291,6 +4374,8 @@ export const ThreadPageNoDeps = Html.component({
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
     /** Shown beside another thread: the page's title and keys stay with that one. */
     beside: Schema.optional(Schema.Boolean),
+    /** The thread that stands beside this one, in the place of the side panel. */
+    split: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its changes are open from the start. */
     changes: Schema.optional(Schema.Boolean),
     /** Of a thread that changed several repositories: the one whose changes are open. */
@@ -4662,7 +4747,13 @@ export const ThreadPageNoDeps = Html.component({
       }),
     CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
     PickedRailTab: ($, { tab }) =>
-      $.evolve({ railTab: tab, railPicked: true, artifact: null, review: false, browser: false }),
+      $.evolve({
+        railTab: tab,
+        railPicked: true,
+        artifact: null,
+        review: false,
+        browser: false,
+      }).emit(ThreadPageEvents.Panel()),
     ChangedPageTab: ($, { artifactId, tab }) =>
       $.run(
         SetArtifactTab.make({
@@ -4684,6 +4775,10 @@ export const ThreadPageNoDeps = Html.component({
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
+      // The thread in the panel's place closes with it.
+      if (($.props.split ?? null) !== null)
+        return $.evolve({ railTab: null, railPicked: false }).emit(ThreadPageEvents.Panel());
+
       // On a narrow page the panel lies over the chat, so it waits until it is asked for.
       const shown =
         $.model.railTab !== null &&
@@ -4697,7 +4792,7 @@ export const ThreadPageNoDeps = Html.component({
     },
     // What stands in the panel's place gives way to it.
     SetDetails: ($, { open }) =>
-      $.evolve({ details: open, artifact: null, review: false, browser: false }),
+      $.evolve({ details: open, artifact: null, review: false, browser: false, menu: null }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -5103,6 +5198,25 @@ export const ThreadPageNoDeps = Html.component({
         artifact: null,
         browser: false,
       }),
+    PickedReviewer: ($, { threadId }) =>
+      threadId === $.props.threadId
+        ? $.model
+        : $.props.beside === true
+          ? $.emit(
+              ThreadPageEvents.Beside({
+                projectId: $.props.projectId,
+                threadId,
+                changes: false,
+                repository: null,
+                change: null,
+                run: null,
+              }),
+            )
+          : $.run(
+              Navigation.Thread.push({ params: { projectId: $.props.projectId, threadId } }).pipe(
+                Command.map(() => ThreadPageMessage.FinishedAction()),
+              ),
+            ),
     PickedRun: ($, { run }) =>
       $.evolve({ run, older: 0, pulls: false, review: false, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
@@ -5205,25 +5319,21 @@ export const ThreadPageNoDeps = Html.component({
           ? h.section
               .class("thread", project !== null && `project-tint hue-${hueOf(project)}`)
               .children(
-                ...threadBars(
+                header(
                   h,
                   original,
+                  reviewer,
+                  h.props.projectId,
+                  project,
+                  project?.name ?? "Project",
+                  false,
+                  detailsToggles(h),
+                  { menuOpen: false, renaming: null, confirmDelete: false, details: false },
                   place.beside,
-                  header(
-                    h,
-                    original,
-                    reviewer,
-                    h.props.projectId,
-                    project,
-                    project?.name ?? "Project",
-                    false,
-                    detailsToggles(h),
-                    { menuOpen: false, renaming: null, confirmDelete: false },
-                    place.beside,
-                    false,
-                  ),
-                  tabs(original),
+                  false,
+                  place.beside ? tabs(original) : null,
                 ),
+                place.beside ? null : tabs(original),
                 h.div
                   .class("thread-body")
                   .children(
@@ -5356,6 +5466,7 @@ export const ThreadPageNoDeps = Html.component({
         const railTab = tabOnShow(model.railTab, pages);
         const page = pageOf(railTab, pages);
 
+        const split = h.props.split ?? null;
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
         // Another panel in its place hides the thread's own, whatever the person chose before.
@@ -5382,47 +5493,48 @@ export const ThreadPageNoDeps = Html.component({
           )
           .attr("data-thread", h.props.threadId)
           .children(
-            ...(summary === null
-              ? []
-              : threadBars(
+            summary === null
+              ? null
+              : header(
                   h,
                   original ?? summary,
+                  // The pull requests are of the thread, also when its reviewer's page shows them.
+                  pulls ? null : reviewer,
+                  h.props.projectId,
+                  project,
+                  projectName,
+                  conversation,
+                  // An open artifact stands in the panel's place, with its own bar. Over a thread
+                  // beside the chat the panel's bar is always there.
+                  orchestrator && (model.artifact === null || split !== null)
+                    ? panelHead(h, {
+                        tab: split === null ? railTab : (railTab ?? "threads"),
+                        pages,
+                        picked: model.railPicked,
+                        full: model.panelFull,
+                        waiting: needYou(
+                          threads,
+                          AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
+                        ),
+                        over:
+                          split === null ? null : { projectId: h.props.projectId, threadId: split },
+                      })
+                    : orchestrator
+                      ? null
+                      : detailsToggles(h),
+                  {
+                    menuOpen: model.menu === THREAD_MENU,
+                    renaming: model.renaming,
+                    confirmDelete: model.confirmDelete,
+                    details: details === true,
+                  },
                   place.beside,
-                  header(
-                    h,
-                    original ?? summary,
-                    // The pull requests are of the thread, also when its reviewer's page shows them.
-                    pulls ? null : reviewer,
-                    h.props.projectId,
-                    project,
-                    projectName,
-                    conversation,
-                    // An open artifact stands in the panel's place, with its own bar.
-                    orchestrator && model.artifact === null
-                      ? panelHead(
-                          h,
-                          railTab,
-                          pages,
-                          model.railPicked,
-                          model.panelFull,
-                          needYou(
-                            threads,
-                            AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
-                          ),
-                        )
-                      : orchestrator
-                        ? null
-                        : detailsToggles(h),
-                    {
-                      menuOpen: model.menu === THREAD_MENU,
-                      renaming: model.renaming,
-                      confirmDelete: model.confirmDelete,
-                    },
-                    h.props.beside === true,
-                    model.browser,
-                  ),
-                  conversation || orchestrator ? null : tabs(original ?? summary),
-                )),
+                  model.browser,
+                  place.beside && !conversation && !orchestrator ? tabs(original ?? summary) : null,
+                ),
+            summary === null || conversation || orchestrator || place.beside
+              ? null
+              : tabs(original ?? summary),
             h.div
               .class(
                 "thread-body",
@@ -5434,7 +5546,15 @@ export const ThreadPageNoDeps = Html.component({
                 pulls && summary !== null
                   ? pullsPage(h, original ?? summary, checks, reviews, place, now)
                   : main.children(
-                      picked.run === null ? null : runBar(h, runs, picked.run, past),
+                      readOnly
+                        ? runBar(h, {
+                            runs,
+                            run: picked.run,
+                            past,
+                            reviews,
+                            shown: h.props.threadId,
+                          })
+                        : null,
                       h.div
                         .key(`chat-${past ? (picked.run?.id ?? "") : ""}`)
                         .class("thread-scroll")

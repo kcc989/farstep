@@ -8,8 +8,8 @@ use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, tool_button, underlined,
-    user_message, waiting_messages, working_dots,
+    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, shared_files, tool_button,
+    underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -183,7 +183,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         col()
             .w(width)
             .h_full()
-            .child(panel_head(s, p, width, title_at))
+            .child(panel_head(s, p, width, title_at, false))
             .child(row().w_full().grow(1.0).min_h(0.0).child(body))
     });
     let handle = (shown && !full)
@@ -201,45 +201,48 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
     let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
     row()
         .w_full()
-        .h(56.0)
+        .h(tokens::BAR_HEIGHT)
         .pl(title_at)
-        .pr(16.0)
+        .pr(12.0)
         .gap(10.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.bar_line.c())
         .children(
             s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| project_icon(p, project, 17.0)),
         )
-        .child(label(project_name(s), sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate())
+        .child(label(project_name(s), sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .child(icon_button(p, &icons::MORE).help("More project actions").key("project-menu").on_press(project_menu))
         .child(el().grow(1.0))
         .child(link(icon_button(p, &icons::GEAR).help("Project settings"), settings).key("project-settings"))
         .children((!split && s.panel_hidden).then(|| panel_toggle(s, p)))
 }
 
-/// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel.
-fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
+/// If the side panel of the page `s` has a bar over the thread that takes the panel's place.
+pub fn has_panel(s: &State) -> bool {
+    matches!(s.route, Route::Project(_)) && crate::app::conversation_on_show(s).is_none() && !s.data.denied
+}
+
+/// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel. `over`: a
+/// thread has the panel's place under it, and a tab gives the place back.
+pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool) -> El {
+    // The pointer is on the thread's side, but the bar belongs to the page. With one side this does nothing.
+    let back = move |s: &mut State| {
+        if over {
+            crate::beside::close(s);
+        }
+    };
     // A page with no tab is a part of the Context tab.
     let page = page::on_show(s).filter(|id| page::tab_of(s, id).is_some());
     let issues = s.issues.open && page.is_none();
     let context = s.context.open && !issues && page.is_none();
     let pages = page::tabs(s);
     // Pages make the row long: on a narrow panel only the tab on show keeps its name.
-    let short = !pages.is_empty() && width < 580.0;
+    let short = !pages.is_empty() && width < 502.0;
     let waiting = super::threads::need_you(s);
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
-        let mut t = row()
-            .h(32.0)
-            .px(10.0)
-            .gap(7.0)
-            .items_center()
-            .radius(tokens::RADIUS_CONTROL)
-            .child(icon(glyph, 15.0, if on { p.ink.c() } else { p.ink3.c() }))
-            .children(
-                (on || !short).then(|| {
-                    label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), if on { p.ink.c() } else { p.ink3.c() })
-                }),
-            )
+        let t = bar_tab(p, 32.0, on)
+            .child(icon(glyph, 15.0, p.ink.c()))
+            .children((on || !short).then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink.c())))
             .children(count.map(|count| {
                 row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.signal.c()).child(label(
                     count.to_string(),
@@ -247,42 +250,65 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
                     p.sheet.c(),
                 ))
             }));
-        if on {
-            t = t.fill(p.bubble.c());
-        }
         if short { t.help(text) } else { t }
     };
     row()
         .w(width)
-        .h(56.0)
+        .h(tokens::BAR_HEIGHT)
         // In full screen the button that shows the sidebar can stand before the tabs.
         .pl(if s.panel_full && s.sidebar_hidden { title_at } else { 12.0 })
         .pr(10.0)
         .gap(2.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, 1.0], p.line.c())
+        .border_sides([0.0, 0.0, 1.0, if over { 0.0 } else { 1.0 }], p.bar_line.c())
         .border_layout()
         .child(
             tab(&icons::THREADS, "Threads", !context && !issues && page.is_none(), (waiting > 0).then_some(waiting))
                 .key("tab-threads")
-                .on_press(crate::context::show_threads),
+                .on_press(move |s: &mut State| {
+                    back(s);
+                    crate::context::show_threads(s);
+                }),
         )
-        .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(crate::issues::show))
-        .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
+        .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(move |s: &mut State| {
+            back(s);
+            crate::issues::show(s);
+        }))
+        .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(move |s: &mut State| {
+            back(s);
+            crate::context::show(s);
+        }))
         .children(pages.iter().map(|known| {
             let id = known.artifact_id.clone();
-            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), None)
-                .key(format!("tab-page-{id}"))
-                .on_press(move |s: &mut State| page::show(s, id.clone()))
+            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), None).key(format!("tab-page-{id}")).on_press(
+                move |s: &mut State| {
+                    back(s);
+                    page::show(s, id.clone());
+                },
+            )
         }))
         .child(el().grow(1.0))
-        .child(
+        .child(if over {
+            icon_button(p, &icons::EXPAND)
+                .help("Open as a full page")
+                .key("beside-expand")
+                .on_press(crate::beside::expand)
+        } else {
             icon_button(p, if s.panel_full { &icons::SHRINK } else { &icons::EXPAND })
                 .help(if s.panel_full { "Show the chat again" } else { "Full screen" })
                 .key("panel-full")
-                .on_press(|s: &mut State| s.panel_full = !s.panel_full),
-        )
-        .child(panel_toggle(s, p))
+                .on_press(|s: &mut State| s.panel_full = !s.panel_full)
+        })
+        .child(if over {
+            icon_button(p, &icons::PANEL_RIGHT).help("Close the side panel").key("panel-toggle").on_press(
+                |s: &mut State| {
+                    crate::beside::close(s);
+                    s.panel_hidden = true;
+                },
+            )
+        } else {
+            panel_toggle(s, p)
+        })
 }
 
 /// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner.

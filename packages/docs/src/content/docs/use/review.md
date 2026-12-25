@@ -33,7 +33,7 @@ When a review ends, its result is on the change's card, on the tab **Pull reques
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
 
-The tab of a review agent shows one run at a time, the newest one first. The list above it names each run with its pull request, its commit and its result. Choose another one there, or press a run on the tab **Pull requests**.
+The review agents have one tab, with the name of the agent, or **Reviews** when there are several. A list there picks the agent. The tab shows one run at a time, the newest one first. The list of runs names each run with its pull request, its commit and its result. Choose another one there, or press a run on the tab **Pull requests**.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 

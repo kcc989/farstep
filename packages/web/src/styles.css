@@ -188,7 +188,7 @@ button {
 .expand-sidebar {
   position: absolute;
   z-index: 5;
-  top: 10px;
+  top: 4px;
   left: 10px;
 }
 
@@ -668,11 +668,11 @@ button.side-row {
 
 .thread-head {
   display: flex;
-  height: 56px;
+  height: var(--bar-height);
   flex: none;
   align-items: center;
-  padding: 0 16px 0 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 12px 0 24px;
+  border-bottom: 1px solid var(--bar-line);
   gap: 10px;
 }
 
@@ -700,7 +700,7 @@ button.side-row {
   flex: none;
   align-items: flex-start;
   padding: 0 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--bar-line);
   gap: 2px;
   scrollbar-width: none;
 }
@@ -814,6 +814,19 @@ button.side-row {
   flex: 0 1 auto;
 }
 
+/* The review agent keeps its name: the run beside it gives way. */
+.run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
+  max-width: 100%;
+  flex: none;
+}
+
+@media (width <= 760px) {
+  .run-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
 .run-bar-name {
   overflow: hidden;
   min-width: 0;
@@ -852,15 +865,15 @@ button.side-row {
   min-width: 0;
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 /* On the tab of a reviewer, the thread is a step of the path, and the reviewer is where you are. */
 .thread-up {
-  color: var(--ink-2);
-  font-weight: 500;
+  color: var(--ink-3);
+  font-weight: 400;
   text-decoration: none;
 }
 
@@ -878,7 +891,7 @@ button.side-row {
   max-width: 33%;
   flex: none;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4907,8 +4920,8 @@ input.search-input:focus {
   flex: none;
   align-items: center;
   padding: 0 10px 0 12px;
-  border-left: 1px solid var(--line);
-  margin-right: -16px;
+  border-left: 1px solid var(--bar-line);
+  margin-right: -12px;
   container: panel-head / inline-size;
 }
 
@@ -4975,7 +4988,7 @@ input.search-input:focus {
 }
 
 /* Pages with a tab make the row long: on a narrow panel only the tab on show keeps its name. */
-@container panel-head (width < 580px) {
+@container panel-head (width < 480px) {
   .rail-tabs-more .rail-tab:not(.rail-tab-on) .rail-tab-name {
     display: none;
   }
@@ -4987,23 +5000,24 @@ input.search-input:focus {
   flex: none;
   align-items: center;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--ink-3);
+  color: var(--ink);
   font-size: var(--text-control);
-  font-weight: 500;
+  font-weight: 400;
   gap: 7px;
   transition: background-color var(--duration) var(--easing);
 }
 
 .rail-tab:hover {
-  color: var(--ink);
+  background: var(--sunken);
 }
 
-.rail-tab-on {
+.rail-tab-on,
+.rail-tab-on:hover {
+  border-color: var(--bar-line);
   background: var(--bubble);
-  color: var(--ink);
 }
 
 .rail-context,
@@ -11396,7 +11410,9 @@ button.ask-choice:hover {
 /* The open thread stands where the panel was; its state shows in the thread itself. */
 .sheet-split .rail,
 .sheet-split .panel-head,
-.sheet-split .panel-toggle,
+.sheet-split .panel-head ~ .panel-toggle-open,
+.beside .thread-leaf,
+.beside .thread-leaf-sep,
 .beside .thread-title-block .pill,
 .beside .thread-back,
 .beside .crumb,
@@ -11415,42 +11431,102 @@ button.ask-choice:hover {
 
 .beside {
   position: relative;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--bar-line);
+  container: beside / inline-size;
 }
 
-/* As high as the bar of the chat at its left, so that one line goes across both. */
-.beside-bar {
-  display: flex;
-  height: 56px;
-  flex: none;
-  align-items: center;
-  padding-right: 16px;
-  border-bottom: 1px solid var(--line);
-  gap: 4px;
-}
-
-.beside-bar .thread-tabs {
-  height: 32px;
-  flex: 1;
-  border-bottom: 0;
-}
-
-/* The thread's own bar, under the first one. The tab on show is what stands out. */
+/* The thread's one bar: Back, the title, the tabs and the menu. The title stands back. */
 .beside .thread-head {
-  height: 44px;
-  padding-left: 48px;
+  padding-right: 10px;
+  padding-left: 44px;
+  gap: 6px;
+}
+
+.beside .thread-title-block {
+  flex: 1;
+}
+
+.beside .thread-head > .spacer {
+  display: none;
 }
 
 .beside .thread-title {
-  color: var(--ink-2);
-  font-weight: 500;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.beside .thread-tabs {
+  height: 28px;
+  flex: 0 1 auto;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.beside .thread-tabs .rail-tab {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.beside .thread-head .icon-button,
+.beside-close {
+  width: 30px;
+  height: 30px;
 }
 
 .beside-close {
   position: absolute;
   z-index: 4;
-  top: 59px;
+  top: 7px;
   left: 8px;
+}
+
+/* The names need room: on a narrow thread only the tab on show keeps its own. */
+@container beside (width < 760px) {
+  .thread-tabs .rail-tab:not(.rail-tab-on) .rail-tab-name {
+    display: none;
+  }
+}
+
+/* A phone's bar has two lines of text. */
+@media (width <= 760px) {
+  .thread-head {
+    height: 56px;
+  }
+}
+
+/*
+ * Beside the project chat, the side panel's bar stays over the thread that has the panel's place. It
+ * is a part of the chat's bar, so one line goes across both. The thread's own bar is under it, slimmer.
+ */
+@media (min-width: 1100px) and (hover: hover) {
+  /* The bar is placed in the sheet, over the other side. */
+  .sheet-split > .thread:has(.panel-head) {
+    position: static;
+  }
+
+  .sheet-split .panel-head {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    right: 0;
+    display: flex;
+    width: max(360px, min(var(--beside-size, 50%), 100% - 360px));
+    height: var(--bar-height);
+    border-bottom: 1px solid var(--bar-line);
+    margin: 0;
+  }
+
+  .sheet-split:has(.panel-head) .beside {
+    padding-top: var(--bar-height);
+  }
+
+  .sheet-split:has(.panel-head) .beside .thread-head {
+    height: 38px;
+  }
+
+  .sheet-split:has(.panel-head) .beside-close {
+    top: calc(var(--bar-height) + 4px);
+  }
 }
 
 /*
