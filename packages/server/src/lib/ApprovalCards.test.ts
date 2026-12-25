@@ -2,7 +2,14 @@ import type { Review } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import type * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { cardOf, hostsCard, type Merge, mergeCard, settingsCard } from "./ApprovalCards.ts";
+import {
+  cardOf,
+  deploysCard,
+  hostsCard,
+  type Merge,
+  mergeCard,
+  settingsCard,
+} from "./ApprovalCards.ts";
 
 const card = (tool: string, input: Schema.Json, stopped = false) =>
   cardOf({ tool, input: JSON.stringify(input), stopped, page: false });
@@ -96,6 +103,15 @@ it("asks about what a change of the environment does, and why", () => {
     "Allow a.dev",
     "MODE",
   ]);
+});
+
+it("names the account and the cost before a project deploys", () => {
+  const on = deploysCard(true, "Acme", "People can open the app.");
+
+  expect(on).toMatchObject({ question: "Let this project deploy to “Acme”?", always: null });
+  expect(on.once.says).toContain("bill");
+  expect(on.facts[0]?.text).toBe("People can open the app.");
+  expect(deploysCard(false, null, "Why").once.says).toContain("What is live stays live");
 });
 
 const SHA = "4815883f05ad6bce69cdda4d5e29b8bcc5fd736e";

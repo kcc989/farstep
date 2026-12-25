@@ -161,6 +161,7 @@ import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Inbox from "./lib/Inbox.ts";
+import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
@@ -1158,6 +1159,35 @@ export default class Api extends Cloudflare.Worker<Api>()(
         ),
       );
 
+    /** How a repository deploys, read from its default branch. */
+    const deployHowOf = (project: Pick<ProjectInfo, "id" | "orchestratorId">, repo: Repository) =>
+      Effect.gen(function* () {
+        const [paths] = yield* pathsIn({ ...project, repositories: [repo] });
+
+        if (paths === undefined) return "unknown" as const;
+
+        const store = yield* storeOf(project.id, repo);
+
+        const read = (path: string) =>
+          !paths.includes(path)
+            ? Effect.succeed(null)
+            : repositoryHost(repo) === "github"
+              ? threads.getByName(project.orchestratorId).textOf(repo, path)
+              : CodeRepo.textOf(codeRepos, store, repo.defaultBranch, path);
+
+        const texts = yield* Effect.forEach(
+          Checks.PLAN_FILES,
+          (path) => Effect.map(read(path), (text) => [path, text ?? undefined] as const),
+          { concurrency: 2 },
+        );
+
+        return Checks.deployHow(paths, Object.fromEntries(texts));
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("deploy files not read", cause), "unknown" as const),
+        ),
+      );
+
     /** The previews of these repositories end: the project goes, or it stops to use them. */
     const endPreviews = (projectId: string, repos: ReadonlyArray<Repository>) =>
       Effect.forEach(
@@ -1168,6 +1198,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ).pipe(Effect.catchCause((cause) => Effect.logWarning("previews not ended", cause))),
         { concurrency: 4, discard: true },
       );
+
+    /** A project's deploys or repositories changed: GitHub's merges and the previews follow. */
+    const followDeploys = (before: ProjectInfo, project: ProjectInfo) =>
+      Effect.gen(function* () {
+        yield* owner().noteGithubDeploys(
+          project.id,
+          CloudflareAccounts.githubDeploysOf(before),
+          CloudflareAccounts.githubDeploysOf(project),
+        );
+
+        yield* endPreviews(
+          project.id,
+          project.deploys !== true
+            ? before.deploys === true
+              ? before.repositories
+              : []
+            : before.repositories.filter(
+                (repo) => !project.repositories.some((item) => item.slug === repo.slug),
+              ),
+        );
+      });
 
     /** Whether a host is a preview of one of the project's changes. */
     const isOwnPreview = (projectId: string, host: string) =>
@@ -2451,8 +2502,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
           watch: (name) => stub.watchCi(name),
         };
 
+        const placeOfDeploys = Effect.flatMap(cloudflareVault, (tokens) => tokens.status).pipe(
+          Effect.map(({ account }) => ({
+            account: account?.name ?? null,
+            on: info.deploys === true,
+          })),
+        );
+
         const preview: PreviewTools.Deps = {
           now: () => Date.now(),
+          place: placeOfDeploys,
           change,
           previewOf: (repository, line) =>
             pipelineOf(info.id, repository).pipe(
@@ -2497,6 +2556,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           automationRuns: (id) => project.automationRuns(id),
           mcpEvents: (server) => project.mcpEventsOf(server),
           project: Effect.succeed(info),
+          place: placeOfDeploys,
+          setDeploys: (deploys) =>
+            Effect.gen(function* () {
+              yield* followDeploys(info, yield* project.update({ deploys }));
+            }),
           environment:
             info.environmentId === null
               ? Effect.succeed(null)
@@ -4990,22 +5054,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const project = yield* stub.update(patch);
 
               if (payload.deploys !== undefined || payload.repositories !== undefined)
-                yield* owner().noteGithubDeploys(
-                  project.id,
-                  CloudflareAccounts.githubDeploysOf(before),
-                  CloudflareAccounts.githubDeploysOf(project),
-                );
-
-              yield* endPreviews(
-                project.id,
-                project.deploys !== true
-                  ? before.deploys === true
-                    ? before.repositories
-                    : []
-                  : before.repositories.filter(
-                      (repo) => !project.repositories.some((item) => item.slug === repo.slug),
-                    ),
-              );
+                yield* followDeploys(before, project);
 
               if (payload.name !== undefined)
                 yield* owner().renameProject(project.id, project.name);
@@ -5552,6 +5601,74 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap(({ stub }) => stub.list()),
               asApiError,
             ),
+
+          ListDeployPlans: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
+              const helpers = yield* stub.deployHelpers();
+
+              return yield* Effect.forEach(
+                project.repositories,
+                (repo) =>
+                  Effect.gen(function* () {
+                    const helperId = helpers[repo.slug] ?? null;
+
+                    if (repositoryHost(repo) === "github" && !isOnGitHub(repo))
+                      return { repository: repo.slug, how: "elsewhere" as const, helperId };
+
+                    return {
+                      repository: repo.slug,
+                      how: yield* deployHowOf(project, repo),
+                      helperId,
+                    };
+                  }),
+                { concurrency: 4 },
+              );
+            }).pipe(asApiError),
+
+          StartDeployHelp: (payload) =>
+            Effect.gen(function* () {
+              const { project, repo, stub } = yield* pipelineOf(
+                payload.projectId,
+                payload.repository,
+              );
+
+              const home = projects.getByName(project.id);
+              const known = (yield* home.deployHelpers())[repo.slug];
+
+              if (known !== undefined) return { threadId: known };
+
+              const last = (yield* stub.list()).find(
+                (item) => item.branch === repo.defaultBranch && Checks.deployed(item) !== null,
+              );
+
+              const at = last?.steps.findIndex((step) => step.state === "failure") ?? -1;
+
+              const failed =
+                last === undefined || Checks.deployed(last) !== false
+                  ? null
+                  : {
+                      pipeline: last,
+                      output:
+                        at === -1
+                          ? ""
+                          : (yield* stub.log(last.id, at)).text.slice(-Lifecycle.OUTPUT_LIMIT),
+                    };
+
+              // With nothing to deploy, the last deploy failed for just that.
+              const about =
+                failed !== null && (yield* deployHowOf(project, repo)) !== "none" ? failed : null;
+
+              return {
+                threadId: yield* home.startDeployHelp(
+                  repo.slug,
+                  Lifecycle.helpTitle(repo.slug, about !== null),
+                  Lifecycle.helpTask(repo.slug, about),
+                  yield* teamAuthor,
+                ),
+              };
+            }).pipe(asApiError),
 
           GetPreview: (payload) =>
             Effect.gen(function* () {

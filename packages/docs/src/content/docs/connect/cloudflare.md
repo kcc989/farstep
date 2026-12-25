@@ -22,17 +22,21 @@ The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can 
 
 ## Turn on deploys for a project
 
-Open **Project settings > Deploys** and choose **On**. The project can now use the account. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+Open **Project settings > Deploys**, in the browser or the Mac app, and press **Use** with the name of your account. The project can now use the account that is connected already: you do not need a new token. If no account is connected, an admin can connect it on the same page. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+
+An agent that needs a preview can also ask you to turn deploys on: it sends you a card in the chat. Agents cannot connect an account.
 
 By default, each merge to the default branch runs the checks and then deploys. To choose other events, or to deploy only when you press **Deploy**, write the [actions](/agents/checks/) of the repository.
 
-The page shows the last deploy of each repository and its live address. Press **Logs** to see each step.
+The page shows the last deploy of each repository and its live address. In the browser, press **Logs** to see each step. In the Mac app, press **Details** when a deploy failed.
 
 ## What a deploy runs
 
 - If the repository has [`.farstep/ci.ts`](/agents/checks/), its actions.
 - If not, the `deploy` script in `package.json`.
 - If there is no such script, Wrangler, when there is a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` file, or `cf` when there is a `cloudflare.config.ts`
+
+If the repository has none of these, press **Set it up with an agent** on the Deploys page. An agent then prepares the repository in a thread and makes a change that you can review. When a deploy fails, **Correct it with an agent** does the same with the error.
 
 With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 

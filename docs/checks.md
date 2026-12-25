@@ -129,7 +129,9 @@ requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 
-Then turn deploys on in Project settings > Deploys. That only says that the project may use
+Then let the project use that account in Project settings > Deploys, in the web app or the Mac
+app. With no account yet, the page has the steps: connect one (an admin, on the same page), then
+**Use** it for this project, then deploy. Turning deploys on only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
 the default branch. For a change it deploys a preview.
 
@@ -138,6 +140,17 @@ the checks: the `deploy` script of `package.json`, or else `npx wrangler deploy`
 has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`, or `cf deploy` when it has
 `cloudflare.config.ts`. A Deploy pressed by hand fails and
 says what to add when there is neither.
+
+`ListDeployPlans` reads from the default branch which of these a repository has
+(`deployHow`), so the page says it before the first deploy. When there is none, **Set it up with
+an agent** takes the place of Deploy; when the last deploy failed, **Correct it with an agent**
+is beside it. Both start a thread (`StartDeployHelp`, its task is `helpTask` in `Lifecycle.ts`), one
+for each repository at a time. The merge of its change deploys.
+
+An agent that finds no preview learns what is missing: the account, or only the project's
+setting (`missingOf` in `PreviewTools.ts`). For the setting it can ask with
+`settings_update` and `deploys: true`, and the owner answers a card. Only a person connects an
+account.
 
 The page shows how the last deploy went and where the project is live: the
 workers.dev, pages.dev and custom addresses are read from what the deploy command
@@ -239,7 +252,8 @@ give the pipelines and logs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
 - A failed check does not block a person's Merge. It does stop the merge queue.
-- The Mac app has no Checks or Deploys page, and does not show previews.
+- The Mac app has no Checks page, and does not show previews or their test keys. Its Deploys page
+  shows the end of a failed step under **Details**.
 
 ## Change the SDK's version
 

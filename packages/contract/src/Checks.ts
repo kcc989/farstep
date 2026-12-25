@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { ThreadId } from "./Ids.ts";
 
 /**
  * Checks and deploys for repositories stored in Farstep. A **pipeline** is one
@@ -124,6 +125,20 @@ export const DEPLOY_ACTION: Action = { name: "deploy", on: ["merge"] };
 
 /** Asks a pipeline of a change for the preview alone: another CI runs the checks. */
 export const PREVIEW_ONLY = "preview";
+
+/**
+ * How a repository deploys, read from the files of its default branch, so that a person sees
+ * before the first deploy whether there is one. `none`: nothing says how. `elsewhere`: its Git
+ * host runs its actions, not Farstep. `unknown`: the files could not be read, or there are none yet.
+ */
+export const DeployPlan = Schema.Struct({
+  repository: Schema.String,
+  how: Schema.Literals(["actions", "script", "wrangler", "cf", "none", "elsewhere", "unknown"]),
+  /** The open thread that sets up or corrects its deploy, when a person asked for one. */
+  helperId: Schema.NullOr(ThreadId),
+});
+
+export type DeployPlan = typeof DeployPlan.Type;
 
 export const Pipeline = Schema.Struct({
   id: Schema.String,

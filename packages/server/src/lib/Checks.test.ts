@@ -4,7 +4,9 @@ import { compile } from "../ci/CiFile.ts";
 import { accountFor, previewOf, uploadedWorker, wantsToken } from "./CloudflareAccount.ts";
 import {
   defaultSteps,
+  deployed,
   deployedTo,
+  deployHow,
   endState,
   endStep,
   previewOf as previewState,
@@ -29,6 +31,21 @@ describe("steps", () => {
     expect(steps?.checks).toEqual([{ name: "lint", command: "bun run lint" }]);
     expect(defaultSteps('{"scripts":{"dev":"vite"}}', null)).toBeNull();
     expect(defaultSteps("not json", null)).toBeNull();
+  });
+
+  it("knows how a repository deploys before the first deploy", () => {
+    const ci = ".farstep/ci.ts";
+    const script = '{"scripts":{"deploy":"wrangler deploy"}}';
+
+    expect(deployHow([ci, "wrangler.toml"], { [ci]: "{ deploy: true }" })).toBe("actions");
+    expect(deployHow([ci, "wrangler.toml"], { [ci]: "{ deploy: { on: 'merge' } }" })).toBe("none");
+    expect(deployHow([ci], {})).toBe("unknown");
+    expect(deployHow(["package.json", "wrangler.toml"], { "package.json": script })).toBe("script");
+    expect(deployHow(["package.json", "wrangler.jsonc"], { "package.json": "{}" })).toBe(
+      "wrangler",
+    );
+    expect(deployHow(["cloudflare.config.ts"], {})).toBe("cf");
+    expect(deployHow(["src/wrangler.toml", "README.md"], {})).toBe("none");
   });
 
   it("puts values in front of the command, and the token's placeholder only in a deploy", () => {
@@ -104,6 +121,10 @@ describe("a pipeline as it runs", () => {
       ],
     });
     expect(summaryOf({ ...pipeline, state: "success", steps: [] }).state).toBe("none");
+
+    // Checks that failed are no failed deploy, but a Deploy that never got to its step is one.
+    expect(deployed(pipeline)).toBeNull();
+    expect(deployed({ ...pipeline, action: "deploy" })).toBe(false);
   });
 });
 

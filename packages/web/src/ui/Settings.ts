@@ -4,7 +4,7 @@ import { icon } from "./Icons.ts";
 
 /** The building blocks of the settings window: flat rows with a line between them. */
 
-type Children<Msg, R> = ReadonlyArray<View.Input<Msg, R>>;
+export type Children<Msg, R> = ReadonlyArray<View.Input<Msg, R>>;
 
 /** A heading and the rows under it. */
 export const settingsSection = <Msg, R = never>(

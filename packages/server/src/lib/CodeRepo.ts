@@ -314,6 +314,21 @@ export const pathsOf = (client: Client, name: string, branch: string) =>
     Effect.catch(() => Effect.succeed(null)),
   );
 
+/** The text of a file on a branch; null when it is not there or cannot be read. */
+export const textOf = (client: Client, name: string, branch: string, path: string) =>
+  find(client, name).pipe(
+    Effect.flatMap((repo) =>
+      repo === null
+        ? Effect.succeed(null)
+        : Effect.tryPromise({
+            try: async () =>
+              (await (await repo.raw.readFile({ ref: branch, path }))?.text()) ?? null,
+            catch: failed(`read ${path} of ${name}`),
+          }),
+    ),
+    Effect.catch(() => Effect.succeed(null)),
+  );
+
 const FORK_POLLS = 40;
 
 /**
