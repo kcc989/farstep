@@ -49,6 +49,15 @@ it("gives no plan to a risky change, a large one, or one with nothing to run", (
   );
 });
 
+const taken = (claim: CheckPlan.Claim, ...files: ReadonlyArray<string>) =>
+  CheckPlan.planProblem({ claims: [claim] }, files);
+
+it("asks for no claim about a test, also when its name is like the name of a page", () => {
+  expect(taken(COUNT, "src/rows.ts", "src/rows.test.tsx")).toBeNull();
+  expect(taken(COLOR, "src/list.css", "src/List.test.tsx")).toBeNull();
+  expect(taken(COUNT, "src/rows.ts", "src/Rows.tsx")).toContain("src/Rows.tsx");
+});
+
 it("takes a plan only when each file has a claim and each claim a check that can show it", () => {
   expect(problem(COLOR, COUNT)).toBeNull();
   expect(problem(COLOR)).toContain("src/rows.ts");

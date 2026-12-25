@@ -139,7 +139,7 @@ export const planProblem = (
   if (loose.length > 0)
     return `These changed files belong to no claim: ${loose.join(", ")}. Say what must be true because of them, and name each one in "files".`;
 
-  const page = files.find(
+  const page = shown(files).find(
     (file) =>
       Acceptance.isPage(file) &&
       !claims.some((item) => item.kind !== "rule" && item.files.includes(file)),
