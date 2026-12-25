@@ -47,6 +47,8 @@ const FLOWS = {
   inbox: { scene: "home", shows: "Later · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
+  // The thread is open beside the list already, farther up: the button goes to the question.
+  "inbox-command": { scene: "home", shows: "Allow commands like this", size: "1440x1000" },
   // The thread is open beside the list already, and changed two repositories.
   "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
@@ -77,7 +79,7 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
-  "review-agents": { scene: "review-agents", shows: "Review agents" },
+  "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {

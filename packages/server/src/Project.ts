@@ -10,6 +10,7 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
   offerFor,
+  offerOfOtherVendor,
   offersOf,
 } from "@farstep/contract/Credential";
 import {
@@ -156,12 +157,15 @@ interface Reader {
   readonly role: string;
   /** The owner's choice for it; null: none. */
   readonly model: ModelChoice | null;
+  /** With no choice: a model from another vendor than the one that made the change. */
+  readonly otherVendor: boolean;
   readonly target: ReviewAgents.Target;
 }
 
 const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   role: ReviewAgents.role(agent),
   model: agent.model,
+  otherVendor: agent.otherVendor === true,
   target,
 });
 
@@ -1792,13 +1796,29 @@ This project is shared, so it has no general memory: use only the project scope,
 
       /* ---------- review agents ---------- */
 
+      /**
+       * A model from another vendor than the one that a thread runs on now. A project with no
+       * such model still gets its review, on the model that it would have had.
+       */
+      const modelOfOther = (threadId: ThreadId, standard: ModelChoice | null) =>
+        Effect.gen(function* () {
+          const author = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+          const { listed } = yield* modelsNow;
+          const own = author?.model ?? standard ?? listed[0]?.choice;
+
+          return own === undefined
+            ? standard
+            : (offerOfOtherVendor(listed, own.model)?.choice ?? standard);
+        });
+
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = ({ role, model, target }: Reader) =>
+      const reviewContextNow = ({ role, model, otherVendor, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen = model ?? standard;
+          const chosen =
+            model ?? (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1886,7 +1906,7 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: [...shots],
             }),
           ),
-        taskOf: (id) => threads.getByName(id).firstUserText(),
+        askedOf: (id) => threads.getByName(id).requests(),
         filesOf,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
@@ -2205,6 +2225,9 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       let pullsLookedAt = 0;
+
+      /** The approvals whose thread was asked if they still hold it. */
+      const looked = new Set<string>();
 
       /** Something happened in this project: what Farstep itself does then, and the automations. */
       const emit = (
@@ -3194,6 +3217,16 @@ This project is shared, so it has no general memory: use only the project scope,
             const { held, queue, records } = yield* merges.state;
             const parts = { held, queue, records };
             const shown = new Set(Inbox.reviewed(all, parts).map((thread) => thread.id));
+
+            // A question that a finished thread left behind. The next list has the news.
+            for (const { ask, id, report, state } of all) {
+              if (state !== "WaitingOnYou" || ask?.kind !== "approval") continue;
+
+              if (report?.outcome !== "done" || looked.has(ask.id)) continue;
+
+              looked.add(ask.id);
+              yield* kv.state.waitUntil(threads.getByName(id).closeLeftOver().pipe(Effect.ignore));
+            }
 
             return {
               threads: all.filter(

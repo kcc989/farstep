@@ -696,6 +696,8 @@ pub struct ThreadSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
 }
 
@@ -767,6 +769,8 @@ pub struct InboxItem {
     pub asks: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merges: Option<String>,
     #[serde(default)]
@@ -1083,6 +1087,8 @@ pub enum Entry {
         decision: EntryApprovalDoneDecision,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        withdrawn: Option<bool>,
     },
     #[serde(rename = "McpApp")]
     McpApp {
@@ -2204,6 +2210,8 @@ pub struct ReviewAgent {
     pub paths: Vec<String>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
+    #[serde(rename = "otherVendor", default, skip_serializing_if = "Option::is_none")]
+    pub other_vendor: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

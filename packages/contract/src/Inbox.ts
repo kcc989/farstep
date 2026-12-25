@@ -72,6 +72,8 @@ export const InboxItem = Schema.Struct({
   asks: Schema.optionalKey(Schema.String),
   /** The words of the button that opens it, by what the person finds there. */
   opens: Schema.optionalKey(Schema.String),
+  /** "Try again" is an answer here: the last turn of the thread failed. */
+  retry: Schema.optionalKey(Schema.Boolean),
   /** The words of the button that merges `change`. */
   merges: Schema.optionalKey(Schema.String),
   /** What a yes changes, for a suggestion that asks. It shows in full beside the button. */

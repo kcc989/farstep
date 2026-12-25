@@ -1076,6 +1076,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn that ended with an error, by its request. */
       let faulted: string | null = null;
 
+      /** The turn whose agent heard that its questions are still open. */
+      let askedAbout: string | null = null;
+
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
 
@@ -1455,19 +1458,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(Entry.cases.StateChanged.make({ id: "", at: 0, state: next }));
           }
 
-          return yield* changeSummary(({ ask: _asked, doing: _did, reminder, ...summary }) => {
-            // A thread that starts to need the person comes back early.
-            const over = next === "Resolved" || (next === "WaitingOnYou" && summary.state !== next);
+          return yield* changeSummary(
+            ({ ask: _asked, doing: _did, retry: _again, reminder, ...summary }) => {
+              // A thread that starts to need the person comes back early.
+              const over =
+                next === "Resolved" || (next === "WaitingOnYou" && summary.state !== next);
 
-            const now = {
-              ...(reminder === undefined || over ? summary : { ...summary, reminder }),
-              state: next,
-              waitingReason,
-              reauthUrl,
-            };
+              const now = {
+                ...(reminder === undefined || over ? summary : { ...summary, reminder }),
+                state: next,
+                waitingReason,
+                reauthUrl,
+              };
 
-            return ask === null ? now : { ...now, ask };
-          });
+              return ask === null ? now : { ...now, ask };
+            },
+          );
         });
 
       const entriesAfter = (after: number, limit = 500) =>
@@ -3312,6 +3318,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
+          // The agent went on without these calls, and said so with its own report.
+          if (submitted?.outcome === "done") yield* approvals.withdraw(() => true);
+
           yield* setState(
             stateOfReport(report, changes),
             limited?.requestId === turn.requestId ? limited.reason : Report.waitingReasonOf(report),
@@ -3958,6 +3967,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           .schedule("unused", { after, payload: since, progress: Date.now() })
           .pipe(Effect.ignore);
 
+      /** The oldest open question holds a thread with no work left. False: there is none. */
+      const waitWithQuestion = Effect.gen(function* () {
+        const input = (yield* McpThread.openInputs(kv))[0];
+        const approval = (yield* approvals.open)[0];
+        const question = (yield* selfWake.questions)[0];
+
+        if (approval !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            (approval.card?.question ?? "A tool call is waiting for your approval.").slice(0, 300),
+            null,
+            Asks.ofApproval(approval),
+          );
+        else if (input !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            "An MCP server needs your input to finish a tool call.",
+            null,
+            Asks.ofInput(input),
+          );
+        else if (question !== undefined)
+          yield* setState(
+            "WaitingOnYou",
+            question.question.slice(0, 300),
+            null,
+            Asks.ofQuestion(question),
+          );
+        else return false;
+
+        return true;
+      });
+
       const driveOnce = Effect.gen(function* () {
         const current = yield* meta;
 
@@ -4225,36 +4266,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
             yield* current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch;
 
-          const input = (yield* McpThread.openInputs(kv))[0];
-          const approval = (yield* approvals.open)[0];
-          const question = (yield* selfWake.questions)[0];
           const now = yield* meta;
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
 
-          if (approval !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              (approval.card?.question ?? "A tool call is waiting for your approval.").slice(
-                0,
-                300,
-              ),
-              null,
-              Asks.ofApproval(approval),
-            );
-          } else if (input !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              "An MCP server needs your input to finish a tool call.",
-              null,
-              Asks.ofInput(input),
-            );
-          } else if (question !== undefined && idle) {
-            yield* setState(
-              "WaitingOnYou",
-              question.question.slice(0, 300),
-              null,
-              Asks.ofQuestion(question),
-            );
+          if (idle && (yield* waitWithQuestion)) return ended;
+
+          if (
+            idle &&
+            now.failedTurn !== undefined &&
+            now.summary.state === "WaitingOnYou" &&
+            now.summary.reauthUrl === null &&
+            // At a usage limit the same turn fails again.
+            limited?.requestId !== turn.requestId
+          ) {
+            yield* changeSummary((summary) => ({ ...summary, retry: true }));
           }
         }
 
@@ -5845,6 +5870,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
+            if (report.outcome === "done" && askedAbout !== turn.requestId) {
+              const open = yield* approvals.leftOver;
+
+              if (open.length > 0) {
+                askedAbout = turn.requestId;
+
+                return Approvals.stillAsks(
+                  open.map(({ card, tool }) => card?.question ?? `May the agent use ${tool}?`),
+                );
+              }
+            }
+
             // Only work that is new has a summary: "Merge it" needs no page.
             if (
               !wantsPage ||
@@ -6087,6 +6124,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* saveMeta({ ...current, controls: next });
 
             return next;
+          }),
+
+        /**
+         * Close the questions that a finished piece of work left behind, from before Farstep did
+         * so at the end of the turn. Only when the agent reported after it asked.
+         */
+        closeLeftOver: () =>
+          Effect.gen(function* () {
+            const { queue, seq, summary, turn } = yield* meta;
+
+            if (
+              turn !== null ||
+              queue.length > 0 ||
+              summary.state !== "WaitingOnYou" ||
+              summary.report?.outcome !== "done"
+            )
+              return;
+
+            const before = Report.askedBefore(yield* entriesUpTo(seq));
+            const closed = yield* approvals.withdraw(({ approvalId }) => before.has(approvalId));
+
+            // Another question can still hold it.
+            if (closed > 0 && !(yield* waitWithQuestion))
+              yield* settleBack(summary.report, changesOf(summary));
           }),
 
         /** The owner answered a tool approval. */
@@ -7103,6 +7164,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
 
             return MergeWords.heardIn(entries, tool, input);
+          }),
+
+        /** What this thread was asked to do, for the agents that review its change. */
+        requests: (): Effect.Effect<ReviewAgents.Asked, never, RuntimeContext> =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const first = (yield* entriesAfter(0, 20)).find(Entry.guards.User);
+            const from = Math.max(0, seq - READ_PAGE * READ_PAGES);
+            const entries = yield* entriesBetween(from, seq);
+
+            return {
+              task: first?.text ?? null,
+              later: ReviewAgents.laterRequests(entries, first?.id),
+            };
           }),
 
         /** What people wrote to this thread since this time, also what no agent read yet. */
