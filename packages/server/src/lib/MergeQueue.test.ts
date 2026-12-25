@@ -505,6 +505,65 @@ it("does not wait for a review after a yes, but stops for what it found", async 
   expect(flow.stopped).toEqual([]);
 });
 
+it("waits for the reviews when a person chose that, and merges when they pass", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+  const byPerson = MergeAllowed.cases.Person.make({ by: null });
+
+  flow.review(true);
+  await flow.finish("a", "h1");
+  await run(flow.queue.queue(id, null, byPerson, true));
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(0);
+  expect((await flow.state()).queue[0]?.note).toBe("Merges when its review passes");
+  expect(await run(flow.queue.afterReviewsSince(id, "notes"))).toBe(flow.now());
+
+  flow.review(false);
+  await run(flow.queue.reviewEnded(id));
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)?.ticket).toMatchObject({ head: "h1", direct: true, asIs: false });
+});
+
+it("does not merge what a person wanted verified when a review finds a problem", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+  const byPerson = MergeAllowed.cases.Person.make({ by: null });
+
+  flow.review(true);
+  await flow.finish("a", "h1");
+  await run(flow.queue.queue(id, null, byPerson, true));
+
+  // The agent repairs it. The new work waits for its review too.
+  flow.find("It deletes all notes.");
+  await run(flow.queue.advance);
+  expect((await flow.state()).queue[0]?.note).toBe("Its thread fixes what a review found");
+  flow.find(null);
+  await flow.finish("a", "h2");
+  expect(flow.tickets).toHaveLength(0);
+
+  // The review ends with a problem that the agent does not repair: the person hears of it.
+  flow.review(false);
+  flow.find("It deletes all notes.");
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(0);
+  expect((await flow.state()).held[0]?.reason).toBe("It deletes all notes.");
+  expect(flow.stopped).toEqual(["a"]);
+});
+
+it("ends the wait for the reviews when the person presses Merge now", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+
+  flow.review(true);
+  await flow.finish("a", "h1");
+  await run(flow.queue.queue(id, null, MergeAllowed.cases.Person.make({ by: null }), true));
+  await run(flow.queue.advance);
+  await flow.press("a");
+  expect(await run(flow.queue.afterReviewsSince(id, "notes"))).toBeNull();
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(1);
+});
+
 it("stops an approved merge when the agent does not repair what a review found", async () => {
   const flow = project();
 

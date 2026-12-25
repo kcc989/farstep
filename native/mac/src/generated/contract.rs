@@ -1417,6 +1417,8 @@ pub struct Merges {
     pub queue: Vec<QueuedMerge>,
     pub held: Vec<HeldMerge>,
     pub records: Vec<MergeRecord>,
+    #[serde(rename = "canWait", default, skip_serializing_if = "Option::is_none")]
+    pub can_wait: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1444,6 +1446,8 @@ pub struct QueueMergePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub on: bool,
+    #[serde(rename = "afterReviews", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub after_reviews: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2435,6 +2439,13 @@ pub struct SaveExplainSettingsPayload {
     #[serde(rename = "projectId")]
     pub project_id: String,
     pub settings: ExplainSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetAutoFixPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5800,8 +5811,6 @@ impl Rpc for SaveExplainSettings {
     type Payload = SaveExplainSettingsPayload;
     type Success = ExplainSettings;
 }
-
-pub type SetAutoFixPayload = QueueMergePayload;
 
 /// The `SetAutoFix` RPC.
 pub struct SetAutoFix;

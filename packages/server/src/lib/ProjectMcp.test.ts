@@ -142,7 +142,8 @@ const RUNNING: Review = {
 };
 
 const setup = (
-  caller: Caller,
+  /** `afterReviews`: when the owner chose to merge after the reviews. */
+  caller: Caller & { readonly afterReviews?: number },
   off = false,
   words: string | null = null,
   problem = "The merge rule asks each time.",
@@ -218,6 +219,7 @@ const setup = (
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
+    mergeAfterReviews: () => Effect.succeed(caller.afterReviews ?? null),
     goalAsks: () => Effect.succeed(false),
     queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
@@ -668,6 +670,25 @@ it("merges with no card when the owner asked for it in words", async () => {
 
   expect(stopped.text).toContain("out of the merge queue");
   expect(landed).toHaveLength(1);
+});
+
+it("lets a merge wait for its reviews until the owner asks for it at once", async () => {
+  const caller = { threadId: "thr_a", kind: "worker", afterReviews: 5 } as const;
+  const queued = `thr_pr acme/app ${SHA}`;
+
+  const quiet = setup(caller);
+
+  quiet.landed.push(queued);
+  expect((await quiet.call("change_merge", { change: "thr_pr" })).text).toContain(
+    "Merge when verified",
+  );
+  expect([quiet.approvals.length, quiet.landed.length]).toEqual([0, 1]);
+
+  const asked = setup(caller, false, "merge it now");
+
+  asked.landed.push(queued);
+  await asked.call("change_merge", { change: "thr_pr" });
+  expect(asked.landed).toEqual([queued, queued]);
 });
 
 it("asks which change is meant when a thread has several", async () => {
