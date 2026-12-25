@@ -1,20 +1,19 @@
-//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories,
-//! and the orchestrator's and the threads' model and effort.
+//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories and model,
+//! then what a person said in the chat that still holds.
 
 use rune::{El, Tx, col, row, text_input};
 
-use super::controls::{EFFORTS, effort_id};
+use super::flat;
 use super::look::look_button;
 use super::parts::{
     icon, label, list_box, model_field_options, quiet_button, save_actions, setting_head, window_head, window_page,
 };
 use super::repos::{add_button, repo_picker};
-use crate::app::{Role, RoleModel, State, effort_label, efforts_of, model_name, save_project, saved_role};
+use crate::app::{State, model_name, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::Layer;
-use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
@@ -46,11 +45,16 @@ pub fn view(s: &State, p: &Palette) -> El {
         project.name != s.project_name.text
             || project.instructions != s.project_instructions.text
             || project.repositories != s.project_repos
-            || saved_role(project, Role::Orchestrator) != s.project_orchestrator
-            || saved_role(project, Role::Thread) != s.project_thread
+            || project.model != s.project_model
     });
     let actions = save_actions(s, p, changed, save_project);
-    let head = window_head(p, "General", "For anything else, ask in the project chat.", Some(actions));
+    let head = window_head(
+        p,
+        "General",
+        "Say anything else in the project chat, such as “review each change for security” or “update the dependencies \
+         every Monday”.",
+        Some(actions),
+    );
 
     let look = s.data.project.as_ref().map(|project| {
         let id = project.id.clone();
@@ -124,131 +128,40 @@ pub fn view(s: &State, p: &Palette) -> El {
             list_box(p, repo_rows)
         });
 
-    let models = col()
-        .w_full()
-        .gap(12.0)
-        .child(setting_head(p, "Models", "You can pick another model in any thread."))
-        .child(role_setting(s, p, Role::Orchestrator))
-        .child(role_setting(s, p, Role::Thread));
-
-    let mut parts = vec![name_field, instructions, repositories, models];
+    let mut parts = vec![name_field, instructions, repositories, model_setting(s, p)];
     parts.extend(super::merging::setting(s, p));
+    parts.extend(super::in_force::parts(s, p));
     window_page(head, parts)
 }
 
-fn role_of(s: &State, role: Role) -> &RoleModel {
-    match role {
-        Role::Orchestrator => &s.project_orchestrator,
-        Role::Thread => &s.project_thread,
-    }
-}
-
-fn role_mut(s: &mut State, role: Role) -> &mut RoleModel {
-    match role {
-        Role::Orchestrator => &mut s.project_orchestrator,
-        Role::Thread => &mut s.project_thread,
-    }
-}
-
-/// The keys of a role's two menus.
-fn role_keys(role: Role) -> (&'static str, &'static str) {
-    match role {
-        Role::Orchestrator => ("orchestrator-model", "orchestrator-effort"),
-        Role::Thread => ("thread-model", "thread-effort"),
-    }
-}
-
-/// One role, its model and its effort on one line (`roleSetting`).
-fn role_setting(s: &State, p: &Palette, role: Role) -> El {
-    let title = match role {
-        Role::Orchestrator => "Project chat",
-        Role::Thread => "Threads",
-    };
-    let (model_key, effort_key) = role_keys(role);
-    let RoleModel { model, effort } = role_of(s, role);
-    let credential =
-        model.as_ref().and_then(|choice| s.data.credentials.iter().find(|item| item.id == choice.credential_id));
-    let efforts = efforts_of(s, model.as_ref());
-
-    let model_text = match model {
-        Some(choice) if credential.is_some() => model_name(&choice.model),
-        _ => "Choose a model".into(),
-    };
-    let effort_text = match effort {
-        _ if credential.is_some() && efforts.is_empty() => "No effort to set".to_owned(),
-        Some(effort) if !efforts.is_empty() => effort_label(*effort).to_owned(),
-        _ => default_effort(s),
-    };
-
-    let model_box = select_box(p, &model_text).key(model_key);
-    let model_box = if s.data.credentials.is_empty() {
-        model_box.opacity(0.5)
-    } else {
-        model_box.on_press(move |s: &mut State, tx: &mut Tx| pick_model(s, tx, role))
-    };
-    let effort_box = select_box(p, &effort_text).key(effort_key);
-    let effort_box = if efforts.is_empty() {
-        effort_box.opacity(0.5)
-    } else {
-        effort_box.on_press(move |s: &mut State, tx: &mut Tx| pick_effort(s, tx, role))
-    };
-    let warning = if s.data.credentials.is_empty() {
+/// One model for the project chat and for new threads (`modelSetting`).
+fn model_setting(s: &State, p: &Palette) -> El {
+    let credentials = &s.data.credentials;
+    let choice = s.project_model.as_ref();
+    let credential = choice.and_then(|choice| credentials.iter().find(|item| item.id == choice.credential_id));
+    let name = choice.filter(|_| credential.is_some()).map(|choice| model_name(&choice.model));
+    let pick = select_box(p, name.as_deref().unwrap_or("Choose a model")).key("project-model");
+    let pick = if credentials.is_empty() { pick.opacity(0.5) } else { pick.on_press(pick_model) };
+    let warning = if credentials.is_empty() {
         Some("Add a credential in Settings first.")
     } else if credential.is_some_and(|item| item.status == CredentialStatus::Failed) {
         Some("This credential needs a new sign-in.")
     } else {
         None
     };
-
-    let text = col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()))
-        .children(warning.map(|text| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())));
-    row()
+    let about = "For the project chat and new threads. You can pick another one in any chat.";
+    col()
         .w_full()
         .gap(12.0)
-        .items_center()
-        .child(text)
-        .child(row().w(220.0).min_w(0.0).child(model_box))
-        .child(row().w(170.0).min_w(0.0).child(effort_box))
+        .child(setting_head(p, "Model", about))
+        .child(row().w(320.0).child(pick))
+        .children(warning.map(|text| flat::note(p, text)))
 }
 
-/// What no effort of its own means: the level from Settings, or the model's.
-fn default_effort(s: &State) -> String {
-    match s.data.controls.as_ref().and_then(|view| view.general.effort) {
-        Some(effort) => format!("Default ({})", effort_label(effort)),
-        None => "Default effort".to_owned(),
-    }
-}
-
-fn pick_model(s: &mut State, tx: &mut Tx, role: Role) {
-    let menu = model_field_options(s, role_of(s, role).model.as_ref());
-    crate::select::open(s, tx, role_keys(role).0, menu, move |s: &mut State, picked| {
+fn pick_model(s: &mut State, tx: &mut Tx) {
+    let menu = model_field_options(s, s.project_model.as_ref());
+    crate::select::open(s, tx, "project-model", menu, |s: &mut State, picked| {
         let Some((id, model)) = picked.split_once('|') else { return };
-        let choice = ModelChoice { credential_id: id.to_owned(), model: model.to_owned() };
-        // The effort stays when the new model has it too.
-        let efforts = efforts_of(s, Some(&choice));
-        let runs = role_mut(s, role);
-        runs.effort = runs.effort.filter(|effort| efforts.contains(effort));
-        runs.model = Some(choice);
-    });
-}
-
-fn pick_effort(s: &mut State, tx: &mut Tx, role: Role) {
-    let RoleModel { model, effort } = role_of(s, role);
-    let efforts = efforts_of(s, model.as_ref());
-    let mut items = vec![("default".to_owned(), default_effort(s))];
-    // A saved level that this model lacks still shows, so the menu tells what is saved.
-    items.extend(
-        EFFORTS
-            .iter()
-            .filter(|level| efforts.contains(level) || Some(**level) == *effort)
-            .map(|level| (effort_id(*level).to_owned(), effort_label(*level).to_owned())),
-    );
-    let selected = effort.map_or("default", effort_id);
-    crate::select::open(s, tx, role_keys(role).1, Options::new(items, selected), move |s: &mut State, picked| {
-        role_mut(s, role).effort = EFFORTS.into_iter().find(|level| effort_id(*level) == picked);
+        s.project_model = Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() });
     });
 }

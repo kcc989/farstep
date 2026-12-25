@@ -1,6 +1,13 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
-import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import {
+  CredentialId,
+  EnvironmentId,
+  GoalId,
+  IssueId,
+  ProjectId,
+  ThreadId,
+} from "@farstep/contract/Ids";
 import { DEFAULT_MERGE_RULES, MergeAllowed, type MergeRules } from "@farstep/contract/Merge";
 import { type Review, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
@@ -304,6 +311,21 @@ const setup = (
         }),
       place: Effect.succeed(place),
       setDeploys: (on) => Effect.sync(() => void acts.push(`deploys ${on}`)),
+      deleteReviewAgent: (gone) => Effect.sync(() => void acts.push(`remove ${gone.id}`)),
+      modelNamed: (name) =>
+        Effect.succeed(
+          name === "opus"
+            ? { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-6" }
+            : `Not saved: no model fits "${name}".`,
+        ),
+      runNotes: Effect.succeed([
+        { repository: "acme/app", text: "bun dev", byOwner: false, updatedAt: 0 },
+      ]),
+      saveRunNotes: (repository, notes) =>
+        Effect.sync(() => void acts.push(`notes ${repository} ${notes}`)),
+      learning: Effect.succeed(true),
+      setLearning: (on) => Effect.sync(() => void acts.push(`learn ${on}`)),
+      newEnvironment: () => ENVIRONMENT,
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
       allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
@@ -689,6 +711,18 @@ it("adds variables whose values read back as they were", () => {
   expect(changed(ENVIRONMENT, { setVariables: { BOTH: `'"` } })).toContain("quotes");
 });
 
+it("removes a variable, and keeps the others with their values", () => {
+  const values = { JSON_TEXT: '{"a": "$HOME"}\nend', GONE: "1" };
+  const before = Object(changed(ENVIRONMENT, { setVariables: values }));
+  const names = parseEnv(ENVIRONMENT.envVars).vars;
+
+  expect(parseEnv(Object(changed(before, { removeVariables: ["GONE"] })).envVars).vars).toEqual([
+    ...names,
+    { name: "JSON_TEXT", value: values.JSON_TEXT },
+  ]);
+  expect(changed(before, { removeVariables: ["NONE"] })).toContain("There is no variable NONE");
+});
+
 it("asks once for all blocked hosts, and opens them only after a yes", async () => {
   const { acts, call } = setup({ threadId: "thr_a", kind: "chat" });
   const hosts = ["files.example.org", "api.example.org", "github.com"];
@@ -765,6 +799,31 @@ it("needs no card for a merge permission or a rule that the owner asked for in w
 
   expect(await unclear.call("merge_grant", { until })).toMatchObject({ isError: true });
   expect(unclear.acts).toEqual([`ask ${JSON.stringify({ until, allPaths: false })}`]);
+});
+
+it("does in words what has no form in the settings", async () => {
+  const caller = { threadId: "thr_a", kind: "orchestrator" } as const;
+  const { acts, call } = setup(caller, false, "do it");
+
+  const change = (args: Readonly<Record<string, Schema.Json>>) =>
+    call("settings_update", { ...args, reason: "You asked." });
+
+  await change({ reviewAgent: { name: "Slop", remove: true } });
+  await change({ reviewAgent: { name: "Security", model: "opus", enabled: true } });
+  await change({ runNotes: { text: "Run bun start." } });
+  await change({ learnFromThreads: false });
+
+  expect(acts).toEqual([
+    "remove slop",
+    "reviewer security true",
+    "notes acme/app Run bun start.",
+    "learn false",
+  ]);
+
+  expect((await change({ reviewAgent: { name: "Slop", model: "none" } })).text).toContain(
+    "no model",
+  );
+  expect((await change({ learnFromThreads: true })).text).toContain("on already");
 });
 
 it("ends the rule of each repository when the owner wants to be asked again", async () => {

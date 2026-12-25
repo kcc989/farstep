@@ -39,7 +39,7 @@ An agent's tools for these actions ask you each time:
 
 When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, choose another model and press **Try again**.
 
-Turn off **Go on after a usage limit** if you want to start the work again yourself. You can set it for all chats, for a project or for one chat.
+Turn off **Go on after a usage limit** if you want to start the work again yourself. It is in the tools button of a chat, for that chat.
 
 ## Farstep's own tools
 
@@ -75,11 +75,12 @@ The rules and auto mode apply to every provider. On **Antigravity**, they use th
 
 ## Where to set them
 
-| Place                                            | Applies to                       |
-| ------------------------------------------------ | -------------------------------- |
-| **Settings > Tools**                             | Every project and chat           |
-| **Project settings > Advanced > Agent controls** | One project                      |
-| The tools button in a chat                       | That chat, from the next message |
+| Place                      | Applies to                       |
+| -------------------------- | -------------------------------- |
+| **Settings > Tools**       | Every project and chat           |
+| The tools button in a chat | That chat, from the next message |
+
+If a project has rules of its own from before, **Project settings > General** shows them under **Tools**. **Use my settings** takes them away.
 
 The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**, and **Default** shows that value.
 

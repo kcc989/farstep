@@ -1,5 +1,5 @@
-//! Agent controls (`Controls.ts`): the rows on Settings, and the editor for one layer on a
-//! project's settings and in the composer's Tools pop-over. Each change saves at once; a
+//! Agent controls (`Controls.ts`): the rows on Settings, and the editor for one chat in the
+//! composer's Tools pop-over. Each change saves at once; a
 //! value set in a lower layer says where it came from, and Default hands it back.
 
 use std::collections::BTreeMap;
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
-use super::parts::{elevate, icon, label, window_head, window_page};
+use super::parts::{elevate, icon, label};
 use crate::app::{State, controls_target, effort_label, resolve_controls, save_controls};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
@@ -22,9 +22,7 @@ use crate::theme::{mono, sans};
 const KNOB: &[Shadow] =
     &[Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x000000, 0.2), inset: false }];
 
-pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
-
-const EFFORT_HINT: &str = "How long the model thinks before it answers. More effort is slower and uses more tokens.";
+const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
 const RULES: [ToolRule; 3] = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny];
 
@@ -44,7 +42,7 @@ fn rule_id(rule: ToolRule) -> &'static str {
     }
 }
 
-pub fn effort_id(effort: Effort) -> &'static str {
+fn effort_id(effort: Effort) -> &'static str {
     match effort {
         Effort::Off => "off",
         Effort::Low => "low",
@@ -52,22 +50,6 @@ pub fn effort_id(effort: Effort) -> &'static str {
         Effort::High => "high",
         Effort::Xhigh => "xhigh",
         Effort::Max => "max",
-    }
-}
-
-fn scope_label(scope: ControlsScope) -> &'static str {
-    match scope {
-        ControlsScope::General => "Settings",
-        ControlsScope::Project => "project",
-        ControlsScope::Chat => "this chat",
-    }
-}
-
-fn scope_hint(scope: ControlsScope) -> &'static str {
-    match scope {
-        ControlsScope::General => "Defaults for every project and chat. Projects and chats can change them.",
-        ControlsScope::Project => "Defaults for this project's threads. Each chat can change them.",
-        ControlsScope::Chat => "Only this chat. Changes apply from the next message.",
     }
 }
 
@@ -99,9 +81,13 @@ fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>>
 }
 
 /// `.controls-from`: "from Settings" when a lower layer set the value.
-fn from_note(p: &Palette, scope: ControlsScope, source: Option<ControlsScope>) -> Option<El> {
-    let source = source.filter(|source| *source != scope)?;
-    Some(label(format!("from {}", scope_label(source)), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+fn from_note(p: &Palette, source: Option<ControlsScope>) -> Option<El> {
+    let name = match source? {
+        ControlsScope::General => "Settings",
+        ControlsScope::Project => "project",
+        ControlsScope::Chat => return None,
+    };
+    Some(label(format!("from {name}"), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
 }
 
 /// `.controls-section-title`: small, uppercase.
@@ -113,11 +99,6 @@ fn section_head(p: &Palette, title: &str, note: Option<El>) -> El {
         .children(note)
 }
 
-/// `.controls-row-hint` as a `p`: 12px above and below.
-fn hint_line(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().my(12.0)
-}
-
 /// `.switch`: ink when on, the track when off.
 pub fn switch(p: &Palette, on: bool) -> El {
     let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
@@ -126,13 +107,12 @@ pub fn switch(p: &Palette, on: bool) -> El {
 }
 
 /// `.controls-row`: a raised line with a hairline inside.
-fn control_row(p: &Palette, compact: bool) -> El {
-    let (min_h, py, px) = if compact { (32.0, 4.0, 10.0) } else { (36.0, 6.0, 12.0) };
+fn control_row(p: &Palette) -> El {
     row()
         .w_full()
-        .min_h(min_h)
-        .py(py)
-        .px(px)
+        .min_h(32.0)
+        .py(4.0)
+        .px(10.0)
         .gap(10.0)
         .items_center()
         .radius(tokens::RADIUS_CONTROL)
@@ -140,15 +120,9 @@ fn control_row(p: &Palette, compact: bool) -> El {
         .border(1.0, p.line.c())
 }
 
-fn row_text(p: &Palette, text: &str, hint: Option<&str>, tool: bool) -> El {
+fn row_text(p: &Palette, text: &str, tool: bool) -> El {
     let style = if tool { mono(tokens::TYPE_CODE, 18.75, 500.0) } else { sans(14.0, 21.0, 500.0) };
-    col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(label(text, style, p.ink.c()).truncate())
-        .children(hint.map(|hint| label(hint, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())))
+    col().grow(1.0).flex_basis(0.0).min_w(0.0).child(label(text, style, p.ink.c()).truncate())
 }
 
 /// A `select` at 13px: the sunken box with the up-down chevron.
@@ -215,20 +189,11 @@ fn rule_patch(keys: &[&str], rule: Option<ToolRule>) -> ControlsPatch {
     patch
 }
 
-/// One row of tools: where its rule comes from, and the choice of this layer (`ruleRow`).
-fn rule_row(
-    p: &Palette,
-    view: &ControlsView,
-    scope: ControlsScope,
-    compact: bool,
-    text: &str,
-    tool: bool,
-    keys: &[&str],
-) -> El {
-    let own = layer_of(view, scope).and_then(|layer| layer_rule(layer, keys));
-    let project = view.project.as_ref().filter(|_| scope == ControlsScope::Chat);
-    let general = (scope != ControlsScope::General).then_some(&view.general);
-    let below = project.and_then(|layer| layer_rule(layer, keys)).or_else(|| layer_rule(general?, keys));
+/// One row of tools: where its rule comes from, and the choice of this chat (`ruleRow`).
+fn rule_row(p: &Palette, view: &ControlsView, text: &str, tool: bool, keys: &[&str]) -> El {
+    let own = view.chat.as_ref().and_then(|layer| layer_rule(layer, keys));
+    let project = view.project.as_ref().and_then(|layer| layer_rule(layer, keys));
+    let below = project.or_else(|| layer_rule(&view.general, keys));
     let default = below.map_or("Default".to_owned(), |rule| format!("Default ({})", rule.text()));
 
     let anchor = format!("rule-{}", keys.join("-"));
@@ -249,10 +214,31 @@ fn rule_row(
         });
     });
 
-    control_row(p, compact)
-        .child(row_text(p, text, None, tool))
-        .children(from_note(p, scope, source_of(view, |layer| layer_rule(layer, keys).is_some())))
+    control_row(p)
+        .child(row_text(p, text, tool))
+        .children(from_note(p, source_of(view, |layer| layer_rule(layer, keys).is_some())))
         .child(pick)
+}
+
+/// What a layer says besides the efforts, one short text for each choice (`controlFacts`).
+pub fn control_facts(layer: &Controls) -> Vec<String> {
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let known: Vec<&RuleRow> = RULE_GROUPS.iter().flat_map(|(_, group)| group.iter()).collect();
+    let mut facts: Vec<String> = known
+        .iter()
+        .filter_map(|(name, keys)| Some(format!("{name}: {}", layer_rule(layer, keys)?.text().to_lowercase())))
+        .collect();
+    let others =
+        layer.rules.iter().flatten().filter(|(key, _)| !known.iter().any(|(_, keys)| keys.contains(&key.as_str())));
+    facts.extend(others.map(|(key, rule)| {
+        let name = key.trim_start_matches("mcp__").replacen("__", ", ", 1);
+        format!("{name}: {}", rule_label(*rule).to_lowercase())
+    }));
+    facts.extend(layer.servers.iter().flatten().map(|(name, on)| format!("{name}: {}", on_off(*on))));
+    facts.extend(layer.skills.map(|on| format!("Skills: {}", on_off(on))));
+    facts.extend(layer.skill.iter().flatten().map(|(name, on)| format!("Skill {name}: {}", on_off(*on))));
+    facts.extend(layer.go_on.map(|on| format!("Go on after a usage limit: {}", on_off(on))));
+    facts
 }
 
 fn pick_effort(s: &mut State, tx: &mut Tx) {
@@ -297,48 +283,41 @@ fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
     }
 }
 
-/// Every control for the layer on show: `ControlsEditor`.
-pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
-    let (Some(view), Some((scope, ..))) = (s.data.controls.as_ref(), controls_target(s)) else {
+/// Every control for the chat on show: `ControlsEditor`.
+fn editor(s: &State, p: &Palette) -> El {
+    let Some(view) = &s.data.controls else {
         return label("Loading controls", sans(14.0, 21.0, 400.0), p.ink3.c());
     };
     let empty =
         Controls { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None };
-    let own = layer_of(view, scope).unwrap_or(&empty);
+    let own = view.chat.as_ref().unwrap_or(&empty);
     let effective = resolve_controls(view);
-    let general = scope == ControlsScope::General;
 
     // Effort.
     let effort_text = match own.effort {
         Some(effort) => effort_label(effort).to_owned(),
-        None => default_effort_text(view, scope),
+        None => default_effort_text(view, ControlsScope::Chat),
     };
     let effort = col()
         .w_full()
         .gap(8.0)
-        .child(section_head(p, "Effort", from_note(p, scope, source_of(view, |l| l.effort.is_some()))))
-        .child(select(p, &effort_text, None).key("controls-effort").on_press(pick_effort))
-        .children((!compact).then(|| hint_line(p, EFFORT_HINT)));
+        .child(section_head(p, "Effort", from_note(p, source_of(view, |l| l.effort.is_some()))))
+        .child(select(p, &effort_text, None).key("controls-effort").on_press(pick_effort));
 
     // Capabilities.
     let skills_on = effective.skills;
-    let skills = control_row(p, compact)
-        .child(row_text(p, "Skills", (!compact).then_some("Agents load the project's skills when a task fits."), false))
-        .children(from_note(p, scope, source_of(view, |l| l.skills.is_some())))
+    let skills = control_row(p)
+        .child(row_text(p, "Skills", false))
+        .children(from_note(p, source_of(view, |l| l.skills.is_some())))
         .child(switch(p, skills_on).key("controls-skills").on_press(move |s: &mut State| {
             let mut patch = empty_patch();
             patch.skills = Some(Some(!skills_on));
             save_controls(s, patch);
         }));
     let goes_on = effective.go_on;
-    let go_on = control_row(p, compact)
-        .child(row_text(
-            p,
-            "Go on after a usage limit",
-            (!compact).then_some("Work that a limit stopped goes on by itself when it resets."),
-            false,
-        ))
-        .children(from_note(p, scope, source_of(view, |l| l.go_on.is_some())))
+    let go_on = control_row(p)
+        .child(row_text(p, "Go on after a usage limit", false))
+        .children(from_note(p, source_of(view, |l| l.go_on.is_some())))
         .child(switch(p, goes_on).key("controls-go-on").on_press(move |s: &mut State| {
             let mut patch = empty_patch();
             patch.go_on = Some(Some(!goes_on));
@@ -346,22 +325,16 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         }));
     let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(go_on).child(skills);
 
-    let mut sections = Vec::new();
-    // A project sets effort beside each model, in General.
-    if scope != ControlsScope::Project {
-        sections.push(effort);
-    }
-    sections.push(capabilities);
+    let mut sections = vec![effort, capabilities];
 
     // One switch per project skill, under Skills.
-    let skill_names = project_skills(s, scope);
+    let skill_names = project_skills(s);
     if !skill_names.is_empty() && skills_on {
         let rows = skill_names.into_iter().map(|name| {
             let on = effective.skill.get(&name).copied().unwrap_or(true);
-            let note =
-                from_note(p, scope, source_of(view, |l| l.skill.as_ref().is_some_and(|m| m.contains_key(&name))));
+            let note = from_note(p, source_of(view, |l| l.skill.as_ref().is_some_and(|m| m.contains_key(&name))));
             let key = name.clone();
-            control_row(p, compact).child(row_text(p, &name, None, true)).children(note).child(
+            control_row(p).child(row_text(p, &name, true)).children(note).child(
                 switch(p, on).key(format!("skill-{name}")).on_press(move |s: &mut State| {
                     let mut patch = empty_patch();
                     patch.skill = one(&key, Some(!on));
@@ -373,15 +346,13 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     }
 
     // Connectors.
-    let servers: Vec<_> = if general {
-        Vec::new()
-    } else {
-        s.data
-            .project
-            .as_ref()
-            .map(|project| project.mcp.iter().filter(|c| c.status != McpConnectionStatus::Pending).collect())
-            .unwrap_or_default()
-    };
+    let servers: Vec<_> = s
+        .data
+        .project
+        .iter()
+        .flat_map(|project| &project.mcp)
+        .filter(|connection| connection.status != McpConnectionStatus::Pending)
+        .collect();
     if !servers.is_empty() {
         let mut section = col().w_full().gap(8.0).child(section_head(p, "Connectors", None));
         for server in servers {
@@ -420,10 +391,9 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
                     };
                 });
             }
-            let note =
-                from_note(p, scope, source_of(view, |l| l.servers.as_ref().is_some_and(|m| m.contains_key(&name))));
+            let note = from_note(p, source_of(view, |l| l.servers.as_ref().is_some_and(|m| m.contains_key(&name))));
             let key = name.clone();
-            let line = control_row(p, compact).child(expand).children(note).child(
+            let line = control_row(p).child(expand).children(note).child(
                 switch(p, on).key(format!("server-{name}")).on_press(move |s: &mut State| {
                     let mut patch = empty_patch();
                     patch.servers = one(&key, Some(!on));
@@ -432,9 +402,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             );
             let mut block = col().w_full().child(line);
             if expanded && on {
-                let rows = tools
-                    .iter()
-                    .map(|tool| rule_row(p, view, scope, compact, tool, true, &[&mcp_tool_key(&name, tool)]));
+                let rows = tools.iter().map(|tool| rule_row(p, view, tool, true, &[&mcp_tool_key(&name, tool)]));
                 block = block.child(col().ml(18.0).mt(6.0).gap(6.0).children(rows));
             }
             section = section.child(block);
@@ -443,49 +411,51 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     }
 
     // Built-in tools.
-    let tools = RULE_GROUPS
-        .iter()
-        .flat_map(|(_, group)| group.iter())
-        .map(|(text, keys)| rule_row(p, view, scope, compact, text, false, keys));
+    let tools =
+        RULE_GROUPS.iter().flat_map(|(_, group)| group.iter()).map(|(text, keys)| rule_row(p, view, text, false, keys));
     sections.push(col().w_full().gap(8.0).child(section_head(p, "Built-in tools", None)).children(tools));
 
     // Foot: which layer this is, or why the last change failed, and Reset.
     let notice = match &s.controls_error {
         Some(error) => label(error, sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()),
-        None => label(scope_hint(scope), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()),
+        None => label(
+            "Only this chat. Changes apply from the next message.",
+            sans(tokens::TYPE_META, 18.75, 400.0),
+            p.ink3.c(),
+        ),
     };
     let mut foot = row().w_full().gap(12.0).items_center().child(notice.shrink().wrap()).child(el().grow(1.0));
-    if !general && !layer_empty(own, scope) {
-        let (servers, rules, skill) = (keys(&own.servers), keys(&own.rules), keys(&own.skill));
+    if !layer_empty(own) {
+        let patch = cleared(own);
         foot = foot.child(
-            label("Reset to defaults", sans(14.0, 21.0, 400.0), p.signal.c()).key("controls-reset").on_press(
-                move |s: &mut State| {
-                    let patch = ControlsPatch {
-                        effort: (scope != ControlsScope::Project).then_some(None),
-                        web_search: Some(None),
-                        go_on: Some(None),
-                        skills: Some(None),
-                        skill: Some(skill.iter().map(|k| (k.clone(), None)).collect()),
-                        servers: Some(servers.iter().map(|k| (k.clone(), None)).collect()),
-                        rules: Some(rules.iter().map(|k| (k.clone(), None)).collect()),
-                    };
-                    save_controls(s, patch);
-                },
-            ),
+            label("Reset to defaults", sans(14.0, 21.0, 400.0), p.signal.c())
+                .key("controls-reset")
+                .on_press(move |s: &mut State| save_controls(s, patch.clone())),
         );
     }
     sections.push(foot);
 
-    col().w_full().max_w(680.0).gap(if compact { 14.0 } else { 18.0 }).children(sections)
+    col().w_full().max_w(680.0).gap(14.0).children(sections)
 }
 
-fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
-    map.as_ref().map(|map| map.keys().cloned().collect()).unwrap_or_default()
+/// Takes away each choice of a layer, so that the layer below holds.
+pub fn cleared(own: &Controls) -> ControlsPatch {
+    fn none<V>(map: &Option<BTreeMap<String, V>>) -> Option<BTreeMap<String, Option<V>>> {
+        Some(map.iter().flatten().map(|(key, _)| (key.clone(), None)).collect())
+    }
+    ControlsPatch {
+        effort: Some(None),
+        web_search: Some(None),
+        go_on: Some(None),
+        skills: Some(None),
+        skill: none(&own.skill),
+        servers: none(&own.servers),
+        rules: none(&own.rules),
+    }
 }
 
-/// A project's effort is not set here, so it does not count.
-fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
-    (layer.effort.is_none() || scope == ControlsScope::Project)
+fn layer_empty(layer: &Controls) -> bool {
+    layer.effort.is_none()
         && layer.web_search.is_none()
         && layer.go_on.is_none()
         && layer.skills.is_none()
@@ -494,11 +464,8 @@ fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
         && layer.rules.is_none()
 }
 
-/// The project's skill names, from its `.claude/` folder; none on Settings.
-fn project_skills(s: &State, scope: ControlsScope) -> Vec<String> {
-    if scope == ControlsScope::General {
-        return Vec::new();
-    }
+/// The project's skill names, from its `.claude/` folder.
+fn project_skills(s: &State) -> Vec<String> {
     s.data
         .customization
         .as_ref()
@@ -518,13 +485,6 @@ fn mcp_tool_key(server: &str, tool: &str) -> String {
     let server: String =
         server.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     format!("mcp__{server}__{tool}")
-}
-
-/// Project settings > Agent controls.
-pub fn view(s: &State, p: &Palette) -> El {
-    let sub =
-        "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
-    window_page(window_head(p, "Agent controls", sub, None), [editor(s, p, false)])
 }
 
 /* ---------- Settings > Tools and Models ---------- */
@@ -684,7 +644,7 @@ pub fn tools_popover(s: &State, p: &Palette) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().padding(12.0).child(head).child(editor(s, p, true)));
+        .child(col().w_full().padding(12.0).child(head).child(editor(s, p)));
     elevate(
         col().w(400.0).max_h(560.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()).clip_rounded(tokens::RADIUS_CARD),
         p.group,

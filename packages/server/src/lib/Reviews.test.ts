@@ -81,6 +81,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   const erased: Array<string> = [];
+  const ended: Array<string> = [];
+  let stopping: Effect.Effect<void, never, RuntimeContext> = Effect.void;
+  /** How often the project was asked to look at the thread's reviews. */
+  let looks = 0;
   let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
   let later: string | null = null;
@@ -121,7 +125,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
     erase: (id) => Effect.sync(() => void erased.push(id)),
-    later: () => Effect.void,
+    stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
+    later: () => Effect.sync(() => void (looks += 1)),
     retry: (_review, afterMs) => Effect.sync(() => void retries.push(afterMs)),
   });
 
@@ -183,6 +188,28 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     thread = { ...rest, state, ...more };
   };
 
+  /** The change to one repository merges. */
+  const merge = Effect.gen(function* () {
+    const previous = thread;
+
+    thread = {
+      ...thread,
+      changes: (thread.changes ?? []).map((change) =>
+        change.repository === "notes" ? { ...change, state: "merged" } : change,
+      ),
+    };
+
+    const before = looks;
+
+    yield* reviews.authorChanged(previous, thread);
+
+    return looks > before;
+  });
+
+  const whileStopping = (effect: typeof stopping) => {
+    stopping = effect;
+  };
+
   const askMore = (text: string) => {
     later = text;
   };
@@ -206,6 +233,9 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     touch,
     be,
     erased,
+    ended,
+    merge,
+    whileStopping,
     whileSending,
     askMore,
   };
@@ -415,6 +445,61 @@ it("ends the verifier's run when the author replaced the commit, and only then",
   await reader.push("a".repeat(40), "p1");
   await reader.push("b".repeat(40), "p2");
   expect(reader.sent).toHaveLength(1);
+});
+
+it("stops the verifier when its change merges, and only that one", async () => {
+  const flow = await project(VERIFIER);
+  const advance = () => run(flow.reviews.advance(author));
+
+  await flow.push("a".repeat(40), "p1", ["site"]);
+  expect(await run(flow.merge)).toBe(true);
+
+  // A stop that failed is tried again.
+  flow.whileStopping(Effect.die(new Error("down")));
+  await expect(advance()).rejects.toThrow("down");
+  flow.whileStopping(Effect.void);
+  await advance();
+  await advance();
+
+  expect(flow.ended).toEqual(["thr_reviewer1", "thr_reviewer1"]);
+
+  const stopped = { state: "failed", problem: "Stopped, because the change was merged." };
+
+  expect(await flow.list()).toMatchObject([stopped, { repository: "site", state: "running" }]);
+
+  // The end of its turn changes nothing.
+  const reviewer = summaryOf(ThreadId.make("thr_reviewer1"), "reviewer");
+
+  await run(flow.reviews.reviewerChanged({ ...reviewer, state: "Working" }));
+  await run(flow.reviews.reviewerChanged({ ...reviewer, updatedAt: 2 }));
+  expect(await flow.list()).toMatchObject([stopped, { state: "running" }]);
+});
+
+it("stops a verifier whose change merges while it starts", async () => {
+  const flow = await project(VERIFIER);
+
+  flow.whileSending(flow.merge.pipe(Effect.asVoid));
+  await flow.push("a".repeat(40), "p1");
+
+  expect(flow.ended).toEqual(["thr_reviewer1"]);
+  expect(await flow.list()).toMatchObject([{ state: "failed" }]);
+});
+
+it("lets a verifier with a result, and an agent that reads, end after the merge", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push("a".repeat(40), "p1");
+  await run(flow.reviews.submit("thr_reviewer1", { summary: "", findings: [], proof: [played()] }));
+
+  const reader = await project();
+
+  await reader.push("a".repeat(40), "p1");
+
+  for (const { merge, reviews, ended } of [flow, reader]) {
+    await run(merge);
+    await run(reviews.advance(author));
+    expect(ended).toEqual([]);
+  }
 });
 
 it("reviews each repository's change, and sends all findings at once", async () => {

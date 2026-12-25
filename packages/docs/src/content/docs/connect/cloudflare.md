@@ -22,13 +22,11 @@ The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can 
 
 ## Turn on deploys for a project
 
-Open **Project settings > Advanced > Deploys**, in the browser or the Mac app, and press **Use** with the name of your account. The project can now use the account that is connected already: you do not need a new token. If no account is connected, an admin can connect it on the same page. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+Ask in the project chat, such as "put this project live". You get a card, and **Allow** turns deploys on. The project can now use the account that is connected already: you do not need a new token. This works for code stored in Farstep and for code on [GitHub](/connect/github/). Agents cannot connect an account.
 
-An agent that needs a preview can also ask you to turn deploys on: it sends you a card in the chat. Agents cannot connect an account.
+By default, each merge to the default branch runs the checks and then deploys. To choose other events, or to deploy only when you say so, ask for it: an agent then writes the [actions](/agents/checks/) of the repository.
 
-By default, each merge to the default branch runs the checks and then deploys. To choose other events, or to deploy only when you press **Deploy**, write the [actions](/agents/checks/) of the repository.
-
-The page shows the last deploy of each repository and its live address. In the browser, press **Logs** to see each step. In the Mac app, press **Details** when a deploy failed.
+The project chat tells you the live address after a deploy, and what went wrong when one fails. To see each step in the browser, open **Project settings > General** and press **Checks** beside the repository. To stop deploys of the project, press **Turn off** under **Deploys** on the same page.
 
 ## What a deploy runs
 
@@ -36,7 +34,7 @@ The page shows the last deploy of each repository and its live address. In the b
 - If not, the `deploy` script in `package.json`.
 - If there is no such script, Wrangler, when there is a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` file, or `cf` when there is a `cloudflare.config.ts`
 
-If the repository has none of these, press **Set it up with an agent** on the Deploys page. An agent then prepares the repository in a thread and makes a change that you can review. When a deploy fails, **Correct it with an agent** does the same with the error.
+If the repository has none of these, ask in the project chat. An agent then prepares the repository in a thread and makes a change that you can review.
 
 With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 
@@ -50,7 +48,7 @@ When deploys are on, each open change also runs at an address of its own before 
 - Everyone who has the address can open it. The address is hard to guess, but it has no sign-in.
 - Containers do not work in a preview. A binding that cannot be kept apart, such as Hyperdrive, is left out.
 
-If your app needs a key, add a test key in **Project settings > Advanced > Deploys > Previews**. Choose **One test key** to give all previews the same key. Choose **OpenRouter, with a limit** to give each preview a key of its own that can spend only a few dollars. For that, paste a management key from OpenRouter.
+If your app needs a key, add a test key in **Project settings > Environment** in the browser. It is there while deploys are on. Choose **One test key** to give all previews the same key. Choose **OpenRouter, with a limit** to give each preview a key of its own that can spend only a few dollars. For that, paste a management key from OpenRouter.
 
 To add test data, look for the variable `FARSTEP_PREVIEW`. It is `true` in the deploy command and in the Worker of a preview, and it does not exist in production.
 

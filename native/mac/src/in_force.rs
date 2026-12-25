@@ -1,0 +1,201 @@
+//! What a person said in the chat that still holds in a project (`InForce.ts`): which parts differ
+//! from a new project, and the one call that ends each. Merges are in `merging.rs`; the view is
+//! `ui/in_force.rs`.
+
+use crate::app::{Data, Route, State, Update, run_job};
+use crate::cron;
+use crate::generated::contract::{
+    Automation, AutomationBy, AutomationList, ControlsScope, EmptyPayload, GetCloudflare, GetControls,
+    GetControlsPayload, GetErrorAddress, GetErrorAddressPayload, GetProject, GetProjectPayload, ListAutomations,
+    Project, ReviewAgent, ReviewAgentKind, SaveReviewAgent, SaveReviewAgentPayload, SetAutomationEnabled,
+    SetAutomationEnabledPayload, SetControls, SetControlsPayload, Trigger, UpdateProject, UpdateProjectPayload,
+};
+use crate::integrations::error_text;
+use crate::rpc::{Client, RpcError};
+
+/// The event of an app that reports its own errors, at an address that only the project has.
+const PRODUCTION_ERROR: &str = "production.error";
+
+/// The name of that address among what was copied (`State::copied`).
+pub const ADDRESS: &str = "error-address";
+
+#[derive(Default)]
+pub struct Panel {
+    pub notice: Option<String>,
+    /// A change runs: the buttons wait.
+    pub busy: bool,
+}
+
+pub enum News {
+    /// A change ended: why it failed, and what holds now.
+    Changed(Result<(), String>, Box<Data>),
+    Address(Result<String, String>),
+}
+
+/// Reads what the General page shows besides the project itself.
+pub fn load(client: &Client, project_id: &str, data: &mut Data) {
+    let payload = GetProjectPayload { project_id: project_id.to_owned() };
+    data.review_agents = crate::reviews::agents(client, project_id);
+    data.automations = client.call::<ListAutomations>(&payload).ok();
+    data.controls = client
+        .call::<GetControls>(&GetControlsPayload { project_id: Some(project_id.to_owned()), thread_id: None })
+        .ok();
+    if data.project.as_ref().is_some_and(deploys) {
+        data.cloudflare = Some(client.call::<GetCloudflare>(&EmptyPayload {}).map_err(drop));
+    }
+}
+
+/// Whether the project may use the connected Cloudflare account.
+pub fn deploys(project: &Project) -> bool {
+    project.deploys.flatten() == Some(true)
+}
+
+/// Agents that run though a new project has them off, or the Verifier when it is off.
+pub fn reviewers(agents: &[ReviewAgent]) -> impl Iterator<Item = &ReviewAgent> {
+    agents.iter().filter(|agent| agent.enabled != (agent.kind == Some(ReviewAgentKind::Verify)))
+}
+
+/// The ones that a person or an agent made, and one of Farstep's own when it is off.
+pub fn automations(list: &AutomationList) -> impl Iterator<Item = &Automation> {
+    list.automations.iter().filter(|item| item.by != AutomationBy::Farstep || !item.enabled)
+}
+
+pub fn takes_errors(item: &Automation) -> bool {
+    matches!(&item.on, Trigger::Event { event, mcp: None, .. } if event == PRODUCTION_ERROR)
+}
+
+/// What starts it (`describeTrigger`).
+fn starts(on: &Trigger, list: &AutomationList) -> String {
+    match on {
+        Trigger::Schedule { cron, time_zone } => {
+            format!("{} · {}", cron::describe(cron), time_zone.replace('_', " "))
+        }
+        Trigger::Event { mcp: Some(source), .. } => format!("{} reports {}", source.server, source.event),
+        Trigger::Event { event, r#where, mcp: None } => {
+            let name = list.events.iter().find(|kind| kind.name == *event).map_or(event.as_str(), |kind| &kind.label);
+            let filters = r#where.iter().map(|filter| format!("{}: {}", filter.fact, filter.like));
+            std::iter::once(name.to_owned()).chain(filters).collect::<Vec<_>>().join(" · ")
+        }
+    }
+}
+
+/// What starts it, and how it stands (`automationText`).
+pub fn automation_text(item: &Automation, list: &AutomationList, now: f64) -> String {
+    let next = match &item.on {
+        Trigger::Schedule { cron, time_zone } if item.enabled => {
+            cron::next_run(cron, time_zone, now).map(|at| format!("Next {}", cron::when(&at)))
+        }
+        _ => None,
+    };
+    let last = item.last_run_at.map(|at| {
+        let ago = match crate::app::ago(at.0, now) {
+            ago if ago == "now" => "just now".to_owned(),
+            ago => format!("{ago} ago"),
+        };
+        format!("Last run {}{ago}", if item.last_error.is_some() { "failed " } else { "" })
+    });
+    [Some(starts(&item.on, list)), next, last, item.problem.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Runs one change at a time, then reads what holds now. What is typed on the page stays.
+fn change(s: &mut State, job: impl FnOnce(&Client, String) -> Result<(), String> + Send + 'static) {
+    let Route::ProjectSettings(id) = s.route.clone() else { return };
+    if s.in_force.busy {
+        return;
+    }
+    s.in_force.busy = true;
+    s.in_force.notice = None;
+    run_job(s, move |client| {
+        let done = job(client, id.clone());
+        let project = client.call::<GetProject>(&GetProjectPayload { project_id: id.clone() }).ok();
+        let mut now = Data { project, ..Data::default() };
+        load(client, &id, &mut now);
+        Update::InForce(News::Changed(done, Box::new(now)))
+    });
+}
+
+fn failed(error: RpcError) -> String {
+    error_text(error, "Could not save. Try again.")
+}
+
+pub fn flip_reviewer(s: &mut State, agent: &ReviewAgent) {
+    let agent = ReviewAgent { enabled: !agent.enabled, ..agent.clone() };
+    change(s, move |client, project_id| {
+        client.call::<SaveReviewAgent>(&SaveReviewAgentPayload { project_id, agent }).map(drop).map_err(failed)
+    });
+}
+
+pub fn switch_automation(s: &mut State, automation_id: String, enabled: bool) {
+    change(s, move |client, project_id| {
+        let payload = SetAutomationEnabledPayload { project_id, automation_id, enabled };
+        client.call::<SetAutomationEnabled>(&payload).map(drop).map_err(failed)
+    });
+}
+
+pub fn end_deploys(s: &mut State) {
+    change(s, |client, project_id| {
+        let payload = UpdateProjectPayload {
+            deploys: Some(Some(false)),
+            merge_method: None,
+            project_id,
+            name: None,
+            instructions: None,
+            repositories: None,
+            environment_id: None,
+            model: None,
+            orchestrator_model: None,
+            orchestrator_effort: None,
+            thread_effort: None,
+            pinned: None,
+            icon: None,
+            hue: None,
+        };
+        client.call::<UpdateProject>(&payload).map(drop).map_err(failed)
+    });
+}
+
+/// Gives up what the project has of its own, so that the person's own settings hold.
+pub fn use_own_settings(s: &mut State) {
+    let Some(own) = s.data.controls.as_ref().and_then(|view| view.project.as_ref()) else { return };
+    let patch = crate::ui::controls::cleared(own);
+    change(s, move |client, project_id| {
+        let payload =
+            SetControlsPayload { scope: ControlsScope::Project, project_id: Some(project_id), thread_id: None, patch };
+        client.call::<SetControls>(&payload).map(drop).map_err(failed)
+    });
+}
+
+/// Copies the address that an app sends its errors to. It is secret, so it does not show.
+pub fn copy_address(s: &mut State) {
+    let Route::ProjectSettings(project_id) = s.route.clone() else { return };
+    run_job(s, move |client| {
+        let answer = client.call::<GetErrorAddress>(&GetErrorAddressPayload { project_id, reset: false });
+        Update::InForce(News::Address(answer.map(|now| now.url).map_err(|_| "Could not get the address.".into())))
+    });
+}
+
+pub fn take(s: &mut State, tx: &mut rune::Tx, news: News) {
+    match news {
+        News::Changed(done, now) => {
+            s.in_force.busy = false;
+            s.in_force.notice = done.err();
+            s.page_is_old = true;
+            s.data.review_agents = now.review_agents;
+            s.data.automations = now.automations;
+            s.data.controls = now.controls;
+            s.data.cloudflare = now.cloudflare;
+            if now.project.is_some() {
+                s.data.project = now.project;
+            }
+        }
+        News::Address(Ok(url)) => {
+            s.in_force.notice = None;
+            crate::app::copy(s, tx, ADDRESS.to_owned(), url);
+        }
+        News::Address(Err(reason)) => s.in_force.notice = Some(reason),
+    }
+}

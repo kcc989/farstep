@@ -229,7 +229,6 @@ export const PlusMenu = Html.component({
             ControlsEditor(h, {
               key: `ctl-${threadId}`,
               props: {
-                scope: "chat",
                 projectId,
                 threadId,
                 servers: AsyncResult.match(h.queries.project, {
@@ -238,7 +237,6 @@ export const PlusMenu = Html.component({
                   onSuccess: ({ value }) => value.mcp,
                 }),
                 skills: skillNames(h.queries.customization),
-                compact: true,
               },
             }),
           );

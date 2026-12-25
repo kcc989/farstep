@@ -8,8 +8,9 @@ One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
 A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
-The owner turns them on, edits them and adds more in the project chat (`settings_update`) or in
-Project settings > Advanced > Review agents, up to 8 in all. Each has
+The owner turns them on, edits them and adds more in the project chat (`settings_update`), up to 8 in
+all. There is no page for them. Project settings > General lists the ones that differ from a new
+project, with a button to turn each one off or on (`InForce.ts`, `ui/in_force.rs`). Each has
 instructions, optional path patterns, a model, and a switch that says whether open high findings go
 back for a fix.
 
@@ -22,7 +23,7 @@ stops the merge: failed scenarios and open findings of high severity. A press sh
 buttons to check again and to open the reviewer's thread.
 
 While a review runs, a chip over the thread's message box says which agent works on the change. It
-opens the reviewer's thread, and its gear opens the setting.
+opens the reviewer's thread.
 
 The change's card is on the thread's tab Pull requests. One more chip over the message box says how the
 reviews ended, the worst result first (`worstResult` in the contract), also when a review did not
@@ -70,6 +71,10 @@ starts, in the same thread and workspace (`outdated` in `lib/ReviewAgents.ts`): 
 commit is no proof, and the new one would wait for it. The run goes on while the author still works,
 and when only newer work of the base came in. An agent that reads always ends its round, because its
 findings stay.
+
+When the change merges while the verifier runs, that run ends with no result (`endMerged` in
+`lib/Reviews.ts`), wherever the merge was made. The change's card says why. A run that gave its result
+already ends as usual, and so does an agent that reads.
 
 A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
 base came in, keeps its result and starts no review.
@@ -197,7 +202,7 @@ owner who turns it off after that keeps it off.
    those of the project, then `.claude/skills/verify/SKILL.md` on the default branch.
 2. Its notes from earlier checks. With each result it can give `how_to_run`: what to install, how
    to start, the address, traps. The next check starts from there. The owner reads and changes the
-   notes in Project settings > Advanced > Review agents > Verifier, and what the owner writes is not changed.
+   notes in the project chat (`runNotes` of `settings_update`), and what the owner says is not changed.
 3. The README and the scripts.
 
 A repository with no such skill gets one offer: after a check that found out how to run it, a card
@@ -300,8 +305,8 @@ none.
 - It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
 - It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
 
-A change can merge before its review ends, because a person's yes does not wait for it. If that
-review then finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
+A change can merge before its review ends, because a person's yes does not wait for it. The verifier
+then stops, and an agent that reads goes on. If that one finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
 
 ## Limits
 

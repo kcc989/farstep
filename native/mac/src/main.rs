@@ -8,7 +8,6 @@ mod account;
 mod app;
 mod audio;
 mod auto_notice;
-mod automations;
 mod beside;
 mod browser;
 mod cache;
@@ -22,7 +21,6 @@ mod cost;
 mod cron;
 mod customize;
 mod deployments;
-mod deploys;
 mod doc_text;
 mod document;
 mod drafts;
@@ -34,6 +32,7 @@ mod files;
 mod first;
 mod generated;
 mod goals;
+mod in_force;
 mod inbox;
 mod integrations;
 mod issues;
@@ -148,10 +147,6 @@ const SCENES: &[Scene] = &[
     }),
     ("memory", |s| open_settings(s, Route::Memory)),
     ("app-general", |s| open_settings(s, Route::General)),
-    ("automations", |s| open_window(s, Route::Automations("proj_farstep".into()))),
-    ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
-    // The steps before a project can deploy.
-    ("deploys", |s| open_window(s, Route::Deploys("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
@@ -222,8 +217,6 @@ const SCENES: &[Scene] = &[
     ("tools", |s| open_settings(s, Route::Tools)),
     ("account", |s| open_settings(s, Route::Account)),
     ("team", |s| open_settings(s, Route::Team)),
-    ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),
-    ("advanced", |s| open_window(s, Route::ProjectAdvanced("proj_farstep".into()))),
     // The project chat with its Context tab, and with a file open in it.
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));

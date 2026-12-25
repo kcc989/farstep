@@ -1,0 +1,5 @@
+[
+  { "t": 0.5, "type": "tap", "key": "setup-Setup script" },
+  { "t": 1.0, "type": "tap", "key": "form-save" },
+  { "t": 3.0, "type": "mark", "name": "end" }
+]

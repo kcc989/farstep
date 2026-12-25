@@ -358,27 +358,6 @@ export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/List
   staleTime: "10 seconds",
 }) {}
 
-export class ListDeployPlans extends UiRpc.QueryService<ListDeployPlans>()(
-  "farstep/ListDeployPlans",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListDeployPlans",
-    tags: [PipelinesTag, ProjectsTag, ThreadsTag],
-    staleTime: "10 seconds",
-  },
-) {}
-
-export class StartDeployHelp extends UiRpc.CommandService<StartDeployHelp>()(
-  "farstep/StartDeployHelp",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "StartDeployHelp",
-    invalidates: () => [ThreadsTag],
-  },
-) {}
-
 export class ListPipelines extends UiRpc.QueryService<ListPipelines>()("farstep/ListPipelines", {
   group: Api,
   client: ApiClient,
@@ -611,19 +590,6 @@ export class SaveEnvironment extends UiRpc.CommandService<SaveEnvironment>()(
   { group: Api, client: ApiClient, tag: "SaveEnvironment", invalidates: () => [EnvironmentsTag] },
 ) {}
 
-export class GetSetupCache extends UiRpc.QueryService<GetSetupCache>()("farstep/GetSetupCache", {
-  group: Api,
-  client: ApiClient,
-  tag: "GetSetupCache",
-  tags: [SetupCacheTag],
-  staleTime: "30 seconds",
-}) {}
-
-export class ClearSetupCache extends UiRpc.CommandService<ClearSetupCache>()(
-  "farstep/ClearSetupCache",
-  { group: Api, client: ApiClient, tag: "ClearSetupCache", invalidates: () => [SetupCacheTag] },
-) {}
-
 export class MemoryHistory extends UiRpc.QueryService<MemoryHistory>()("farstep/MemoryHistory", {
   group: Api,
   client: ApiClient,
@@ -824,44 +790,6 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
   },
 ) {}
 
-/** It reads the project's code, so it is not asked again and again. */
-export class ListRoutines extends UiRpc.QueryService<ListRoutines>()("farstep/ListRoutines", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListRoutines",
-  tags: [AutomationsTag],
-  staleTime: "5 minutes",
-}) {}
-
-export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
-  "farstep/ListAutomationRuns",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListAutomationRuns",
-    tags: [AutomationsTag],
-    staleTime: "10 seconds",
-    refetchInterval: "30 seconds",
-  },
-) {}
-
-export class ListProjectEvents extends UiRpc.QueryService<ListProjectEvents>()(
-  "farstep/ListProjectEvents",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListProjectEvents",
-    tags: [AutomationsTag],
-    staleTime: "10 seconds",
-    refetchInterval: "30 seconds",
-  },
-) {}
-
-export class SaveAutomation extends UiRpc.CommandService<SaveAutomation>()(
-  "farstep/SaveAutomation",
-  { group: Api, client: ApiClient, tag: "SaveAutomation", invalidates: () => [AutomationsTag] },
-) {}
-
 export class SetAutomationEnabled extends UiRpc.CommandService<SetAutomationEnabled>()(
   "farstep/SetAutomationEnabled",
   {
@@ -871,18 +799,6 @@ export class SetAutomationEnabled extends UiRpc.CommandService<SetAutomationEnab
     invalidates: () => [AutomationsTag],
   },
 ) {}
-
-export class DeleteAutomation extends UiRpc.CommandService<DeleteAutomation>()(
-  "farstep/DeleteAutomation",
-  { group: Api, client: ApiClient, tag: "DeleteAutomation", invalidates: () => [AutomationsTag] },
-) {}
-
-export class RunAutomation extends UiRpc.CommandService<RunAutomation>()("farstep/RunAutomation", {
-  group: Api,
-  client: ApiClient,
-  tag: "RunAutomation",
-  invalidates: () => [AutomationsTag, ThreadsTag],
-}) {}
 
 export class GetErrorAddress extends UiRpc.CommandService<GetErrorAddress>()(
   "farstep/GetErrorAddress",
@@ -1044,17 +960,6 @@ export class GetModelSettings extends UiRpc.QueryService<GetModelSettings>()(
     tags: [ModelSettingsTag],
     staleTime: "1 minute",
     persist: true,
-  },
-) {}
-
-export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
-  "farstep/ListModelEfforts",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListModelEfforts",
-    tags: [ModelSettingsTag],
-    staleTime: "1 hour",
   },
 ) {}
 
@@ -1247,14 +1152,6 @@ export class CompleteMcpArgument extends UiRpc.CommandService<CompleteMcpArgumen
   { group: Api, client: ApiClient, tag: "CompleteMcpArgument" },
 ) {}
 
-export class ListMcpEvents extends UiRpc.QueryService<ListMcpEvents>()("farstep/ListMcpEvents", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListMcpEvents",
-  tags: [],
-  staleTime: "5 minutes",
-}) {}
-
 export const ControlsTag = Query.Tag("controls");
 
 export class GetControls extends UiRpc.QueryService<GetControls>()("farstep/GetControls", {
@@ -1269,7 +1166,8 @@ export class SetControls extends UiRpc.CommandService<SetControls>()("farstep/Se
   group: Api,
   client: ApiClient,
   tag: "SetControls",
-  invalidates: () => [ControlsTag],
+  // A project keeps its efforts itself.
+  invalidates: () => [ControlsTag, ProjectsTag],
 }) {}
 
 /** The one notice about tools on Allow since before auto mode checked calls. */
@@ -1641,31 +1539,6 @@ export class SaveReviewAgent extends UiRpc.CommandService<SaveReviewAgent>()(
     group: Api,
     client: ApiClient,
     tag: "SaveReviewAgent",
-    invalidates: () => [ReviewsTag],
-  },
-) {}
-
-export class ListRunNotes extends UiRpc.QueryService<ListRunNotes>()("farstep/ListRunNotes", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListRunNotes",
-  tags: [ReviewsTag],
-  staleTime: "10 seconds",
-}) {}
-
-export class SaveRunNotes extends UiRpc.CommandService<SaveRunNotes>()("farstep/SaveRunNotes", {
-  group: Api,
-  client: ApiClient,
-  tag: "SaveRunNotes",
-  invalidates: () => [ReviewsTag],
-}) {}
-
-export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()(
-  "farstep/DeleteReviewAgent",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "DeleteReviewAgent",
     invalidates: () => [ReviewsTag],
   },
 ) {}

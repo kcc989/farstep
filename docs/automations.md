@@ -12,11 +12,14 @@ get a trigger setting of its own.
 | Wiring: `emit`, timers, how a prompt goes | `Project.ts`                                                       |
 | Events of MCP servers                     | `packages/server/src/lib/McpEvents.ts`, `McpClient.ts` (the calls) |
 | Tools for agents                          | `automation_*` in `lib/OwnerTools.ts`                              |
-| Pages                                     | `web/src/components/Automations.ts`, `native/mac` `automations.rs` |
+| The list in Project settings, General     | `web/src/components/InForce.ts`, `native/mac` `in_force.rs`        |
 | Ready-made routines                       | `packages/server/src/lib/Routines.ts`                              |
 
 Actions with no agent (checks, deploys) stay in `.farstep/ci.ts`, on `push` and `merge`
 ([checks.md](checks.md)). Their ends are events here.
+
+People make, change and delete automations by words in the project chat. The apps have no form for
+it: General lists what a person or an agent made, with a switch, and the address for errors.
 
 ## Emit an event
 
@@ -86,9 +89,10 @@ each commit.
 
 ## Ready-made routines
 
-`ROUTINES` holds automations for upkeep that a person turns on in one press: dead code, flaky tests,
-CI time, bundle size and so on. A routine is a draft of a normal automation, and nothing more: after
-it is on, the same page, limits and log apply, and the owner can change all of it.
+`ROUTINES` holds automations for upkeep: dead code, flaky tests, CI time, bundle size and so on. Only
+Mac apps from before December 2026 offer them, on a page that turns one on in one press. A routine is a
+draft of a normal automation, and nothing more: after it is on, the same limits and log apply, and the
+owner can change all of it.
 
 - `traitsOf` reads the paths of the project's repositories, and `offered` leaves out what they
   cannot use: no CI routine without CI. To add one, write its draft and name the traits it needs.

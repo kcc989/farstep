@@ -85,7 +85,7 @@ A repository on GitHub gives only merges (the App's `pull_request` webhook), and
 the project has deploys on. Its checks on pull requests stay on GitHub Actions.
 
 By hand, any action runs on the tip of the default branch: the **Run** buttons on the Checks
-page, or **Deploy** in Project settings > Advanced > Deploys. Only that action runs. The buttons come
+page (Project settings > General, **Checks** beside a repository). Only that action runs. The buttons come
 from the CI file as the last pipeline of the default branch read it.
 
 To add an event: `LifecycleEvent` in the contract, the place that emits it (a `start` on the
@@ -129,30 +129,28 @@ requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 
-Then let the project use that account in Project settings > Advanced > Deploys, in the web app or the Mac
-app. With no account yet, the page has the steps: connect one (an admin, on the same page), then
-**Use** it for this project, then deploy. Turning deploys on only says that the project may use
+Then let the project use that account: the owner asks for it in the project chat ("put this live"),
+the agent calls `settings_update` with `deploys: true`, and the owner answers a card. There is no page
+for it. Project settings > General shows **Deploys** only while they are on, with **Turn off**
+(`InForce.ts`, `ui/in_force.rs`). Turning deploys on only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
 the default branch. For a change it deploys a preview.
 
 Without a CI file, a project with deploys on has a built-in action that runs on `merge`, after
 the checks: the `deploy` script of `package.json`, or else `npx wrangler deploy` when the root
 has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`, or `cf deploy` when it has
-`cloudflare.config.ts`. A Deploy pressed by hand fails and
+`cloudflare.config.ts`. A deploy started by hand fails and
 says what to add when there is neither.
 
-`ListDeployPlans` reads from the default branch which of these a repository has
-(`deployHow`), so the page says it before the first deploy. When there is none, **Set it up with
-an agent** takes the place of Deploy; when the last deploy failed, **Correct it with an agent**
-is beside it. Both start a thread (`StartDeployHelp`, its task is `helpTask` in `Lifecycle.ts`), one
-for each repository at a time. The merge of its change deploys.
+Older Mac apps still have a page for deploys. For them the server keeps `ListDeployPlans`, which
+reads from the default branch which of these a repository has (`deployHow`), and `StartDeployHelp`,
+which starts a thread that sets up or corrects a deploy (`helpTask` in `Lifecycle.ts`).
 
 An agent that finds no preview learns what is missing: the account, or only the project's
-setting (`missingOf` in `PreviewTools.ts`). For the setting it can ask with
-`settings_update` and `deploys: true`, and the owner answers a card. Only a person connects an
-account.
+setting (`missingOf` in `PreviewTools.ts`). For the setting it can ask in the same way. Only a
+person connects an account.
 
-The page shows how the last deploy went and where the project is live: the
+The Checks page shows how each deploy went and where the project is live: the
 workers.dev, pages.dev and custom addresses are read from what the deploy command
 printed.
 
@@ -193,7 +191,7 @@ of the deploy command to Cloudflare's API goes through it:
 
 - `FARSTEP_PREVIEW` is `true` in the deploy command and in the Worker. Use it to add test data:
   `wrangler d1 migrations apply DB --remote && [ -z "$FARSTEP_PREVIEW" ] || bun run seed`.
-- **Test keys** are in Project settings > Advanced > Deploys > Previews. One kind is a value that all
+- **Test keys** are in Project settings > Environment, while deploys are on. One kind is a value that all
   previews share. The other is an OpenRouter management key: Farstep makes a key for each
   preview, with a limit in US dollars and an end after 30 days, and deletes it with the preview.
 - A new `workers.dev` address does not answer everywhere at once. The preview is `ready` when it
@@ -252,8 +250,7 @@ give the pipelines and logs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
 - A failed check does not block a person's Merge. It does stop the merge queue.
-- The Mac app has no Checks page, and does not show previews or their test keys. Its Deploys page
-  shows the end of a failed step under **Details**.
+- The Mac app has no Checks page, and does not show previews or their test keys.
 
 ## Change the SDK's version
 

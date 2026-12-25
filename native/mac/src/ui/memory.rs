@@ -421,13 +421,15 @@ fn browser(s: &State, p: &Palette) -> El {
         None,
         "Learn from threads",
         if scoped {
-            "When a thread goes quiet, a small model saves decisions, corrections and hard-won facts here."
+            "Off. When it is on, a small model saves decisions and facts here from threads that went quiet."
         } else {
             "When a chat goes quiet, a small model saves what you said about how you like work done."
         },
         [switch(p, learning).key("mem-learning").on_press(memory::flip_learning)],
     );
-    let mut out = col().w_full().gap(14.0).child(learn).child(toolbar(s, p));
+    // For a project the chat turns it off, so only the way back is here.
+    let learn = (!scoped || !learning).then_some(learn);
+    let mut out = col().w_full().gap(14.0).children(learn).child(toolbar(s, p));
 
     if let Some(deleted) = &s.memory.deleted {
         out = out.child(

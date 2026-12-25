@@ -26,14 +26,14 @@ description: Fix a deploy that fails, a sign-in that does not work, or a thread 
 
 ## Threads
 
-| Problem                                        | What to do                                                                                                      |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| "Sign in to Claude again", or another provider | Sign in from the card. The thread continues where it stopped.                                                   |
-| The agent cannot reach a host                  | Add the host in **Project settings > Environment**. See [Network access](/agents/environments/#network-access). |
-| The agent cannot push to GitHub                | Install the App on that repository, and check **Change GitHub** in [Agent controls](/agents/controls/).         |
-| Tests fail because a tool is missing           | Install it in the [setup script](/agents/environments/#setup-script).                                           |
-| Every new thread is slow to start              | Check that the setup script ends within five minutes. A longer script is not cached.                            |
-| The agent forgets what you said earlier        | The context is almost full. Use `/compact`, or start a new thread.                                              |
+| Problem                                        | What to do                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| "Sign in to Claude again", or another provider | Sign in from the card. The thread continues where it stopped.                                           |
+| The agent cannot reach a host                  | Allow the host in the project chat. See [Network access](/agents/environments/#network-access).         |
+| The agent cannot push to GitHub                | Install the App on that repository, and check **Change GitHub** in [Agent controls](/agents/controls/). |
+| Tests fail because a tool is missing           | Ask in the project chat to add it to the [setup script](/agents/environments/#setup-script).            |
+| Every new thread is slow to start              | Check that the setup script ends within five minutes. A longer script is not cached.                    |
+| The agent forgets what you said earlier        | The context is almost full. Use `/compact`, or start a new thread.                                      |
 
 ## ChatGPT shows no device code page
 

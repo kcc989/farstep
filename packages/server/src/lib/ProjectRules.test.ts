@@ -1,7 +1,14 @@
 import { DEFAULT_MERGE_RULE, DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { expect, it } from "vitest";
-import { askReviewer, askRule, isSaved, type MergeArgs, ownRulesLeft } from "./ProjectRules.ts";
+import {
+  askRemoval,
+  askReviewer,
+  askRule,
+  isSaved,
+  type MergeArgs,
+  ownRulesLeft,
+} from "./ProjectRules.ts";
 
 const AGENTS = [VERIFIER, ...REVIEW_PRESETS];
 
@@ -63,7 +70,7 @@ it("asks again in every repository when the project asks again", () => {
     expect(asked.next).toMatchObject({ rule: DEFAULT_MERGE_RULE, alsoAsk });
     expect(said(asked)).toContain("acme/api");
 
-    const now = { mergeMethod: "auto", reviewAgents: [] } as const;
+    const now = { mergeMethod: "auto", reviewAgents: [], runNotes: [], learning: true } as const;
     const rules = { project: DEFAULT_MERGE_RULE, repositories };
 
     expect(isSaved(asked.input, { ...now, rules })).toBe(false);
@@ -104,4 +111,29 @@ it("finds a review agent by its name, and adds one only with instructions", () =
   expect(ask({ name: "Wording", instructions: "Find hard words." })).toMatchObject({
     next: { id: "agent-new", name: "Wording", enabled: true },
   });
+});
+
+it("names a reviewer's model on the card, and closes the card when the reviewer has it", () => {
+  const asked = Object(
+    askReviewer(AGENTS, { name: "Security" }, "You asked.", () => "new", {
+      model: null,
+      otherVendor: true,
+    }),
+  );
+
+  const now = { rules: DEFAULT_MERGE_RULES, mergeMethod: "auto", runNotes: [], learning: true };
+
+  expect(JSON.stringify(asked.card)).toContain("not from the vendor");
+  expect(isSaved(asked.input, Object({ ...now, reviewAgents: AGENTS }))).toBe(false);
+  expect(isSaved(asked.input, Object({ ...now, reviewAgents: [asked.next] }))).toBe(true);
+});
+
+it("deletes a reviewer, but never the Verifier", () => {
+  const asked = Object(askRemoval(AGENTS, "slop", "You asked."));
+  const now = { rules: DEFAULT_MERGE_RULES, mergeMethod: "auto", runNotes: [], learning: true };
+
+  expect(asked.next.id).toBe("slop");
+  expect(isSaved(asked.input, Object({ ...now, reviewAgents: AGENTS }))).toBe(false);
+  expect(isSaved(asked.input, Object({ ...now, reviewAgents: [VERIFIER] }))).toBe(true);
+  expect(askRemoval(AGENTS, "Verifier", "You asked.")).toContain("cannot be deleted");
 });
