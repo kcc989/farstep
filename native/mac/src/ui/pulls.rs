@@ -136,7 +136,8 @@ fn earlier_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     let card = surface(p)
         .child(head(p, thread, change, alone))
         .children(reviews::stats(p, change))
-        .children(reviews::checked_by(s, p, change))
+        .children(super::review::opener_of_earlier(s, p, thread, change))
+        .children(reviews::checked_by(s, p, thread, change))
         .children(change.url.as_ref().map(|url| host_link(s, p, url)));
     elevate(card, p.e1)
 }

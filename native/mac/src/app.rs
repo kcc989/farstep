@@ -456,6 +456,8 @@ pub struct State {
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
     pub pulls: bool,
+    /// The run that a reviewer's chat shows; `None`: the newest.
+    pub run: Option<crate::reviews::RunAt>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
     pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
@@ -488,9 +490,8 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
-    /// The thread whose diff opens as soon as the thread is here, and of which repository when it
-    /// changed several (None: its first open change).
-    pub changes_of: Option<(String, Option<String>)>,
+    /// The thread whose diff opens as soon as the thread is here, and which one.
+    pub changes_of: Option<(String, crate::review::Place)>,
     /// What holds in the project, on its General settings.
     pub in_force: crate::in_force::Panel,
     /// The buttons that ask for a page that explains a change.
@@ -696,6 +697,7 @@ impl Default for State {
             panel_full: false,
             details: None,
             pulls: false,
+            run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
@@ -1029,6 +1031,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.tasks_open = false;
         s.details = None;
         s.pulls = false;
+        s.run = None;
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();

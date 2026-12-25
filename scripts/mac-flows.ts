@@ -56,7 +56,7 @@ const FLOWS = {
   // The thread is open beside the list already, farther up: the button goes to the question.
   "inbox-command": { scene: "home", shows: "Allow commands like this", size: "1440x1000" },
   // The thread is open beside the list already, and changed two repositories.
-  "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
+  "inbox-several": { scene: "home", shows: "Pull request #18 · kcc989/farstep" },
   // Each part has one button to end it. The automation that is off has no next run.
   "in-force": {
     scene: "general",
@@ -115,8 +115,8 @@ const FLOWS = {
   },
   // A thread with two changes, on the tab of the second one's reviewer: its card on the
   // tab Pull requests and the tab Changes open the change that this reviewer read.
-  "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
-  "second-changes": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
+  "second-card": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
+  "second-changes": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {
@@ -127,9 +127,15 @@ const FLOWS = {
   // The tab Chat leads back to the thread, whose chip with the result shows again beside the chat.
   // From one reviewer to the next, and to the diff: the bar and its tabs stay.
   "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
+  // The bar of the side panel stays over a thread: a press on a tab gives the panel its place back.
+  "panel-over": { scene: "chat", shows: "New issue", size: "1440x1000" },
   "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   // The tab with the pull requests: the open one with its runs, and the one that was merged before.
   "pull-requests": { scene: "thread", shows: "Earlier pull request", size: "1440x1400" },
+  // The diff of the pull request that was merged before this one.
+  "changes-earlier": { scene: "verifier", shows: "This one has ended" },
+  // From a line of an earlier run to that run in the chat of the verifier, and on to another one.
+  "verifier-runs": { scene: "verifier", shows: "The first version exports each list." },
   // On a reviewer's page the same tab shows them, and the reviewer's own tab goes back to its chat.
   "pull-requests-chat": { scene: "verifier", shows: "This thread is read only.", size: "1440x900" },
   // The chip with the result opens the tab with the change's card.

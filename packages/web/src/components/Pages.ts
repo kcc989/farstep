@@ -625,7 +625,7 @@ export const ChatPage = Html.component({
       if (model.pending === null)
         return ProjectPage(h, {
           key: `c-${h.props.projectId}`,
-          props: { projectId: h.props.projectId },
+          props: { projectId: h.props.projectId, split: null },
         });
 
       if (model.threadId === null || model.error !== null)
@@ -787,29 +787,41 @@ export const ProjectsPage = Html.component({
 
 const ProjectMessage = UiSchema.TaggedEnum({
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  ShowedPanel: {},
   DeletedThread: { threadId: Schema.String },
 });
 
 const ProjectEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the chat. */
   Beside: { projectId: Schema.String, threadId: Schema.String },
+  /** The side panel takes its place back from that thread. */
+  Panel: {},
   Deleted: { threadId: Schema.String },
 });
 
-const projectChat = (h: Html.H<typeof ProjectMessage.Type>, project: Project) =>
+const projectChat = (
+  h: Html.H<typeof ProjectMessage.Type>,
+  project: Project,
+  split: string | null,
+) =>
   ThreadPage(h, {
     fallback: untilLoaded(h),
     key: project.orchestratorId,
-    props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId) },
+    props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId), split },
     onEmit: {
       Beside: ({ projectId, threadId }) => ProjectMessage.OpenedBeside({ projectId, threadId }),
+      Panel: () => ProjectMessage.ShowedPanel(),
       Deleted: ({ threadId }) => ProjectMessage.DeletedThread({ threadId }),
     },
   });
 
 export const ProjectPage = Html.component({
   name: "ProjectPage",
-  props: Schema.Struct({ projectId: Schema.String }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    /** The thread that stands beside the chat. */
+    split: Schema.NullOr(Schema.String),
+  }),
   model: Schema.Struct({}),
   message: ProjectMessage,
   events: ProjectEvents,
@@ -827,6 +839,7 @@ export const ProjectPage = Html.component({
     update: {
       OpenedBeside: ($, { projectId, threadId }) =>
         $.emit(ProjectEvents.Beside({ projectId, threadId })),
+      ShowedPanel: ($) => $.emit(ProjectEvents.Panel()),
       DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },
     view: (h) =>
@@ -839,11 +852,11 @@ export const ProjectPage = Html.component({
 
           return listed === undefined
             ? h.div.class("thread-loading").children("Loading project")
-            : projectChat(h, listed);
+            : projectChat(h, listed, h.props.split);
         },
         onFailure: () =>
           h.div.class("thread-loading").children("This project could not be loaded."),
-        onSuccess: ({ value }) => projectChat(h, value),
+        onSuccess: ({ value }) => projectChat(h, value, h.props.split),
       }),
   })
   .pipe(Component.provide([GetProject.layer, ListProjects.layer]));

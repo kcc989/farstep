@@ -145,7 +145,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
             let first = crate::review::repositories(thread).into_iter().next();
             chip.hover_fill(p.sunken.c())
                 .help(&help)
-                .on_press(move |s: &mut State| crate::review::open(s, first.clone()))
+                .on_press(move |s: &mut State| crate::review::open(s, crate::review::Place::of(first.clone())))
         }
     })
 }

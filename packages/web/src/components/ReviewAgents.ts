@@ -37,7 +37,7 @@ import {
   StopThread,
 } from "../client/Rpc.ts";
 import { SendWithFiles } from "../client/Attachments.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, runHash } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
 import { ago } from "../ui/View.ts";
@@ -52,7 +52,10 @@ import { ago } from "../ui/View.ts";
 /* ---------- What they found, on a change's card ---------- */
 
 const Message = UiSchema.TaggedEnum({
-  ClickedReviewer: { threadId: Schema.String },
+  ClickedReviewer: {
+    threadId: Schema.String,
+    run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  },
   ClickedFinding: { key: Schema.String },
   /** Show all of one review, or only its result. */
   ToggledReview: { reviewId: Schema.String },
@@ -79,7 +82,11 @@ export const severityMark = <M>(h: Html.H<M>, severity: Severity) =>
 
 const Events = UiSchema.TaggedEnum({
   /** Show this reviewer's thread where the thread of the change is, beside another chat. */
-  Opened: { threadId: Schema.String },
+  Opened: {
+    threadId: Schema.String,
+    /** Of a reviewer: the run to show. */
+    run: Schema.NullOr(Schema.Number),
+  },
 });
 
 const finished = (failure: string) =>
@@ -244,20 +251,38 @@ const RUNS_SHOWN = 3;
 
 const RUN_ICON = { passed: "check", failed: "failed", partial: "info" } as const;
 
-/** Runs that ended, one line for each: the commit, how it ended and when it started. */
-export const runRows = <M>(h: Html.H<M>, runs: ReadonlyArray<ReviewRun>, now: number) =>
+/**
+ * Runs that ended, one line for each: the commit, how it ended and when it started. A press shows
+ * the run in the reviewer's chat.
+ */
+export const runRows = <M>(
+  h: Html.H<M>,
+  runs: ReadonlyArray<ReviewRun>,
+  now: number,
+  to: {
+    /** The address of the reviewer's thread. */
+    readonly href: string;
+    /** The run opens on this page, or on this side: `opens` does it. */
+    readonly stays: boolean;
+    readonly opens: (run: number) => M;
+  },
+) =>
   h.ul.class("past-runs").children(
     runs.map((run) =>
-      h.li
-        .key(`${run.head}-${run.startedAt}`)
-        .class("past-run", run.result === "failed" && "past-run-failed")
-        .children(
-          icon(h, RUN_ICON[run.result], 13, 2),
-          h.span.class("past-run-commit").children(run.head.slice(0, 7)),
-          h.span.class("past-run-label").children(run.label),
-          h.span.class("spacer"),
-          h.span.class("past-run-time").children(`${ago(run.startedAt, now)} ago`),
-        ),
+      h.li.key(`${run.head}-${run.startedAt}`).children(
+        h.a
+          .attr("href", `${to.href}${runHash(run.startedAt)}`)
+          .on("click", staysBeside(to.stays, to.opens(run.startedAt)), { preventDefault: true })
+          .class("past-run", run.result === "failed" && "past-run-failed")
+          .attr("title", "See what the reviewer did in this run")
+          .children(
+            icon(h, RUN_ICON[run.result], 13, 2),
+            h.span.class("past-run-commit").children(run.head.slice(0, 7)),
+            h.span.class("past-run-label").children(run.label),
+            h.span.class("spacer"),
+            h.span.class("past-run-time").children(`${ago(run.startedAt, now)} ago`),
+          ),
+      ),
     ),
   );
 
@@ -390,14 +415,16 @@ const reviewBlock = (
             .children(scenarios.map((item) => proofRow(h, at, review, item, model))),
       runs.length === 0
         ? null
-        : h.div
-            .class("runs-before")
-            .children(
-              h.span
-                .class("runs-label")
-                .children(`${runs.length} earlier ${runs.length === 1 ? "run" : "runs"}`),
-              runRows(h, unfolded ? runs : runs.slice(0, RUNS_SHOWN), now),
-            ),
+        : h.div.class("runs-before").children(
+            h.span
+              .class("runs-label")
+              .children(`${runs.length} earlier ${runs.length === 1 ? "run" : "runs"}`),
+            runRows(h, unfolded ? runs : runs.slice(0, RUNS_SHOWN), now, {
+              href: AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
+              stays: at.beside || here,
+              opens: (run) => Message.ClickedReviewer({ threadId: review.reviewerId, run }),
+            }),
+          ),
       unfolded || old || lost
         ? h.div.class("review-agents-foot").children(
             // A skipped change never had a reviewer to look at.
@@ -484,7 +511,7 @@ export const ReviewFindings = Html.component({
   .make({
     init: () => ({ expanded: null, unfolded: [], showClosed: false, kept: [], notice: null }),
     update: {
-      ClickedReviewer: ($, { threadId }) => $.emit(Events.Opened({ threadId })),
+      ClickedReviewer: ($, { threadId, run = null }) => $.emit(Events.Opened({ threadId, run })),
       ClickedFinding: ($, { key }) =>
         $.evolve({ expanded: $.model.expanded === key ? null : key, notice: null }),
       ToggledReview: ($, { reviewId }) =>
@@ -814,7 +841,7 @@ export const ReviewerBar = Html.component({
   .make({
     init: () => ({ notice: null }),
     update: {
-      ClickedMain: ($, { threadId }) => $.emit(Events.Opened({ threadId })),
+      ClickedMain: ($, { threadId }) => $.emit(Events.Opened({ threadId, run: null })),
       ClickedStop: ($) =>
         $.evolve({ notice: null }).run(
           StopThread.make({ threadId: ThreadId.make($.props.threadId) }).pipe(

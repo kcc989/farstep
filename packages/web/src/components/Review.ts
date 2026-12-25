@@ -13,6 +13,7 @@ import {
 } from "@farstep/contract/Review";
 import {
   type Finding,
+  isAbout,
   openFindings,
   openProblems,
   type Review,
@@ -26,6 +27,7 @@ import { Html } from "effect/ui/html";
 import { DiffTag, GetThreadDiff, ListReviews, SendReview } from "../client/Rpc.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
+import { Dropdown } from "./Dropdown.ts";
 import { FocusText } from "./Focus.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ChangeExplanation } from "./Explain.ts";
@@ -54,6 +56,7 @@ const Message = UiSchema.TaggedEnum({
   Noop: {},
   ClickedClose: {},
   OpenedPage: { artifactId: Schema.String, version: Schema.Number },
+  PickedChange: { value: Schema.String },
 });
 
 const Events = UiSchema.TaggedEnum({
@@ -61,6 +64,8 @@ const Events = UiSchema.TaggedEnum({
   Sent: {},
   Merged: {},
   OpenedPage: { artifactId: Schema.String, version: Schema.Number },
+  /** Show another change of the thread. */
+  Picked: { repository: Schema.NullOr(Schema.String), change: Schema.NullOr(Schema.String) },
 });
 
 type Msg = typeof Message.Type;
@@ -78,8 +83,11 @@ const SavedJson = Schema.fromJsonString(Saved);
 const storageKey = (threadId: string) => `farstep.review.${threadId}`;
 
 /** What the saved comments belong to: a thread, or one of its changes. */
-const placeOf = (props: { readonly threadId: string; readonly repository: string | null }) =>
-  props.repository === null ? props.threadId : `${props.threadId}:${props.repository}`;
+const placeOf = (props: {
+  readonly threadId: string;
+  readonly repository: string | null;
+  readonly change: string | null;
+}) => [props.threadId, props.repository, props.change].filter((part) => part !== null).join(":");
 
 const loadSaved = (place: string): Saved => {
   try {
@@ -371,6 +379,19 @@ export const ReviewPanel = Html.component({
     threadId: Schema.String,
     /** Which change of a thread with several; null: its only one. */
     repository: Schema.NullOr(Schema.String),
+    /** One that newer work replaced, as `changeKey` names it; null: the newest one. */
+    change: Schema.NullOr(Schema.String),
+    /** All changes of the thread that a person can pick here, the newest first. */
+    changes: Schema.Array(
+      Schema.Struct({
+        value: Schema.String,
+        label: Schema.String,
+        repository: Schema.NullOr(Schema.String),
+        change: Schema.NullOr(Schema.String),
+      }),
+    ),
+    /** Which of `changes` is on show. */
+    picked: Schema.String,
     /** Whether the thread has a change. Before that, only the last turn can show something. */
     pushed: Schema.Boolean,
     /** The change is open, with its newest commit when that is known. */
@@ -399,6 +420,7 @@ export const ReviewPanel = Html.component({
       args: ({ props, model }) => ({
         threadId: ThreadId.make(props.threadId),
         repository: props.repository ?? undefined,
+        change: props.change ?? undefined,
         scope: model.scope,
       }),
     },
@@ -482,6 +504,7 @@ export const ReviewPanel = Html.component({
                 comments: $.model.comments,
                 note: $.model.note,
                 repository: $.props.repository ?? undefined,
+                change: $.props.change ?? undefined,
               }).pipe(
                 Command.match({
                   onSuccess: () => Message.Sent(),
@@ -505,6 +528,13 @@ export const ReviewPanel = Html.component({
       ClickedClose: ($) => $.emit(Events.Closed()),
       OpenedPage: ($, { artifactId, version }) =>
         $.emit(Events.OpenedPage({ artifactId, version })),
+      PickedChange: ($, { value }) => {
+        const picked = $.props.changes.find((item) => item.value === value);
+
+        return picked === undefined
+          ? $.model
+          : $.emit(Events.Picked({ repository: picked.repository, change: picked.change }));
+      },
     },
     view: (h, model) => {
       const result = AsyncResult.getOrElse(h.queries.diff, () => null);
@@ -512,8 +542,12 @@ export const ReviewPanel = Html.component({
 
       const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
 
+      const { change, changes, picked } = h.props;
+      const ended = change !== null;
+
       const found = reviews.flatMap((review) =>
-        h.props.repository !== null && review.repository !== h.props.repository
+        (h.props.repository !== null && review.repository !== h.props.repository) ||
+        !isAbout(review, picked, !ended)
           ? []
           : openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
       );
@@ -552,13 +586,7 @@ export const ReviewPanel = Html.component({
           h.div
             .class("review-title-block")
             .children(
-              h.h2
-                .class("review-title")
-                .children(
-                  h.props.repository === null
-                    ? "Review changes"
-                    : `Review changes to ${h.props.repository}`,
-                ),
+              h.h2.class("review-title").children("Review changes"),
               diff === null || total === null
                 ? null
                 : h.span
@@ -598,25 +626,37 @@ export const ReviewPanel = Html.component({
             .on("click", Message.ClickedClose())
             .children(icon(h, "close", 16)),
         ),
-        h.div.class("review-scope").children(
-          h.div
-            .class("segmented")
-            .attr("role", "radiogroup")
-            .attr("aria-label", "Changes to show")
-            .children(
-              DiffScope.literals.map((scope) =>
-                h.button
-                  .key(scope)
-                  .class("segment", model.scope === scope && "selected")
-                  .attr("type", "button")
-                  .attr("role", "radio")
-                  .attr("aria-checked", model.scope === scope ? "true" : "false")
-                  .on("click", Message.PickedScope({ scope }))
-                  .children(scopeLabel[scope]),
-              ),
+        ended && changes.length < 2
+          ? null
+          : h.div.class("review-scope").children(
+              changes.length < 2
+                ? null
+                : Dropdown(h, {
+                    key: "change",
+                    props: { label: "Change to show", options: changes, value: picked },
+                    onEmit: { Picked: ({ value }) => Message.PickedChange({ value }) },
+                  }),
+              // The last turn worked on the newest change.
+              ended
+                ? null
+                : h.div
+                    .class("segmented")
+                    .attr("role", "radiogroup")
+                    .attr("aria-label", "Changes to show")
+                    .children(
+                      DiffScope.literals.map((scope) =>
+                        h.button
+                          .key(scope)
+                          .class("segment", model.scope === scope && "selected")
+                          .attr("type", "button")
+                          .attr("role", "radio")
+                          .attr("aria-checked", model.scope === scope ? "true" : "false")
+                          .on("click", Message.PickedScope({ scope }))
+                          .children(scopeLabel[scope]),
+                      ),
+                    ),
             ),
-        ),
-        h.props.pushed && model.scope !== "turn"
+        h.props.pushed && model.scope !== "turn" && !ended
           ? h.div.class("review-explanation").children(
               ChangeExplanation(h, {
                 key: "explanation",
@@ -697,7 +737,11 @@ export const ReviewPanel = Html.component({
               ? h.span
                   .class("review-hint")
                   .children(
-                    merge !== null && problems > 0 ? problemsHint(problems) : pendingHint(pending),
+                    merge !== null && problems > 0
+                      ? problemsHint(problems)
+                      : ended && pending === 0
+                        ? "This one has ended. The agent gets your comments as new work."
+                        : pendingHint(pending),
                   )
               : h.span.class("review-hint danger").attr("role", "alert").children(model.notice),
             h.span.class("spacer"),
