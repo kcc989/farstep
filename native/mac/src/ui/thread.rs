@@ -589,6 +589,7 @@ fn gap(above: Turn, below: Turn) -> f32 {
 /// `ended`: a chip says how the reviews ended, because the panel with them is not on show.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> El {
     let right = s.right;
+    let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
@@ -636,12 +637,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
         .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            // A person can ask a reviewer something too: that is a message like any other.
-            Block::User(text, _, _, true)
-                if s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Reviewer) =>
-            {
-                brief_card(s, p, id, text)
-            }
+            // Before reviewers were read only, a person could write to one: that is a message like any other.
+            Block::User(text, _, _, true) if read_only => brief_card(s, p, id, text),
             Block::User(text, attachments, forwarded, _) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
@@ -666,11 +663,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                                 turn_tools(
                                     false,
                                     [
-                                        turn_time(p, at_of(id)),
-                                        reactions::button(s, p, id, reactions_of(id)),
-                                        copy_button(s, p, id, text),
-                                        edit,
-                                    ],
+                                        Some(turn_time(p, at_of(id))),
+                                        (!read_only).then(|| reactions::button(s, p, id, reactions_of(id))),
+                                        Some(copy_button(s, p, id, text)),
+                                        (!read_only).then_some(edit),
+                                    ]
+                                    .into_iter()
+                                    .flatten(),
                                 )
                                 .mt(0.0)
                                 .pin(None, None, Some(0.0), Some(-28.0))
@@ -680,18 +679,18 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
             }
             Block::Agent(text, attachments) => {
                 let newest = last_reply == Some(index) && !working;
-                let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
-                let own = s.data.thread.as_ref().is_none_or(|thread| thread.kind != ThreadKind::Reviewer);
+                let again = (newest && !read_only)
+                    .then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
                     let id = id.to_owned();
                     move |s: &mut State| fork(s, Some(id.clone()))
                 });
                 let writing = live == Some(id);
                 let tools = [
-                    Some(reactions::button(s, p, id, reactions_of(id))),
+                    (!read_only).then(|| reactions::button(s, p, id, reactions_of(id))),
                     Some(copy_button(s, p, id, text)),
                     again,
-                    own.then_some(branch),
+                    (!read_only).then_some(branch),
                     Some(turn_time(p, at_of(id))),
                 ];
                 let tools = turn_tools(newest, tools.into_iter().flatten());
@@ -832,7 +831,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
-    let dock = dock(p, split, over_composer(s, p, false, ended), composer(s, p, placeholder));
+    let foot = if read_only { super::reviews::reviewer_bar(s, p) } else { composer(s, p, placeholder) };
+    let dock = dock(p, split, over_composer(s, p, false, ended), foot);
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -1122,7 +1122,11 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))
         .child(fact(
             "Container",
-            if thread.state == ThreadState::Working { "Running".into() } else { "Asleep, resumes on reply".into() },
+            match thread.state {
+                ThreadState::Working => "Running".into(),
+                _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
+                _ => "Asleep".into(),
+            },
         ))
         .children(own.then(|| {
             let sent = match thread.report {

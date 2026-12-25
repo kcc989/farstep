@@ -23,6 +23,8 @@ A review agent reads each new commit of a thread's change and lists what is wron
 
 While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
 
+The thread of a review agent is read only: you see each step and the result. **Stop** ends the review, **Run again** checks the newest commit, and **Message the main thread** opens the thread that can change the work.
+
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
 When a review ends, its result is on the change's card, in the panel at the right of the thread. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
