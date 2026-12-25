@@ -350,7 +350,11 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
             const given = Schema.decodeUnknownSync(Bash)(input);
 
             const done = await sh(
-              WorkspaceTools.commandScript(given.command, given.timeout_seconds),
+              WorkspaceTools.commandScript(
+                crypto.randomUUID(),
+                given.command,
+                given.timeout_seconds,
+              ),
             );
 
             answer = WorkspaceTools.commandText(done, given.timeout_seconds);

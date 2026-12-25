@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { afterStop, compactedOf, isAuthFailure, thinkingOf, unansweredMessage } from "./Pi.ts";
+import {
+  afterStop,
+  compactedOf,
+  isAuthFailure,
+  thinkingOf,
+  unansweredMessage,
+  untilStopped,
+} from "./Pi.ts";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 
 describe("a run that ends without an answer", () => {
@@ -59,4 +66,35 @@ it("tells the model of a stopped answer, with its end and the new message last",
   expect(told.endsWith("\n\nSay ready.")).toBe(true);
   // Stopped before a word was written.
   expect(afterStop("Say ready.", " ")).not.toContain("had written");
+});
+
+describe("a tool call that is stopped", () => {
+  it("returns once its work is ended, though the work itself does not", async () => {
+    const stop = new AbortController();
+    const seen: Array<string> = [];
+
+    const call = untilStopped(
+      stop.signal,
+      () => new Promise<string>(() => {}),
+      async () => void seen.push("ended"),
+    );
+
+    stop.abort(new Error("stopped"));
+
+    await expect(call).rejects.toThrow("stopped");
+    expect(seen).toEqual(["ended"]);
+  });
+
+  it("starts nothing after the stop, and ends nothing that is over", async () => {
+    const stop = new AbortController();
+    const seen: Array<string> = [];
+
+    const say = (word: string) => async () => void seen.push(word);
+
+    await untilStopped(stop.signal, say("work"), say("ended"));
+    stop.abort(new Error("stopped"));
+    await expect(untilStopped(stop.signal, say("more"), say("ended"))).rejects.toThrow("stopped");
+
+    expect(seen).toEqual(["work"]);
+  });
 });
