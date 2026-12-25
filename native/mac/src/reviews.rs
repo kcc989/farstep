@@ -112,6 +112,8 @@ pub struct Form {
     pub notes: Vec<(RunNotes, TextEdit)>,
     pub paths: TextEdit,
     pub model: Option<ModelChoice>,
+    /// With no `model`: one from another vendor than the model that made the change.
+    pub other_vendor: bool,
     pub enabled: bool,
     pub fix: bool,
 }
@@ -419,6 +421,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             notes,
             paths: TextEdit::new(agent.paths.join(", ")),
             model: agent.model.clone(),
+            other_vendor: agent.model.is_none() && agent.other_vendor == Some(true),
             enabled: agent.enabled,
             fix: agent.fix,
         },
@@ -431,6 +434,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
             notes,
             paths: TextEdit::default(),
             model: None,
+            other_vendor: false,
             enabled: true,
             fix: true,
         },
@@ -477,6 +481,7 @@ pub fn save(s: &mut State) {
         fix: form.fix,
         paths: paths_of(&form.paths.text),
         model: form.model.clone(),
+        other_vendor: Some(form.other_vendor),
     };
     let written = form
         .notes

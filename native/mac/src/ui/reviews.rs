@@ -509,11 +509,24 @@ fn run_notes(p: &Palette, alone: bool, at: usize, known: &RunNotes, edit: &TextE
     col().w_full().gap(6.0).child(input).child(note(whose, false, p))
 }
 
+/// The model picker's rows that name no model, and the value of the second one (`OTHER_VENDOR`).
+const USUAL: &str = "The model of the project's threads";
+const ANOTHER: &str = "A model from another vendor";
+const OTHER_VENDOR: &str = "other-vendor";
+
 fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El {
     let model = form
         .model
         .as_ref()
-        .map_or_else(|| "The model of the project's threads".to_owned(), |choice| model_name(&choice.model));
+        .map_or_else(|| if form.other_vendor { ANOTHER } else { USUAL }.to_owned(), |choice| model_name(&choice.model));
+    let picks = form.other_vendor.then(|| {
+        note(
+            "The first model in Settings > Models that is not from the vendor of the model that wrote the change. It \
+             can use a paid key. With no such model, it is the model of the project's threads.",
+            false,
+            p,
+        )
+    });
     let runs = form.kind == Some(ReviewAgentKind::Verify);
     let (fix_title, sends) = if runs {
         ("Fix failed scenarios", "Sends failed scenarios to the thread's agent, then runs the fix.")
@@ -582,14 +595,22 @@ fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El 
             |form| &mut form.paths,
         ))
         .child(titled(p, "Model", select_box(p, &model).key("review-agent-model").on_press(pick_model)))
+        .children(picks)
         .child(fix)
         .child(buttons)
 }
 
 fn pick_model(s: &mut State, tx: &mut Tx) {
-    let own = s.review_agents.form.as_ref().and_then(|form| form.model.clone());
-    crate::select::open(s, tx, "review-agent-model", model_field_options(s, own.as_ref()), |s: &mut State, picked| {
+    let Some(form) = &s.review_agents.form else { return };
+    let mut options = model_field_options(s, form.model.as_ref());
+    if form.other_vendor {
+        options.selected = OTHER_VENDOR.to_owned();
+    }
+    let first = [(String::new(), USUAL.to_owned()), (OTHER_VENDOR.to_owned(), ANOTHER.to_owned())];
+    options.items.splice(0..0, first);
+    crate::select::open(s, tx, "review-agent-model", options, |s: &mut State, picked| {
         let Some(form) = s.review_agents.form.as_mut() else { return };
+        form.other_vendor = picked == OTHER_VENDOR;
         form.model = picked
             .split_once('|')
             .map(|(credential_id, model)| ModelChoice { credential_id: credential_id.into(), model: model.into() });

@@ -85,9 +85,14 @@ that can change the work reads only its own thread. In place of the message box 
 The server refuses a message, a reaction, an edit and line comments there too, because an older app
 still shows the box. A sign-in that ended or an error can still be answered in the thread.
 
-It gets the diff, the commits, the task and the author's last report in
-`/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
-can hold text that tries to steer the reviewer. So:
+It gets the task in its message, the diff in `/workspace/farstep-review`, and a checkout of the exact
+commit. The task is the thread's first message and all that people asked for after it, in their own
+words (`laterRequests`). Messages that agents and events sent are left out, and a long thread keeps
+the newest requests. Each round has the task as it is then. The reviewer does not get the author's report or the commit messages, because the author's own view
+would steer what it looks for. Only while findings are open does a later round have the author's last
+report, which can say why a finding is wrong. The verifier's first run has no report either.
+
+The code is not trusted: it can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every
@@ -97,6 +102,22 @@ can hold text that tries to steer the reviewer. So:
 - `REVIEW.md`, the owner's rules, comes from the default branch, never from the change. So do
   `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
+
+## A model from another vendor
+
+An agent runs on the model of the project's threads, on one that the owner picked, or on **a model
+from another vendor** (`otherVendor`, off at first). For the last one, `offerOfOtherVendor` in the
+contract takes the first model of the owner's list (Settings > Models) that a working sign-in runs
+and whose vendor is not the one of the model that the author's thread runs on now.
+
+- The vendor comes from the model's id, not from the sign-in: Claude over OpenRouter is still
+  Anthropic (`vendorOf`).
+- With no such model, or when the id does not name a vendor, the agent runs on the model of the
+  project's threads. One sign-in is enough for all reviews.
+- It is read again for each round, because the author's model or the sign-ins can change.
+- It can use a paid key while the author runs on a plan. The setting says so.
+
+Whether another vendor finds more real problems is not measured yet, so no agent has it on.
 
 ## Proof that a change works
 

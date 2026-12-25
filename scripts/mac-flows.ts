@@ -80,7 +80,7 @@ const FLOWS = {
   // In place of the message box: to the author, back by the change's card, and run again.
   "reviewer-again": { scene: "verifier", shows: '"Stop"' },
   "reviewer-author": { scene: "reviewer", shows: "Reply to this thread" },
-  "review-agents": { scene: "review-agents", shows: "Review agents" },
+  "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {

@@ -3726,9 +3726,8 @@ addThread(
       relayed: "review",
       text: [
         'Review the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.',
-        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff and its commits are in /workspace/farstep-review/commits.txt.",
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff.",
         "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n\n- Fix it in `Export.ts`\n- Try a call again after a **429**, and wait as long as `Retry-After` says\n</task>",
-        "What the author says about it:\n<author-report>\nThe button works in Safari, and a call that was refused is tried again.\n</author-report>",
       ].join("\n\n"),
     }),
     Entry.cases.ToolCall.make({

@@ -35,6 +35,8 @@ Findings marked **High** go back to the thread by themselves. The thread fixes t
 
 An agent cannot merge a change with an open high finding. You still can.
 
+A review agent uses the model of the project's threads. In the agent's settings you can pick another model, or **A model from another vendor**: the first model in **Settings > Models** that is not from the vendor of the model that wrote the change. This can use a paid key. If your sign-ins have no such model, the agent uses the model of the project's threads.
+
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
 ### Principles

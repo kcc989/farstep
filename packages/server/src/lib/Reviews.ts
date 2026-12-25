@@ -67,8 +67,8 @@ export interface Deps {
     text: string,
     shots: ReadonlyArray<Attachment>,
   ) => Effect.Effect<void, never, RuntimeContext>;
-  /** What the owner first asked of a thread. */
-  readonly taskOf: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** What a thread was asked to do, up to now. */
+  readonly askedOf: (thread: ThreadId) => Effect.Effect<ReviewAgents.Asked, never, RuntimeContext>;
   /** The files that a thread's change touches; null when they cannot be read. */
   readonly filesOf: (
     thread: ThreadId,
@@ -286,7 +286,8 @@ export const make = (deps: Deps) => {
         const round = {
           dir: folderOf(repository),
           title: author.title,
-          task: previous === null ? yield* deps.taskOf(author.id) : null,
+          // In each round: people can ask for more between two rounds.
+          ...(yield* deps.askedOf(author.id)),
           answer: author.report?.summary ?? null,
           previous,
         };
@@ -565,8 +566,14 @@ export const make = (deps: Deps) => {
     saveAgent: (agent: ReviewAgent) =>
       Effect.gen(function* () {
         const before = yield* agents;
-        const { kind: _kind, ...given } = agent;
+        const { kind: _kind, otherVendor, ...rest } = agent;
         const old = before.find((item) => item.id === agent.id);
+
+        // A client that does not know the field leaves it out, and a picked model ends it.
+        const given: ReviewAgent =
+          agent.model === null && (otherVendor ?? old?.otherVendor) === true
+            ? { ...rest, otherVendor: true }
+            : rest;
 
         if (
           old === undefined &&

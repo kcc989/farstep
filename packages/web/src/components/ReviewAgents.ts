@@ -753,7 +753,7 @@ const PageMessage = UiSchema.TaggedEnum({
   ClosedForm: {},
   Changed: { field: Field, value: Schema.String },
   ChangedNotes: { repository: Schema.String, value: Schema.String },
-  /** `value` is "credentialId|model", or empty for the threads' model. */
+  /** `value` is "credentialId|model", `OTHER_VENDOR`, or empty for the threads' model. */
   PickedModel: { value: Schema.String },
   ToggledFix: {},
   ToggledOn: { id: Schema.String },
@@ -761,6 +761,9 @@ const PageMessage = UiSchema.TaggedEnum({
   ClickedDelete: { id: Schema.String },
   Saved: { ok: Schema.Boolean },
 });
+
+/** The model picker's value for `ReviewAgent.otherVendor`. */
+const OTHER_VENDOR = "other-vendor";
 
 type PageMsg = typeof PageMessage.Type;
 
@@ -838,6 +841,7 @@ const agentForm = (
 ) => {
   const { agent } = form;
   const { options, current } = modelOptions(modelSettings, credentials, agent.model);
+  const otherVendor = agent.model === null && agent.otherVendor === true;
 
   return h.form
     .key("form")
@@ -892,13 +896,21 @@ const agentForm = (
             label: "Model",
             options: [
               { value: "", label: "The model of the project's threads" },
+              { value: OTHER_VENDOR, label: "A model from another vendor" },
               ...options.map((option) => ({ value: option.value, label: optionName(option) })),
             ],
-            value: current,
+            value: otherVendor ? OTHER_VENDOR : current,
           },
           onEmit: { Picked: ({ value }) => PageMessage.PickedModel({ value }) },
         }),
       ),
+      otherVendor
+        ? h.p
+            .class("setting-sub")
+            .children(
+              "The first model in Settings > Models that is not from the vendor of the model that wrote the change. It can use a paid key. With no such model, it is the model of the project's threads.",
+            )
+        : null,
       h.div
         .class("review-agent-fix")
         .children(
@@ -1032,7 +1044,13 @@ export const ReviewAgentsPage = Html.component({
             : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
 
         return $.evolve({
-          form: (form) => (form === null ? null : { ...form, agent: { ...form.agent, model } }),
+          form: (form) =>
+            form === null
+              ? null
+              : {
+                  ...form,
+                  agent: { ...form.agent, model, otherVendor: value === OTHER_VENDOR },
+                },
         });
       },
       ToggledFix: ($) =>

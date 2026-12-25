@@ -1,13 +1,14 @@
-import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
   mergeProblem,
   type Proof,
   proofState,
   REVIEW_PRESETS,
+  type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,7 +19,14 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import { checkout, fits, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
+import {
+  checkout,
+  fits,
+  laterRequests,
+  type Result,
+  REVIEW_DIR,
+  type Submission,
+} from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
@@ -72,6 +80,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const erased: Array<string> = [];
   let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
+  let later: string | null = null;
 
   const kv: Deps["kv"] = {
     get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
@@ -103,7 +112,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
-    taskOf: () => Effect.succeed("Import notes from CSV."),
+    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
     erase: (id) => Effect.sync(() => void erased.push(id)),
@@ -163,6 +172,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     thread = { ...rest, state, ...more };
   };
 
+  const askMore = (text: string) => {
+    later = text;
+  };
+
   const whileSending = (effect: typeof sending) => {
     sending = effect;
   };
@@ -182,6 +195,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     be,
     erased,
     whileSending,
+    askMore,
   };
 };
 
@@ -195,6 +209,24 @@ it("ends a reviewer whose thread is deleted while it starts", async () => {
 
   expect(flow.erased).toEqual(["thr_reviewer1"]);
   expect(await flow.list()).toEqual([]);
+});
+
+it("keeps the wish for another vendor when an older client saves, until a model is picked", async () => {
+  const { reviews } = await project();
+  const agent = REVIEW_PRESETS[0] ?? VERIFIER;
+
+  const saved = async (change: Partial<ReviewAgent>) =>
+    (await run(reviews.saveAgent({ ...agent, ...change })))?.find(({ id }) => id === agent.id)
+      ?.otherVendor;
+
+  expect(await saved({ otherVendor: true })).toBe(true);
+  expect(await saved({ name: "By an older app" })).toBe(true);
+  expect(await saved({ otherVendor: false })).toBeUndefined();
+
+  const model = { credentialId: CredentialId.make("cred_a"), model: "gpt-6-astra" };
+
+  await saved({ otherVendor: true });
+  expect(await saved({ model })).toBeUndefined();
 });
 
 it("starts a reviewer again after a start that failed, and gives up in the end", async () => {
@@ -275,6 +307,64 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.push("c".repeat(40), "p2");
   expect(flow.sent).toHaveLength(2);
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
+});
+
+it("gives a reviewer the author's report only as the answer to open findings", async () => {
+  const flow = await project();
+
+  const report = {
+    outcome: "done" as const,
+    summary: "All rows import.",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  flow.be("Idle", { report });
+  await flow.push("a".repeat(40), "p1");
+  expect(flow.sent[0]).toContain("Import notes from CSV.");
+  expect(flow.sent[0]).not.toContain(report.summary);
+
+  await flow.answer({ summary: "", findings: [HIGH] });
+  flow.askMore("Owner: Also import tags.");
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[1]).toContain(report.summary);
+  expect(flow.sent[1]).toContain("Owner: Also import tags.");
+
+  await flow.answer({
+    summary: "",
+    findings: [],
+    closed: [{ id: "f1", status: "fixed", reason: "" }],
+  });
+  await flow.push("c".repeat(40), "p3");
+  expect(flow.sent[2]).toContain("No findings are open.");
+  expect(flow.sent[2]).not.toContain(report.summary);
+});
+
+const user = (id: string, text: string, more: { relayed?: string; unanswered?: boolean } = {}) =>
+  Entry.cases.User.make({ id, at: 1, text, ...more });
+
+it("gives a reviewer what people asked for later, and the newest of it when it is long", () => {
+  const entries = [
+    user("1", "Import notes from CSV."),
+    user("2", "Also import tags."),
+    user("3", "The checks failed.", { relayed: "checks" }),
+    user("4", "Lunch?", { unanswered: true }),
+    Entry.cases.Assistant.make({ id: "5", at: 1, text: "All done." }),
+    user("6", "Leave tags out."),
+  ];
+
+  expect(laterRequests(entries, "1")).toBe("Owner: Also import tags.\n\nOwner: Leave tags out.");
+  expect(laterRequests(entries.slice(0, 1), "1")).toBeNull();
+
+  const long = Array.from({ length: 9 }, (_, index) => user(`${index}`, `${index}`.repeat(5000)));
+  const kept = laterRequests([...long, user("9", "The newest.")], "0") ?? "";
+
+  expect(kept.length).toBeLessThanOrEqual(12_000);
+  expect(kept).toContain("left out here: 6");
+  expect(kept.endsWith("Owner: The newest.")).toBe(true);
 });
 
 it("reviews each repository's change, and sends all findings at once", async () => {
