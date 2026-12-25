@@ -2,7 +2,7 @@
 //! bold, italics and links.
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use rune::{Align, El, Link, Span, TextHighlight, Tx, col, el, rich, row};
+use rune::{Align, El, GridTrack, Link, Span, TextHighlight, Tx, col, el, rich, row};
 
 use super::parts::{icon, label};
 use crate::app::{State, copy};
@@ -294,10 +294,11 @@ fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, lo
     col().w_full().gap(size * 0.75).children(rows)
 }
 
-/// A table: 13.5px, a hairline under each row. A column is as wide as its longest text asks for.
+/// A table: 13.5px, a hairline under each row. A column is as wide as its longest text. When the
+/// table has no place for that, the widest columns give way first, so short words stay whole.
 fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment], look: Look<'_>) -> El {
     let p = look.p;
-    let mut rows: Vec<Vec<(El, usize)>> = Vec::new();
+    let mut rows: Vec<Vec<El>> = Vec::new();
     let mut inline = Inline::default();
     for event in events {
         let Some(event) = inline.take(event, p) else { continue };
@@ -306,11 +307,10 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
             Event::Start(Tag::TableCell) => inline = Inline::default(),
             Event::End(TagEnd::TableCell) => {
                 let head = rows.len() == 1;
-                let length = inline.text.chars().count();
                 let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
                 let cell = inline.flush(look, font, if head { p.ink } else { p.prose }).unwrap_or_else(el);
                 if let Some(row) = rows.last_mut() {
-                    row.push((cell, length));
+                    row.push(cell);
                 }
             }
             Event::End(TagEnd::Table) => break,
@@ -318,25 +318,25 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
         }
     }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let widths: Vec<f32> = (0..columns)
-        .map(|at| {
-            let longest = rows.iter().filter_map(|row| row.get(at)).map(|(_, length)| *length).max().unwrap_or(0);
-            (longest as f32 * 7.4).clamp(24.0, 320.0) + 20.0
-        })
-        .collect();
-    let lines = rows.into_iter().map(|cells| {
-        let cells = cells.into_iter().enumerate().map(|(at, (cell, _))| {
+    let cells = rows.into_iter().enumerate().flat_map(|(line, cells)| {
+        cells.into_iter().enumerate().map(move |(at, cell)| {
             let align = match aligns.get(at) {
                 Some(Alignment::Right) => Align::End,
                 Some(Alignment::Center) => Align::Center,
                 _ => Align::Start,
             };
-            let width = widths[at];
-            col().grow(width).flex_basis(0.0).min_w(0.0).py(6.0).px(10.0).child(cell.w_full().align(align))
-        });
-        row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(cells)
+            col()
+                .grid_place(at, 1, line, 1)
+                .min_w(0.0)
+                .py(6.0)
+                .px(10.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+                .border_layout()
+                .child(cell.w_full().align(align))
+        })
     });
-    col().w_full().max_w(widths.iter().sum()).children(lines)
+    let grid = el().grid_columns(&vec![GridTrack::auto(); columns]).shrink().min_w(0.0).children(cells);
+    row().w_full().child(grid)
 }
 
 /// `.code-comment` and the others, for the light and the dark sheet.
@@ -389,23 +389,45 @@ mod tests {
         col().w_full().child(view(&s.draft.text, look))
     }
 
+    /// The height of each text of a table, in a page that is 600 wide.
+    fn heights(markdown: &str) -> Vec<(String, f32)> {
+        let views: [fn(&State, &mut rune::Cx<State>) -> El; 2] = [|s, _| sheet(s, false), |s, _| sheet(s, true)];
+        let mut out = Vec::new();
+        for view in views {
+            let mut s = State::default();
+            s.set_draft(markdown.to_owned());
+            let mut app = rune::Runtime::new(s, view, (600.0, 600.0), rune::Env::new(true, 1.0));
+            for _ in 0..10 {
+                app.frame(1.0 / 60.0);
+            }
+            out.extend(app.elements().into_iter().filter_map(|at| Some((at.text?, at.rect[3]))));
+        }
+        assert!(!out.is_empty());
+        out
+    }
+
     /// A long address in a table takes more lines and stays in its column.
     #[test]
     fn a_long_address_breaks_in_its_column() {
         let address = "https://example.com/".to_owned() + &"nospaces".repeat(20);
-        let markdown = format!("| Command | What it does |\n| --- | --- |\n| `{address}` | Gets it |");
-        let views: [fn(&State, &mut rune::Cx<State>) -> El; 2] = [|s, _| sheet(s, false), |s, _| sheet(s, true)];
-        for view in views {
-            let mut s = State::default();
-            s.set_draft(markdown.clone());
-            let mut app = rune::Runtime::new(s, view, (500.0, 600.0), rune::Env::new(true, 1.0));
-            for _ in 0..10 {
-                app.frame(1.0 / 60.0);
-            }
-            let all = app.elements();
-            let cell = all.iter().find(|at| at.text.as_deref().is_some_and(|text| text.contains("nospaces")));
-            let [.., height] = cell.expect("the address").rect;
-            assert!(height > 60.0, "{height}");
+        let about = "Gets the newest build and keeps it. ".repeat(4);
+        let table = format!("| Command | What it does |\n| --- | --- |\n| `{address}` | {about} |");
+        for (text, height) in heights(&table) {
+            assert_eq!(text.contains("nospaces") || text.contains("newest"), height > 60.0, "{text}: {height}");
+        }
+    }
+
+    /// Short words stay whole, alone and beside long text.
+    #[test]
+    fn short_words_in_a_table_stay_whole() {
+        let long = "A long text that needs more than one line. ".repeat(6);
+        let tables = [
+            "| Name | Mode | Wins |\n|---|---|---|\n| Ada | A | 12 |\n| Max | B | 9 |".to_owned(),
+            "| Check | Result |\n|---|---|\n| Lint | OK |\n| Tests | WARNING |".to_owned(),
+            format!("| Name | One | Two | Three |\n|---|---|---|---|\n| WARNING | {long} | {long} | {long} |"),
+        ];
+        for (text, height) in tables.iter().flat_map(|table| heights(table)) {
+            assert!(text.contains("long") || height < 30.0, "{text}: {height}");
         }
     }
 }
