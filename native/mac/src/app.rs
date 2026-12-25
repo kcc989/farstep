@@ -471,6 +471,8 @@ pub struct State {
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
     pub tasks_open: bool,
+    /// If the list of what runs in the background is open.
+    pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
     /// How much of the transcript there was when the reader went up.
@@ -711,6 +713,7 @@ impl Default for State {
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
+            background_open: false,
             far_up: false,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
@@ -1039,6 +1042,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.editing = None;
         s.own_answer = None;
         s.tasks_open = false;
+        s.background_open = false;
         s.details = None;
         s.pulls = false;
         s.run = None;
@@ -2205,7 +2209,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = (working && thread_on_show(s).is_some()) || crate::first::waits(s);
+    // The times in the list of what runs in the background count up, also when the agent rests.
+    let ticks = ((working || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupSteps, stepNameOf, stepsLive, stepsSummary } from "./Steps.ts";
+import { apart, groupSteps, stepNameOf, stepsLive, stepsSummary } from "./Steps.ts";
 
 describe("steps summary", () => {
   it("names each kind of step once, in order", () => {
@@ -39,5 +39,22 @@ describe("browser steps", () => {
     expect(stepsSummary([open, open, other].map(stepNameOf))).toBe(
       "Used the browser 2 times, ran a command",
     );
+  });
+});
+
+describe("apart", () => {
+  it("puts the calls of a subagent under the call that started it, and loses none", () => {
+    const a = { callId: "a" };
+    const b = { callId: "b", parent: "a" };
+    const c = { callId: "c", parent: "b" };
+    const lost = { callId: "d", parent: "gone" };
+
+    expect(apart([a, b, c, lost])).toEqual({
+      main: [a, lost],
+      inside: new Map([
+        ["a", [b]],
+        ["b", [c]],
+      ]),
+    });
   });
 });

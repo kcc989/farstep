@@ -11194,6 +11194,7 @@ button.ask-choice:hover {
 }
 
 .pr-chips {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
@@ -11259,6 +11260,83 @@ button.ask-choice:hover {
   gap: 7px;
   pointer-events: auto;
   text-decoration: none;
+}
+
+/* What runs in the background: a chip, and over it the list. */
+.background > summary {
+  list-style: none;
+}
+
+.background > summary::-webkit-details-marker {
+  display: none;
+}
+
+.background .icon-chevronUp {
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.background[open] .icon-chevronUp {
+  transform: rotate(180deg);
+}
+
+/* In the middle over the chips. Beside a task list they stand at the right edge. */
+.background-list {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  overflow: auto;
+  width: min(400px, calc(100vw - 32px));
+  max-height: 40vh;
+  margin: 0;
+  padding: 6px 0;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+  list-style: none;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+.dock-status:has(> .tasks) .background-list {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.background-task {
+  display: flex;
+  align-items: flex-start;
+  padding: 7px 14px;
+  font-size: var(--text-ui);
+  gap: 10px;
+}
+
+.background-task > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-3);
+}
+
+.background-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.background-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-task > .working-time {
+  color: var(--ink-3);
+}
+
+.background-about {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
 }
 
 .pr-chip:hover {

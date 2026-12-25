@@ -39,6 +39,7 @@ import {
 import {
   Attachment,
   attachmentPath,
+  type BackgroundTask,
   Forwarded,
   MAX_ATTACHMENTS,
   Author,
@@ -1417,6 +1418,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           if (!Entry.guards.ToolCall(entry) || !Doing.isAbout(entry.name)) return;
 
+          // A subagent has a list of its own.
+          if (entry.parent !== undefined) return;
+
           const before = Option.getOrElse(
             yield* kv.get(Doing.Tasks, "tasks"),
             () => Doing.NO_TASKS,
@@ -1434,6 +1438,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* changeSummary(({ doing: _before, ...summary }) =>
             doing === null ? summary : { ...summary, doing },
+          );
+        });
+
+      /** Show what runs in the background now. */
+      const setBackground = (tasks: ReadonlyArray<BackgroundTask>) =>
+        Effect.gen(function* () {
+          const before = (yield* meta).summary.background ?? [];
+
+          if (JSON.stringify(before) === JSON.stringify(tasks)) return;
+
+          yield* changeSummary(
+            ({ background: _before, ...summary }) =>
+              tasks.length === 0 ? summary : { ...summary, background: tasks },
+            true,
           );
         });
 
@@ -1537,13 +1555,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           return yield* changeSummary(
-            ({ ask: _asked, doing: _did, retry: _again, reminder, ...summary }) => {
+            ({ ask: _asked, background, doing: _did, retry: _again, reminder, ...summary }) => {
               // A thread that starts to need the person comes back early.
               const over =
                 next === "Resolved" || (next === "WaitingOnYou" && summary.state !== next);
 
               const now = {
                 ...(reminder === undefined || over ? summary : { ...summary, reminder }),
+                // The workspace of a resolved thread stops, with all that ran in it.
+                ...(background !== undefined && next !== "Resolved" && { background }),
                 state: next,
                 waitingReason,
                 reauthUrl,
@@ -2779,6 +2799,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 callId: value.callId,
                 name: value.name,
                 input: value.input,
+                ...(value.parent !== undefined && { parent: value.parent }),
               }),
             );
           },
@@ -2794,6 +2815,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     isError: value.isError,
                   }),
                 ),
+          Background: (value) => setBackground(value.tasks),
           Session: (value) =>
             meta.pipe(
               Effect.flatMap((current) => saveMeta(inSession(current, value.sessionId, value.at))),
@@ -3233,6 +3255,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
           // The stop ends what runs in the background too, and the person knows.
           yield* kv.remove(LEFT);
+          yield* setBackground([]);
           yield* drive.cancel("turn").pipe(Effect.ignore);
         });
 
@@ -3897,7 +3920,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
 
-              if (AgentEvent.guards.ToolCall(event) && event.name !== REACT_CALL) worked = true;
+              // What a subagent did between two turns comes at the start of the next one.
+              if (
+                AgentEvent.guards.ToolCall(event) &&
+                event.name !== REACT_CALL &&
+                event.parent === undefined
+              )
+                worked = true;
 
               if (AgentEvent.guards.ToolResult(event))
                 return Effect.andThen(record(event), joinWaiting(session, turn));
@@ -4121,6 +4150,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const { waits } = yield* Box.use(box).pipe(Effect.timeout("15 seconds"));
 
+          if (!waits) yield* setBackground([]);
+
           const left =
             current.summary.kind === "reviewer" || faulted === turn.requestId
               ? null
@@ -4139,6 +4170,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** What the agent waited for in the background was cut off: it hears so, and goes on. */
       const tellCut = (unused: boolean) =>
         Effect.gen(function* () {
+          yield* setBackground([]);
+
           const left = Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT));
 
           if (left === null) return;
@@ -4180,7 +4213,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its process ended, or the workspace stopped and someone started it again.
           if (gone) yield* tellCut(false);
           // All that ran has ended, and the agent knows.
-          else if (!waits) yield* kv.remove(LEFT);
+          else if (!waits) yield* Effect.andThen(kv.remove(LEFT), setBackground([]));
 
           if (needsBox(yield* meta)) return;
 
@@ -6503,6 +6536,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             });
             yield* points.dropFrom(0);
             yield* kv.remove(LEFT);
+            yield* setBackground([]);
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
             yield* setSummary({ model: context.model });
             yield* dropBox;

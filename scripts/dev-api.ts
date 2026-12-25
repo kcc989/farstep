@@ -2069,6 +2069,88 @@ addThread(
   ],
 );
 
+const helperStep = (
+  callId: string,
+  parent: string | null,
+  name: string,
+  input: Schema.JsonObject,
+) =>
+  Entry.cases.ToolCall.make({
+    id: callId,
+    at: now - 3 * MINUTE,
+    callId,
+    name,
+    input: JSON.stringify(input),
+    ...(parent !== null && { parent }),
+  });
+
+const helperEnd = (callId: string, output: string) =>
+  Entry.cases.ToolResult.make({
+    id: `${callId}-done`,
+    at: now - 2 * MINUTE,
+    callId,
+    output,
+    isError: false,
+  });
+
+// Two subagents, one of them at work in the background beside a command.
+addThread(
+  summary("thr_subagents", "Find out why the export is slow", "Working", 2, {
+    background: [
+      {
+        id: "b1",
+        callId: "h6",
+        kind: "subagent",
+        title: "Measure the database queries",
+        startedAt: now - 3 * MINUTE,
+      },
+      {
+        id: "b2",
+        callId: "h9",
+        kind: "command",
+        title: "Run the export with 50,000 rows",
+        startedAt: now - 2 * MINUTE,
+      },
+    ],
+  }),
+  [
+    Entry.cases.User.make({
+      id: "h1",
+      at: now - 4 * MINUTE,
+      text: "The CSV export takes a minute. Find out why.",
+    }),
+    helperStep("h2", null, "Agent", {
+      description: "Read the export code",
+      prompt: "Read how the CSV export makes its rows. Say what it does once for each row.",
+    }),
+    helperStep("h3", "h2", "Grep", { pattern: "toCsv" }),
+    helperEnd("h3", "src/export/csv.ts"),
+    helperStep("h4", "h2", "Read", { file_path: "src/export/csv.ts" }),
+    helperEnd("h4", "export const toCsv = ..."),
+    helperStep("h5", "h2", "Read", { file_path: "src/export/rows.ts" }),
+    helperEnd("h5", "export const rowsOf = ..."),
+    helperEnd("h2", "The export asks the database for the owner of each row, one row at a time."),
+    helperStep("h6", null, "Agent", {
+      description: "Measure the database queries",
+      prompt: "Count the queries of one export and measure how long they take.",
+    }),
+    helperEnd("h6", "It works in the background."),
+    helperStep("h7", "h6", "Read", { file_path: "src/db/queries.ts" }),
+    helperEnd("h7", "export const ownerOf = ..."),
+    helperStep("h8", "h6", "Bash", { command: "bun scripts/count-queries.ts" }),
+    helperStep("h9", null, "Bash", {
+      command: "bun scripts/export.ts --rows 50000",
+      run_in_background: true,
+    }),
+    helperEnd("h9", "Command running in background with ID: b2."),
+    Entry.cases.Assistant.make({
+      id: "h10",
+      at: now - 1 * MINUTE,
+      text: "The export asks the database once for each row. I measure now how much of the minute that is.",
+    }),
+  ],
+);
+
 const cardChat = (
   chatId: string,
   title: string,

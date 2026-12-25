@@ -25,6 +25,9 @@
 // also between two turns. That work gets a log of its own, `turn-bg:<uuid>`, and the thread is told
 // of it, so it follows the log as one more turn. When a message comes before the thread took it,
 // the work becomes the start of that message's turn, and `.joined` stands in place of its log.
+//
+// Two kinds of lines in the logs are from here, for what runs in the background (`Cli.ts` reads them):
+// `farstep_background` has all that runs now, and `farstep_background_end` what came of one.
 "use strict";
 
 const { spawn, execFileSync } = require("node:child_process");
@@ -63,6 +66,8 @@ const JOIN_WAIT_MS = 3000;
 const HELD_WAIT_MS = 15000;
 const TELL_AGAIN_MS = 60000;
 const BACKGROUND = `${DIR}/background`;
+// What subagents did between two turns is kept for the next log, up to this many characters.
+const MISSED_LIMIT = 4000000;
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -112,6 +117,14 @@ const serve = (first, command) => {
   // Between turns: what ended in the background, and the first line of what the CLI then does.
   let news = [];
   let opening = [];
+  // What runs in the background, and by task the call that started it.
+  let running = [];
+  const calls = new Map();
+  // Lines from between two turns, and whether the open log still has to get them. They go in with
+  // the CLI's first line: a log with a line in it says that the CLI has the message.
+  let missed = [];
+  let missedSize = 0;
+  let behind = false;
   const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
 
   const endTurn = (code) => {
@@ -134,8 +147,75 @@ const serve = (first, command) => {
     }
   };
 
+  const keep = (line) => {
+    if (missedSize + line.length > MISSED_LIMIT) return;
+    missedSize += line.length;
+    missed.push(line);
+  };
+
+  const writeRunning = () => {
+    const tasks = running.map((task) => ({ ...task, call: calls.get(task.id) }));
+    fs.writeSync(log, `${JSON.stringify({ type: "farstep_background", tasks })}\n`);
+  };
+
+  const catchUp = () => {
+    if (!behind) return;
+    behind = false;
+    for (const line of missed) fs.writeSync(log, `${line}\n`);
+    missed = [];
+    missedSize = 0;
+    writeRunning();
+  };
+
+  /** Follow what runs in the background, in a turn and between two. */
+  const track = (line) => {
+    if (!/"subtype":"(background_tasks_changed|task_started|task_notification)"/.test(line)) return;
+    const parsed = parse(line);
+    if (parsed?.type !== "system") return;
+    const id = parsed.task_id;
+    let changed = false;
+
+    if (parsed.subtype === "task_started" && typeof parsed.tool_use_id === "string") {
+      calls.set(id, parsed.tool_use_id);
+      changed = running.some((task) => task.id === id);
+    }
+    if (parsed.subtype === "background_tasks_changed") {
+      const tasks = parsed.tasks ?? [];
+      // The workspace stays up for these.
+      if (tasks.length > 0) fs.writeFileSync(BACKGROUND, `${tasks.length}\n`);
+      else fs.rmSync(BACKGROUND, { force: true });
+      running = tasks
+        .filter((task) => task.ambient !== true)
+        .map((task) => ({
+          id: task.task_id,
+          type: String(task.task_type ?? ""),
+          title: String(task.description ?? ""),
+          at: task.start_time ?? running.find((one) => one.id === task.task_id)?.at ?? Date.now(),
+        }));
+      changed = true;
+    }
+    // It leaves the list after this line. One in the foreground has its result in the call.
+    if (parsed.subtype === "task_notification" && running.some((task) => task.id === id)) {
+      const call = calls.get(id) ?? parsed.tool_use_id;
+      const end = JSON.stringify({
+        type: "farstep_background_end",
+        call,
+        is_error: parsed.status === "failed",
+        text: String(parsed.summary ?? ""),
+      });
+      if (call === undefined) return;
+      if (turn === null) return keep(end);
+      catchUp();
+      fs.writeSync(log, `${end}\n`);
+    }
+    if (!changed || turn === null) return;
+    catchUp();
+    writeRunning();
+  };
+
   const open = (id) => {
     turn = id;
+    behind = true;
     log = fs.openSync(turnFile(id, "jsonl"), "a");
     fs.writeFileSync(turnFile(id, "pid"), `${process.pid}\n`);
   };
@@ -157,8 +237,12 @@ const serve = (first, command) => {
   /** A line with no turn to write to. True when the CLI began to work by itself. */
   const begins = (line) => {
     const parsed = parse(line);
+    if (parsed === null) return false;
     // A helper in the background says what it does; its result comes to the agent at its end.
-    if (parsed === null || (parsed.parent_tool_use_id ?? null) !== null) return false;
+    if ((parsed.parent_tool_use_id ?? null) !== null) {
+      if (parsed.type === "assistant" || parsed.type === "user") keep(line);
+      return false;
+    }
     if (parsed.subtype === "task_notification") news.push(String(parsed.summary ?? ""));
     if (parsed.subtype === "init") opening = [line];
     // Not at `init`: the CLI can also take note of an end and ask the model nothing.
@@ -185,12 +269,7 @@ const serve = (first, command) => {
   };
 
   const onLine = (line) => {
-    // How many commands and helpers run in the background: the workspace stays up for them.
-    if (line.includes('"subtype":"background_tasks_changed"')) {
-      const count = parse(line)?.tasks?.length ?? 0;
-      if (count > 0) fs.writeFileSync(BACKGROUND, `${count}\n`);
-      else fs.rmSync(BACKGROUND, { force: true });
-    }
+    track(line);
     if (turn === null && !begins(line)) return;
     clearTimeout(late);
     const parsed =
@@ -208,10 +287,12 @@ const serve = (first, command) => {
     // A message that came while the last answer was written: the CLI answers it next, by itself.
     const more = parsed?.is_error !== true && held.size > 0;
     if (parsed?.type === "result" && (other || more)) {
+      catchUp();
       fs.writeSync(log, `${JSON.stringify({ ...parsed, farstep_more: true })}\n`);
       late = setTimeout(() => endTurn(0), HELD_WAIT_MS);
       return;
     }
+    catchUp();
     fs.writeSync(log, `${line}\n`);
     if (parsed?.type !== "result") return;
     // An error result has no other output: keep its text where the caller looks for a cause.

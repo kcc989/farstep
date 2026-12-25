@@ -49,7 +49,8 @@ pub fn tasks_of(entries: &[Entry]) -> Vec<Task> {
     // Single tasks go by the number the tool gave them, over the whole conversation.
     let mut single: Vec<Option<Task>> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        let Entry::ToolCall { name, input, .. } = entry else { continue };
+        // A subagent has a list of its own.
+        let Entry::ToolCall { name, input, parent: None, .. } = entry else { continue };
         match name.as_str() {
             "TaskCreate" => {
                 let input: Value = serde_json::from_str(input).unwrap_or_default();

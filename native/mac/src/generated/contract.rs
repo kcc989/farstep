@@ -673,6 +673,27 @@ pub struct ThreadAsk {
     pub choices: Option<Vec<AskChoice>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BackgroundTaskKind {
+    #[serde(rename = "command")]
+    Command,
+    #[serde(rename = "subagent")]
+    Subagent,
+    #[serde(rename = "other")]
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    pub id: String,
+    #[serde(rename = "callId", default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    pub kind: BackgroundTaskKind,
+    pub title: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
@@ -725,6 +746,8 @@ pub struct ThreadSummary {
     pub retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Vec<BackgroundTask>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1042,6 +1065,8 @@ pub enum Entry {
         call_id: String,
         name: String,
         input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     #[serde(rename = "ToolResult")]
     ToolResult {

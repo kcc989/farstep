@@ -136,6 +136,7 @@ pub enum StepKind {
     Plan,
     Find,
     Program,
+    Subagent,
     Tool,
 }
 
@@ -154,6 +155,7 @@ pub fn step_kind_of(name: &str) -> StepKind {
         "todowrite" | "taskcreate" | "taskupdate" | "update_plan" => StepKind::Plan,
         "tool_search" | "toolsearch" => StepKind::Find,
         "codemode" | "run_program" => StepKind::Program,
+        "agent" | "task" => StepKind::Subagent,
         _ => StepKind::Tool,
     }
 }
@@ -173,6 +175,7 @@ fn done_phrase(kind: StepKind, count: usize) -> String {
         StepKind::Plan => "updated the task list".into(),
         StepKind::Find => "looked for tools".into(),
         StepKind::Program => counted("ran a program", "ran", "programs"),
+        StepKind::Subagent => counted("ran a subagent", "ran", "subagents"),
         StepKind::Tool => counted("used a tool", "used", "tools"),
     }
 }
@@ -222,6 +225,7 @@ pub fn steps_live(running: Option<&str>) -> &'static str {
         Some(StepKind::Plan) => "Planning",
         Some(StepKind::Find) => "Looking for tools",
         Some(StepKind::Program) => "Running a program",
+        Some(StepKind::Subagent) => "Running a subagent",
         Some(StepKind::Tool) => "Using a tool",
     }
 }
@@ -236,14 +240,16 @@ pub fn duration(ms: f64) -> String {
     }
 }
 
-/// Steps as the open block lists them: each web step is its own row, and a run of other
+/// Steps as the open block lists them: each web step and subagent is its own row, and a run of other
 /// steps of one kind (commands, file reads, edits) is one row that opens to the single steps.
 pub fn group_steps<T: Copy>(steps: &[T], name: impl Fn(T) -> String) -> Vec<(StepKind, Vec<T>)> {
     let mut groups: Vec<(StepKind, Vec<T>)> = Vec::new();
     for step in steps {
         let kind = step_kind_of(&name(*step));
         match groups.last_mut() {
-            Some((last, list)) if *last == kind && !matches!(kind, StepKind::Search | StepKind::Page) => {
+            Some((last, list))
+                if *last == kind && !matches!(kind, StepKind::Search | StepKind::Page | StepKind::Subagent) =>
+            {
                 list.push(*step)
             }
             _ => groups.push((kind, vec![*step])),

@@ -17,6 +17,7 @@ export type StepKind =
   | "card"
   | "find"
   | "program"
+  | "subagent"
   | "tool";
 
 const KINDS: ReadonlyMap<string, StepKind> = new Map([
@@ -47,6 +48,9 @@ const KINDS: ReadonlyMap<string, StepKind> = new Map([
   ["toolsearch", "find"],
   ["codemode", "program"],
   ["run_program", "program"],
+  // Claude Code's names, the second from its older versions. Pi has "task" too.
+  ["agent", "subagent"],
+  ["task", "subagent"],
 ]);
 
 /**
@@ -99,6 +103,10 @@ const PHRASES: Record<StepKind, { done: (count: number) => string; live: string 
     done: (count) => (count === 1 ? "ran a program" : `ran ${count} programs`),
     live: "Running a program",
   },
+  subagent: {
+    done: (count) => (count === 1 ? "ran a subagent" : `ran ${count} subagents`),
+    live: "Running a subagent",
+  },
   card: { done: () => "looked up live facts", live: "Looking up live facts" },
   tool: {
     done: (count) => (count === 1 ? "used a tool" : `used ${count} tools`),
@@ -127,7 +135,30 @@ export const stepsSummary = (names: ReadonlyArray<string>) => {
 export const stepGroupLabel = (kind: StepKind, count: number) => capital(PHRASES[kind].done(count));
 
 /**
- * Steps as the open block lists them: each web step is its own row, and a run of other
+ * The calls of subagents, by the call that started each one, and the rest. A call whose start is
+ * not here stays with the rest, so that it does not go missing.
+ */
+export const apart = <Call extends { readonly callId: string; readonly parent?: string }>(
+  calls: ReadonlyArray<Call>,
+) => {
+  const known = new Set(calls.map(({ callId }) => callId));
+  const main: Array<Call> = [];
+  const inside = new Map<string, Array<Call>>();
+
+  for (const call of calls) {
+    if (call.parent === undefined || call.parent === call.callId || !known.has(call.parent))
+      main.push(call);
+    else inside.set(call.parent, [...(inside.get(call.parent) ?? []), call]);
+  }
+
+  return { main, inside };
+};
+
+/** Each step of these kinds has a row of its own, whatever stands beside it. */
+const ALONE: ReadonlySet<StepKind> = new Set(["search", "page", "subagent"]);
+
+/**
+ * Steps as the open block lists them: each web step and subagent is its own row, and a run of other
  * steps of one kind (commands, file reads, edits) is one row that opens to the single steps.
  */
 export const groupSteps = <Step extends { readonly name: string; readonly input?: string }>(
@@ -139,8 +170,7 @@ export const groupSteps = <Step extends { readonly name: string; readonly input?
     const kind = stepKindOf(stepNameOf(step));
     const last = groups.at(-1);
 
-    if (last !== undefined && last.kind === kind && kind !== "search" && kind !== "page")
-      last.steps.push(step);
+    if (last !== undefined && last.kind === kind && !ALONE.has(kind)) last.steps.push(step);
     else groups.push({ kind, steps: [step] });
   }
 

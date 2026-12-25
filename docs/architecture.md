@@ -235,6 +235,13 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
+- `bin/chat-turn` also says what runs in the background, with lines of its own in the log
+  (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
+  and both apps show it over the message box. What came of such work is a second result of the call
+  that started it. A stop of the workspace or of the turn clears the list.
+- A call that a subagent of Claude Code made has the `parent` that started the subagent, so the apps
+  show it in the row of that call. The words of a subagent never go into the answer. What it does
+  between two turns comes to the thread at the start of the next one.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
