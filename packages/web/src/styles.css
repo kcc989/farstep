@@ -732,6 +732,28 @@ button.side-row {
   white-space: nowrap;
 }
 
+/* On the tab of a reviewer, the thread is a step of the path, and the reviewer is where you are. */
+.thread-up {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.thread-up:hover {
+  color: var(--ink);
+}
+
+.thread-leaf-sep {
+  color: var(--ink-3);
+}
+
+.thread-leaf {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .pill {
   display: inline-flex;
   height: 24px;
@@ -7271,7 +7293,9 @@ input.search-input:focus {
   }
 
   .crumb,
-  .crumb-sep {
+  .crumb-sep,
+  .thread-leaf,
+  .thread-leaf-sep {
     display: none;
   }
 

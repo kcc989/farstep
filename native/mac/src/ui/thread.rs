@@ -378,7 +378,16 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
     )
 }
 
-/// `.thread-head`: crumb, title, state pill and Resolve. `details`: the thread's own panel is on show.
+/// A reviewer's name in the navigation of its thread (`reviewerName`): with the repository, when
+/// there are several.
+fn reviewer_name(s: &State, review: &Review) -> String {
+    let several = s.data.reviews.iter().any(|other| other.repository != review.repository);
+    let place = review.repository.rsplit('/').next().unwrap_or_default();
+    if several { format!("{}, {place}", review.agent_name) } else { review.agent_name.clone() }
+}
+
+/// `.thread-head`: a path, then state pill and Resolve. The path is the project, the thread and, on
+/// the tab of a reviewer, that reviewer; each part before the last one leads up to it. `details`: the thread's own panel is on show.
 fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_at: f32, details: bool) -> El {
     let project_id = &thread.project_id;
     let glyph = match thread.state {
@@ -409,6 +418,21 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
             el().w(10.0),
         ]
     });
+    let reviewer = crate::app::thread_on_show(s)
+        .filter(|shown| shown != &thread.id)
+        .and_then(|shown| crate::reviews::read_by(&s.data.reviews, &shown))
+        .map(|review| reviewer_name(s, review));
+    let leaf = reviewer.as_ref().map(|name| {
+        [
+            el().w(10.0),
+            icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
+            el().w(10.0),
+            label(name, sans(14.0, 21.0, 600.0), p.ink.c()),
+        ]
+    });
+    let title = |weight: f32, ink: rune::Color| {
+        label(&thread.title, sans(14.0, 21.0, weight), ink).shrink().min_w(0.0).truncate()
+    };
     let head = row()
         .w_full()
         .h(56.0)
@@ -437,14 +461,15 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
                         .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c())
-                .shrink()
-                .min_w(0.0)
-                .truncate()
-                .help(&thread.title),
+            None if reviewer.is_some() => {
+                step_link(title(500.0, p.ink2.c()).key(s.at("thread-up")), s, project_id, &thread.id)
+                    .help(&thread.title)
+            }
+            None => title(600.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
+        .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
     let share = icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share);
     let panel = icon_button(p, &icons::PANEL_RIGHT)
@@ -537,12 +562,9 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
         s.data.reviews.iter().filter(|review| review.state != ReviewState::Skipped).collect();
     // Not by time: a tab keeps its place when its review runs again.
     reviews.sort_by(|a, b| a.id.cmp(&b.id));
-    let several = reviews.iter().any(|review| review.repository != reviews[0].repository);
     let reviewers = reviews.iter().map(|review| {
         let on = chat_on && shown == review.reviewer_id;
-        let place = review.repository.rsplit('/').next().unwrap_or_default();
-        let name = if several { format!("{}, {place}", review.agent_name) } else { review.agent_name.clone() };
-        let tab = tab(review.id.clone(), &name, review_glyph(s, p, review, ink(on)), on);
+        let tab = tab(review.id.clone(), &reviewer_name(s, review), review_glyph(s, p, review, ink(on)), on);
         let says = format!("{}: {}", review.agent_name, crate::reviews::state_text(review, s.now));
         opens(tab.help(says), &review.reviewer_id)
     });

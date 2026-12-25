@@ -1406,9 +1406,21 @@ const threadHere = (
       { preventDefault: true },
     );
 
+/** A reviewer's name in the navigation of its thread: with the repository, when there are several. */
+const reviewerName = (review: Review, reviews: ReadonlyArray<Review>) =>
+  reviews.some(({ repository }) => repository !== review.repository)
+    ? `${review.agentName}, ${review.repository.split("/").at(-1) ?? ""}`
+    : review.agentName;
+
+/**
+ * The bar is a path: the project, the thread and, on the tab of a reviewer, that reviewer. Each part
+ * before the last one leads up to it.
+ */
 const header = (
   h: H,
   summary: ThreadSummary,
+  /** The name of the reviewer whose chat is on show; null: the thread's own chat is. */
+  reviewer: string | null,
   projectId: string,
   project: Project | null,
   projectName: string,
@@ -1445,9 +1457,16 @@ const header = (
       .class("icon-button thread-back")
       .attr(
         "href",
-        worker ? AppRoute.Project.href({ params: { projectId } }) : AppRoute.Projects.href(),
+        reviewer !== null
+          ? AppRoute.Thread.href({ params: { projectId, threadId: summary.id } })
+          : worker
+            ? AppRoute.Project.href({ params: { projectId } })
+            : AppRoute.Projects.href(),
       )
-      .attr("aria-label", worker ? "Back to the project" : "Projects")
+      .attr(
+        "aria-label",
+        reviewer !== null ? "Back to the thread" : worker ? "Back to the project" : "Projects",
+      )
       .children(icon(h, "back", 18)),
     // Beside the chat the width goes to the title.
     project === null || beside
@@ -1481,7 +1500,11 @@ const header = (
             .class("thread-title")
             .attr("title", worker ? summary.title : projectName)
             .children(
-              worker ? summary.title : projectName,
+              reviewer !== null
+                ? threadHere(h, summary, beside).class("thread-up").children(summary.title)
+                : worker
+                  ? summary.title
+                  : projectName,
               summary.starred === true
                 ? h.span
                     .class("thread-pin-mark")
@@ -1492,8 +1515,12 @@ const header = (
       worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
-        .children(worker ? stateLabel[summary.state] : "Project chat"),
+        .children(reviewer ?? (worker ? stateLabel[summary.state] : "Project chat")),
     ),
+    reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
+    reviewer === null
+      ? null
+      : h.span.class("thread-leaf").attr("aria-current", "page").children(reviewer),
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
@@ -1569,7 +1596,6 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
  */
 const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
   const home = shown === thread.id;
-  const several = new Set(reviews.map(({ repository }) => repository)).size > 1;
   const changes = changesOf(thread);
   const hasChanges = changes.length > 0 || thread.branch !== null;
   const read = reviews.find(({ reviewerId }) => reviewerId === shown)?.repository;
@@ -1614,9 +1640,7 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
       .toSorted((a, b) => a.id.localeCompare(b.id))
       .map((review) => ({
         key: review.id,
-        name: several
-          ? `${review.agentName}, ${review.repository.split("/").at(-1) ?? ""}`
-          : review.agentName,
+        name: reviewerName(review, reviews),
         title: `${review.agentName}: ${reviewLabel(review, Date.now())}`,
         glyph: reviewGlyph(h, review),
         ...chat(review.reviewerId),
@@ -4815,6 +4839,10 @@ export const ThreadPageNoDeps = Html.component({
     const reviews = listOf(h.queries.reviews);
     const original = originalOf(h.props.threadId, reviews, threads);
 
+    const read = reviews.find(({ reviewerId }) => reviewerId === h.props.threadId);
+
+    const reviewer = read === undefined || original === null ? null : reviewerName(read, reviews);
+
     for (const review of reviews) authorOf.set(review.reviewerId, review.threadId);
 
     const place: CardPlace = {
@@ -4848,6 +4876,7 @@ export const ThreadPageNoDeps = Html.component({
                 header(
                   h,
                   original,
+                  reviewer,
                   h.props.projectId,
                   project,
                   project?.name ?? "Project",
@@ -5001,6 +5030,7 @@ export const ThreadPageNoDeps = Html.component({
               : header(
                   h,
                   original ?? summary,
+                  reviewer,
                   h.props.projectId,
                   project,
                   projectName,
