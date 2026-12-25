@@ -20,10 +20,12 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
     let id = artifact_id.to_owned();
     let on = page::tab_of(s, artifact_id).is_some();
+    // A chat with no project has no side panel, so also no tabs.
+    let in_chat = crate::app::conversation_on_show(s).is_some();
     let in_thread = matches!(s.route, Route::Thread(..));
     // A page from the list, or beside a thread, has no tab that says its name.
     let named = !on || in_thread;
-    let hint = if in_thread { "Close" } else { "All pages" };
+    let hint = if in_thread || in_chat { "Close" } else { "All pages" };
     let back = named.then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
     let title = view
         .filter(|_| named)
@@ -41,14 +43,14 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
         .children(title)
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
-        .child(
+        .children((!in_chat).then(|| {
             icon_button(p, &icons::PIN)
                 .help(if on { "Remove the tab" } else { "Show as a tab" })
                 .key(if on { "page-unpin" } else { "page-pin" })
                 .on_press(move |s: &mut State| {
                     page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
-                }),
-        );
+                })
+        }));
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
         Some((_, Some(None))) => wait("This page could not be loaded."),

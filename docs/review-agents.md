@@ -79,6 +79,18 @@ The thread shows its task as a card with one line, which opens to the whole text
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
 in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
 
+A person cannot write in it (`takesMessages` in the contract). The check stays neutral, and the agent
+that can change the work reads only its own thread. In place of the message box there is a bar
+(`ReviewerBar`, `reviewer_bar` in the Mac app):
+
+- **Stop** while the reviewer works. The review then has no result, and does not start again by itself
+  for this commit.
+- **Run again** when its agent is on and the change is open.
+- **Message the main thread** opens the thread whose change it checks.
+
+The server refuses a message, a reaction, an edit and line comments there too, because an older app
+still shows the box. A sign-in that ended or an error can still be answered in the thread.
+
 It gets the task in its message, the diff in `/workspace/farstep-review`, and a checkout of the exact
 commit. The task is the thread's first message and all that people asked for after it, in their own
 words (`laterRequests`). Messages that agents and events sent are left out, and a long thread keeps
@@ -111,7 +123,27 @@ and whose vendor is not the one of the model that the author's thread runs on no
 - It is read again for each round, because the author's model or the sign-ins can change.
 - It can use a paid key while the author runs on a plan. The setting says so.
 
-Whether another vendor finds more real problems is not measured yet, so no agent has it on.
+**What it finds.** `scripts/review-eval.ts` gives a reviewer ten merged changes of this repository
+whose fault a later change corrected. On 2026-12-25 it ran the code reviewer twice on Claude
+Sonnet 5.6 and once on GPT-6.2 Sol, for $11.82 in all (OpenRouter prices):
+
+| Reviews of each change         | Changes with a known fault found | Cost of a review |
+| ------------------------------ | -------------------------------- | ---------------- |
+| Sonnet, first run              | 6 of 10                          | $0.48            |
+| Sonnet, second run             | 5 of 10                          | $0.38            |
+| Sol                            | 6 of 10                          | $0.28            |
+| Sonnet twice, together         | 6 of 10                          |                  |
+| Sol and one of the Sonnet runs | 7 of 10                          |                  |
+
+- Sol found one fault that both Sonnet runs missed (change 232), and missed one that both found
+  (105). Nobody found the faults of 180, 206 and 256.
+- One change more out of ten is not a proof: two runs of the same model also differ by one.
+- Sol wrote more findings (52, against 39 and 31) and rated more of them high (32, against 12 and
+  11). At least one of the high ones was wrong. The other findings were not all checked.
+- Claude compared the findings with the known faults, and the style of a text shows its model.
+- All three read the same prompt, with no report of the author. The tasks were written afterwards.
+
+So it stays a choice, and no agent has it on.
 
 ## Proof that a change works
 

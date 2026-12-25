@@ -84,6 +84,19 @@ export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox",
   refetchInterval: "20 seconds",
 }) {}
 
+/** For the History tab: read when it opens. */
+export class ListInboxHistory extends UiRpc.QueryService<ListInboxHistory>()(
+  "farstep/ListInboxHistory",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListInboxHistory",
+    tags: [InboxTag, ThreadsTag, MergesTag],
+    staleTime: "5 seconds",
+    refetchInterval: "20 seconds",
+  },
+) {}
+
 export class SetInboxLater extends UiRpc.CommandService<SetInboxLater>()("farstep/SetInboxLater", {
   group: Api,
   client: ApiClient,
