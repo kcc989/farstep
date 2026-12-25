@@ -690,8 +690,10 @@ export const Entry = Schema.TaggedUnion({
     decision: Schema.Literals(["once", "always", "deny"]),
     /** The answer in the person's words, which the chat shows as their message. */
     said: Schema.optionalKey(Schema.String),
-    /** Nobody answered: the agent went on without the call, so the question is over. */
+    /** Nobody answered: the question is over, as when the agent went on without the call. */
     withdrawn: Schema.optionalKey(Schema.Boolean),
+    /** With `withdrawn`: how it was settled in another place. */
+    over: Schema.optionalKey(Schema.String),
   },
   /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
   McpApp: {

@@ -189,7 +189,7 @@ import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
-  type Ended,
+  type ApprovalDone,
   type ThreadLink,
   chatItemsOf,
   endOf,
@@ -429,7 +429,7 @@ type Block =
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Ended | null;
+      readonly done: ApprovalDone | null;
     };
 
 const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
@@ -465,7 +465,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
   };
 
-  const decided = new Map<string, Ended>();
+  const decided = new Map<string, ApprovalDone>();
 
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
@@ -475,7 +475,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, endOf(entry));
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
   }
 
   for (const entry of entries) {
@@ -2828,7 +2828,7 @@ const approvalCard = (
   h: H,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
-  done: Ended | null,
+  done: ApprovalDone | null,
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
@@ -2839,7 +2839,8 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
-      done,
+      done: done === null ? null : endOf(done),
+      over: done?.over ?? null,
     },
   });
 

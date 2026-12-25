@@ -498,7 +498,7 @@ const stepped = (state: Checkpoint, entry: Entry): Checkpoint => {
       entry,
       entry.approvalId,
       entry.withdrawn === true
-        ? "Nobody answered, and it is not needed any more"
+        ? (entry.over ?? "Nobody answered, and it is not needed any more")
         : `${ANSWERS[entry.decision]}${entry.said === undefined ? "" : `: ${entry.said}`}`,
     );
 

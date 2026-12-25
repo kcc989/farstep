@@ -66,20 +66,39 @@ export const newsOf = (
   };
 };
 
+/** Where a thread rests when it no longer waits for the person. */
+export const restOf = (thread: Changed & Pick<ThreadSummary, "report">) =>
+  thread.report?.outcome === "done" && changesOf(thread).some((change) => change.state === "open")
+    ? "ReadyForReview"
+    : "Idle";
+
 /**
  * What the thread does with the news, once its change has it. "land": the same as after a merge
- * here. Null: it stays as it is, because a turn or a question of the agent goes on.
+ * here. Null: it stays as it is, because a turn or a question of the agent goes on. `stuck`: the
+ * thread waits for the person only because its change could not go on.
  */
 export const nextOf = (
   news: Pick<News, "state">,
-  thread: Changed & Pick<ThreadSummary, "report" | "state">,
+  thread: Changed & Pick<ThreadSummary, "ask" | "reauthUrl" | "report" | "state">,
   busy: boolean,
+  stuck = false,
 ): "land" | "ReadyForReview" | "Idle" | null => {
-  if (busy || (thread.state !== "ReadyForReview" && thread.state !== "Idle")) return null;
-
-  if (news.state === "merged") return "land";
+  if (busy) return null;
 
   const open = changesOf(thread).some((change) => change.state === "open");
+
+  if (thread.state === "WaitingOnYou") {
+    // An open question or a lost sign-in is about more than the change.
+    if (thread.ask !== undefined || thread.reauthUrl !== null) return null;
+
+    if (news.state === "merged" && (stuck || !open)) return "land";
+
+    return stuck && news.state === "closed" ? restOf(thread) : null;
+  }
+
+  if (thread.state !== "ReadyForReview" && thread.state !== "Idle") return null;
+
+  if (news.state === "merged") return "land";
 
   if (!open) return thread.state === "ReadyForReview" ? "Idle" : null;
 

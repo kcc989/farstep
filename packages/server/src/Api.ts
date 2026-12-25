@@ -2507,7 +2507,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           // The person answered a card a moment ago; the card does not say who.
           grantMerges: (until, allPaths) =>
             project.grantMerges({ until, allPaths, by: null, at: Date.now() }),
-          ask: (question, options) => stub.askOwner(question, options),
+          ask: (question, options, secret) => stub.askOwner(question, options, secret),
+          openAsks: stub.openAsks(),
+          withdraw: (id) => stub.withdrawAsk(id),
           react: (emoji, on) => stub.agentReact(emoji, on),
           share: (paths, note) =>
             Effect.gen(function* () {
@@ -3868,6 +3870,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* new Invalid({ message: why });
       });
 
+    /** Proposals that someone made true by hand need no answer any more. */
+    const settleEdits = (scope: string, proposed: ReadonlyArray<AgentEdit>) =>
+      Effect.forEach(
+        proposed,
+        ({ id, target }) =>
+          Effect.gen(function* () {
+            const stub = projects.getByName(scope);
+            const found = yield* stub.agentEdit(id);
+
+            if (found !== null && (yield* targetText(scope, target)) === found.texts.after)
+              yield* stub.moveAgentEdit(id, "proposed", "applied");
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning("proposal not looked at", cause))),
+        { discard: true },
+      );
+
     /* ---------- RPC handlers ---------- */
 
     /** A project's storage, or the owner's general `.claude/` scope. */
@@ -4706,7 +4723,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 const { working, ...part } = yield* stub.inbox();
 
                 // The list does not wait for the Git hosts: the next one has the news.
-                if (part.threads.some((thread) => thread.prUrl !== null))
+                if (
+                  part.merges.records.length > 0 ||
+                  part.threads.some(
+                    (thread) => thread.prUrl !== null || thread.state === "WaitingOnYou",
+                  )
+                )
                   yield* exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore));
 
                 const commits = part.threads.flatMap((thread) =>
@@ -4732,6 +4754,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ),
         ],
         { concurrency: 3 },
+      );
+
+      yield* exec.waitUntil(
+        Effect.forEach(
+          [
+            ...found.map(({ source }) => ({
+              scope: String(source.projectId),
+              edits: source.edits,
+            })),
+            { scope: general, edits: edits.filter((edit) => edit.state === "proposed") },
+          ],
+          ({ edits: proposed, scope }) => settleEdits(scope, proposed),
+          { concurrency: 4, discard: true },
+        ),
       );
 
       const sources: ReadonlyArray<Inbox.Source> = [

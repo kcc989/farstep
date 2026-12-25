@@ -63,7 +63,11 @@ export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: stri
 
   const no = entries.findLast(
     (entry) =>
-      Entry.guards.ApprovalDone(entry) && entry.decision === "deny" && cards.has(entry.approvalId),
+      Entry.guards.ApprovalDone(entry) &&
+      entry.decision === "deny" &&
+      // Closed with no answer: no person said no.
+      entry.withdrawn !== true &&
+      cards.has(entry.approvalId),
   );
 
   const lines = entries

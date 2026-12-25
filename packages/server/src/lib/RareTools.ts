@@ -18,6 +18,7 @@ const RARE: Lists = new Map([
     "project",
     new Set([
       "app_errors",
+      "ask_withdraw",
       "automation_create",
       "automation_list",
       "automation_runs",

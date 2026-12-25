@@ -136,6 +136,8 @@ export interface Deps {
     thread: ThreadId,
     compared: Omit<MergeSeen.Compared, "task">,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Whether the checks of the newest commit on the default branch of this merge pass now. */
+  readonly tipPasses: (record: MergeRecord) => Effect.Effect<boolean, never, RuntimeContext>;
   /** A merge that a person said yes to stopped, and only a person or a new yes moves it. */
   readonly stopped: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Give a thread the ticket. False: a turn runs in it. */
@@ -154,6 +156,8 @@ export interface Deps {
   readonly waitForOwner: (
     thread: ThreadId,
     reason: string,
+    /** What can end the wait, but for a merge. */
+    by: "checks" | "host",
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** The checks of a commit of a change. Null: they could not be read. */
   readonly checks: (
@@ -232,6 +236,18 @@ const yesKey = (id: string) => `merge-yes:${id}`;
 
 /** What the change was at the yes. It is large, so it is not in the list of the yeses. */
 const seenKey = (id: string) => `merge-seen:${id}`;
+
+/** What failed on the default branch after a merge: its checks on the Git host, or its pipeline here. */
+const FailedIn = Schema.Literals(["checks", "pipeline"]);
+
+type FailedIn = typeof FailedIn.Type;
+
+const PIPELINE: FailedIn = "pipeline";
+
+const FailedParts = Schema.Array(FailedIn);
+
+const failedKey = (recordId: string) => `merge-failed:${recordId}`;
+
 const recordKey = (id: string) => `merge-record:${id}`;
 const idOf = (thread: string, repository: string) => `${thread}:${repository}`;
 
@@ -696,8 +712,10 @@ export const make = (deps: Deps) => {
     });
 
   /** The default branch failed after a merge. True: a thread takes it back now. */
-  const broke = (record: MergeRecord, problem: string) =>
+  const broke = (record: MergeRecord, problem: string, by: FailedIn) =>
     Effect.gen(function* () {
+      yield* kv.put(FailedParts, failedKey(record.id), [by]);
+
       const failed: MergeRecord = { ...record, after: "failed", problem: problem.slice(0, 4000) };
 
       yield* saveRecord(failed);
@@ -735,6 +753,18 @@ export const make = (deps: Deps) => {
           yield* saveRecord({ ...older, dismissed: true });
     });
 
+  /** This part of the default branch passes now, for newer work or in a new run. */
+  const fixed = (record: MergeRecord, by: FailedIn) =>
+    Effect.gen(function* () {
+      const parts = Option.getOrNull(yield* kv.get(FailedParts, failedKey(record.id)));
+      // Farstep did not always keep what failed.
+      const left = parts === null ? [] : parts.filter((part) => part !== by);
+
+      yield* left.length > 0
+        ? kv.put(FailedParts, failedKey(record.id), left)
+        : passed(record).pipe(Effect.andThen(kv.remove(failedKey(record.id))));
+    });
+
   const watch = (record: MergeRecord) =>
     Effect.gen(function* () {
       const waited = deps.now() - record.at;
@@ -745,7 +775,8 @@ export const make = (deps: Deps) => {
 
       if (after?.state === "success") return yield* passed(now.value);
 
-      if (after?.state === "failure") return yield* Effect.asVoid(broke(now.value, after.text));
+      if (after?.state === "failure")
+        return yield* Effect.asVoid(broke(now.value, after.text, "checks"));
 
       if (waited > WATCH_MS || (after?.state === "none" && waited > NO_CHECKS_MS))
         yield* saveRecord({ ...now.value, after: "unknown" });
@@ -757,7 +788,7 @@ export const make = (deps: Deps) => {
         const reason = `It could not merge after ${MAX_FIX_ROUNDS} repairs. Look at it, then tell your agent what to do.`;
 
         yield* hold(item, head, reason, { known: true });
-        yield* deps.waitForOwner(item.threadId, reason);
+        yield* deps.waitForOwner(item.threadId, reason, kind === "checks" ? "checks" : "host");
 
         return;
       }
@@ -1109,7 +1140,7 @@ export const make = (deps: Deps) => {
             });
 
             for (const old of (yield* records).slice(RECORDS_KEPT))
-              yield* kv.remove(recordKey(old.id));
+              yield* Effect.andThen(kv.remove(recordKey(old.id)), kv.remove(failedKey(old.id)));
           }
 
           yield* kv.remove(itemKey(id));
@@ -1155,23 +1186,70 @@ export const make = (deps: Deps) => {
       }),
 
     /** The pipeline of a commit on a default branch ended. True: its failure is dealt with here. */
-    mainEnded: (repository: string, commit: string, ok: boolean, problem: string) =>
+    mainEnded: (
+      repository: string,
+      commit: string,
+      ok: boolean,
+      problem: string,
+      startedAt: number,
+    ) =>
       Effect.gen(function* () {
+        // One that started before the merge says nothing about it.
+        if (ok)
+          for (const item of yield* records)
+            if (item.repository === repository && isBroken(item) && item.at < startedAt)
+              yield* fixed(item, "pipeline");
+
         const record = (yield* records).find(
           (item) => item.repository === repository && item.commit === commit,
         );
 
         // Two failures of one commit (its checks on GitHub, then the deploy) are one.
-        if (record === undefined || record.after === "failed")
+        if (record === undefined || record.after === "failed") {
+          if (record !== undefined && !ok) {
+            const parts = Option.getOrElse(
+              yield* kv.get(FailedParts, failedKey(record.id)),
+              (): ReadonlyArray<FailedIn> => [],
+            );
+
+            yield* kv.put(FailedParts, failedKey(record.id), [...new Set([...parts, PIPELINE])]);
+          }
+
+          yield* deps.later(0);
+
           return record?.revertThreadId != null;
+        }
 
         // On GitHub its other checks can still fail: their end decides.
-        const dealt = ok ? yield* Effect.as(passed(record), false) : yield* broke(record, problem);
+        const dealt = ok
+          ? yield* Effect.as(passed(record), false)
+          : yield* broke(record, problem, PIPELINE);
 
         yield* deps.later(0);
 
         return dealt;
       }),
+
+    /** A new run or newer work can have fixed a default branch that a merge broke. */
+    recheck: Effect.gen(function* () {
+      for (const record of yield* records) {
+        if (!isBroken(record)) continue;
+
+        const parts = Option.getOrNull(yield* kv.get(FailedParts, failedKey(record.id)));
+
+        if (parts !== null && !parts.includes("checks")) continue;
+
+        if (!(yield* deps.tipPasses(record))) continue;
+
+        const now = Option.getOrNull(yield* kv.get(MergeRecord, recordKey(record.id)));
+
+        // The read took a call: a person can have answered.
+        if (now === null || !isBroken(now)) continue;
+
+        yield* fixed(now, "checks");
+        yield* deps.later(0);
+      }
+    }),
 
     answerBroken: (recordId: string, answer: "revert" | "dismiss") =>
       Effect.gen(function* () {

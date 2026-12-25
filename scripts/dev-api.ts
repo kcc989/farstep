@@ -2552,7 +2552,10 @@ addThread(both, [
   }),
 ]);
 
-/** `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change. */
+/**
+ * `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change.
+ * `over`: that card ended, because the change was merged in another place.
+ */
 const MERGE_CARD = {
   approvalId: "appr_merge",
   threadId: ThreadId.make("thr_two"),
@@ -2589,6 +2592,22 @@ if (process.env["FARSTEP_DEV_MERGE"] === "asked" && chatAsks !== undefined) {
     waitingReason: card.question,
     ask: Asks.ofApproval({ approvalId, tool, input, card }),
   };
+}
+
+if (process.env["FARSTEP_DEV_MERGE"] === "over" && chatAsks !== undefined) {
+  const { approvalId, card, input, tool } = MERGE_CARD;
+
+  chatAsks.entries.push(
+    Entry.cases.Approval.make({ id: "merge1", at: now - MINUTE, approvalId, tool, input, card }),
+    Entry.cases.ApprovalDone.make({
+      id: "merge2",
+      at: now,
+      approvalId,
+      decision: "once",
+      withdrawn: true,
+      over: "The change was merged.",
+    }),
+  );
 }
 
 /** One whose pull request someone closed on the host without a merge. */
