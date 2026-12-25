@@ -395,7 +395,18 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
       ["memory", () => run(MemoryMcp.handle(none, LIST))],
       ["files", () => run(FilesMcp.handle(none, LIST))],
       ["cards", () => run(Cards.handle(LIST))],
-      ["farstep", () => run(PermitMcp.handle(() => Effect.succeed({ ok: true }), programs, LIST))],
+      [
+        "farstep",
+        () =>
+          run(
+            PermitMcp.handle(
+              () => Effect.succeed({ ok: true }),
+              programs,
+              () => Effect.succeed(false),
+              LIST,
+            ),
+          ),
+      ],
     ]);
 
     return { jsonrpc: "2.0", ...(await lists.get(server)?.()) };

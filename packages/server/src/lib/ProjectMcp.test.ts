@@ -297,6 +297,8 @@ const setup = (
             : { ok: true };
         }),
       ask: () => unused,
+      openAsks: Effect.succeed([]),
+      withdraw: () => unused,
       react: () => unused,
       share: (paths) =>
         Effect.succeed(paths.includes("/tmp/none.png") ? "/tmp/none.png does not exist." : null),

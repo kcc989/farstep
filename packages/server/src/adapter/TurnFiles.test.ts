@@ -1,5 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -11,11 +18,13 @@ import { afterAll, expect, it } from "vitest";
 import { AgentEvent, type TurnInput } from "./Adapter.ts";
 import { claudeAdapter, type CliHost } from "./Cli.ts";
 
-/* The adapter with the real scripts of the workspace, and a CLI that repeats its message. */
+/* The adapter with the real scripts of the workspace, and a CLI that says all it was told. */
 
 const FAKE = `#!${process.execPath}
+const heard = [];
 require("node:readline").createInterface({ input: process.stdin }).on("line", (raw) => {
-  const result = JSON.parse(raw).message.content[0].text;
+  heard.push(JSON.parse(raw).message.content[0].text);
+  const result = heard.join(", ");
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", result }) + "\\n");
 });
 `;
@@ -117,3 +126,36 @@ it.each(["review:thr_1:verify:acme/app:1", "ci:acme/app#9:1766592000000", "plain
   },
   20_000,
 );
+
+/** One turn of a new conversation, and what the CLI wrote in it. */
+const say = (text: string, generation: number) =>
+  Effect.gen(function* () {
+    const session = yield* claudeAdapter(makeHost()).open({
+      threadId: "thr_1",
+      kind: "worker",
+      runs: false,
+      model: "m",
+      credentialId: "c",
+      systemPrompt: "",
+      sessionId: null,
+      generation,
+      from: null,
+      controls: resolveControls(),
+      servers: [],
+    });
+
+    yield* session.send({ requestId: `new-${generation}`, text, attachments: [] });
+    yield* Stream.runDrain(session.stream);
+
+    return readFileSync(join(dir, `turn-new-${generation}.jsonl`), "utf8");
+  }).pipe(Effect.provideService(RuntimeContext, testContext), Effect.runPromise);
+
+it("starts a new conversation without what the open process heard before", async () => {
+  expect(await say("taken back", 0)).toContain("taken back");
+
+  // A rewind to the first message: the thread has no session to copy.
+  const after = await say("other way", 1);
+
+  expect(after).toContain("other way");
+  expect(after).not.toContain("taken back");
+}, 20_000);

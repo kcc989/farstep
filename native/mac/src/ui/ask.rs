@@ -169,21 +169,26 @@ pub fn waits(entries: &[Entry], entry: &Entry) -> bool {
     }
 }
 
-const WITHDRAWN: &str = "No longer needed";
-
-/// How a card was closed: the words for that, from a server that does not say the answer.
-fn closed(s: &State, entries: &[Entry], entry: &Entry) -> Option<&'static str> {
-    let id = id_of(entry);
-    let ended = entries.iter().find_map(|other| match other {
-        Entry::ApprovalDone { approval_id, decision, withdrawn, .. } if approval_id == id => {
-            Some((*decision, *withdrawn == Some(true)))
+/// How a question ended that nobody answered: how it was settled in another place, when that is known.
+fn withdrawn<'a>(entries: &'a [Entry], id: &str) -> Option<&'a str> {
+    entries.iter().find_map(|other| match other {
+        Entry::ApprovalDone { approval_id, over, withdrawn: Some(true), .. } if approval_id == id => {
+            Some(over.as_deref().unwrap_or("No longer needed"))
         }
         _ => None,
-    });
-    if matches!(ended, Some((_, true))) {
-        return Some(WITHDRAWN);
+    })
+}
+
+/// How a card was closed: the words for that, from a server that does not say the answer.
+fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str> {
+    let id = id_of(entry);
+    if let Some(words) = withdrawn(entries, id) {
+        return Some(words);
     }
-    let done = ended.map(|(decision, _)| decision);
+    let done = entries.iter().find_map(|other| match other {
+        Entry::ApprovalDone { approval_id, decision, .. } if approval_id == id => Some(*decision),
+        _ => None,
+    });
     let words = |decision| match decision {
         EntryApprovalDoneDecision::Once => "Allowed once",
         EntryApprovalDoneDecision::Always => "Allowed in this chat",
@@ -447,12 +452,12 @@ fn exact_input(s: &State, p: &Palette, id: &str, input: &str, covered: bool) -> 
 }
 
 /// `ApprovalCard`: the words of the call, what it does exactly, and the answers.
-fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>) -> Option<El> {
+fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, withdrawn: bool) -> Option<El> {
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
     if ended.is_some() {
         // Else the person's answer is the message under it.
-        let ended = ended.filter(|words| card.is_none() || *words == WITHDRAWN);
+        let ended = ended.filter(|_| card.is_none() || withdrawn);
         return Some(closed_card(p, &words.question, words.code.as_deref(), ended));
     }
     let plan = tool == PLAN_KEY;
@@ -529,7 +534,8 @@ fn open_card(p: &Palette) -> El {
 /// The card of an entry that `asks`, open or closed.
 pub fn view(s: &State, p: &Palette, entries: &[Entry], entry: &Entry) -> El {
     let ended = closed(s, entries, entry);
-    approval(s, p, entry, ended).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
+    let withdrawn = withdrawn(entries, id_of(entry)).is_some();
+    approval(s, p, entry, ended, withdrawn).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
 }
 
 #[cfg(test)]

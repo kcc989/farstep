@@ -163,6 +163,7 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         review::show_now(s, &app::client(), DiffScope::Turn);
     }),
+    ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
     // The page that explains a change, beside the chat of the thread that made both.
     ("explanation", |s| {

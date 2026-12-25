@@ -234,7 +234,6 @@ button {
   display: flex;
   flex: none;
   margin: 0 -1px;
-  color: var(--primary);
 }
 
 .brand-name {
@@ -1536,6 +1535,34 @@ button.side-row {
   box-shadow: var(--shadow-composer);
   gap: 10px;
   pointer-events: auto;
+}
+
+/* In place of the message box, in a thread that takes no messages. */
+.reviewer-bar {
+  display: flex;
+  max-width: var(--composer-width);
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px;
+  border-radius: var(--radius-composer);
+  margin: 0 auto;
+  background: var(--raised);
+  box-shadow: var(--shadow-composer);
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.reviewer-bar-text {
+  min-width: 0;
+  flex: 1 1 160px;
+  padding: 0 6px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+}
+
+.reviewer-bar-text.danger {
+  color: var(--danger);
 }
 
 .composer-input {
@@ -7216,6 +7243,10 @@ input.search-input:focus {
     --dock-foot: max(12px, env(safe-area-inset-bottom));
   }
 
+  .reviewer-bar .button-primary {
+    flex: 1 0 auto;
+  }
+
   .composer-hint {
     display: none;
   }
@@ -7298,7 +7329,6 @@ input.search-input:focus {
   display: flex;
   justify-content: center;
   margin-bottom: -4px;
-  color: var(--primary);
 }
 
 .new-chat-title {
@@ -7824,20 +7854,22 @@ input.search-input:focus {
 }
 
 .msg-forwarded {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  max-width: 480px;
   margin-top: 6px;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  gap: 4px;
+  text-align: right;
+}
+
+.msg-forwarded .steps-summary {
+  min-height: 0;
+  font-size: inherit;
 }
 
 .msg-forwarded-note {
-  max-width: min(480px, 85%);
+  margin-top: 4px;
   color: var(--ink-2);
   overflow-wrap: anywhere;
-  text-align: right;
   white-space: pre-wrap;
 }
 
@@ -11729,6 +11761,18 @@ button.ask-choice:hover {
   gap: 28px;
 }
 
+.inbox-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inbox-top .segmented {
+  align-self: center;
+}
+
 .inbox-groups {
   display: flex;
   flex-direction: column;
@@ -11867,6 +11911,22 @@ button.ask-choice:hover {
   white-space: pre-wrap;
 }
 
+/* What was asked, only to know it again. */
+.inbox-detail.inbox-past {
+  overflow: hidden;
+  max-height: calc(3 * 1.5em + 16px);
+  color: var(--ink-2);
+}
+
+/* How it ended, or what a dismissal leaves open. */
+.inbox-how {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .inbox-choices {
   padding: 0;
   margin: 2px 0;
@@ -11900,19 +11960,21 @@ button.ask-choice:hover {
 }
 
 .inbox-actions .button,
-.inbox-later {
+.inbox-put {
   position: relative;
   z-index: 1;
 }
 
-.inbox-later {
-  color: var(--ink-3);
-  opacity: 0;
+.inbox-put {
+  display: flex;
 }
 
-.inbox-item:hover .inbox-later,
-.inbox-later:focus-visible {
-  opacity: 1;
+.inbox-put .icon-button {
+  color: var(--ink-3);
+}
+
+.inbox-put .icon-button:hover {
+  color: var(--ink);
 }
 
 .inbox-wide .inbox-actions {
@@ -11920,15 +11982,15 @@ button.ask-choice:hover {
   padding-left: 32px;
 }
 
-/* The answers have a line of their own, and Later stands at the end of the title's. */
-.inbox-wide .inbox-later {
+/* The answers have a line of their own, and Later and Dismiss stand at the end of the title's. */
+.inbox-wide .inbox-put {
   position: absolute;
   top: 8px;
   right: 4px;
 }
 
 .inbox-wide .inbox-head {
-  padding-right: 36px;
+  padding-right: 72px;
 }
 
 .inbox-none {
@@ -11964,23 +12026,30 @@ button.ask-choice:hover {
     padding-left: 32px;
   }
 
-  .inbox-later {
+  .inbox-put {
     position: absolute;
     top: 8px;
     right: 4px;
   }
 
   .inbox-head {
-    padding-right: 36px;
+    padding-right: 72px;
   }
 }
 
-/* A touch screen has no hover to find it with, and a finger needs more room. */
+/* A finger needs more room. */
 @media (hover: none) {
-  .inbox-later {
+  .inbox-put {
+    top: 2px;
+  }
+
+  .inbox-put .icon-button {
     width: 44px;
     height: 44px;
-    opacity: 1;
+  }
+
+  .inbox-head {
+    padding-right: 88px;
   }
 
   .inbox-actions .button {
@@ -14136,7 +14205,6 @@ button.ask-choice:hover {
 
 .signin-mark {
   align-self: center;
-  color: var(--primary);
 }
 
 .signin-card h1 {

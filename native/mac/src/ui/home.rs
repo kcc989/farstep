@@ -3,9 +3,8 @@
 use rune::{El, col, row};
 
 use super::composer::composer;
-use super::parts::{icon, label, link, underlined};
+use super::parts::{label, link, mark, underlined};
 use crate::app::{Route, State};
-use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::theme::sans;
 
@@ -21,7 +20,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             col()
                 .w(656.0)
                 .gap(20.0)
-                .child(row().justify_center().child(icon(&icons::MARK, 52.0, p.primary.c())))
+                .child(row().justify_center().child(mark(p, 52.0)))
                 .child(row().justify_center().child(label(
                     "What can I help with?",
                     sans(28.0, 42.0, 600.0).tracking(-0.56),

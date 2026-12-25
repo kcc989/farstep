@@ -145,6 +145,50 @@ it("sets up again only when a lockfile changed", () => {
   expect(installs()).toEqual(["app"]);
 });
 
+it("gives the verifier the newest code of its one repository, with what is installed", () => {
+  const { sh, land, installs } = machine();
+  const places = WorkTree.placesOf(REPOSITORIES);
+
+  const start = (repository: Repository) =>
+    WorkTree.placesOf([repository]).flatMap((place) => [
+      ReadyWorkspace.keepOnly(spec(), place),
+      ...ReadyWorkspace.forReviewer(place),
+      ...ReadyWorkspace.catchUp(places, spec().setup),
+    ]);
+
+  for (const repository of REPOSITORIES) {
+    expect(ReadyWorkspace.holds(REPOSITORIES, repository)).toBe(true);
+    sh("rm -rf /workspace/*");
+    sh(ReadyWorkspace.build(spec()) ?? "");
+    installs();
+    land(`new-for-${repository.slug.replace("/", "-")}`);
+
+    expect(sh(start(repository).join("\n"))).not.toContain(ReadyWorkspace.CHANGED);
+    expect(installs()).toEqual([]);
+
+    const [name = ""] = sh("ls /workspace").trim().split("\n");
+
+    expect(repository.slug.endsWith(name)).toBe(true);
+    expect(
+      sh(`cd /workspace/${name}; ls -d node_modules; git remote; git status --porcelain`),
+    ).toBe("node_modules\norigin\n");
+    expect(sh(`cd /workspace/${name}; git rev-parse HEAD origin/main | uniq | wc -l`).trim()).toBe(
+      "1",
+    );
+  }
+
+  // Its folder has another name there: the verifier clones it.
+  expect(
+    ReadyWorkspace.holds(
+      [
+        { slug: "acme/app", defaultBranch: "main" },
+        { slug: "other/app", defaultBranch: "main" },
+      ],
+      { slug: "other/app", defaultBranch: "main" },
+    ),
+  ).toBe(false);
+});
+
 it("makes nothing when the setup fails", () => {
   const { sh } = machine();
 

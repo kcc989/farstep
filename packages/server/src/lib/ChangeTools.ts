@@ -18,6 +18,7 @@ import {
 import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
@@ -410,6 +411,16 @@ export const refOf = (target: Target) =>
     ? `${target.slug}#${target.number}`
     : nameOf(target.thread, target.change, []);
 
+const MergeInput = Schema.fromJsonString(Schema.Struct({ change: Schema.String }));
+
+/** The pull request that the input of a merge card names, if it is one. */
+export const pullIn = (input: string) => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(MergeInput)(input));
+  const [, slug = "", number = ""] = PR_REF.exec(asked?.change ?? "") ?? [];
+
+  return slug === "" ? null : { slug, number: Number(number) };
+};
+
 type CheckRow = Check;
 
 export interface Ci {
@@ -660,8 +671,12 @@ const stopMerge = (deps: Deps, target: Target) =>
     const taken = target.thread === undefined ? 0 : yield* deps.stopMerge(target.thread.id);
 
     return taken === 0
-      ? fail(`${refOf(target)} is not in the merge queue. If it is still open, nothing merges it.`)
-      : ok(`${refOf(target)} is out of the merge queue. It merges only when the owner asks again.`);
+      ? fail(
+          `${refOf(target)} is not in the merge queue, and no card asks for its merge. If it is still open, nothing merges it.`,
+        )
+      : ok(
+          `${refOf(target)} does not merge now: it is out of the merge queue, and no card asks for it. It merges only when the owner asks again.`,
+        );
   });
 
 const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);

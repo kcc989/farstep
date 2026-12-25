@@ -59,8 +59,26 @@ file is silent, the Claude Code Projects design applies.
 
 `GetInbox` lists what needs the person, of all projects they can see: questions, approvals,
 sign-ins, stopped threads, merges that broke the default branch, finished changes, reminders that are
-due and proposals of agents. It is not stored. The Api asks each project, and `lib/Inbox.ts` makes the items from the
+due and proposals of agents. The Api asks each project, and `lib/Inbox.ts` makes the items from the
 threads, merges, reviews and checks that are there, so an item goes away when its cause does.
+
+A thread keeps its own open questions, so something must tell it when another place answered one:
+
+| Waits for the person                                  | Also ends when                                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Card to merge a change                                | the change is merged or closed anywhere, its thread is resolved or deleted, the merge is called off, or a newer card asks the same |
+| Card for hosts, settings, a secret or a time to merge | the settings say it already, or the time is over                                                                                   |
+| Card for a tool                                       | a rule or "Allow in this chat" on another card answers it                                                                          |
+| Question of an agent                                  | the person's words reach the thread, also through the project chat, or the agent takes it back (`ask_withdraw`)                    |
+| Thread that stopped because of its change             | the change is merged or closed; its checks pass; its findings are closed                                                           |
+| Lost sign-in, spend limit                             | the sign-in works again, or the limit is over: each thread that waits goes on                                                      |
+| Merge that broke the default branch                   | what failed (checks or deploy) passes there again                                                                                  |
+| Proposal of an agent                                  | someone made the same change by hand                                                                                               |
+
+`lib/Settled.ts` has the rules for cards. `Project.settleFor` runs them when a change ends, and
+`settleAll` when someone looks at the inbox or the project, at most each 15 seconds. That look also
+finds what an event missed. A card that ends so is `withdrawn`, and its `over` says how: it gives no
+permission, and it does not count as a no of the person. A new kind of question needs its rule there.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
@@ -76,8 +94,16 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - The server says what each item is about (`asks`) and names its buttons by what they open or do
   (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
-- **Later** hides an item for a day, or until its `version` changes. The `Owner` DO keeps it for
-  each person.
+- **Later** hides an item for a day, or until its `version` changes. **Dismiss** hides it until there
+  is something new: another question, another commit, or a thread that stops again. A change of only its checks
+  is not new. The `Owner` DO keeps both for each person. Neither one answers the agent, so a
+  dismissed item stays in the **History** tab under "still open", with its buttons.
+- **History** (`ListInboxHistory`): the `Owner` DO keeps the last list that the person got
+  (`sawInbox`), and what is missing in the next one is over (`follow` in `lib/Inbox.ts`, `lib/InboxStore.ts`). So an item
+  that came and went while no app was open is not there. Each answer of the person also says what they
+  did (`acted` in `Api.ts`), from the inbox or the thread. The last 200 stay, and those of a project or thread that the
+  person cannot open any more do not show.
+- An older app shows a dismissed item under Later, and an older server takes a dismissal as Later.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
   merge queue, the news and the lists use it, and it keeps the result on the change.
 - `lib/PullNews.ts` says when to read the checks of a pull request again, so "Ready to merge" also
@@ -193,6 +219,12 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
   dies, the DO starts a new container, restores the workspace from git (snapshot if
   present), and runs the CLI again with `--resume <session-id>`.
+- Claude Code goes on by itself when a command or a helper that it left in the background ends, also
+  between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
+  (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread
+  has it takes the work into its own turn. While something runs in the background, an unused workspace
+  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command, and
+  Claude Code tells the agent so with the next message.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
@@ -211,7 +243,8 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
 - A thread whose lockfiles are not those of the save runs the setup (or the installs) again.
 - A build that fails, or takes more than 11 minutes, changes nothing: threads clone and set up for
   themselves, and the next try is an hour later. The log says `no ready workspace` and why.
-- Reviewers and the project chat do not use it yet.
+- The verifier starts from it too, and keeps only the repository that it checks. Reviewers that only
+  read and the project chat do not use it.
 - The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
   only when it is named.
 

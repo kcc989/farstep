@@ -36,7 +36,7 @@ const ENV = {
 };
 
 /** Its own files under /workspace and /tmp, its own processes, and only the loopback network. */
-const machine = async (folder: string) => {
+export const machine = async (folder: string) => {
   for (const path of ["/workspace", "/opt/farstep"]) mkdirSync(path, { recursive: true });
 
   for (const path of ["workspace", "tmp/home"]) mkdirSync(join(folder, path), { recursive: true });
@@ -162,11 +162,24 @@ const prepare = (item: Case, folder: string) => {
 
 /* ---------- The verifier ---------- */
 
-const object = (properties: Readonly<Record<string, Schema.Json>>, required: Array<string>) => ({
+export const object = (
+  properties: Readonly<Record<string, Schema.Json>>,
+  required: Array<string>,
+) => ({
   type: "object",
   properties,
   required,
 });
+
+export const READ_TOOL: Tool = {
+  name: "read",
+  description:
+    "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
+  inputSchema: object(
+    { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } },
+    ["path"],
+  ),
+};
 
 /** The tools of a verifier in Farstep, with the words that a model gets there. */
 const TOOLS: ReadonlyArray<Tool> = [
@@ -178,15 +191,7 @@ const TOOLS: ReadonlyArray<Tool> = [
       "command",
     ]),
   },
-  {
-    name: "read",
-    description:
-      "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
-    inputSchema: object(
-      { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } },
-      ["path"],
-    ),
-  },
+  READ_TOOL,
   {
     name: "preview_read",
     description:
@@ -203,7 +208,7 @@ const Bash = Schema.fromJsonString(
   Schema.Struct({ command: Schema.String, timeout_seconds: Schema.optional(Schema.Number) }),
 );
 
-const Read = Schema.fromJsonString(
+export const Read = Schema.fromJsonString(
   Schema.Struct({
     path: Schema.String,
     offset: Schema.optional(Schema.Number),
@@ -297,6 +302,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
       title: item.task.slice(0, 60),
       answer: null,
       previous: null,
+      cutShort: false,
     });
 
     const system = Prompts.render(
@@ -344,7 +350,11 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
             const given = Schema.decodeUnknownSync(Bash)(input);
 
             const done = await sh(
-              WorkspaceTools.commandScript(given.command, given.timeout_seconds),
+              WorkspaceTools.commandScript(
+                crypto.randomUUID(),
+                given.command,
+                given.timeout_seconds,
+              ),
             );
 
             answer = WorkspaceTools.commandText(done, given.timeout_seconds);

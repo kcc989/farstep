@@ -34,6 +34,12 @@ fn host(url: &str) -> &str {
     rest.split('/').next().unwrap_or(rest)
 }
 
+/// The scheme, host and port of an address: the one server that hears what is sent to it.
+fn origin(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    format!("{scheme}://{}", rest.split('/').next().unwrap_or(rest)).to_lowercase()
+}
+
 /// A Worker's name without the code that a deploy tool put at its end, as in `web-prod-a2dj546ngio5qwcf`.
 fn without_code(name: &str) -> &str {
     let is_code = |end: &str| {
@@ -78,15 +84,27 @@ impl Deployment {
         self.api() == other.api() || web(self).is_some_and(|here| Some(here) == web(other))
     }
 
-    /// Takes over what a new sign-in to the same server brought.
+    /// Whether a sign-in brought the token that this one has. Only the same server knows it.
+    fn has_token_of(&self, new: &Deployment) -> bool {
+        self.token.is_some() && self.token == new.token
+    }
+
+    /// Takes over what a new sign-in to the same server brought. What was saved for one address
+    /// goes to another one only when the sign-in brought the same token.
     fn renew(&mut self, new: Deployment) {
+        let (before, named) = (origin(self.api()), self.api_url.is_some());
+        let proven = self.has_token_of(&new);
         // The way through the web app works with and without Cloudflare Access, so it wins.
         let through_web = new.web_url.as_ref().is_some_and(|web| new.api() == format!("{web}/api"));
         if through_web || self.api_url.is_none() {
             self.api_url = new.api_url;
         }
-        if through_web || self.web_url.is_none() {
+        if through_web || (self.web_url.is_none() && (proven || !named)) {
             self.web_url = new.web_url;
+        }
+        if !proven && origin(self.api()) != before {
+            (self.token, self.access_token) = (None, None);
+            (self.access_client_id, self.access_client_secret) = (None, None);
         }
         self.token = new.token.or(self.token.take());
         self.access_token = new.access_token.or(self.access_token.take());
@@ -106,10 +124,11 @@ impl Config {
     }
 
     /// Puts the deployment of a new sign-in in use: one that is known, or one more. `direct` is
-    /// the address of its Api itself, when `new` goes another way. `id` names its folder if it is
-    /// new. One that nobody is signed in to gives its place away.
+    /// the address of its Api itself, when `new` goes another way. Any server can name any address
+    /// there, so it counts only with the same token. `id` names the folder of a new one. One that
+    /// nobody is signed in to gives its place away.
     fn sign_in(&mut self, new: Deployment, direct: Option<&str>, id: String) {
-        let same = |one: &Deployment| one.is(&new) || direct == Some(one.api());
+        let same = |one: &Deployment| one.is(&new) || (direct == Some(one.api()) && one.has_token_of(&new));
         if !same(&self.here) {
             if let Some(known) = self.others.iter().find(|other| same(other)) {
                 let known = known.id.clone();
@@ -122,6 +141,16 @@ impl Config {
             }
         }
         self.here.renew(new);
+    }
+
+    /// Puts the server at `url` in use, which the person typed. Another server than the one in use
+    /// is another deployment, with a sign-in of its own.
+    fn serve_at(&mut self, url: String, id: String) {
+        if self.here.api_url.is_none() || origin(&url) == origin(self.here.api()) {
+            self.here.api_url = Some(url);
+        } else {
+            self.sign_in(Deployment { api_url: Some(url), ..Deployment::default() }, None, id);
+        }
     }
 
     /// All deployments, by name.
@@ -270,10 +299,39 @@ pub fn sign_out(s: &mut State, id: Option<String>) {
     }
 }
 
+/// Names the folder of a new deployment.
+fn new_id() -> String {
+    format!("{:x}", now_ms() as u64)
+}
+
+/// Saves the server field in Connection details and shows that server.
+pub fn save_server(s: &mut State) {
+    let url = s.server.text.trim().trim_end_matches('/').to_owned();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        s.device_notice = Some("Use a URL that starts with https://.".into());
+        return;
+    }
+    let before = config::here().id;
+    if !change(s, |saved| saved.serve_at(url.clone(), new_id())) {
+        return;
+    }
+    let now = config::here();
+    s.device_notice = Some(if now.api() != url {
+        "This Mac uses that deployment already.".into()
+    } else if now.token.is_none() {
+        "Saved. Sign in to this server with your browser, or paste its token.".into()
+    } else {
+        "Saved.".into()
+    });
+    if now.id == before {
+        navigate(s, s.route.clone());
+    }
+}
+
 /// Signs in to a deployment and shows it.
 fn sign_in(s: &mut State, new: Deployment, direct: Option<&str>) {
     let before = config::here().id;
-    if !change(s, |saved| saved.sign_in(new, direct, format!("{:x}", now_ms() as u64))) {
+    if !change(s, |saved| saved.sign_in(new, direct, new_id())) {
         return;
     }
     s.device_notice = Some("Signed in.".into());
@@ -371,10 +429,15 @@ fn of_browser(handoff: Handoff) -> Deployment {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
+
     use super::{of_browser, put_on_show};
     use crate::app::{Route, State};
     use crate::browser::Handoff;
-    use crate::config::{Config, Deployment};
+    use crate::config::{self, Config, Deployment};
 
     fn link(api: &str, web: Option<&str>, token: &str) -> Deployment {
         let web_url = web.map(str::to_owned);
@@ -404,10 +467,10 @@ mod tests {
     #[test]
     fn a_new_sign_in_to_a_known_server_adds_none() {
         let mut saved = Config { here: link("https://api.one.example", None, "t1"), ..Config::default() };
-        // The browser names the web app; its Api's own address says that this is the same one.
-        saved.sign_in(browser("https://one.example", "t2"), Some("https://api.one.example"), "x".into());
+        // The browser names the web app; its Api's own address and the token say that this is the same one.
+        saved.sign_in(browser("https://one.example", "t1"), Some("https://api.one.example"), "x".into());
         assert_eq!(saved.here.api_url.as_deref(), Some("https://one.example/api"));
-        assert_eq!((saved.here.token.as_deref(), saved.here.access_token.as_deref()), (Some("t2"), Some("jwt")));
+        assert_eq!((saved.here.token.as_deref(), saved.here.access_token.as_deref()), (Some("t1"), Some("jwt")));
 
         // The link names both. Behind Access, the way through the web app must stay.
         saved.sign_in(browser("https://two.example", "t"), None, "2".into());
@@ -423,6 +486,81 @@ mod tests {
         let evil = Deployment { api_url: Some("https://evil.example".into()), ..Deployment::default() };
         saved.sign_in(evil, None, "2".into());
         assert_eq!((saved.here.token.clone(), saved.others[0].token.as_deref()), (None, Some("t1")));
+    }
+
+    /// A server on this machine that keeps the head of each request.
+    fn server() -> (String, Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (heard, hears) = channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let head: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                let _ = (&stream).write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                if heard.send(head.join("\n")).is_err() {
+                    return;
+                }
+            }
+        });
+        (address, hears)
+    }
+
+    /// What the server of the deployment in use hears from the app.
+    fn sent(saved: &Config, hears: &Receiver<String>) -> String {
+        config::on(saved.here.clone(), || crate::files::put("p", "a.txt", b"", "text/plain"));
+        hears.recv_timeout(Duration::from_secs(5)).expect("a request")
+    }
+
+    fn signed_in(api: &str) -> Config {
+        let here = Deployment {
+            access_client_id: Some("service-id".into()),
+            access_client_secret: Some("service-secret".into()),
+            ..link(api, None, "owner-token")
+        };
+        Config { here, ..Config::default() }
+    }
+
+    fn has_secret(head: &str) -> bool {
+        head.contains("owner-token") || head.contains("service-secret")
+    }
+
+    #[test]
+    fn a_server_that_names_the_api_of_another_gets_only_its_own_token() {
+        let ((home, home_hears), (other, other_hears)) = (server(), server());
+        let mut saved = signed_in(&home);
+        assert!(has_secret(&sent(&saved, &home_hears)));
+
+        saved.sign_in(browser(&other, "its-own"), Some(&home), "2".into());
+        let head = sent(&saved, &other_hears);
+        assert!(head.contains("its-own") && !has_secret(&head), "{head}");
+
+        // The one from before is as it was.
+        saved.choose(None);
+        assert_eq!(saved.here, signed_in(&home).here);
+    }
+
+    #[test]
+    fn links_never_move_a_token_to_another_server() {
+        let ((home, _), (other, other_hears)) = (server(), server());
+        let mut saved = signed_in(&home);
+        let to = |api: String| Deployment { token: None, ..link(&api, Some(&other), "") };
+        saved.sign_in(to(home.clone()), None, "2".into());
+        saved.sign_in(to(format!("{other}/api")), None, "3".into());
+        let head = sent(&saved, &other_hears);
+        assert!(!has_secret(&head), "{head}");
+    }
+
+    #[test]
+    fn a_typed_server_address_gets_no_token_of_another() {
+        let ((home, _), (other, other_hears)) = (server(), server());
+        let mut saved = signed_in(&home);
+        saved.serve_at(other, "2".into());
+        let head = sent(&saved, &other_hears);
+        assert!(!has_secret(&head), "{head}");
+
+        saved.serve_at(home.clone(), "3".into());
+        assert_eq!(saved.here, signed_in(&home).here);
     }
 
     #[test]

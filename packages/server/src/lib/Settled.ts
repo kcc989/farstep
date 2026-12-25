@@ -1,0 +1,200 @@
+import { type Environment, parseEnv } from "@farstep/contract/Environment";
+import { GRANT_TOOL, GrantRequest, type MergeGrant } from "@farstep/contract/Merge";
+import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
+import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type { MergeAsked } from "./MergeQueue.ts";
+import * as OwnerTools from "./OwnerTools.ts";
+
+/**
+ * Whether a question to the owner is over, because what it asks was decided or done in another
+ * place: on the Git host, on a thread's page or in the settings. The inbox shows a question for as
+ * long as it is open, so each kind of question that something else can settle has its rule here.
+ */
+
+/** A question that waits in a chat. */
+export const Open = Schema.Struct({
+  id: Schema.String,
+  /** The call that waits for approval; null for a question in words. */
+  tool: Schema.NullOr(Schema.String),
+  input: Schema.String,
+  /** What the card asks. */
+  question: Schema.String,
+  /** The change that a yes merges. */
+  merge: Schema.NullOr(
+    Schema.Struct({ threadId: Schema.String, repository: Schema.String, head: Schema.String }),
+  ),
+  /** The secret that the question asks for. */
+  secret: Schema.NullOr(OwnerTools.SecretAsked),
+});
+
+export type Open = typeof Open.Type;
+
+export interface Over {
+  readonly id: string;
+  /** Whether it went the way that the question asked. */
+  readonly done: boolean;
+  /** For people, on the closed card. */
+  readonly how: string;
+  /** For the agent, which then goes on with a turn. Null: nothing is left to do for it. */
+  readonly tell: string | null;
+}
+
+/** What the project knows now. */
+export interface Now {
+  /** The chat that asked. */
+  readonly chat: Pick<ThreadSummary, "id" | "kind">;
+  readonly threads: ReadonlyArray<ThreadSummary>;
+  readonly environment: Environment | null;
+  readonly grant: MergeGrant | null;
+  readonly at: number;
+}
+
+type End = Omit<Over, "id">;
+
+const MERGE_ENDS: Readonly<Record<"merged" | "closed", End>> = {
+  merged: { done: true, how: "The change was merged.", tell: null },
+  closed: { done: false, how: "The change was closed without a merge.", tell: null },
+};
+
+/** How the question to merge a change ends when the change has this state; null while it is open. */
+export const ofChange = (state: "open" | "draft" | "merged" | "closed"): End | null =>
+  state === "merged" || state === "closed" ? MERGE_ENDS[state] : null;
+
+const ofMerge = (
+  { repository, threadId }: Pick<MergeAsked, "repository"> & { readonly threadId: string },
+  { chat, threads }: Now,
+): End | null => {
+  // The project chat hears of a merge as news, and the thread of the change follows it itself.
+  const waits = chat.kind === "worker" && chat.id !== threadId;
+
+  const told = (end: End): End =>
+    waits
+      ? {
+          ...end,
+          tell: `${end.how} Your question about its merge is closed, so do not call change_merge for it again. Go on with what is left of your task, or end your turn.`,
+        }
+      : end;
+
+  const thread = threads.find((item) => item.id === threadId);
+
+  if (thread === undefined)
+    return told({ done: false, how: "The thread of this change was deleted.", tell: null });
+
+  const change = changesOf(thread).find((item) => item.repository === repository);
+  const end = change === undefined ? null : ofChange(change.state);
+
+  if (end !== null) return told(end);
+
+  return thread.state === "Resolved"
+    ? told({ done: false, how: "The thread of this change was resolved.", tell: null })
+    : null;
+};
+
+const Hosts = Schema.fromJsonString(Schema.Struct({ hosts: Schema.Array(Schema.String) }));
+
+const ofHosts = (input: string, environment: Now["environment"]): End | null => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(Hosts)(input));
+  const policy = environment ?? DEFAULT_POLICY;
+
+  const allowed =
+    asked?.hosts.every((host) =>
+      requestAllowed(policy, "POST", new URL(`https://${host}/`), []),
+    ) === true;
+
+  return allowed
+    ? {
+        done: true,
+        how: "The settings allow this now.",
+        tell: `The owner allowed these hosts in the settings: ${asked?.hosts.join(", ")}. Go on with the task.`,
+      }
+    : null;
+};
+
+const Settings = Schema.fromJsonString(
+  Schema.Struct({ ...OwnerTools.Args.fields, environment: Schema.String }),
+);
+
+const ofSettings = (input: string, environment: Now["environment"]): End | null => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(Settings)(input));
+
+  if (asked === null || environment === null || asked.environment !== environment.name) return null;
+
+  const { setVariables = {}, ...rest } = asked;
+  const { vars } = parseEnv(environment.envVars);
+
+  const isSet = Object.entries(setVariables).every(
+    ([name, value]) => vars.findLast((item) => item.name === name)?.value === value,
+  );
+
+  // The change would leave the settings as they are.
+  const same =
+    isSet && JSON.stringify(OwnerTools.changed(environment, rest)) === JSON.stringify(environment);
+
+  return same
+    ? {
+        done: true,
+        how: "The settings have this change already.",
+        tell: "The project's settings have the change that you asked for. Go on with the task.",
+      }
+    : null;
+};
+
+const Grant = Schema.fromJsonString(GrantRequest);
+
+const ofGrant = (input: string, grant: Now["grant"], at: number): End | null => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(Grant)(input));
+
+  if (asked === null) return null;
+
+  const until = Date.parse(asked.until);
+
+  if (until <= at) return { done: false, how: "The time that it asks for is over.", tell: null };
+
+  return grant !== null && grant.until >= until && (grant.allPaths || !asked.allPaths)
+    ? {
+        done: true,
+        how: "Merges need no question until then already.",
+        tell: "The owner allowed merges without a question for this time. Go on with the task.",
+      }
+    : null;
+};
+
+const PROJECT = "mcp__project__";
+
+const endOf = (open: Open, now: Now): End | null => {
+  const { input, merge, secret, tool } = open;
+
+  if (merge !== null) return ofMerge(merge, now);
+
+  if (secret !== null)
+    return now.environment?.secrets.some(
+      (item) => item.name === secret.name && item.host === secret.host,
+    ) === true
+      ? {
+          done: true,
+          how: "The secret is there now.",
+          tell: `The owner added the secret ${secret.name} for ${secret.host}. Send requests there with no key: Farstep adds it. Go on with the task.`,
+        }
+      : null;
+
+  switch (tool) {
+    case `${PROJECT}${OwnerTools.NETWORK_TOOL}`:
+      return ofHosts(input, now.environment);
+    case `${PROJECT}${OwnerTools.SETTINGS_TOOL}`:
+      return ofSettings(input, now.environment);
+    case `${PROJECT}${GRANT_TOOL}`:
+      return ofGrant(input, now.grant, now.at);
+    default:
+      return null;
+  }
+};
+
+/** The questions that are over, and how. */
+export const overOf = (open: ReadonlyArray<Open>, now: Now): ReadonlyArray<Over> =>
+  open.flatMap((item) => {
+    const end = endOf(item, now);
+
+    return end === null ? [] : [{ id: item.id, ...end }];
+  });

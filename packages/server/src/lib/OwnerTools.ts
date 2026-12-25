@@ -34,6 +34,11 @@ import { missingOf, type Place } from "./PreviewTools.ts";
  * owner: reminders, automations, the environment, and questions.
  */
 
+/** A secret that an agent asks the owner for. */
+export const SecretAsked = Schema.Struct({ name: Schema.String, host: Schema.String });
+
+export type SecretAsked = typeof SecretAsked.Type;
+
 export interface Deps {
   readonly now: () => number;
   /** The zone of the person the thread works for; null when it is not known. */
@@ -100,7 +105,16 @@ export interface Deps {
   readonly ask: (
     question: string,
     options: ReadonlyArray<AskChoice>,
+    secret?: SecretAsked,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** The calling thread's open questions and approval cards, in the words of the cards. */
+  readonly openAsks: Effect.Effect<
+    ReadonlyArray<{ readonly id: string; readonly question: string }>,
+    never,
+    RuntimeContext
+  >;
+  /** Take one of them back. */
+  readonly withdraw: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   /** The agent's emoji on the message of this turn. A string is why not. */
   readonly react: (
     emoji: string,
@@ -125,6 +139,8 @@ const HOSTS_LIMIT = 5;
 const REASON_LIMIT = 300;
 
 export const REACT_TOOL = "react";
+
+export const WITHDRAW_TOOL = "ask_withdraw";
 
 const AUTOMATION_FIELDS = {
   title: text,
@@ -237,6 +253,19 @@ export const CHAT_TOOLS = [
       },
     },
     ["question"],
+    true,
+  ),
+  tool(
+    WITHDRAW_TOOL,
+    "Take back an open question or approval card of this chat that needs no answer any more: the owner answered it elsewhere, or the work no longer needs it. It then leaves their inbox too. Never use it to get around an answer that you still need.",
+    {
+      question: {
+        type: "string",
+        description: "Words from the question. Omit it when only one is open.",
+      },
+    },
+    [],
+    // It only takes back what this chat asked.
     true,
   ),
   tool(
@@ -821,13 +850,35 @@ const requestSecret = (deps: Deps, args: Args) =>
     const problem = yield* deps.ask(
       `Add the secret ${name} for ${host} in the ${environment === null ? "project's environment (it has none yet)" : `environment "${environment.name}"`}, under Settings. Do not type the value in this chat. ${(args.reason ?? "").trim()}`,
       ["I added it", "Go on without it"].map((label) => ({ label, says: "" })),
+      { name, host },
     );
 
     return problem === null ? ok(ASKED) : fail(problem);
   });
 
-const ASKED =
-  "The owner has the question. End your turn now; the answer arrives as your next message.";
+const ASKED = `The owner has the question. End your turn now; the answer arrives as your next message. If it needs no answer any more later, take it back with ${WITHDRAW_TOOL}.`;
+
+const withdraw = (deps: Deps, words: string) =>
+  Effect.gen(function* () {
+    const open = yield* deps.openAsks;
+
+    const found = open.filter(({ question }) =>
+      question.toLowerCase().includes(words.trim().toLowerCase()),
+    );
+
+    const [only, ...more] = found;
+
+    if (open.length === 0) return ok("No question of this chat is open.");
+
+    if (only === undefined || more.length > 0)
+      return fail(
+        `Give words that only one open question has:\n${open.map(({ question }) => `- ${question}`).join("\n")}`,
+      );
+
+    yield* deps.withdraw(only.id);
+
+    return ok(`Taken back: ${only.question}`);
+  });
 
 const OPTIONS_LIMIT = 6;
 
@@ -888,6 +939,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case "secret_request":
         return yield* requestSecret(deps, args);
+
+      case WITHDRAW_TOOL:
+        return yield* withdraw(deps, args.question ?? "");
 
       case REACT_TOOL: {
         const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);

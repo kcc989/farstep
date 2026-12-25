@@ -56,7 +56,7 @@ import {
   PreviewKeyKind,
 } from "./Cloudflare.ts";
 import { DeploymentUpdate } from "./Update.ts";
-import { Inbox } from "./Inbox.ts";
+import { Inbox, InboxHistory } from "./Inbox.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -251,10 +251,19 @@ const GetInbox = Rpc.make("GetInbox", { success: Inbox, error: ApiError });
 
 /** Put an item of the inbox away until it changes or a day passed, or take it back. */
 const SetInboxLater = Rpc.make("SetInboxLater", {
-  payload: { id: Schema.String, version: Schema.String, later: Schema.Boolean },
+  payload: {
+    id: Schema.String,
+    version: Schema.String,
+    later: Schema.Boolean,
+    /** With `later`: no day, only until there is something new. It answers nothing. */
+    dismiss: Schema.optionalKey(Schema.Boolean),
+  },
   success: Schema.Void,
   error: ApiError,
 });
+
+/** What was in the caller's inbox and is over. */
+const ListInboxHistory = Rpc.make("ListInboxHistory", { success: InboxHistory, error: ApiError });
 
 /** The transcript so far, then live events, until the client stops reading. */
 const WatchThread = Rpc.make("WatchThread", {
@@ -734,7 +743,7 @@ const SendReview = Rpc.make("SendReview", {
   error: ApiError,
 });
 
-/** The reviews of the project's changes, or those of one thread's change. */
+/** The reviews of the project's changes, those of one thread's change, or the one of a reviewer. */
 const ListReviews = Rpc.make("ListReviews", {
   payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
   success: Schema.Array(Review),
@@ -2162,6 +2171,7 @@ export class Api extends RpcGroup.make(
   ListAllThreads,
   GetInbox,
   SetInboxLater,
+  ListInboxHistory,
   WatchThread,
   SendMessage,
   TranscribeSpeech,

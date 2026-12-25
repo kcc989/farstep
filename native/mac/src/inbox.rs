@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::app::{State, Update, now_ms, run_jobs};
+use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
-    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, McpInputAnswer,
-    McpInputAnswerContent, QueueMerge, QueueMergePayload, RemindThread, RemindThreadPayload, ResumeThread,
-    ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload,
+    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, InboxItemDismissed,
+    InboxPast, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge, QueueMergePayload,
+    RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -39,6 +39,12 @@ pub struct Page {
     pub suggested: bool,
     /// "Later" is open.
     pub later: bool,
+    /// The History tab is open.
+    pub history: bool,
+    /// What is over. `None`: not read yet.
+    pub past: Option<Vec<InboxPast>>,
+    /// The deployment is too old to have a history.
+    pub no_past: bool,
     /// The item whose answer did not arrive, and why.
     pub failed: Option<(String, String)>,
 }
@@ -46,11 +52,34 @@ pub struct Page {
 /// What a job brought back.
 pub enum News {
     Listed(Inbox),
+    Past(Vec<InboxPast>),
+    NoPast,
     Failed(String, String),
 }
 
 pub fn read(client: &Client) -> Option<Inbox> {
     client.call::<GetInbox>(&()).ok()
+}
+
+fn read_past(client: &Client) -> Option<News> {
+    match client.call::<ListInboxHistory>(&()) {
+        Ok(all) => Some(News::Past(all.items)),
+        // An older deployment: to ask again gives the same.
+        Err(RpcError::Defect(_) | RpcError::Denied(_)) => Some(News::NoPast),
+        Err(_) => None,
+    }
+}
+
+/// Shows the History tab, or what is open.
+pub fn show_history(s: &mut State, on: bool) {
+    s.inbox.history = on;
+    if on {
+        run_jobs(s, |client, send| {
+            if let Some(news) = read_past(client) {
+                send(Update::Inbox(news));
+            }
+        });
+    }
 }
 
 /// Reads the inbox now and then again and again, while the screen of this `generation` is on show.
@@ -74,7 +103,15 @@ pub fn follow(current: Arc<AtomicU64>, send: impl Fn(Update) -> bool + Send + 's
 
 pub fn take(s: &mut State, news: News) {
     match news {
-        News::Listed(now) => s.inbox.now = Some(now),
+        News::Listed(now) => {
+            s.inbox.now = Some(now);
+            // What left the list is in the history now.
+            if s.inbox.history && s.route == Route::Inbox {
+                show_history(s, true);
+            }
+        }
+        News::Past(items) => s.inbox.past = Some(items),
+        News::NoPast => s.inbox.no_past = true,
         News::Failed(id, reason) => {
             s.inbox.answered.retain(|item| item.id != id);
             s.inbox.failed = Some((id, reason));
@@ -171,12 +208,26 @@ pub fn decide_edit(s: &mut State, item: &InboxItem, action: AgentEditAction) {
     answer(s, item, move |client| client.call::<DecideAgentEdit>(&payload).map(|_| ()));
 }
 
-/// Puts an item away for a day, or takes it back.
-pub fn set_later(s: &mut State, item: &InboxItem, later: bool) {
-    let payload = SetInboxLaterPayload { id: item.id.clone(), version: item.version.clone(), later };
+/// Where the person puts an item. None of these answers it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Put {
+    /// Back in the list.
+    Back,
+    /// Away for a day, or until it changes.
+    Later,
+    /// Away until there is something new.
+    Dismissed,
+}
+
+pub fn put(s: &mut State, item: &InboxItem, to: Put) {
+    let later = to != Put::Back;
+    let dismiss = (to == Put::Dismissed).then_some(true);
+    let payload = SetInboxLaterPayload { id: item.id.clone(), version: item.version.clone(), later, dismiss };
     let known = s.inbox.now.iter_mut().flat_map(|now| &mut now.items).find(|known| known.id == item.id);
     if let Some(known) = known {
         known.later = later;
+        // The server says what stays open.
+        known.dismissed = dismiss.map(|_| InboxItemDismissed { at: Num(now_ms()), says: String::new() });
     }
     run(s, item.id.clone(), move |client| client.call::<SetInboxLater>(&payload));
 }
