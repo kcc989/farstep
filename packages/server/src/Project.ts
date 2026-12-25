@@ -116,6 +116,7 @@ import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -232,6 +233,9 @@ const RELAY_TEXT_LIMIT = 8000;
 
 /** The same message from one thread within this time is one message (a tool call and a block). */
 const RELAY_SAME_MS = 600_000;
+
+/** When a setting last changed (`SUBJECTS` in lib/ProjectRules.ts). */
+const steeredKey = (subject: string) => `steered:${subject}`;
 
 /** Threads that one thread's agent may start in an hour, and all agents of a project together. */
 const START_LIMIT = 3;
@@ -510,6 +514,12 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const saveInfo = (next: ProjectInfo) =>
         kv.put(ProjectInfo, "info", next).pipe(Effect.as(next));
+
+      /**
+       * A setting changes now. What the owner said about it before does not count any more: else
+       * an agent could give back with old words what they just ended.
+       */
+      const steered = (subject: string) => kv.put(Schema.Number, steeredKey(subject), Date.now());
 
       const inTeam = () => spaceName === Spaces.TEAM_SPACE;
 
@@ -2146,12 +2156,14 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.gen(function* () {
           if (chats.length === 0) return;
 
-          const { environmentId } = yield* info;
+          const { environmentId, mergeMethod = "auto" } = yield* info;
+          const { grant, rules } = yield* merges.state;
 
           const now = {
             threads: yield* summaries,
             environment: environmentId === null ? null : yield* owner.environment(environmentId),
-            grant: (yield* merges.state).grant,
+            grant,
+            project: { rules, mergeMethod, reviewAgents: yield* reviews.agents },
             at: Date.now(),
           };
 
@@ -3300,6 +3312,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* saveInfo({ ...(yield* info), ...patch });
 
+            if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
+
             if (patch.repositories !== undefined)
               yield* noteGithub(githubOf(before.repositories), githubOf(patch.repositories));
 
@@ -3709,9 +3723,21 @@ This project is shared, so it has no general memory: use only the project scope,
         merges: () => merges.state,
 
         saveMergeRule: (repository: string | null, rule: MergeRule | null) =>
-          merges.saveRule(repository, rule),
+          Effect.andThen(steered(SUBJECTS.merge), merges.saveRule(repository, rule)),
 
-        grantMerges: (grant: MergeGrant | null) => merges.giveGrant(grant),
+        grantMerges: (grant: MergeGrant | null) =>
+          Effect.andThen(steered(SUBJECTS.grant), merges.giveGrant(grant)),
+
+        /** When the setting that a card's input is about last changed; 0 when never. */
+        steeredAt: (input: string) => {
+          const subject = subjectOf(input);
+
+          return subject === null
+            ? Effect.succeed(0)
+            : kv
+                .get(Schema.Number, steeredKey(subject))
+                .pipe(Effect.map(Option.getOrElse(() => 0)));
+        },
 
         queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
           Effect.gen(function* () {
@@ -3834,7 +3860,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
         reviewAgents: () => reviews.agents,
 
-        saveReviewAgent: (agent: ReviewAgent) => reviews.saveAgent(agent),
+        saveReviewAgent: (agent: ReviewAgent) =>
+          Effect.andThen(steered(SUBJECTS.reviewAgent(agent.name)), reviews.saveAgent(agent)),
 
         runNotes: () => reviews.runNotes,
 

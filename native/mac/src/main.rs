@@ -218,6 +218,7 @@ const SCENES: &[Scene] = &[
     ("account", |s| open_settings(s, Route::Account)),
     ("team", |s| open_settings(s, Route::Team)),
     ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),
+    ("advanced", |s| open_window(s, Route::ProjectAdvanced("proj_farstep".into()))),
     // The project chat with its Context tab, and with a file open in it.
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));

@@ -54,6 +54,10 @@ export const AppRoute = Route.union({
   ProjectControls: Route.make("/p/:projectId/controls", {
     params: { projectId: Schema.String },
   }),
+  /** What few projects change, one row for each page. */
+  ProjectAdvanced: Route.make("/p/:projectId/advanced", {
+    params: { projectId: Schema.String },
+  }),
   ReviewAgents: Route.make("/p/:projectId/review-agents", {
     params: { projectId: Schema.String },
   }),
@@ -107,14 +111,15 @@ export const changesIn = (hash: string): { readonly repository: string | null } 
 };
 
 /**
- * The parts of a project's settings, in the order the window lists them. The window has an
- * address for each one, and stands over the page it was opened on.
+ * The parts of a project's settings. The window has an address for each one, and stands over the
+ * page it was opened on. Keep them few: what a person can say in the project chat needs no control.
  */
 export const ProjectSection = Schema.Literals([
   "general",
   "projectPeople",
   "projectMemory",
   "environment",
+  "projectAdvanced",
   "projectControls",
   "reviewAgents",
   "deploys",
@@ -122,6 +127,22 @@ export const ProjectSection = Schema.Literals([
 ]);
 
 export type ProjectSection = typeof ProjectSection.Type;
+
+/** The ones that the window lists at the left, in order. */
+export const PROJECT_TABS: ReadonlyArray<ProjectSection> = [
+  "general",
+  "projectPeople",
+  "projectMemory",
+  "environment",
+];
+
+/** The ones that open from the page Advanced, which is the way back from them. */
+export const ADVANCED_SECTIONS = [
+  "projectControls",
+  "reviewAgents",
+  "deploys",
+  "automations",
+] as const;
 
 /** The project settings a route shows, or null on every other page. */
 export const projectSettingsOf = (
@@ -226,6 +247,7 @@ export const Section = Schema.Literals([
   "deploys",
   "automations",
   "projectControls",
+  "projectAdvanced",
   "runs",
   "artifact",
   "none",
@@ -266,6 +288,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "projectControls" as const,
+    }),
+    ProjectAdvanced: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "projectAdvanced" as const,
     }),
     GeneralSkills: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
     Plugins: () => ({ projectId: null, threadId: null, section: "plugins" as const }),

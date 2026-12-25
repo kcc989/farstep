@@ -5,7 +5,7 @@ description: Start agent work at a time, or when something happens in your proje
 
 An automation gives an agent a prompt by itself: every Monday, or each time an issue is opened, checks fail or a deploy fails.
 
-1. Open **Project settings > Automations** and press **New automation**.
+1. Open **Project settings > Advanced > Automations** and press **New automation**.
 2. Choose what starts it: a schedule, or an event.
 3. Write the prompt. Each run starts fresh, so put everything the agent needs in it. For an event, the agent also gets the details of what happened.
 4. Choose who gets the prompt: a new thread, the project chat, or the thread that the event is about.

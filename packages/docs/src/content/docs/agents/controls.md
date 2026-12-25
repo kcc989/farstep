@@ -75,11 +75,11 @@ The rules and auto mode apply to every provider. On **Antigravity**, they use th
 
 ## Where to set them
 
-| Place                                 | Applies to                       |
-| ------------------------------------- | -------------------------------- |
-| **Settings > Tools**                  | Every project and chat           |
-| **Project settings > Agent controls** | One project                      |
-| The tools button in a chat            | That chat, from the next message |
+| Place                                            | Applies to                       |
+| ------------------------------------------------ | -------------------------------- |
+| **Settings > Tools**                             | Every project and chat           |
+| **Project settings > Advanced > Agent controls** | One project                      |
+| The tools button in a chat                       | That chat, from the next message |
 
 The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**, and **Default** shows that value.
 

@@ -85,7 +85,7 @@ A repository on GitHub gives only merges (the App's `pull_request` webhook), and
 the project has deploys on. Its checks on pull requests stay on GitHub Actions.
 
 By hand, any action runs on the tip of the default branch: the **Run** buttons on the Checks
-page, or **Deploy** in Project settings > Deploys. Only that action runs. The buttons come
+page, or **Deploy** in Project settings > Advanced > Deploys. Only that action runs. The buttons come
 from the CI file as the last pipeline of the default branch read it.
 
 To add an event: `LifecycleEvent` in the contract, the place that emits it (a `start` on the
@@ -129,7 +129,7 @@ requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 
-Then let the project use that account in Project settings > Deploys, in the web app or the Mac
+Then let the project use that account in Project settings > Advanced > Deploys, in the web app or the Mac
 app. With no account yet, the page has the steps: connect one (an admin, on the same page), then
 **Use** it for this project, then deploy. Turning deploys on only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
@@ -193,7 +193,7 @@ of the deploy command to Cloudflare's API goes through it:
 
 - `FARSTEP_PREVIEW` is `true` in the deploy command and in the Worker. Use it to add test data:
   `wrangler d1 migrations apply DB --remote && [ -z "$FARSTEP_PREVIEW" ] || bun run seed`.
-- **Test keys** are in Project settings > Deploys > Previews. One kind is a value that all
+- **Test keys** are in Project settings > Advanced > Deploys > Previews. One kind is a value that all
   previews share. The other is an OpenRouter management key: Farstep makes a key for each
   preview, with a limit in US dollars and an end after 30 days, and deletes it with the preview.
 - A new `workers.dev` address does not answer everywhere at once. The preview is `ready` when it

@@ -3003,36 +3003,29 @@ textarea:focus,
   font-size: var(--text-meta);
 }
 
-/* The merge rule and the grant, in Project settings. */
-.merge-settings {
-  display: contents;
-}
-
-.merge-rows {
+/* A setting's name, and its choice at the right. */
+.setting-line {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.merge-row {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 8px 16px;
 }
 
-.merge-row-text {
+/* Who a model is for, the model and its effort. */
+.model-role {
+  display: grid;
+  align-items: center;
+  gap: 8px 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px) minmax(0, 170px);
+}
+
+.model-role-text {
   display: flex;
   min-width: 0;
-  flex: 1;
   flex-direction: column;
 }
 
-.merge-settings input.merge-lines {
-  width: 104px;
-  flex: none;
-}
-
-.merge-grant,
 .merge-strip {
   display: flex;
   flex-wrap: wrap;
@@ -3043,14 +3036,6 @@ textarea:focus,
 .merge-grant-text {
   min-width: 0;
   flex: 1;
-}
-
-.merge-check {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  font-size: 13px;
-  gap: 8px;
 }
 
 /* A time grant, over the list of threads. */
@@ -12568,6 +12553,10 @@ button.ask-choice:hover {
   background: var(--sheet);
 }
 
+.ps-body > .ps-back {
+  margin: 20px 28px -8px;
+}
+
 .ps-body .page-title {
   font-size: var(--text-heading);
 }
@@ -12594,6 +12583,18 @@ button.ask-choice:hover {
 
   .ps-body > .page {
     padding: 20px 16px 56px;
+  }
+
+  .ps-body > .ps-back {
+    margin-inline: 16px;
+  }
+
+  .model-role {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .model-role-text {
+    grid-column: 1 / -1;
   }
 
   .ps-body > .page > .page-head {
