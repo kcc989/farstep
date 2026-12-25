@@ -5715,6 +5715,9 @@
                 ],
                 "additionalProperties": false
               },
+              "retry": {
+                "type": "boolean"
+              },
               "doing": {
                 "type": "string"
               }
@@ -6733,6 +6736,9 @@
                 ],
                 "additionalProperties": false
               },
+              "retry": {
+                "type": "boolean"
+              },
               "doing": {
                 "type": "string"
               }
@@ -6827,6 +6833,9 @@
                   },
                   "opens": {
                     "type": "string"
+                  },
+                  "retry": {
+                    "type": "boolean"
                   },
                   "merges": {
                     "type": "string"
@@ -8846,6 +8855,9 @@
                         },
                         "said": {
                           "type": "string"
+                        },
+                        "withdrawn": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -9938,6 +9950,9 @@
                         "whole"
                       ],
                       "additionalProperties": false
+                    },
+                    "retry": {
+                      "type": "boolean"
                     },
                     "doing": {
                       "type": "string"
@@ -11440,6 +11455,9 @@
                             },
                             "said": {
                               "type": "string"
+                            },
+                            "withdrawn": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -12532,6 +12550,9 @@
                             "whole"
                           ],
                           "additionalProperties": false
+                        },
+                        "retry": {
+                          "type": "boolean"
                         },
                         "doing": {
                           "type": "string"
@@ -14031,6 +14052,9 @@
                           },
                           "said": {
                             "type": "string"
+                          },
+                          "withdrawn": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -15123,6 +15147,9 @@
                           "whole"
                         ],
                         "additionalProperties": false
+                      },
+                      "retry": {
+                        "type": "boolean"
                       },
                       "doing": {
                         "type": "string"
@@ -27715,6 +27742,9 @@
               ],
               "additionalProperties": false
             },
+            "retry": {
+              "type": "boolean"
+            },
             "doing": {
               "type": "string"
             }
@@ -32270,6 +32300,9 @@
                   "whole"
                 ],
                 "additionalProperties": false
+              },
+              "retry": {
+                "type": "boolean"
               },
               "doing": {
                 "type": "string"

@@ -692,16 +692,35 @@ button.side-row {
   color: var(--ink-3);
 }
 
-/* The original thread of a reviewer: its name gives way before the reviewer's. */
-.crumb-original {
-  overflow: hidden;
-  min-width: 48px;
-  flex: 0 1 auto;
-  text-overflow: ellipsis;
+/* The parts of a thread. The bar above and the panel beside stay the same on each. */
+.thread-tabs {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  height: 40px;
+  flex: none;
+  align-items: flex-start;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  scrollbar-width: none;
 }
 
-.thread-head:has(> .crumb-original) .thread-title-block {
+.thread-head:has(+ .thread-tabs) {
+  border-bottom: 0;
+}
+
+.thread-tabs .rail-tab {
   flex: none;
+  text-decoration: none;
+}
+
+.thread-tab-mark {
+  display: grid;
+}
+
+.thread-tab-mark.danger {
+  color: var(--danger);
 }
 
 .thread-title {
@@ -6998,16 +7017,8 @@ input.search-input:focus {
     display: none;
   }
 
-  .thread-head:has(> .crumb-original) .thread-title-block {
-    flex: 1;
-  }
-
   .thread-mobile-sub {
     display: block;
-    overflow: hidden;
-    max-width: 100%;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     color: var(--ink-3);
     font-size: var(--text-meta);
   }
@@ -11587,8 +11598,8 @@ button.ask-choice:hover {
 .sheet-split .panel-toggle,
 .beside .thread-title-block .pill,
 .beside .thread-back,
-.beside .crumb:not(.crumb-original),
-.beside .crumb-sep:not(.crumb-original-sep) {
+.beside .crumb,
+.beside .crumb-sep {
   display: none;
 }
 
@@ -11675,8 +11686,8 @@ button.ask-choice:hover {
 
 /* The title keeps its room beside one more button. */
 @media (width <= 900px) {
-  .thread-head:has(> .details-show) > .crumb:not(.crumb-original),
-  .thread-head:has(> .details-show) > .crumb-sep:not(.crumb-original-sep) {
+  .thread-head:has(> .details-show) > .crumb,
+  .thread-head:has(> .details-show) > .crumb-sep {
     display: none;
   }
 }

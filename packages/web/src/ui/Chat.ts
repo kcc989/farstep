@@ -106,10 +106,18 @@ export type ChatItem =
       readonly kind: "approval";
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Decision | null;
+      readonly done: Ended | null;
     };
 
-type Decision = Extract<Entry, { _tag: "ApprovalDone" }>["decision"];
+/** How a question about a call ended. */
+export type Ended = "once" | "always" | "deny" | "withdrawn";
+
+export const endOf = (done: Extract<Entry, { _tag: "ApprovalDone" }>): Ended =>
+  done.withdrawn === true ? "withdrawn" : done.decision;
+
+/** A card that waits for the person: it stands at the end of the chat, where they look. */
+export const waitsHere = (item: { readonly kind: string; readonly done?: string | null }) =>
+  (item.kind === "approval" || item.kind === "input") && item.done === null;
 
 export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];
@@ -149,12 +157,12 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
 
   const answered = new Map<string, string>();
 
-  const decided = new Map<string, Decision>();
+  const decided = new Map<string, Ended>();
 
   for (const entry of entries) {
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, endOf(entry));
   }
 
   for (const entry of entries)

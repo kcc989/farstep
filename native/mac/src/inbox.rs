@@ -11,8 +11,8 @@ use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
     EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, McpInputAnswer,
-    McpInputAnswerContent, QueueMerge, QueueMergePayload, RemindThread, RemindThreadPayload, SetInboxLater,
-    SetInboxLaterPayload,
+    McpInputAnswerContent, QueueMerge, QueueMergePayload, RemindThread, RemindThreadPayload, ResumeThread,
+    ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -142,6 +142,13 @@ pub fn merge(s: &mut State, item: &InboxItem) {
     let Some(thread_id) = item.thread_id.clone() else { return };
     let payload = QueueMergePayload { thread_id, on: true };
     answer(s, item, move |client| client.call::<QueueMerge>(&payload).map(|_| ()));
+}
+
+/// Gives the agent the turn that ended with an error again.
+pub fn try_again(s: &mut State, item: &InboxItem) {
+    let Some(thread_id) = item.thread_id.clone() else { return };
+    let payload = ResumeThreadPayload { thread_id };
+    answer(s, item, move |client| client.call::<ResumeThread>(&payload).map(|_| ()));
 }
 
 /// The person is done with a reminder that was due.

@@ -516,7 +516,7 @@ pub fn openers(s: &State, p: &Palette, thread: &crate::generated::contract::Thre
     }
     // Beside a reviewer's chat: the comments go to the thread that made the change, so its chat
     // comes with them.
-    if s.data.thread.as_ref().is_some_and(|shown| shown.id != thread.id) {
+    if crate::app::thread_on_show(s).as_ref() != Some(&thread.id) {
         let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
         let open = button(p, "Review changes", false, 36.0).key("review-open").grow(1.0);
         return vec![open.help("Read the diff and comment on lines").on_press(move |s: &mut State| {

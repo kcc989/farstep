@@ -502,7 +502,9 @@ const stepped = (state: Checkpoint, entry: Entry): Checkpoint => {
       state,
       entry,
       entry.approvalId,
-      `${ANSWERS[entry.decision]}${entry.said === undefined ? "" : `: ${entry.said}`}`,
+      entry.withdrawn === true
+        ? "Nobody answered, and it is not needed any more"
+        : `${ANSWERS[entry.decision]}${entry.said === undefined ? "" : `: ${entry.said}`}`,
     );
 
   return onMessage(state, entry);

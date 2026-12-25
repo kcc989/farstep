@@ -9,7 +9,7 @@ use super::parts::{
     button, elevate, icon, label, list_box, model_field_options, quiet_button, setting_head, shared_files, spinner,
     step_link, window_head, window_page,
 };
-use crate::app::{State, model_name};
+use crate::app::{State, model_name, thread_on_show};
 use crate::changes;
 use crate::generated::contract::{
     Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
@@ -196,7 +196,7 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
         icon(&icons::FORWARD_W2, 13.0, p.ink2.c())
     };
     // The reviewer whose own thread is on show with this card.
-    let here = s.data.thread.as_ref().is_some_and(|shown| shown.id == review.reviewer_id);
+    let here = thread_on_show(s).as_ref() == Some(&review.reviewer_id);
     let (weight, ink) = if here { (600.0, p.ink.c()) } else { (500.0, p.ink2.c()) };
     let name = label(&review.agent_name, sans(tokens::TYPE_META, 18.75, weight), ink);
     // A skipped change never had a reviewer to look at.
@@ -309,7 +309,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
 /// `.pr-card-title`: beside a reviewer's chat it goes to the thread that made the change.
 pub fn card_title(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let title = label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap();
-    if s.data.thread.as_ref().is_none_or(|shown| shown.id == thread.id) {
+    if thread_on_show(s).as_ref() == Some(&thread.id) {
         return title;
     }
     step_link(title.key(s.at("card-original")), s, &thread.project_id, &thread.id)

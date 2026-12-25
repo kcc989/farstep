@@ -69,11 +69,12 @@ base came in, keeps its result and starts no review.
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
 what it said before. It is in no list. The agent's name on the change's card opens it.
 
-Its page belongs to the thread that made the change. The bar says project, original thread, reviewer,
-and the original thread's name leads back (on a phone, the back button does). The panel keeps the
-change's card of the original thread, with the open reviewer's name marked, so a person can go from one
-reviewer to the next. Beside another chat, all of this stays on the same side. To find the
-original thread, the apps ask `ListReviews` with the reviewer's id.
+Its chat is a tab of the thread that made the change. A thread has one navigation (`threadTabs` in the
+web app, `tabs` in `ui/thread.rs`): Chat, Changes, one tab for each reviewer, and the page or the
+browser while it is open. The bar above it, its menu and the panel beside it are of the thread on
+every tab; a tab changes only what is between them. Beside another chat, all tabs open on the same
+side. A new part of a thread gets a tab there. To find the thread of a reviewer, the apps ask
+`ListReviews` with the reviewer's id.
 
 The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
