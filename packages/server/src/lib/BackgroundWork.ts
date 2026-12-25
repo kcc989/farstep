@@ -31,3 +31,64 @@ export const textOf = ({ text }: Work) =>
     ...(text.trim() === "" ? [] : [text.trim().slice(0, 2000)]),
     "The workspace restarted before you could go on from it. Look at the result if it is still there, and finish what you waited for.",
   ].join("\n\n");
+
+/** Starts the id of a turn that tells the agent that its work in the background was cut off. */
+const CUT = "cut:";
+
+/** An agent that starts the same long command each time would go on for ever. */
+const CUTS_LIMIT = 3;
+
+/** Something still ran in the background when the last turn ended, and the agent waits for it. */
+export const Left = Schema.Struct({
+  /** The turns in a row that a cut-off started before this one. */
+  times: Schema.Number,
+  /** The id of the turn that tells of a cut-off, so that it is told once. */
+  id: Schema.String,
+});
+
+export type Left = typeof Left.Type;
+
+const cutsBefore = (requestId: string) =>
+  requestId.startsWith(CUT) ? Number(requestId.split(":")[1]) || 0 : 0;
+
+/** What the agent waits for after a turn, or null. */
+export const leftAfter = (turn: {
+  readonly requestId: string;
+  /** What it waited for before the turn. */
+  readonly before: Left | null;
+  /** Something runs in the background now. */
+  readonly waits: boolean;
+  /** The outcome that the agent reported in this turn. */
+  readonly outcome: string | null;
+}): Left | null => {
+  // What still runs after finished work is a server that nobody waits for.
+  if (!turn.waits || turn.outcome === "done") return null;
+
+  // One of several things ended. That says nothing new about the others.
+  if (isWork(turn.requestId) && turn.outcome === null) return turn.before;
+
+  const times = cutsBefore(turn.requestId);
+
+  return { times, id: `${CUT}${times + 1}:${crypto.randomUUID()}` };
+};
+
+/** Whether a cut-off may start a turn. */
+export const mayTell = ({ times }: Left) => times < CUTS_LIMIT;
+
+/** What the chat shows when work was cut off. */
+export const cutNotice = (tells: boolean) =>
+  tells
+    ? "The workspace stopped and cut off a command in the background. The agent goes on from there."
+    : `The workspace stopped and cut off a command in the background, again. The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+
+/** What the agent gets. `unused`: Farstep stopped the workspace, because no turn used it. */
+export const cutText = (unused: boolean) =>
+  [
+    "The workspace stopped after your last turn. That cut off what you left running in the background, so its result will not come.",
+    unused
+      ? "Farstep stopped it. With no turn running, a workspace stays up for 30 minutes when its commands use almost no processor, and for 2 hours when they use it."
+      : "It was not stopped for its idle time. Files written shortly before the stop can be missing.",
+    "Check what was done before the stop: logs, files, and what the command changed outside the workspace. Then go on with the task, and run again only what is missing. Take care with a step that costs money or changes something outside.",
+    "If you start something long again, wait for it inside your turn, with one short command after another. Do not end your turn while it runs.",
+    "If you did not need it any more, such as a server for a test, start nothing and say so in one sentence.",
+  ].join("\n\n");

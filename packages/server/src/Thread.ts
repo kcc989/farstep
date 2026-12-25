@@ -663,6 +663,9 @@ const WAITS_MAX_MS = 30 * 60 * 1000;
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
+/** What the agent waits for in the background with no turn (`BackgroundWork.Left`). */
+const LEFT = "background:left";
+
 /** The failed turn that runs again when the usage limit resets. */
 const GoOn = Schema.Struct({
   requestId: Schema.String,
@@ -3228,6 +3231,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.turn !== null) dropped = current.turn.requestId;
 
           yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
+          // The stop ends what runs in the background too, and the person knows.
+          yield* kv.remove(LEFT);
           yield* drive.cancel("turn").pipe(Effect.ignore);
         });
 
@@ -4106,20 +4111,78 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(Semaphore.withPermit(boxLock));
         });
 
+      /** Note what the agent left running in the background, for `tellCut`. */
+      const noteLeft = (turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          // These say nothing about what the agent waits for.
+          if (shellIn(current, turn) !== null || compactCommand(turn.text) !== null) return;
+
+          const { waits } = yield* Box.use(box).pipe(Effect.timeout("15 seconds"));
+
+          const left =
+            current.summary.kind === "reviewer" || faulted === turn.requestId
+              ? null
+              : BackgroundWork.leftAfter({
+                  requestId: turn.requestId,
+                  before: Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT)),
+                  waits,
+                  outcome: (yield* reportedIn(turn))?.outcome ?? null,
+                });
+
+          yield* left === null ? kv.remove(LEFT) : kv.put(BackgroundWork.Left, LEFT, left);
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: background not read", cause)),
+        );
+
+      /** What the agent waited for in the background was cut off: it hears so, and goes on. */
+      const tellCut = (unused: boolean) =>
+        Effect.gen(function* () {
+          const left = Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT));
+
+          if (left === null) return;
+
+          if ((yield* meta).summary.state !== "Resolved") {
+            const tells = BackgroundWork.mayTell(left);
+
+            const notice = Entry.cases.Notice.make({
+              id: "",
+              at: 0,
+              text: BackgroundWork.cutNotice(tells),
+            });
+
+            if (tells)
+              yield* enqueue("tool-result", left.id, BackgroundWork.cutText(unused), notice);
+            else yield* append(notice);
+          }
+
+          yield* kv.remove(LEFT);
+        });
+
       /**
        * Stop the workspace after its idle time. The platform's own timer starts only when
        * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
        */
       const stopUnused = yield* Alchemy.makeCallback("idle", (since: number) =>
         Effect.gen(function* () {
-          if (!(yield* box.running)) return;
-
+          const up = yield* box.running;
           const current = yield* meta;
+
+          // A turn that runs or comes hears of a stop in its own way.
+          if (!up) return needsBox(current) ? undefined : yield* tellCut(false);
 
           // Its end starts the idle time again; this is for a turn that ends in no usual way.
           if (needsBox(current)) return yield* touch;
 
-          const { busy, saved, waits } = yield* Box.use(box);
+          const { busy, saved, waits, gone } = yield* Box.use(box);
+
+          // Its process ended, or the workspace stopped and someone started it again.
+          if (gone) yield* tellCut(false);
+          // All that ran has ended, and the agent knows.
+          else if (!waits) yield* kv.remove(LEFT);
+
+          if (needsBox(yield* meta)) return;
 
           // So soon after the turn, the load still counts the reviewer's own tests.
           const works = (busy || waits) && current.summary.kind !== "reviewer";
@@ -4142,6 +4205,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!stopped) return yield* touch;
 
           yield* Effect.logInfo(`thread ${current.summary.id}: workspace stopped, unused`);
+          yield* tellCut(true);
         }).pipe(Effect.ignore),
       );
 
@@ -4453,7 +4517,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // A chat that runs outside the workspace has none to stop.
           if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
-            yield* current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch;
+            yield* Effect.andThen(
+              current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch,
+              after.turn === null ? Effect.void : noteLeft(turn),
+            );
 
           const now = yield* meta;
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
@@ -6435,6 +6502,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               grants: { always: [], once: [] },
             });
             yield* points.dropFrom(0);
+            yield* kv.remove(LEFT);
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
             yield* setSummary({ model: context.model });
             yield* dropBox;
