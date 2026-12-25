@@ -10,6 +10,9 @@ const exchange = (asked: string, person = asked): Learn.Exchange => ({
 const parsed = (changes: ReadonlyArray<Learn.Change>) =>
   Learn.parse(JSON.stringify({ changes }))?.changes;
 
+const answer = (...add: ReadonlyArray<string>) =>
+  JSON.stringify({ changes: [{ path: "MEMORY.md", add }] });
+
 describe("learning from threads", () => {
   it("gives the general pass only what a person wrote", () => {
     const turns = [
@@ -116,5 +119,37 @@ describe("learning from threads", () => {
     expect(Learn.instructionsWith("Be kind.\n", repeats)).toBe("Be kind.\n- Use Bun.\n");
     expect(Learn.instructionsWith("- Use Bun.", repeats)).toBeNull();
     expect(Learn.repeatsIn([], again, "thr_b")).toEqual([]);
+  });
+});
+
+describe("saving the decisions of turns that leave the chat", () => {
+  it("fails when it would lose a line, and not when there is nothing to save", () => {
+    expect(Learn.parseKept("no")).toBeNull();
+    expect(Learn.parseKept(answer("x".repeat(2_000)))).toBeNull();
+    expect(
+      Learn.parseKept(answer(...Array.from({ length: 31 }, (_, n) => `line ${n}`))),
+    ).toBeNull();
+    expect(Learn.parseKept('{"changes":[]}')?.changes).toEqual([]);
+    expect(
+      Learn.parseKept(answer("Use Postgres, because of its row locks."))?.changes,
+    ).toHaveLength(1);
+  });
+
+  it("remembers a line in place of the old one, and never a secret", () => {
+    const change = Learn.rememberedOf({ text: "Use Neon.", replaces: "Use Postgres." });
+
+    if (!("path" in change)) throw new Error(change.refused);
+
+    const next = Learn.applyTo(
+      "# Memory index\n\n## Rules from the owner\n- Use Postgres. (2026-01-01, thr_a)\n",
+      change,
+      "(2026-01-02, thr_a)",
+    );
+
+    expect(next?.content).toContain("- Use Neon. (2026-01-02, thr_a)");
+    expect(next?.content).not.toContain("Use Postgres");
+    expect(Learn.rememberedOf({ text: `The key is sk-${"a1".repeat(12)}` })).toHaveProperty(
+      "refused",
+    );
   });
 });

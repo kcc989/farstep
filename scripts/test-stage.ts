@@ -55,6 +55,7 @@ const Check = Schema.Struct({
     "copies",
     "rewind",
     "background",
+    "context",
     "ready",
     "flow",
     "speed",

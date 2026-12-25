@@ -168,7 +168,14 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RECENT_KEEP,
+  RECENT_OVER,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
@@ -230,6 +237,7 @@ import {
   GITHUB_PLACEHOLDER,
   InterceptProps,
   STEP_HEADER,
+  KEPT,
   UpcallBody,
 } from "./lib/Props.ts";
 import type { MergeAsked } from "./lib/MergeQueue.ts";
@@ -717,6 +725,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
       FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
+      FARSTEP_RECENT_OVER: RECENT_OVER,
+      FARSTEP_RECENT_KEEP: RECENT_KEEP,
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -2694,6 +2704,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            remember: (asked) => project.remember(threadId, asked),
+            history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
             submitPlan: (plan) => stub.takePlan(plan),
             submitPlanResults: (results) => stub.takePlanResults(results),
@@ -3464,7 +3476,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
               "",
           );
 
+        if (UpcallBody.guards.Keep(body))
+          return HttpServerResponse.text(
+            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+          );
+
         yield* UpcallBody.match(body, {
+          Keep: () => Effect.void,
           ReadPage: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),

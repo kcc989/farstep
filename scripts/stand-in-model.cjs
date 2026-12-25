@@ -1,10 +1,11 @@
-// A model with a script, for Claude Code in a workspace. The check `background` of
-// scripts/acceptance.ts puts this file there and has NODE_OPTIONS load it, so it runs in the process
-// that keeps Claude Code open, and comes back with a workspace that stopped.
+// A model with a script, for Claude Code in a workspace. The checks `background` and `context` of
+// scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
+// it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
 // "LEAVE <seconds>" leaves a command in the background. "SAY <word>" gets the answer ANSWER-<word>.
+// "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
 "use strict";
 
-const http = require("node:http");
+const http = process.getBuiltinModule("node:http");
 
 const text = (said) => ({ type: "text", text: said });
 
@@ -15,8 +16,21 @@ const bash = (command, background) => ({
   input: { command, description: "Wait", run_in_background: background },
 });
 
+/** Where the request has the word: in what the agent starts with, or in the turns before this one. */
+const look = (word, { messages, system }) => {
+  const blocks = messages
+    .filter(({ role }) => role === "user")
+    .flatMap(({ content }) => (Array.isArray(content) ? content : [text(content)]));
+
+  const turns = JSON.stringify(blocks).replaceAll(`LOOK ${word}`, "").includes(word);
+  const marked = blocks.find((block) => block.cache_control !== undefined)?.cache_control.ttl;
+
+  return `LOOKED start=${JSON.stringify(system ?? "").includes(word)} turns=${turns} marked=${marked ?? "no"} blocks=${blocks.length}`;
+};
+
 /** What the model says to all that came after its last words. */
-const answer = (messages) => {
+const answer = (asked) => {
+  const { messages } = asked;
   const from = messages.findLastIndex(({ role }) => role === "assistant") + 1;
 
   const heard = messages
@@ -24,6 +38,27 @@ const answer = (messages) => {
     .flatMap(({ content }) => (Array.isArray(content) ? content : [text(content)]))
     .map((block) => block.text ?? JSON.stringify(block.content ?? ""))
     .join("\n");
+
+  const found = messages
+    .slice(from)
+    .flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    .find((block) => block.tool_use_id?.startsWith("toolu_search"));
+
+  if (found !== undefined) return [text(`SEARCHED ${JSON.stringify(found.content)}`)];
+
+  const last = [...heard.matchAll(/\b(SAY|LOOK|SEARCH) (\w+)/g)].at(-1);
+
+  if (last?.[1] === "LOOK") return [text(look(last[2], asked))];
+
+  if (last?.[1] === "SEARCH")
+    return [
+      {
+        type: "tool_use",
+        id: `toolu_search${Date.now()}`,
+        name: "mcp__project__search_history",
+        input: { query: last[2] },
+      },
+    ];
 
   const say = [...heard.matchAll(/\bSAY (\w+)/g)].at(-1);
   const leave = [...heard.matchAll(/\bLEAVE (\d+)/g)].at(-1);
@@ -93,7 +128,7 @@ const server = http.createServer((request, response) => {
 
     response.setHeader("content-type", "text/event-stream");
 
-    for (const event of events(answer(asked.messages)))
+    for (const event of events(answer(asked)))
       response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
     response.end();
   });

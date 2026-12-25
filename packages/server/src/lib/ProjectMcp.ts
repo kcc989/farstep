@@ -11,6 +11,7 @@ import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import * as McpServer from "./McpServer.ts";
+import * as Memory from "./Memory.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
 import * as RareTools from "./RareTools.ts";
@@ -111,6 +112,9 @@ const FOR_PROJECT_CHAT = new Map([
 
 const UPDATE_TOOL = "thread_update";
 
+const REMEMBER_TOOL = "remember";
+const HISTORY_TOOL = "search_history";
+
 /** How a worker answers a question that the project chat passed to it. Its turn goes on. */
 const ANSWER_TOOL = {
   name: "chat_answer",
@@ -133,6 +137,62 @@ const ANSWER_TOOL = {
 
 /** Tools that only the project chat has: it keeps the project's threads in order. */
 const CHAT_ONLY_TOOLS = [
+  {
+    name: REMEMBER_TOOL,
+    description:
+      "Save one decision, rule or lasting fact to memory, at once. Every later turn of this chat and every thread can use it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          description:
+            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today".',
+        },
+        replaces: {
+          type: "string",
+          description:
+            "The exact line in that file that is no longer true. The new text takes its place.",
+        },
+        file: {
+          type: "string",
+          description:
+            "Omit it for what the owner decided or wants: it goes with their rules in MEMORY.md, which every agent reads. For another fact, a file on the subject, such as deploys.md.",
+        },
+        scope: {
+          type: "string",
+          enum: Memory.MemoryScope.literals,
+          description:
+            "project (the default), or general for how the owner likes all work done, in every project.",
+        },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: HISTORY_TOOL,
+    description:
+      "Search everything that happened in this chat, from its first message: messages, replies, tool calls with their full results, and reports. Use it for what is not in the recent turns or in memory. Give a query for a list of events, or an event for the whole text of one.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Words that the event holds, such as a name or a term. Try other words when it finds nothing.",
+        },
+        event: {
+          type: "integer",
+          description: "An event's number, from a search or the recent turns.",
+        },
+        page: { type: "integer", description: "The page of a long event. The first is 1." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
   {
     name: UPDATE_TOOL,
     description:
@@ -193,7 +253,24 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
   readonly criteria?: ReadonlyArray<string> | undefined;
 };
 
+export const Remembered = Schema.Struct({
+  text: Schema.String,
+  replaces: Schema.optional(Schema.String),
+  file: Schema.optional(Schema.String),
+  scope: Schema.optional(Memory.MemoryScope),
+});
+
+export type Remembered = typeof Remembered.Type;
+
 export interface Deps {
+  readonly remember: (
+    asked: Remembered,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
+  readonly history: (
+    query: string,
+    event: number | null,
+    page: number,
+  ) => Effect.Effect<string, never, RuntimeContext>;
   readonly change: ChangeTools.Deps;
   readonly preview: PreviewTools.Deps;
   readonly owner: OwnerTools.Deps;
@@ -494,6 +571,8 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   // The project turned its review agents on: a run of them needs no other yes.
   nameOf(ChangeTools.REVIEW_TOOL),
   nameOf(ANSWER_TOOL.name),
+  nameOf(REMEMBER_TOOL),
+  nameOf(HISTORY_TOOL),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
@@ -545,6 +624,7 @@ const Args = Schema.Struct({
   note: Schema.optional(Schema.String),
   question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
+  event: Schema.optional(Schema.Int),
   query: Schema.optional(Schema.String),
   page: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
@@ -948,6 +1028,16 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
 
     if (off !== null) return fail(off);
 
+    if (call.name === REMEMBER_TOOL) {
+      const given = Schema.decodeUnknownOption(Remembered)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const saved = yield* deps.remember(given.value);
+
+      return saved.ok ? ok(saved.text) : fail(saved.text);
+    }
+
     if (call.name === FETCH_TOOL.name) {
       const given = Schema.decodeUnknownOption(FetchArgs)(call.arguments ?? {});
 
@@ -1081,6 +1171,11 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
       return yield* readThread(deps, caller, args.threadId ?? "", args.before ?? null);
 
     if (call.name === "thread_start") return yield* startThread(deps, caller, args);
+
+    if (call.name === HISTORY_TOOL)
+      return (args.query ?? "").trim() === "" && args.event === undefined
+        ? fail("Give a query or an event.")
+        : ok(yield* deps.history(args.query ?? "", args.event ?? null, args.page ?? 1));
 
     if (call.name === UPDATE_TOOL) return yield* updateThread(deps, args);
 

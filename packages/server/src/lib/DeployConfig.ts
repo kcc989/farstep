@@ -81,5 +81,10 @@ export const API_DOMAIN = domain("FARSTEP_API_DOMAIN");
  */
 export const EMAIL_FROM = read("FARSTEP_EMAIL_FROM");
 
+/** When the project chat cuts its oldest turns, and what stays then, in tokens. Empty: the defaults of `lib/Turns.ts`. */
+export const RECENT_OVER = read("FARSTEP_RECENT_OVER");
+
+export const RECENT_KEEP = read("FARSTEP_RECENT_KEEP");
+
 /** The address part of a sender like `Name <a@b.c>`. */
 export const senderAddress = (from: string) => /<([^>]+)>/.exec(from)?.[1] ?? from.trim();

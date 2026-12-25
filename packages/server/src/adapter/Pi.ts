@@ -69,6 +69,7 @@ import * as Schedule from "effect/Schedule";
 import * as EffectSchema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Abbreviate from "../lib/Abbreviate.ts";
+import { withoutParts } from "../lib/Recent.ts";
 import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpClient.ts";
@@ -444,7 +445,7 @@ export const modelEventsOf = (
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: Abbreviate.transcriptOf(shownOf(message)),
+          ...Abbreviate.keptOf(shownOf(message)),
           isError: message.isError,
         }),
       ];
@@ -1532,16 +1533,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         yield* host.conversations.put(context.generation, conversation.id);
 
       // The chat's effort, as the model's nearest thinking level.
+      const thinkingLevel = thinkingOf(model, context.controls.effort);
+
       // The extensions too: a conversation keeps the list it was made with, and tool search
       // comes and goes with the connected servers. And when it compacts, for this model's window.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
-            {
-              extensions,
-              compaction: ContextBudget.compactionFor(window, context.kind),
-              thinkingLevel: thinkingOf(model, context.controls.effort),
-            },
+            context.fresh === true
+              ? {
+                  extensions,
+                  thinkingLevel,
+                  compaction: { enabled: false },
+                  instructions: context.systemPrompt,
+                }
+              : {
+                  extensions,
+                  thinkingLevel,
+                  compaction: ContextBudget.compactionFor(window, context.kind),
+                },
             ctx,
           ),
         catch: (cause) =>
@@ -1802,7 +1812,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
             // The copy could not be made, so the conversation is empty: the turns come as text.
             const lost = from !== null && lastEntryId === undefined;
             const before = lost ? await host.runPromise(host.earlier(input.text)) : "";
-            const message = `${before}${input.text}`;
+            const message = `${before}${withoutParts(input.text)}`;
 
             const prompt =
               hooked.context === ""
