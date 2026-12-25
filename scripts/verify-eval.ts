@@ -7,6 +7,7 @@
  *   sudo bun scripts/verify-eval.ts                     # the cases that the prompt never saw
  *   bun scripts/verify-eval.ts --set tuned --only csv   # those it was written with, by name
  *   bun scripts/verify-eval.ts --model @cf/zai-org/glm-5.3 --repeat 2 --usd 1
+ *   bun scripts/verify-eval.ts --plan                   # a check plan first, then the wide run
  *
  * It needs Linux and root: each case runs in namespaces of its own, with no network. The model is
  * the one of scripts/play/model.ts: OPENROUTER_API_KEY, or CLOUDFLARE_API_TOKEN for Workers AI.
@@ -33,6 +34,7 @@ const only = flag("only", "").split(",");
 const repeat = Number(flag("repeat", "1"));
 const width = Number(flag("width", "4"));
 const most = Number(flag("usd", "2"));
+const withPlan = args.includes("--plan");
 
 const wanted = CASES.filter(
   (item) =>
@@ -75,7 +77,7 @@ const worker = async () => {
   for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
     if (spent.usd >= most) return;
 
-    const outcome = await run(item, flag("model", ""));
+    const outcome = await run(item, flag("model", ""), withPlan);
     const verdict = verdictOf(item, outcome);
 
     rows.push({ item, verdict, outcome });
@@ -99,6 +101,20 @@ const count = (planted: boolean, verdict: string) =>
   rows.filter((row) => (row.item.fault !== null) === planted && row.verdict === verdict).length;
 
 const planted = rows.filter(({ item }) => item.fault !== null).length;
+
+/** Changes in which a claim of the check plan failed. */
+const refusedByPlan = (isPlanted: boolean) =>
+  rows.filter(
+    ({ item, outcome }) =>
+      (item.fault !== null) === isPlanted &&
+      outcome.plan.results.some((one) => one.result === "failed"),
+  ).length;
+
+if (withPlan)
+  console.log(`
+Plans that were played:  ${rows.filter(({ outcome }) => outcome.plan.playedAt !== null).length} of ${rows.length}
+Faults that a plan saw:  ${refusedByPlan(true)} of ${planted}
+Right changes refused:   ${refusedByPlan(false)} of ${rows.length - planted}`);
 
 console.log(`
 Faults found:            ${count(true, "found")} of ${planted}

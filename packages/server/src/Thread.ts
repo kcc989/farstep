@@ -45,6 +45,7 @@ import {
   Entry,
   type Fault as FaultShown,
   NO_SPEND,
+  ReplyTo,
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
@@ -61,6 +62,7 @@ import {
   type Reaction,
   autoFixes,
   changeAt,
+  changeKey,
   changesOf,
   earlierOf,
   mainChangeOf,
@@ -172,6 +174,7 @@ import {
 } from "./lib/Props.ts";
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
+import * as CheckPlan from "./lib/CheckPlan.ts";
 import * as Checkpoints from "./lib/Checkpoints.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
@@ -190,6 +193,7 @@ import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
@@ -370,6 +374,7 @@ const Queued = Schema.Struct({
   author: Schema.optionalKey(Author),
   /** `text` is a person's message to the project chat. */
   forwarded: Schema.optionalKey(Forwarded),
+  replyTo: Schema.optionalKey(ReplyTo),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
   /** Sent again after its turn failed: what went ahead of it, and whether the agent had begun. */
@@ -385,6 +390,7 @@ const Turn = Schema.Struct({
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
   forwarded: Schema.optionalKey(Forwarded),
+  replyTo: Schema.optionalKey(ReplyTo),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -457,6 +463,8 @@ const Meta = Schema.Struct({
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
   rewoundForward: Schema.optionalKey(Forwarded),
+  /** The same for the message that it answered. */
+  rewoundReply: Schema.optionalKey(ReplyTo),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -717,6 +725,11 @@ const SHOWN_KEY = "shown";
 /** What the verifier's change touches, read at the same time. */
 const FACTS_KEY = "change-facts";
 
+/** The verifier's check plan for its turn, and what came of it. */
+const PLAN_KEY = "check-plan";
+
+const NO_PLAN = "Your task asks for no check plan. Do the wide run, as your role says.";
+
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
   // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
@@ -795,6 +808,7 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
             text: item.text,
             attachments: item.attachments ?? [],
             ...Runs.authored(item.author),
+            ...Replies.kept(item.replyTo),
           },
         ]
       : [],
@@ -826,11 +840,18 @@ const pageOf = (server: string): AutoMode.Said => ({
 });
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
+const spoken = (
+  item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded" | "replyTo">,
+) => {
   if (item.forwarded !== undefined)
-    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded);
+    return Routing.forwardedText(
+      Replies.withReply(Team.withAuthor(item.text, item.author), item.replyTo, true),
+      item.forwarded,
+    );
 
-  return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
+  return sourceOf(item) === "person"
+    ? Replies.withReply(Team.withAuthor(item.text, item.author), item.replyTo)
+    : item.text;
 };
 
 /** Whether these are the owner's own words from the project chat, and not a question about the work. */
@@ -1037,6 +1058,9 @@ const turnDiffKey = (repository: string) => `turn-diff:${repository}`;
 /** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
 const OLD_DIFF = "change-diff";
 const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
+
+/** The diff of a stored change that ended, from when newer work took its place. */
+const endedDiffKey = (repository: string, change: string) => `ended-diff:${repository}:${change}`;
 
 const StoredDiff = Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean });
 
@@ -2092,6 +2116,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(
           Effect.catchCause((cause) => Effect.logWarning("thread: base not taken in", cause)),
         );
+
+      /** What the checkout said about the verifier's change. */
+      const changeFacts = kv
+        .get(Acceptance.Facts, FACTS_KEY)
+        .pipe(Effect.map(Option.getOrElse((): Acceptance.Facts => ({ skill: true, files: [] }))));
+
+      /** The check plan of the turn that runs, or null when its run tries none. */
+      const planOf = ({ context, turn }: Meta) =>
+        context?.review?.plan !== true || turn === null
+          ? Effect.succeed(null)
+          : kv
+              .get(CheckPlan.Kept, PLAN_KEY)
+              .pipe(
+                Effect.map((kept) =>
+                  Option.isSome(kept) && kept.value.run === turn.requestId
+                    ? kept.value
+                    : CheckPlan.fresh(turn.requestId),
+                ),
+              );
 
       /** Show a reviewer the commit of its turn. A workspace that started again shows it again. */
       const showReviewed = (started: boolean) =>
@@ -3219,6 +3262,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!again && PullNews.isOldWork(known, change)) return before;
 
           if (isStored(repo)) {
+            if (last !== undefined && last.state !== "open" && changeKey(last) !== "")
+              yield* kv.put(
+                StoredDiff,
+                endedDiffKey(repo.slug, changeKey(last)),
+                yield* storedDiffOf(repo.slug),
+              );
+
             yield* kv.put(StoredDiff, diffKey(repo.slug), {
               patch: patch.slice(0, WorkTree.DIFF_LIMIT),
               truncated: patch.length > WorkTree.DIFF_LIMIT,
@@ -3363,6 +3413,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
+            ...Replies.kept(item.replyTo),
             ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
@@ -3444,7 +3495,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             UpcallBody.cases.Route.make({
               threadId: current.summary.id,
               requestId: turn.requestId,
-              message: turn.text,
+              message: Replies.withReply(turn.text, turn.replyTo),
               before: beforeMessage(recent, turn.text)
                 .flatMap((entry): ReadonlyArray<SystemOne.Said> =>
                   Entry.guards.User(entry)
@@ -3462,7 +3513,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!(yield* stands(turn))) return true;
 
           const now = yield* meta;
-          const line = `${Team.withAuthor(turn.text, turn.author)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
+          const line = `${Team.withAuthor(turn.text, turn.author)}${Replies.told(turn.replyTo, false)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
 
           // The agent hears of it with its next turn.
           yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
@@ -4323,6 +4374,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
             ...passedOn(next.forwarded),
+            ...Replies.kept(next.replyTo),
             attempt: 0,
             failures: 0,
           };
@@ -4801,6 +4853,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: failed.attachments ?? [],
             ...Runs.authored(failed.author),
             ...passedOn(failed.forwarded),
+            ...Replies.kept(failed.replyTo),
             again: { prefix: failed.prefix ?? "", began },
           };
 
@@ -5937,9 +5990,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
         );
 
-      const readDiff = (current: Meta, repository: string | undefined) =>
+      /** `key`: one change of all that the thread made, as `changeKey` names it. */
+      const readDiff = (
+        current: Meta,
+        repository: string | undefined,
+        key: string | undefined = undefined,
+      ) =>
         Effect.gen(function* () {
-          const change = changeIn(current, repository);
+          const earlier = earlierOf(current.summary).find((item) => changeKey(item) === key);
+
+          const change =
+            key === undefined
+              ? changeIn(current, repository)
+              : (earlier ?? changesOf(current.summary).find((item) => changeKey(item) === key));
+
+          if (key !== undefined && change === undefined)
+            return { diff: null, problem: "This thread has no such change." };
+
           const pull = pullAt(hostsFor("agent", current), change?.url ?? null);
 
           if (pull !== null)
@@ -5947,7 +6014,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // A repository stored in Farstep: the diff the thread kept at its last push.
           if (change !== undefined && change.url === null) {
-            const stored = yield* storedDiffOf(change.repository);
+            const stored =
+              earlier === undefined
+                ? yield* storedDiffOf(change.repository)
+                : Option.getOrNull(
+                    yield* kv.get(StoredDiff, endedDiffKey(change.repository, changeKey(change))),
+                  );
+
+            if (stored === null)
+              return { diff: null, problem: "Farstep did not keep the diff of this change." };
 
             return { diff: Diff.ofPatch(change, stored.patch, stored.truncated), problem: null };
           }
@@ -6158,6 +6233,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           forwarded?: Forwarded,
           /** End the running turn, whose work nobody needs any more, and run this one next. */
           instead = false,
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6178,10 +6254,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (source === "person" && before.summary.reminder?.due === true)
               yield* setReminder(null);
 
-            // An edited or repeated message keeps what the project chat added to it.
-            const passed = passedOn(
-              forwarded ?? (source === "person" ? before.rewoundForward : undefined),
-            );
+            // An edited or repeated message keeps what the project chat added to it, and what it answers.
+            const passed = {
+              ...passedOn(forwarded ?? (source === "person" ? before.rewoundForward : undefined)),
+              ...Replies.kept(replyTo ?? (source === "person" ? before.rewoundReply : undefined)),
+            };
 
             // An owner message waits for the turn before it, and can be taken back until then.
             const waiting =
@@ -6205,7 +6282,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
-            const { rewoundForward: _used, ...rest } = current;
+            const { rewoundForward: _used, rewoundReply: _too, ...rest } = current;
 
             yield* saveMeta({
               ...rest,
@@ -6247,6 +6324,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           requestId: string,
           attachments: ReadonlyArray<Attachment>,
           author: Author,
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6261,13 +6339,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 text,
                 attachments: [...attachments],
                 author,
+                ...Replies.kept(replyTo),
                 unanswered: true,
               }),
             );
 
             const current = yield* meta;
             const files = attachments.map((file) => file.name).join(", ");
-            const line = `${Team.withAuthor(text, author)}${files === "" ? "" : ` (with files: ${files})`}`;
+            const line = `${Team.withAuthor(text, author)}${files === "" ? "" : ` (with files: ${files})`}${Replies.told(replyTo, false)}`;
 
             yield* saveMeta({
               ...current,
@@ -7210,8 +7289,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* points.dropFrom(from);
 
-            const { rewoundForward: _older, ...current } = replaced(yield* meta);
-            const { forwarded } = target.value;
+            const {
+              rewoundForward: _older,
+              rewoundReply: _too,
+              ...current
+            } = replaced(yield* meta);
+
+            const { forwarded, replyTo } = target.value;
             const generation = (current.generation ?? 0) + 1;
             const copy = point === null ? null : copyOf(point, generation);
 
@@ -7228,9 +7312,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
             };
 
-            yield* saveMeta(
-              forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
-            );
+            yield* saveMeta({
+              ...rewound,
+              ...(forwarded !== undefined && { rewoundForward: forwarded }),
+              ...(replyTo !== undefined && { rewoundReply: replyTo }),
+            });
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
               concurrency: 2,
@@ -7274,7 +7360,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (current.seq > 0) return;
 
             const sql = yield* ledger;
-            const copied = entries.filter(forkable);
+            const taken = entries.filter(forkable);
+            const ids = new Map(taken.map((entry, index) => [entry.id, String(index + 1)]));
+            const copied = taken.map((entry) => Replies.copied(entry, ids));
             let seq = 0;
 
             for (const entry of copied) {
@@ -7570,9 +7658,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       .join("\n\n"),
                     attachments: askedIn(turn).attachments,
                     author: turn.author,
+                    replyTo: [turn, ...(turn.joined ?? [])].find(
+                      (item) => sourceOf(item) === "person" && item.replyTo !== undefined,
+                    )?.replyTo,
                   },
             ),
           ),
+
+        /** What a reply to the entry `id` keeps of it. Null when no message has this id. */
+        replyTo: (id: string) =>
+          Effect.gen(function* () {
+            const seq = Number(id);
+
+            if (!Number.isSafeInteger(seq) || seq < 1) return null;
+
+            const entry = yield* kv.get(Entry, entryKey(seq));
+
+            return Option.isNone(entry) ? null : Replies.of(entry.value);
+          }),
 
         /** The newest messages before entry `before`, for an agent of another thread. */
         conversation: (before: number | null) =>
@@ -7647,6 +7750,41 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
+        /** Take the verifier's check plan. A string is why it was not taken. */
+        takePlan: (given: CheckPlan.Plan) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const kept = yield* planOf(current);
+
+            if (kept === null) return NO_PLAN;
+
+            const fast = yield* fastDecisions(current);
+
+            const likely =
+              fast.routes || fast.results
+                ? yield* SystemOne.shows(SystemOne.runOn(ai), given.claims)
+                : null;
+
+            const step = CheckPlan.takePlan(kept, given, (yield* changeFacts).files, likely);
+
+            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
+
+            return step.problem;
+          }),
+
+        takePlanResults: (given: CheckPlan.Results) =>
+          Effect.gen(function* () {
+            const kept = yield* planOf(yield* meta);
+
+            if (kept === null) return NO_PLAN;
+
+            const step = CheckPlan.takeResults(kept, given, Date.now());
+
+            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
+
+            return step.problem;
+          }),
+
         /** What the verifier must play, or why its result cannot be taken now. */
         proofFor: (given: Acceptance.Submission) =>
           Effect.gen(function* () {
@@ -7659,12 +7797,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (Option.isNone(saved))
               return proofRefused("The acceptance checks were not read yet.");
 
-            const facts = Option.getOrElse(
-              yield* kv.get(Acceptance.Facts, FACTS_KEY),
-              (): Acceptance.Facts => ({ skill: true, files: [] }),
-            );
+            const facts = yield* changeFacts;
+            const plan = yield* planOf(yield* meta);
 
-            const problem = Acceptance.submissionProblem(saved.value, given, facts.files);
+            const problem =
+              (plan === null ? null : CheckPlan.proofProblem(plan, given)) ??
+              Acceptance.submissionProblem(saved.value, given, facts.files);
 
             if (problem !== null) return proofRefused(problem);
 
@@ -7681,6 +7819,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   repository: target.repository.slug,
                   /** The project does not say yet how to run it. */
                   newSkill: !facts.skill,
+                  /** The check plan that it played before, to compare. */
+                  plan: plan === null ? null : CheckPlan.playedOf(plan),
                 }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
@@ -8335,10 +8475,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: (repository?: string, scope?: DiffScope) =>
+        diff: (repository?: string, scope?: DiffScope, change?: string) =>
           meta.pipe(
             Effect.flatMap((current) =>
-              scope === "turn" ? turnDiff(current, repository) : readDiff(current, repository),
+              scope === "turn"
+                ? turnDiff(current, repository)
+                : readDiff(current, repository, change),
             ),
             Effect.catch(() =>
               Effect.succeed({

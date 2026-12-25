@@ -127,6 +127,19 @@ to answer (`forwardedText` in `lib/Routing.ts`). It calls `chat_answer`, and its
   project chat then answers from the report and `thread_read`.
 - The agent reads the question only when its present step ends, so a long command delays the answer.
 
+## Replies
+
+A person can answer one message of the project chat with Reply. The client sends only the id of its
+entry (`replyTo` of `SendMessage`), and the server keeps `replyTo` on the `User` entry: the id, who
+wrote the message, and its text (`lib/Replies.ts`). The text is never part of the person's words, so
+nothing takes it for what they said.
+
+- The agent gets it in an `<in-reply-to>` block after the words. A command that starts with `/` goes
+  without it.
+- A forwarded message takes it along to the thread, without the id, which means nothing there.
+- An edited or repeated message keeps it (`rewoundReply`), and so does a fork, with the new id.
+- A deployment from before this field ignores it: the message arrives with no link.
+
 ## Reactions
 
 `Thread.react` (a person, from the `React` RPC) and `Thread.agentReact` (the `react` tool) keep
@@ -143,7 +156,8 @@ same id; older clients skip an id they know. The rules are in `lib/Reactions.ts`
 ## Reviewers
 
 A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit` (the verifier `proof_submit`),
-`ci_status` and `ci_log`. The verifier also gets `preview_read` and `app_errors`, for its own
+`ci_status` and `ci_log`. The verifier also gets `plan_submit` and `plan_result` for its
+[check plan](review-agents.md#the-check-plan), and `preview_read` and `app_errors`, for its own
 change only. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
 

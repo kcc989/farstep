@@ -31,6 +31,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
+import * as CheckPlan from "./CheckPlan.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
 import { waitsWithReport } from "./Report.ts";
@@ -66,6 +67,8 @@ export const Stored = Schema.Struct({
       previous: Schema.NullOr(Schema.String),
     }),
   ),
+  /** This run also tries a check plan (lib/CheckPlan.ts). */
+  plan: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Stored = typeof Stored.Type;
@@ -83,6 +86,8 @@ export const Target = Schema.Struct({
   previous: Schema.NullOr(Schema.String),
   /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
+  /** The verifier plays a check plan before its wide run (lib/CheckPlan.ts). */
+  plan: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;
@@ -273,6 +278,8 @@ export type Result = Submission & {
   readonly proof?: ReadonlyArray<Proof>;
   /** What the verifier found out about running the project. */
   readonly howToRun?: string;
+  /** The check plan that it played before, to compare. */
+  readonly plan?: CheckPlan.Kept | null;
 };
 
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
@@ -655,6 +662,7 @@ export const runRequest = (
       : `The author's answer:\n${block("author-report", round.answer)}`,
     Acceptance.notesText(notes),
     stored.proof === undefined ? "" : Acceptance.again(stored.proof),
+    stored.plan === true ? CheckPlan.taskText(REVIEW_DIR) : "",
   ]
     .filter((part) => part !== "")
     .join("\n\n");

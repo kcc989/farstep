@@ -1,5 +1,6 @@
 import { Entry, type Forwarded } from "@farstep/contract/Thread";
 import { abbreviated, resultOf } from "./Abbreviate.ts";
+import * as Replies from "./Replies.ts";
 import * as Speaker from "./Speaker.ts";
 
 /**
@@ -32,7 +33,7 @@ const sayingOf = (entry: Entry): Saying | null => {
       head: Speaker.headOf(entry),
       words: entry.text,
       foreign: Speaker.speakerOf(entry).kind === "update",
-      tail: `${(entry.attachments ?? []).map((file) => `\n(with the file ${file.path})`).join("")}${passedOn(entry.forwarded)}`,
+      tail: `${(entry.attachments ?? []).map((file) => `\n(with the file ${file.path})`).join("")}${Replies.told(entry.replyTo, entry.forwarded !== undefined)}${passedOn(entry.forwarded)}`,
     };
 
   if (Entry.guards.Assistant(entry))

@@ -90,7 +90,17 @@ that run goes to `runs` in short: the commit, how it ended and the change that i
 The newest 30 stay. The scenarios of one change do not go over to the next change.
 
 The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each
-with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`).
+with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
+reviewer's chat.
+
+The tab Changes shows the diff of one change, and a list picks which (`changesToRead` in `ThreadPage.ts`,
+`choices` in `review.rs`). For an earlier one, `GetThreadDiff` takes its `change`. The Git host still has
+the diff of an ended pull request. Of a stored change the thread keeps it when newer work takes its place
+(`endedDiffKey` in `Thread.ts`), so one that was replaced before this has none.
+
+A reviewer has one chat for all its runs, and the tab shows one run at a time (`chatRuns`, `pickRun`). A
+run starts with a task from Farstep. The commit in the text of the task finds the run in `runs`, so
+those words must stay as they are.
 
 ## The reviewer is a thread
 
@@ -99,10 +109,12 @@ what it said before. It is in no list. Its tab opens it, and so does **Open its 
 agent's opened line on the change's card.
 
 Its chat is a tab of the thread that made the change. A thread has one navigation (`threadTabs` in the
-web app, `tabs` in `ui/thread.rs`): Chat, Pull requests, Changes, one tab for each reviewer, and the page or the
-browser while it is open. The bar above it, its menu and the panel beside it are of the thread on
+web app, `tabs` in `ui/thread.rs`): Chat, Pull requests, Changes, one tab for all reviewers, and the page or the
+browser while it is open. With one reviewer that tab has its name; with several it is **Reviews**, it
+opens the one with a problem first, and a list over the chat goes to the others. The bar above it, its menu and the panel beside it are of the thread on
 every tab; a tab changes only what is between them. Beside another chat, all tabs open on the same
-side. The bar is a path, project › thread › reviewer, and each part before the last one leads up to it.
+side, and they stand in the thread's one slim bar. Beside the project chat the bar of the side panel stays
+over it (`panelHead`, `panel_head`): a press on a tab there gives the panel its place back. The bar is a path, project › thread › reviewer, and each part before the last one leads up to it.
 A new part of a thread gets a tab there. When the thread changed several repositories, each card
 opens its own diff on every tab, and Changes on a reviewer's tab opens the change that it read. To
 find the thread of a reviewer, the apps ask `ListReviews` with the reviewer's id.
@@ -286,6 +298,52 @@ proportion.
 
 It runs on the model of the project's threads. Pick another one in its settings.
 
+## The check plan
+
+The wide run above does the same for a new label and for a new editor. A check plan fits the change:
+the verifier lists what must be true now (claims), and for each claim the cheapest check that would
+show it if it were false. That is one test, one command, one picture or the steps of a person.
+
+It is **on trial** (`lib/CheckPlan.ts`). In each project, 20 changes get both: first the plan, then
+the wide run as always, in the same turn. Only the wide run is the proof, so a poor plan harms nothing.
+A run of these changes takes longer.
+
+**Which changes.** The first run of a change, when Farstep starts it. A run for a fix, one that a person
+or an agent asked for, and these changes get the wide run only (`wideOnly`):
+
+- A path that has to do with sign-in, permissions, secrets, payments, merges, stored data or dependencies.
+- More than 40 files, or files that Farstep could not read.
+
+**What Farstep refuses.** `plan_submit` takes the plan and `plan_result` its results. A plan is refused when
+
+- a changed file is in no claim (documents, tests and settings of tools do not count),
+- a file of a page has only claims about rules, or
+- the check cannot show the claim: what a person sees needs a picture or the steps, and what a person
+  does needs the steps or a command.
+
+A result needs output or a picture. A test that passed counts only with the output of how it fails on
+the code before the change. A claim that failed must come back in the wide run with the same id. After 4
+refused calls the plan is left out, so that it never holds up the wide run.
+
+**The comparison.** The project keeps for each change what the plan found, what only the wide run found,
+and the time of both (`check-plan-trial` in `lib/Reviews.ts`). The summary of the run has one sentence
+about it. `settings_read` in the project chat shows the numbers at any time. After change 20 the plan
+stops, and the project chat tells the owner the result. If the plan should replace the wide run then, that
+is a change of the code.
+
+**System One.** When one of the person's fast decisions is on, the small model gets one question for each
+claim: if this claim were false, would its check show it? The trial only keeps the answer. Nothing
+depends on it, because nobody has tested the model on code yet ([system-one.md](system-one.md)).
+
+**What the numbers do not say.** One agent plays both parts, so what it saw in the plan can help the wide
+run, and the wide run starts with an app that already runs. Thus its time looks shorter than it is
+alone. Twenty changes show a plan that often misses faults. They do not show that it never does.
+
+`scripts/verify-eval.ts --plan` plays both parts on the changes with planted faults, and counts what the
+plan alone found and refused. Four of them were played on 2026-12-25, with Claude in place of the project's
+model: the plan found both faults and refused neither of the two right changes. That shows that an agent
+can follow the plan, not how often a plan misses something.
+
 ## Merge
 
 `change_merge` refuses while a scenario failed or a high finding is open (`mergeProblem`). While a review runs, the merge queue waits for it. The
@@ -317,5 +375,5 @@ then stops, and an agent that reads goes on. If that one finds a serious problem
   Runs of a reviewer are in the project's spend.
 
 Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/Acceptance.ts`, `packages/server/src/lib/ReviewAgents.ts`,
-`packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
+`packages/server/src/lib/CheckPlan.ts`, `packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
 `native/mac/src/reviews.rs` and `native/mac/src/ui/reviews.rs`.

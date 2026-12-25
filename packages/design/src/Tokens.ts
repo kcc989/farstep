@@ -13,6 +13,8 @@
  * `primary` is the send button and the logo; `signal` and `notice` are
  * notifications and links; a `hue` is a project's icon and the owner's messages in it.
  * The count of added lines is green, as on every code host: `diffAddInk` (Casey, 2026-12-25).
+ * The bars at the top are apart from what is under them by `barLine`, clearer than `line` (Casey,
+ * 2026-12-25).
  */
 
 export const color = {
@@ -24,6 +26,7 @@ export const color = {
     sunken: "#F7FAF8",
     bubble: "#EFF1EF",
     line: "#E6E8E7",
+    barLine: "#DADDDB",
     lineSoft: "#EFF1EF",
     ink: "#171716",
     prose: "#25251F",
@@ -78,6 +81,7 @@ export const color = {
     sunken: "#121312",
     bubble: "#2A2C2A",
     line: "#292B2A",
+    barLine: "#363837",
     lineSoft: "#232524",
     ink: "#EDEDEA",
     prose: "#E2E2DD",
@@ -199,6 +203,8 @@ export const motion = {
 
 export const layout = {
   sidebarWidth: "264px",
+  /** The bars at the top of the chat and of the panel beside it: one line goes under both. */
+  barHeight: "44px",
   readingWidth: "680px",
   composerWidth: "720px",
   railWidth: "320px",
@@ -216,6 +222,7 @@ const vars = (palette: Palette) =>
     `--sunken: ${palette.sunken};`,
     `--bubble: ${palette.bubble};`,
     `--line: ${palette.line};`,
+    `--bar-line: ${palette.barLine};`,
     `--line-soft: ${palette.lineSoft};`,
     `--ink: ${palette.ink};`,
     `--prose: ${palette.prose};`,
@@ -278,7 +285,7 @@ export const cssVariables = () =>
     `--duration: ${motion.duration}; --easing: ${motion.easing};`,
     `--ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --ease-drawer: ${motion.easeDrawer};`,
     `--sidebar-width: ${layout.sidebarWidth}; --reading-width: ${layout.readingWidth}; --composer-width: ${layout.composerWidth};`,
-    `--rail-width: ${layout.railWidth}; --inset: ${layout.inset};`,
+    `--rail-width: ${layout.railWidth}; --bar-height: ${layout.barHeight}; --inset: ${layout.inset};`,
     `${Object.entries(sky)
       .map(([name, [top, bottom]]) => `--sky-${name}-top: ${top}; --sky-${name}-bottom: ${bottom};`)
       .join(" ")} --on-sky: ${onSky}; }`,

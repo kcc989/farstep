@@ -49,6 +49,7 @@ mod plugins;
 mod preview;
 mod principles;
 mod projects;
+mod replies;
 mod repos;
 mod reveal;
 mod review;
@@ -349,7 +350,7 @@ fn with_look(spec: AppSpec<State>) -> App<State> {
         ..spec
     })
     // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
-    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    .chrome(rune::Chrome { traffic_lights: Some((18.0, 15.0)), ..rune::Chrome::DEFAULT })
     // The weight the web app draws: macOS smoothing makes light text on dark look bold.
     .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)

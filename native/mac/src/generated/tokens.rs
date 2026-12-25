@@ -14,6 +14,7 @@ pub struct Palette {
     pub sunken: Rgba,
     pub bubble: Rgba,
     pub line: Rgba,
+    pub bar_line: Rgba,
     pub line_soft: Rgba,
     pub ink: Rgba,
     pub prose: Rgba,
@@ -68,6 +69,7 @@ pub const LIGHT: Palette = Palette {
     sunken: Rgba::hex(0xF7FAF8, 1.0),
     bubble: Rgba::hex(0xEFF1EF, 1.0),
     line: Rgba::hex(0xE6E8E7, 1.0),
+    bar_line: Rgba::hex(0xDADDDB, 1.0),
     line_soft: Rgba::hex(0xEFF1EF, 1.0),
     ink: Rgba::hex(0x171716, 1.0),
     prose: Rgba::hex(0x25251F, 1.0),
@@ -147,6 +149,7 @@ pub const DARK: Palette = Palette {
     sunken: Rgba::hex(0x121312, 1.0),
     bubble: Rgba::hex(0x2A2C2A, 1.0),
     line: Rgba::hex(0x292B2A, 1.0),
+    bar_line: Rgba::hex(0x363837, 1.0),
     line_soft: Rgba::hex(0x232524, 1.0),
     ink: Rgba::hex(0xEDEDEA, 1.0),
     prose: Rgba::hex(0xE2E2DD, 1.0),
@@ -242,6 +245,7 @@ pub const RADIUS_PILL: f32 = 999.0;
 pub const MOTION_MS: f32 = 150.0;
 
 pub const SIDEBAR_WIDTH: f32 = 264.0;
+pub const BAR_HEIGHT: f32 = 44.0;
 pub const READING_WIDTH: f32 = 680.0;
 pub const COMPOSER_WIDTH: f32 = 720.0;
 pub const RAIL_WIDTH: f32 = 320.0;

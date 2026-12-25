@@ -106,6 +106,8 @@ export interface Deps {
   /** The one model that a name means. A string is why there is none. */
   readonly modelNamed: (name: string) => Effect.Effect<ModelChoice | string, never, RuntimeContext>;
   readonly runNotes: Effect.Effect<ReadonlyArray<RunNotes>, never, RuntimeContext>;
+  /** How the trial of the Verifier's check plan stands; empty when there is nothing to say. */
+  readonly checkPlanTrial: Effect.Effect<string, never, RuntimeContext>;
   readonly saveRunNotes: (
     repository: string,
     text: string,
@@ -668,6 +670,7 @@ const readSettings = (deps: Deps) =>
     const environment = yield* deps.environment;
     const place = yield* deps.place;
     const { rules } = yield* deps.merges;
+    const trial = yield* deps.checkPlanTrial;
 
     const about = [
       `Project: ${project.name}`,
@@ -680,6 +683,7 @@ const readSettings = (deps: Deps) =>
         runNotes: yield* deps.runNotes,
         learning: yield* deps.learning,
       }),
+      ...(trial === "" ? [] : [trial]),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
 

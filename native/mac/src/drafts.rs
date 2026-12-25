@@ -8,15 +8,19 @@ use rune::TextEdit;
 
 use crate::app::{Route, State};
 use crate::files::Staged;
+use crate::replies::Answering;
+
+/// What waits in a message box: the text, the files, and the message that it answers.
+type Kept = (TextEdit, Vec<Staged>, Option<Answering>);
 
 /// The drafts of the chats that are not on show, by `key_of`.
 #[derive(Default)]
-pub struct Drafts(HashMap<String, (TextEdit, Vec<Staged>)>);
+pub struct Drafts(HashMap<String, Kept>);
 
 impl Drafts {
     /// Whether files wait in a chat that is not on show: only their text is kept between runs.
     pub fn hold_files(&self) -> bool {
-        self.0.values().any(|(_, files)| !files.is_empty())
+        self.0.values().any(|(_, files, _)| !files.is_empty())
     }
 }
 
@@ -69,13 +73,14 @@ pub fn swap(s: &mut State, to: &Route) {
     }
     let focused = std::mem::take(&mut s.draft.focused);
     if let Some(from) = from {
-        let kept = (std::mem::take(&mut s.draft), std::mem::take(&mut s.staged));
+        let kept = (std::mem::take(&mut s.draft), std::mem::take(&mut s.staged), s.answering.take());
         s.send_error = None;
         put(s, from, kept);
     }
-    if let Some((text, files)) = to.as_ref().and_then(|to| s.drafts.0.remove(to)) {
+    if let Some((text, files, answering)) = to.as_ref().and_then(|to| s.drafts.0.remove(to)) {
         s.draft = text;
         s.staged = files;
+        s.answering = answering;
     }
     // What was typed in the thread's own window is newer.
     let shared = to.as_ref().and_then(|to| SHARED.with_borrow_mut(|shared| shared.remove(to)));
@@ -87,27 +92,27 @@ pub fn swap(s: &mut State, to: &Route) {
     write(s, to);
 }
 
-fn put(s: &mut State, key: String, (text, files): (TextEdit, Vec<Staged>)) {
+fn put(s: &mut State, key: String, (text, files, answering): Kept) {
     if text.text.trim().is_empty() && files.is_empty() {
         s.drafts.0.remove(&key);
     } else {
-        s.drafts.0.insert(key, (text, files));
+        s.drafts.0.insert(key, (text, files, answering));
     }
 }
 
 /// Keeps a message that was not sent for its chat, which is no longer on show.
-pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>) {
+pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>, answering: Option<Answering>) {
     let Some(key) = key_of(route) else { return };
     let typed = s.drafts.0.remove(&key);
-    let (text, mut files) = match typed {
-        Some((later, more)) if !later.text.trim().is_empty() => {
-            (format!("{text}\n\n{}", later.text), files.into_iter().chain(more).collect())
+    let (text, mut files, answering) = match typed {
+        Some((later, more, newer)) if !later.text.trim().is_empty() => {
+            (format!("{text}\n\n{}", later.text), files.into_iter().chain(more).collect(), newer.or(answering))
         }
-        Some((_, more)) => (text, files.into_iter().chain(more).collect()),
-        None => (text, files),
+        Some((_, more, newer)) => (text, files.into_iter().chain(more).collect(), newer.or(answering)),
+        None => (text, files, answering),
     };
     files.truncate(crate::files::MAX_ATTACHMENTS);
-    put(s, key, (TextEdit::new(text), files));
+    put(s, key, (TextEdit::new(text), files, answering));
     save(s);
 }
 
@@ -122,7 +127,7 @@ pub fn put_away(s: &mut State, side: &mut State) {
     crate::review::keep(side);
     crate::document::keep(side);
     if let Some(key) = key_of(&side.route) {
-        put(s, key, (std::mem::take(&mut side.draft), std::mem::take(&mut side.staged)));
+        put(s, key, (std::mem::take(&mut side.draft), std::mem::take(&mut side.staged), side.answering.take()));
         save(s);
     }
 }
@@ -130,8 +135,8 @@ pub fn put_away(s: &mut State, side: &mut State) {
 /// Reads what the last run left. Files are not kept: they may have moved.
 pub fn restore(s: &mut State) {
     let texts = crate::config::read_drafts();
-    s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new()))).collect());
-    if let Some((text, _)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
+    s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new(), None))).collect());
+    if let Some((text, ..)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
         s.draft = text;
     }
 }
@@ -155,7 +160,7 @@ fn write(s: &State, shown: Option<String>) {
     let others = [s.beside.as_deref(), under, under.and_then(|page| page.beside.as_deref())].into_iter().flatten();
     let others = others.filter_map(|other| Some((key_of(&other.route)?, other.draft.text.clone())));
     let texts: BTreeMap<String, String> = (s.drafts.0.iter())
-        .map(|(key, (text, _))| (key.clone(), text.text.clone()))
+        .map(|(key, (text, ..))| (key.clone(), text.text.clone()))
         .chain(SHARED.with_borrow(Clone::clone))
         .chain(shown)
         .chain(others)

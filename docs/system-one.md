@@ -30,6 +30,10 @@ with its next turn. The thread gets it as if the project chat had sent it, with 
 **results.** `work_report` stays the way an agent reports. Only when a turn has no report does the
 small model read the last message. A notice in the thread says so.
 
+**The verifier's check plan.** While the plan is on trial, Clef 2 also says for each claim if its check
+would show it false (`shows`). It is asked when one of the two parts is on. The answer is only kept for
+the comparison and decides nothing ([review-agents.md](review-agents.md#the-check-plan)).
+
 ## Numbers
 
 **Real sessions.** The dataset [SWE-chat](https://huggingface.co/datasets/cfahlgren1/SWE-chat)

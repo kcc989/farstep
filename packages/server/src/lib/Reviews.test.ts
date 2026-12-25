@@ -1,6 +1,7 @@
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
+  chatRuns,
   mergeProblem,
   type Proof,
   proofState,
@@ -18,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
+import * as CheckPlan from "./CheckPlan.ts";
 import { ofReview } from "./Events.ts";
 import {
   BEFORE_DIR,
@@ -124,6 +126,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
+    trialOver: (text) => Effect.sync(() => void told.push(text)),
     erase: (id) => Effect.sync(() => void erased.push(id)),
     stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
     later: () => Effect.sync(() => void (looks += 1)),
@@ -660,6 +663,64 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   expect(await state(a)).toBe("old");
 });
 
+it("tries a check plan on the first run of 20 changes, then tells the project chat", async () => {
+  const flow = await project(VERIFIER);
+
+  const plan: CheckPlan.Kept = {
+    run: "run",
+    refused: 0,
+    claims: [
+      {
+        id: "plan-1",
+        claim: "The rows show.",
+        kind: "see",
+        check: "picture",
+        how: "The list.",
+        files: ["src/list.css"],
+      },
+    ],
+    likely: null,
+    results: [{ id: "plan-1", result: "passed", notes: "They do.", files: ["/tmp/a.png"] }],
+    playedAt: Date.now(),
+  };
+
+  const hasPlan = () => flow.sent.at(-1)?.includes(CheckPlan.PLAN_TOOL);
+
+  const run1 = async (number: number, proof: ReadonlyArray<Proof> = [played()]) => {
+    await flow.push(String(number).padStart(40, "0"), `p${number}`, [], number);
+
+    const planned = hasPlan();
+
+    await flow.answer({ summary: "Works.", findings: [], proof, plan });
+
+    return planned;
+  };
+
+  flow.touch(["src/SignIn.ts"]);
+  expect(await run1(1)).toBe(false);
+  // A result of a run without a plan is no comparison, also when one comes with it.
+  expect(await run(flow.reviews.trial)).toContain("0 of 20");
+
+  flow.touch(["src/list.css"]);
+  expect(await run1(2, [played({ result: "failed" })])).toBe(true);
+  expect((await flow.list())[0]?.summary).toContain("found what the plan missed: Import a file");
+  expect(JSON.stringify(await flow.list())).not.toContain('"plan":');
+
+  // The fix of the same change, and a check that the owner asks for.
+  await flow.push("f".repeat(40), "fix", [], 2);
+  expect(hasPlan()).toBe(false);
+  await flow.answer({ summary: "", findings: [], proof: [played()] });
+  await run(flow.reviews.startNow(author, VERIFIER.id));
+  expect(hasPlan()).toBe(false);
+  await flow.answer({ summary: "", findings: [], proof: [played()] });
+
+  for (let number = 3; number <= 21; number += 1) expect(await run1(number)).toBe(true);
+
+  expect(flow.told.filter((text) => text.includes("trial of the Verifier"))).toHaveLength(1);
+  expect(flow.told.at(-1)).toContain("missed a failure in 1 of 20");
+  expect(await run1(22)).toBe(false);
+});
+
 it("sends failed scenarios to a thread that waits with its own report, not to one that is held", async () => {
   const flow = await project(VERIFIER);
   const needs = "Connect an account, so that I can test the preview.";
@@ -998,5 +1059,13 @@ it("keeps the runs that ended, each with the change that it read", async () => {
   expect(review).not.toHaveProperty("proof");
   expect(review?.runs).toMatchObject([
     { change: "#1", head: "a".repeat(40), label: "1 passed", result: "passed" },
+  ]);
+
+  // The apps divide the reviewer's chat by what its tasks say.
+  const tasks = flow.sent.map((text, at) => ({ id: String(at), at, text }));
+
+  expect(chatRuns(tasks, review, [], Date.now())).toMatchObject([
+    { change: "#1", head: "a".repeat(12), label: "1 passed" },
+    { change: "#2", head: "b".repeat(12), label: "Running the app" },
   ]);
 });

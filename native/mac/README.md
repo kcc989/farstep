@@ -200,7 +200,8 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 The tab Pull requests of a thread has a card for each change, and the earlier ones with their runs
-(`src/ui/pulls.rs`, `parity/flows/pull-requests.json`).
+(`src/ui/pulls.rs`, `parity/flows/pull-requests.json`). Changes has a list of them
+(`changes-earlier.json`), and a reviewer's tab has a list of its runs (`verifier-runs.json`).
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).

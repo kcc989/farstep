@@ -191,12 +191,14 @@ const QUIET = [
   /^\.(?:github|gitlab|vscode|claude)\//,
 ];
 
+export const isQuiet = (file: string) => QUIET.some((quiet) => quiet.test(file));
+
 /** Whether running the software would show nothing of a change to these files. */
 export const nothingToRun = (files: ReadonlyArray<string>) =>
   files.length > 0 &&
   files.every(
     // A new acceptance check is played once before every later change is judged by it.
-    (file) => !file.startsWith(`${ACCEPTANCE_DIR}/`) && QUIET.some((quiet) => quiet.test(file)),
+    (file) => !file.startsWith(`${ACCEPTANCE_DIR}/`) && isQuiet(file),
   );
 
 /** Checks in a row that could run nothing, after which it waits for the owner's help. */
@@ -253,6 +255,8 @@ const problemWith = (item: Played, known: boolean) => {
 /** Files that decide what a page looks like. */
 const PAGE = /\.(?:css|scss|sass|less|html|vue|svelte|astro|jsx|tsx)$/;
 
+export const isPage = (file: string) => PAGE.test(file);
+
 /** Why a result cannot be taken, or null. The verifier reads it and submits again. */
 export const submissionProblem = (
   scenarios: ReadonlyArray<Scenario>,
@@ -288,7 +292,7 @@ export const submissionProblem = (
     return `Add at most ${MAX_ADDED} scenarios of your own.`;
 
   if (
-    files.some((file) => PAGE.test(file)) &&
+    files.some(isPage) &&
     given.scenarios.some((item) => item.result !== "blocked") &&
     !given.scenarios.some((item) => (item.files ?? []).length > 0) &&
     (given.no_screenshot ?? "").trim() === ""

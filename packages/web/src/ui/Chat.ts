@@ -6,6 +6,7 @@ import {
   type Attachment,
   type Fault,
   type Reaction,
+  type ReplyTo,
   type WorkerReport,
 } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
@@ -42,6 +43,8 @@ export type ChatItem =
       readonly author: Author | null;
       /** The agent read it and did not reply. */
       readonly unanswered: boolean;
+      /** The message that it answers. */
+      readonly replyTo: ReplyTo | null;
       readonly reactions: ReadonlyArray<Reaction>;
     }
   | {
@@ -178,6 +181,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           attachments: item.attachments ?? [],
           author: item.author ?? null,
           unanswered: item.unanswered === true,
+          replyTo: item.replyTo ?? null,
           reactions: item.reactions ?? [],
         }),
       Assistant: (item) => {
@@ -276,16 +280,4 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     });
 
   return items;
-};
-
-/** The reply the Reply action puts in the composer: the message quoted, then a blank line. */
-export const quoteOf = (text: string, draft: string) => {
-  const quoted = text
-    .trim()
-    .split("\n")
-    .slice(0, 6)
-    .map((line) => `> ${line}`)
-    .join("\n");
-
-  return `${quoted}\n\n${draft}`;
 };
