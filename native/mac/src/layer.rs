@@ -206,7 +206,8 @@ pub fn answered(s: &mut State, asked: &str, said: Option<String>) {
 
 /// The answer that a next message follows: the last entry of a thread that rests.
 fn rests_after(s: &State) -> Option<String> {
-    let idle = s.data.thread.as_ref()?.state == ThreadState::Idle && s.answer.is_none();
+    let thread = s.data.thread.as_ref().filter(|thread| crate::reviews::takes_messages(thread))?;
+    let idle = thread.state == ThreadState::Idle && s.answer.is_none();
     match s.data.entries.last() {
         Some(Entry::Assistant { id, .. }) if idle && s.draft.text.is_empty() => Some(id.clone()),
         _ => None,

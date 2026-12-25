@@ -3,7 +3,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import { AgentEvent, PICTURE_NOTE } from "../adapter/Adapter.ts";
-import { READS as AGY_READS } from "./AgyHook.ts";
 
 /**
  * Counts how often an agent makes the same calls again and gets the same results, in one run.
@@ -39,22 +38,12 @@ export const ID_LIMIT = 200;
 export const RESULT_LIMIT = 19_900;
 
 /**
- * The tools that read files of the workspace: Pi's, Claude Code's and the Antigravity CLI's. All
- * others (shells, web pages, CI, MCP tools) can change something or wait for something, so the same
+ * The tools that read files of the workspace: Pi's names, which the
+ * steps of the Antigravity CLI get too (`AgyHook.stepOf`), and Claude Code's. All others (shells, web pages, CI, MCP tools) can change something or wait for something, so the same
  * call again can be right. A name says only what the tool is for: another process can still change
  * the files, which is why the results are compared too.
  */
-const READS = new Set([
-  "read",
-  "grep",
-  "glob",
-  "Read",
-  "Grep",
-  "Glob",
-  "LS",
-  "NotebookRead",
-  ...AGY_READS,
-]);
+const READS = new Set(["read", "grep", "glob", "Read", "Grep", "Glob", "LS", "NotebookRead", "ls"]);
 
 export const NONE: RepeatedCalls = {
   eligible: 0,

@@ -141,6 +141,7 @@ import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
@@ -1850,7 +1851,13 @@ This project is shared, so it has no general memory: use only the project scope,
             review: target,
           };
 
-          return context;
+          if (own === null || !ReadyWorkspace.holds(own.repositories, target.repository))
+            return context;
+
+          // The same as for the project's workers, so that all of them share one.
+          const { repositories, setupScript: script, cacheInputs: inputs } = own;
+
+          return { ...context, ready: { repositories, script, inputs } };
         });
 
       const reviewContext = (reader: Reader) =>
@@ -1887,12 +1894,22 @@ This project is shared, so it has no general memory: use only the project scope,
               threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
             ),
           ),
-        send: (reviewer, agent, target, text, requestId) =>
+        send: (reviewer, agent, target, text, requestId, instead) =>
           reviewContext(readerOf(agent, target)).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(reviewer)
-                .send(text, requestId, context, undefined, [], undefined, "review"),
+                .send(
+                  text,
+                  requestId,
+                  context,
+                  undefined,
+                  [],
+                  undefined,
+                  "review",
+                  undefined,
+                  instead,
+                ),
             ),
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
@@ -3735,28 +3752,16 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
+            // The Api refuses these. Here it would get the context of a worker, which can write.
+            if ((yield* reviews.reviewer(threadId)) !== null)
+              return yield* Effect.die(new Error("a reviewer takes no messages"));
+
             if (sender !== undefined) {
               yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
               yield* notePerson(threadId, sender.author);
             }
 
             if (source === "person") yield* automations.clearChain(threadId);
-
-            const reviewed = yield* readerContextOf(threadId);
-
-            // A question to a reviewer: it stays read-only, on the commit that it reviewed.
-            if (reviewed !== null)
-              return yield* threads
-                .getByName(threadId)
-                .send(
-                  text,
-                  requestId,
-                  yield* reviewContext(reviewed),
-                  undefined,
-                  attachments,
-                  sender?.author,
-                  source,
-                );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 

@@ -44,6 +44,8 @@ export type Message =
       readonly role: "assistant";
       readonly content: string;
       readonly reasoning_content?: string;
+      /** OpenRouter: the thinking as its model signed it, which must come back as it was. */
+      readonly reasoning_details?: ReadonlyArray<Schema.Json> | undefined;
       readonly tool_calls: ReadonlyArray<typeof ToolCall.Type & { readonly type: "function" }>;
     };
 
@@ -54,6 +56,7 @@ const Reply = Schema.Struct({
         content: Schema.optional(Schema.NullOr(Schema.String)),
         reasoning_content: Schema.optional(Schema.NullOr(Schema.String)),
         reasoning: Schema.optional(Schema.NullOr(Schema.String)),
+        reasoning_details: Schema.optional(Schema.NullOr(Schema.Array(Schema.Json))),
         tool_calls: Schema.optional(Schema.NullOr(Schema.Array(ToolCall))),
       }),
     }),
@@ -88,11 +91,15 @@ export const ask = async (
   tools: ReadonlyArray<Tool>,
   /** Keeps the talk on one machine, which has its start in the cache. */
   session: string,
+  { tokens = 8000, seconds = 90 }: { readonly tokens?: number; readonly seconds?: number } = {},
 ) => {
   const body = JSON.stringify({
     model,
     messages,
-    max_tokens: 8000,
+    max_tokens: tokens,
+    session_id: openRouterKey === "" ? undefined : session,
+    // The other vendors on OpenRouter cache by themselves.
+    cache_control: model.startsWith("anthropic/") ? { type: "ephemeral" } : undefined,
     reasoning_effort: "medium",
     tools: tools.map(({ name, description, inputSchema }) => ({
       type: "function",
@@ -110,7 +117,7 @@ export const ask = async (
           "x-session-affinity": session,
         },
         body,
-        signal: AbortSignal.timeout(90_000),
+        signal: AbortSignal.timeout(seconds * 1000),
       });
 
       const text = await response.text();
@@ -127,6 +134,7 @@ export const ask = async (
         usd,
         text: message?.content ?? "",
         thinking: message?.reasoning_content ?? message?.reasoning ?? "",
+        details: message?.reasoning_details ?? [],
         calls: message?.tool_calls ?? [],
       };
     } catch (error) {

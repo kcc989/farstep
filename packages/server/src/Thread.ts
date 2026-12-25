@@ -329,6 +329,14 @@ export const TurnContext = Schema.Struct({
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
+  /** Only for the verifier: what the project's ready workspace is made from, as for a worker. */
+  ready: Schema.optionalKey(
+    Schema.Struct({
+      repositories: Schema.Array(Repository),
+      script: Schema.String,
+      inputs: Schema.String,
+    }),
+  ),
 });
 
 export type TurnContext = typeof TurnContext.Type;
@@ -666,6 +674,9 @@ const proofRefused = (problem: string) => ({ ok: false as const, problem });
 
 /** What the verifier's result must cover, read from git at the start of its turn. */
 const SCENARIOS_KEY = "scenarios";
+
+/** The reviewer's turn whose commit the workspace shows. */
+const SHOWN_KEY = "shown";
 
 /** What the verifier's change touches, read at the same time. */
 const FACTS_KEY = "change-facts";
@@ -1733,23 +1744,37 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         inputs: current.context?.cacheInputs ?? "",
       });
 
-      /** The ready workspace that a worker can start from; null for the other kinds of threads. */
-      const readySpec = (current: Meta): ReadyWorkspace.Spec | null =>
-        current.summary.kind !== "worker" ||
-        current.summary.branch === null ||
-        current.context === null ||
-        current.context.repositories.length === 0
+      /** The ready workspace that a worker or the verifier can start from; null for the others. */
+      const readySpec = (current: Meta): ReadyWorkspace.Spec | null => {
+        const { context, summary } = current;
+
+        if (context === null) return null;
+
+        const setup = setupOf(current);
+
+        // The verifier has one repository, but its project has one ready workspace for all threads.
+        const from =
+          summary.kind === "worker" && summary.branch !== null
+            ? { repositories: context.repositories, setup }
+            : runsChange(current) && context.ready !== undefined
+              ? {
+                  repositories: context.ready.repositories,
+                  setup: { ...setup, script: context.ready.script, inputs: context.ready.inputs },
+                }
+              : null;
+
+        return from === null || from.repositories.length === 0
           ? null
           : {
-              projectId: current.summary.projectId,
-              space: current.context.space ?? null,
-              repositories: current.context.repositories,
-              size: current.context.size ?? DEFAULT_SIZE,
-              setup: setupOf(current),
+              ...from,
+              projectId: summary.projectId,
+              space: context.space ?? null,
+              size: context.size ?? DEFAULT_SIZE,
             };
+      };
 
-      /** `ready`: it started from the project's ready workspace, so only what is new is missing. */
-      const prepareWorkspace = (current: Meta, ready: boolean) => {
+      /** `ready`: it started from this ready workspace of the project, so only what is new is missing. */
+      const prepareWorkspace = (current: Meta, ready: ReadyWorkspace.Spec | null) => {
         const places = placesIn(current);
         const [first, ...others] = places;
         const branch = current.summary.branch;
@@ -1763,14 +1788,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 "mkdir -p /workspace/scratch /var/farstep",
                 // Above the checkout, so a CLI takes no settings from the reviewed code.
                 `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
-                ...places.map(WorkTree.clone),
+                ...(ready !== null && first !== undefined
+                  ? [ReadyWorkspace.keepOnly(ready, first), ...ReadyWorkspace.forReviewer(first)]
+                  : places.map(WorkTree.clone)),
                 // The setup runs on the default branch, before the change is on the disk.
                 ...(runsChange(current) && first !== undefined
                   ? [
                       "set -e",
                       `cd /workspace/${quote(first.dir)}`,
                       NO_STEP,
-                      ...SetupCache.setupLines(setupOf(current)),
+                      ...(ready === null
+                        ? SetupCache.setupLines(setupOf(current))
+                        : ReadyWorkspace.catchUp(
+                            WorkTree.placesOf(ready.repositories),
+                            setupOf(current),
+                          )),
                     ]
                   : []),
                 `touch ${READY_FILE}`,
@@ -1804,7 +1836,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
               `echo "$PWD" > /var/farstep/cwd`,
               NO_STEP,
-              ...(ready
+              ...(ready !== null
                 ? ReadyWorkspace.catchUp(places, setupOf(current))
                 : SetupCache.setupLines(setupOf(current))),
               `touch ${READY_FILE}`,
@@ -1864,6 +1896,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (target === undefined || (!started && turn === shownFor)) return;
 
+          // Another object can take over a turn that runs. Its workspace shows the commit already, and
+          // a second checkout would remove what the verifier made there.
+          if (
+            !started &&
+            turn !== null &&
+            (yield* state.storage.get<string>(SHOWN_KEY).pipe(Effect.orDie)) === turn
+          ) {
+            shownFor = turn;
+
+            return;
+          }
+
           const out = yield* asStep((env) =>
             Box.sh(
               box,
@@ -1893,6 +1937,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
             );
           }
+
+          if (turn !== null) yield* state.storage.put(SHOWN_KEY, turn).pipe(Effect.orDie);
 
           shownFor = turn;
         });
@@ -2110,7 +2156,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* egress(current.summary.projectId, current.summary.id, provider, true),
             );
 
-            const made = yield* prepareWorkspace(current, fromReady).pipe(
+            const made = yield* prepareWorkspace(current, fromReady ? spec : null).pipe(
               Effect.ensuring(
                 egress(current.summary.projectId, current.summary.id, provider).pipe(
                   Effect.flatMap((plain) => Box.armEgress(box, plain)),
@@ -2162,7 +2208,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           lastStart = { ...times, prepareMs: Date.now() - preparing };
           yield* followForTurn;
-          yield* showReviewed(true);
+          yield* showReviewed(started);
           prepared = { armed, config };
           yield* state.storage.delete(RESTED_KEY).pipe(Effect.ignore);
           yield* touch;
@@ -5699,6 +5745,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           author: Author | undefined,
           source: MessageSource,
           forwarded?: Forwarded,
+          /** End the running turn, whose work nobody needs any more, and run this one next. */
+          instead = false,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -5770,7 +5818,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kick;
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
-          }),
+
+            if (instead && before.turn !== null)
+              yield* endTurn(
+                (now) => now.queue.filter((item) => item.requestId === requestId),
+                false,
+              );
+            // The running agent must not take the message between the two steps.
+          }).pipe(instead ? Semaphore.withPermit(offering) : (same) => same),
 
         /**
          * A message that people wrote to each other in a shared project's chat. The agent gets

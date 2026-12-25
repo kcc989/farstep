@@ -10,6 +10,9 @@ import * as Schema from "effect/Schema";
 /** The most threads the project chat may start or write to for one message. */
 export const ROUTE_LIMIT = 4;
 
+/** The longest note that the project chat adds to a person's message: one short sentence. */
+export const NOTE_LIMIT = 200;
+
 /**
  * Orchestrator routing: the prompt and the thread list it reads. It starts and
  * continues threads with the tools of the `project` server (lib/ProjectMcp.ts).
@@ -29,7 +32,7 @@ One message can hold several independent asks. Route each one: one call per thre
 
 A correction or a rule, such as "research is a document, never a pull request", often holds for more work than the thread that made the owner say it. Go through the open threads below, and send the message with \`thread_message\` to each one whose present work it changes, not only to the one they name. Leave out a thread that it does not change. Save the rule to memory too, for the threads that start later.
 
-The thread gets the owner's message word for word, with its files, so do not write it again. Your \`note\` is for what the thread cannot know from that message: which of several asks is its part, what "yes" or "that one" refers to, a decision or PR number from this chat. One or two sentences, often none. The owner sees the note under the message, so name a thread by its title, never by its id. Never write a plan, steps, acceptance checks or how to do the work: the thread reads the code and decides that itself. It can also read this chat.
+The thread gets the owner's message word for word, with its files, so do not write it again. Most calls need no \`note\`: leave it out when the message is enough to start. Give one only for a fact without which the thread would do the wrong work: which of several asks is its part, what "yes" or "that one" refers to, a decision or PR number from this chat. Then write one short sentence, at most ${NOTE_LIMIT} characters. Never say again or explain what the message says, and never write a plan, steps, acceptance checks or how to do the work: the thread reads the code and decides that itself. It can also read this chat. The owner can open the note under the message, so name a thread by its title, never by its id.
 
 A new thread runs on the project's model and effort. Name a \`model\` or \`effort\` in \`thread_start\` only when the owner asks for one, here or in the project's instructions. They often do it in passing: "a Fable thread", "redo it with Neon". Look such a name up under Models below before you take it for a tool or a product, and give it as the owner said it, with the version only if they said one. Say in your sentence to the owner which model the thread gets. When no model fits, or several do, start nothing for that ask and ask the owner which model to use: never choose another one for them.
 
@@ -67,16 +70,13 @@ When your own task needs the result of a thread that you start, set \`wait\` in 
 
 End every other turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary of what the work gives or a reply to the owner's last message, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Farstep shows it as your last message in this chat, so write no second one.`;
 
-/** The longest note that the project chat adds to a person's message. */
-const NOTE_LIMIT = 800;
-
 /** Why a note may not go with a message, or null. `passesOn`: a person's message goes too. */
 export const noteProblem = (note: string, passesOn: boolean) => {
   if (!passesOn)
     return note === "" ? "no person wrote the message you answer, so give the note" : null;
 
   return note.length > NOTE_LIMIT
-    ? `the thread gets the owner's message itself. Keep the note under ${NOTE_LIMIT} characters: only what the message does not say, with no plan or steps`
+    ? `the thread gets the owner's message itself. Leave the note out, or make it one short sentence of at most ${NOTE_LIMIT} characters: only what the message does not say, with no plan or steps`
     : null;
 };
 

@@ -126,6 +126,7 @@ import {
   sameRepo,
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
+  takesMessages,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -402,6 +403,16 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** The apps show no message box in such a thread. An older app still does. */
+const refuseReadOnly = ({ kind }: ThreadSummary) =>
+  takesMessages(kind)
+    ? Effect.void
+    : Effect.fail(
+        new Invalid({
+          message: "This thread is read only. Write to the thread whose change it checks.",
+        }),
+      );
 
 /** Where a sign-in goes: the origin of another address of this deployment. */
 const CarryBody = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
@@ -4556,6 +4567,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       },
     ) =>
       Effect.gen(function* () {
+        yield* refuseReadOnly(summary);
+
         const { attachments, requestId, source, text } = message;
         const project = projects.getByName(summary.projectId);
         const sharing = yield* project.sharing();
@@ -4754,12 +4767,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
       const busy = found.filter(({ working }) => working > 0);
+      const items = Inbox.itemsOf(sources, new Map(names.flat()), put, Date.now());
+
+      yield* exec.waitUntil(owner().sawInbox(items).pipe(Effect.ignore));
 
       return {
-        items: Inbox.itemsOf(sources, new Map(names.flat()), put, Date.now()),
+        items,
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
       };
+    });
+
+    /** For the history of the caller's inbox. What they did holds, also when this fails. */
+    const acted = (act: Inbox.Act) => owner().actedOnInbox(act).pipe(Effect.ignore);
+
+    const inboxHistory = Effect.gen(function* () {
+      const [{ own, shared }, ended] = yield* Effect.all([openProjects, owner().inboxEnded()], {
+        concurrency: 2,
+      });
+
+      const general = ProjectId.make(GENERAL_SCOPE);
+      const named = new Set(ended.map(({ item }) => item.projectId));
+
+      const lists = yield* Effect.forEach(
+        [...own, ...shared].filter(({ id }) => named.has(id)),
+        ({ id }) =>
+          projects
+            .getByName(id)
+            .threads()
+            .pipe(Effect.map((all) => [String(id), all] as const)),
+        { concurrency: 8 },
+      );
+
+      return { items: Inbox.historyOf(ended, new Map([...lists, [String(general), []]])) };
     });
 
     const handlers = ApiGroup.toLayer(
@@ -5069,8 +5109,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetInbox: () => inboxNow.pipe(asApiError),
 
-          SetInboxLater: ({ id, version, later }) =>
-            owner().setInboxLater(Inbox.laterFrom(id, version, Date.now()), later),
+          SetInboxLater: ({ dismiss, id, version, later }) =>
+            owner().setInboxLater(Inbox.laterFrom(id, version, Date.now(), dismiss), later),
+
+          ListInboxHistory: () => inboxHistory.pipe(asApiError),
 
           WatchThread: (payload) =>
             Stream.unwrap(
@@ -5127,6 +5169,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* deliver(
                 { stub, summary },
                 { text: payload.text, requestId: payload.requestId, attachments, source: "person" },
+              );
+
+              yield* exec.waitUntil(
+                acted({ id: `thread:${summary.id}`, how: "You replied in the thread." }),
               );
             }).pipe(asApiError),
 
@@ -5186,6 +5232,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "Give one emoji." });
 
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              // A yes or no to the agent's question starts a turn, so it is a message too.
+              yield* refuseReadOnly(summary);
+
               const sharing = yield* projects.getByName(summary.projectId).sharing();
               const who = sharing === null ? null : yield* currentCaller;
 
@@ -5202,6 +5252,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
+              Effect.tap(() =>
+                payload.resolved
+                  ? acted({ id: `thread:${payload.threadId}`, how: "You resolved the thread." })
+                  : Effect.void,
+              ),
             ),
 
           RenameThread: (payload) =>
@@ -5236,6 +5291,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "This thread cannot have a reminder." });
 
               yield* stub.remindAt(at);
+
+              yield* acted({
+                id: `thread:${summary.id}`,
+                how: at === null ? "You cleared the reminder." : "You set a reminder.",
+              });
             }),
 
           HideAttachments: ({ hidden, threadId }) =>
@@ -5319,6 +5379,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 const problem = yield* stub.queueMerge(summary.id, null, allowed);
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
+
+                yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
               } else yield* stub.leaveQueue(summary.id);
 
               return yield* stub.merges();
@@ -5330,6 +5392,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const problem = yield* stub.answerBrokenMerge(payload.recordId, payload.answer);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* acted({
+                id: `merge:${payload.recordId}`,
+                how:
+                  payload.answer === "revert"
+                    ? "You chose to revert the merge."
+                    : "You went on without a revert.",
+              });
 
               return yield* stub.merges();
             }),
@@ -5650,6 +5720,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SuggestNext: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (!takesMessages(summary.kind)) return null;
+
               const kept = yield* stub.suggestion(payload.after);
 
               if (kept !== undefined) return kept;
@@ -5685,6 +5758,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SendReview: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              yield* refuseReadOnly(summary);
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
@@ -5843,7 +5918,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           ResumeThread: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.resume())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.resume()),
+              Effect.tap(() =>
+                acted({
+                  id: `thread:${payload.threadId}`,
+                  how: "You told the agent to try again.",
+                }),
+              ),
+            ),
 
           KillContainer: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.killContainer())),
@@ -5927,6 +6010,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RewindThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              yield* refuseReadOnly(summary);
 
               if (summary.kind === "orchestrator") {
                 const project = yield* projects.getByName(summary.projectId).get();
@@ -6032,6 +6117,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
               yield* stub.answerApproval(approvalId, decision, reason);
+              yield* acted(Inbox.approvalAct(threadId, approvalId, decision));
             }),
 
           ListMemory: (payload) =>
@@ -6662,6 +6748,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           DecideAgentEdit: (payload) =>
             storageOf(payload.projectId).pipe(
               Effect.andThen(decideEdit(payload.projectId, payload.editId, payload.action)),
+              Effect.tap(() =>
+                payload.action === "undo"
+                  ? Effect.void
+                  : acted(Inbox.editAct(payload.editId, payload.action)),
+              ),
             ),
 
           WriteTextFile: (payload) =>
@@ -7010,6 +7101,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           AnswerMcpInput: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
+              Effect.tap(() =>
+                acted(Inbox.inputAct(payload.threadId, payload.inputId, payload.answers)),
+              ),
               Effect.catchTag("McpThreadError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),
               ),

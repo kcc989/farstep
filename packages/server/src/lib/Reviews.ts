@@ -49,6 +49,8 @@ export interface Deps {
     target: ReviewAgents.Target,
     text: string,
     requestId: string,
+    /** End the run that is under way first. */
+    instead: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** Give the thread that made the change work, shown as a notice. */
   readonly ask: (
@@ -231,6 +233,7 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
       const retry = ReviewAgents.retryOf(before);
+      const instead = before !== null && retry === null && isRunning(before, Date.now());
 
       const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
@@ -290,6 +293,7 @@ export const make = (deps: Deps) => {
           ...(yield* deps.askedOf(author.id)),
           answer: author.report?.summary ?? null,
           previous,
+          cutShort: instead,
         };
 
         const text = isVerifier(agent)
@@ -312,6 +316,7 @@ export const make = (deps: Deps) => {
           },
           text,
           `review:${stored.id}:${stored.starts}`,
+          instead,
         );
 
         // Deleted while the message was on its way: it can have started the reviewer again.
@@ -629,10 +634,14 @@ export const make = (deps: Deps) => {
         stuck: 0,
       }),
 
+    /** The reviews of a thread's changes, or of the project. For a reviewer: the one it works on. */
     list: (thread: ThreadId | null) =>
-      storedOf(thread).pipe(
-        Effect.map((all) => all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt)),
-      ),
+      Effect.gen(function* () {
+        const own = thread === null ? null : yield* ofReviewer(thread);
+        const all = own === null ? yield* storedOf(thread) : [own];
+
+        return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
+      }),
 
     advance,
 
@@ -895,7 +904,7 @@ export const make = (deps: Deps) => {
         yield* deps.later(stored.threadId);
       }),
 
-    /** What a message from the owner to a reviewer needs: its agent and the commit it reads. */
+    /** What the context of a reviewer needs: its agent and the commit it reads. */
     contextOf: (reviewer: string) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);

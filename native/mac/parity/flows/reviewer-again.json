@@ -1,0 +1,6 @@
+[
+  { "t": 0.4, "type": "tap", "key": "reviewer-author", "wait_s": 5 },
+  { "t": 1.4, "type": "tap", "key": "review-thr_safari:verify", "wait_s": 5 },
+  { "t": 2.4, "type": "tap", "key": "reviewer-again", "wait_s": 5 },
+  { "t": 4.0, "type": "mark", "name": "end" }
+]

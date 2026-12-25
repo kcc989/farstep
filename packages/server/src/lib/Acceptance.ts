@@ -366,6 +366,9 @@ Start it:
 - ${dir}/verify.md, when it exists, holds how the people of this project run and check it. Follow it. After that come your own notes from earlier checks, when the request has them, then the README and the scripts. When a way to start it does not work, look for the one that does.
 - The project may also deploy each change. Call preview_read once the checkout runs: when it gives an address, that is the same commit as a real deployment, with test keys. Use it for what the checkout cannot do, such as a scenario that needs a key or a service, and say in the notes that you used it. After you tried it, read app_errors: a page can look right while the server fails.
 - When you will need the browser, start it before all else with \`(browser help > /tmp/browser.txt 2>&1 &)\`: its first use installs it, which takes a minute or more. Do the rest of the start meanwhile, and call \`browser\` again only when that file lists the commands.
+- Most of the time of a check goes into builds and waits. Build one time. When a build takes long, run it in the background with its output in a file, and play meanwhile what does not need it.
+- Give each command a time limit near what it should take, such as \`timeout 60\`, and a build a longer one. Wait until something is there, not for a fixed time. When a command hangs, find out why before you run it again.
+- Give a server of your own a port that the project and its scripts do not use.
 - Do not change the code, its tests or its settings to make something run. Your own scripts and data go in /tmp.
 
 Play it:
@@ -373,12 +376,13 @@ Play it:
 - Then write 1 to ${MAX_ADDED} scenarios of your own: what a person does, and what they must see. First what the task asks for and the checks do not cover. Then the places where this change is most likely to be wrong. The task says what is right, never the code. A small change needs few.
 - Do the steps of one scenario in one command where you can, and print only the lines that you need. A usual change takes under 40 commands. After about 70, give the result with what you have seen by then; what you did not get to is a sentence in the summary.
 - One happy try in an empty app hides most faults. Try what fits the change: do it with something already there, do it twice, do something else after it, reload or start again and look if it is still so, stop halfway, give it nothing, a long text or odd characters. Then use what stands next to it: the pages, commands and callers of the changed code that the task does not name must still work.
+- Do not run what the project's checks run: all tests, the linter, the type check, or a whole set of scripted flows. The files in .github/workflows, .gitlab-ci.yml or .farstep/ci.ts say what that is. They run for this commit too, and their result stands beside yours. The one script or flow that shows a scenario is good to use. When the change edits the checks themselves, see that they still find a fault.
 - Unit tests alone are no proof. Do what a user does. For a web page, use the command \`browser\` (run \`browser help\`): open it, click, type, read the result, and take a screenshot with \`browser screenshot /tmp/<name>.png\`. A request with curl does not show that a page works. For a command or an API, call it and keep the output.
 - When the change touches what a page looks like, look at it in a wide window and on a phone (\`browser resize phone\`), and give the screenshot. Look at each screenshot before you use it. It must show the result, not a spinner or an empty page.
 
 Before you say that something failed:
 - Do the steps once more from a clean start.
-- Do the same on the code before the change: \`git worktree add --detach /tmp/before "$(cat ${dir}/before.txt)"\`. A fault that was there before, and that the task does not ask to fix, is no failure of this change. Name it in the summary.
+- Do the same on the code before the change: \`[ -e /tmp/before ] || git worktree add --detach /tmp/before "$(cat ${dir}/before.txt)"\`. When it is there from an earlier round, it is at the right commit, and a new build there has little to do. Do not build it when nothing failed. A fault that was there before, and that the task does not ask to fix, is no failure of this change. Name it in the summary.
 - Say in the notes who asks for it: words of the task, a check or the documentation, or that it worked before. What the task leaves open, a matter of taste and a missing extra are no failures.
 - Ask if a user of this project would come across it and be worse off. A failure sends the author back to work. An input that nobody gives, or another wording of the same error, is a sentence in the summary.
 
