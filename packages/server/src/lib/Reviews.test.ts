@@ -20,6 +20,7 @@ import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
 import {
+  BEFORE_DIR,
   checkout,
   fits,
   laterRequests,
@@ -75,6 +76,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const waits: Array<string> = [];
   const told: Array<string> = [];
   const retries: Array<number> = [];
+  /** Whether each message ended the run before it. */
+  const instead: Array<boolean> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   const erased: Array<string> = [];
@@ -103,9 +106,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
-    send: (_id, _agent, _target, text) =>
+    send: (_id, _agent, _target, text, _request, ends) =>
       Effect.suspend(() => {
         sent.push(text);
+        instead.push(ends);
 
         return sending;
       }),
@@ -191,6 +195,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     waits,
     told,
     retries,
+    instead,
     touch,
     be,
     erased,
@@ -365,6 +370,32 @@ it("gives a reviewer what people asked for later, and the newest of it when it i
   expect(kept.length).toBeLessThanOrEqual(12_000);
   expect(kept).toContain("left out here: 6");
   expect(kept.endsWith("Owner: The newest.")).toBe(true);
+});
+
+it("ends the verifier's run when the author replaced the commit, and only then", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push("a".repeat(40), "p1");
+  await flow.push("b".repeat(40), "p1");
+  // Only newer work of the base: a run that never ends would prove nothing.
+  expect(flow.sent).toHaveLength(1);
+
+  flow.be("Working");
+  await flow.push("c".repeat(40), "p2");
+  expect(flow.sent).toHaveLength(1);
+
+  flow.be("Idle");
+  await flow.push("c".repeat(40), "p2");
+  expect(flow.instead).toEqual([false, true]);
+  expect(flow.sent[1]).toContain("was stopped");
+  expect(await flow.list()).toMatchObject([{ state: "running", head: "c".repeat(40) }]);
+
+  // One that reads goes on: its findings hold for the next commit too.
+  const reader = await project();
+
+  await reader.push("a".repeat(40), "p1");
+  await reader.push("b".repeat(40), "p2");
+  expect(reader.sent).toHaveLength(1);
 });
 
 it("reviews each repository's change, and sends all findings at once", async () => {
@@ -769,6 +800,7 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
     "echo main",
   )
     .replaceAll(REVIEW_DIR, join(root, "review"))
+    .replaceAll(BEFORE_DIR, join(root, "before"))
     .replaceAll("/workspace/", `${root}/`);
 
   const output = execFileSync("bash", ["-c", script], { stdio: "pipe", encoding: "utf8" });
@@ -801,5 +833,17 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(readFileSync(join(root, "review", "change.diff"), "utf8")).toContain("+rows.pop();");
   expect(existsSync(join(root, "review", "since-last.diff"))).toBe(false);
   expect(git(join(root, "notes"), "rev-parse", "HEAD")).toBe(head);
+
+  // The next round keeps what was built of the code before the change, and nothing else there.
+  const before = join(root, "before");
+
+  git(join(root, "notes"), "worktree", "add", "-q", "--detach", before, "origin/main");
+  writeFileSync(join(root, "notes", ".git", "info", "exclude"), "target\n");
+  mkdirSync(join(before, "target"));
+  writeFileSync(join(before, "note.txt"), "");
+  execFileSync("bash", ["-c", script], { stdio: "pipe" });
+  expect(existsSync(join(before, "target"))).toBe(true);
+  expect(existsSync(join(before, "note.txt"))).toBe(false);
+  expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);

@@ -211,7 +211,8 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
 - A thread whose lockfiles are not those of the save runs the setup (or the installs) again.
 - A build that fails, or takes more than 11 minutes, changes nothing: threads clone and set up for
   themselves, and the next try is an hour later. The log says `no ready workspace` and why.
-- Reviewers and the project chat do not use it yet.
+- The verifier starts from it too, and keeps only the repository that it checks. Reviewers that only
+  read and the project chat do not use it.
 - The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
   only when it is named.
 

@@ -172,6 +172,37 @@ export const build = ({ repositories, setup }: Spec) => {
   ].join("\n");
 };
 
+/**
+ * Whether a reviewer of `place` finds it in this ready workspace. With two repositories of one
+ * name the folders have other names there than in a workspace with one repository.
+ */
+export const holds = (repositories: ReadonlyArray<Repository>, repository: Repository) =>
+  WorkTree.placesOf(repositories).some(
+    ({ repo, dir }) =>
+      repo.slug === repository.slug && dir === WorkTree.placesOf([repository])[0]?.dir,
+  );
+
+/** Shell: the newest default branch of `place`, with the remote name of a reviewer's own clone. */
+export const forReviewer = (place: WorkTree.Place) => [
+  "set -e",
+  `cd ${WorkTree.pathOf(place)}`,
+  "git remote get-url origin >/dev/null 2>&1 || git remote rename base origin 2>/dev/null",
+  "git fetch -q origin",
+  `git checkout -q --force --detach "origin/$(${WorkTree.defaultOf(place.repo.defaultBranch)})"`,
+];
+
+/**
+ * Shell: a reviewer has only the repository that it checks. The others go when the script ends,
+ * also when it fails, because `catchUp` still compares their lockfiles.
+ */
+export const keepOnly = ({ repositories }: Spec, place: WorkTree.Place) => {
+  const others = WorkTree.placesOf(repositories).filter(({ dir }) => dir !== place.dir);
+
+  return others.length === 0
+    ? ""
+    : `trap ${quote(`rm -rf ${others.map(WorkTree.pathOf).join(" ")}`)} EXIT`;
+};
+
 /** In the output: the lockfiles are not those that the ready workspace was made with. */
 export const CHANGED = "farstep: lockfiles changed";
 

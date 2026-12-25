@@ -49,6 +49,8 @@ export interface Deps {
     target: ReviewAgents.Target,
     text: string,
     requestId: string,
+    /** End the run that is under way first. */
+    instead: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** Give the thread that made the change work, shown as a notice. */
   readonly ask: (
@@ -231,6 +233,7 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
       const retry = ReviewAgents.retryOf(before);
+      const instead = before !== null && retry === null && isRunning(before, Date.now());
 
       const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
@@ -290,6 +293,7 @@ export const make = (deps: Deps) => {
           ...(yield* deps.askedOf(author.id)),
           answer: author.report?.summary ?? null,
           previous,
+          cutShort: instead,
         };
 
         const text = isVerifier(agent)
@@ -312,6 +316,7 @@ export const make = (deps: Deps) => {
           },
           text,
           `review:${stored.id}:${stored.starts}`,
+          instead,
         );
 
         // Deleted while the message was on its way: it can have started the reviewer again.
