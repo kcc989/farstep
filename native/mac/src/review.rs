@@ -439,6 +439,7 @@ pub fn take(s: &mut State, news: News) {
             pane.comments.clear();
             pane.note = TextEdit::default();
             close(s);
+            s.pulls = false;
         }
         News::Sent(place, false) if place == pane.place() => {
             pane.sending = false;

@@ -126,7 +126,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   });
 
   /** The author ends a turn with this commit at its tip. */
-  const push = async (head: string, patch: string, also: ReadonlyArray<string> = []) => {
+  const push = async (
+    head: string,
+    patch: string,
+    also: ReadonlyArray<string> = [],
+    number: number | null = null,
+  ) => {
     const next: ThreadSummary = {
       ...thread,
       changes: ["notes", ...also].map((repository) => ({
@@ -141,6 +146,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
         insertions: 1,
         deletions: 0,
         state: "open" as const,
+        ...(number === null ? undefined : { number }),
       })),
     };
 
@@ -879,3 +885,33 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);
+
+it("keeps the runs that ended, each with the change that it read", async () => {
+  const flow = await project(VERIFIER);
+
+  const passes: Proof = {
+    id: "own-1",
+    title: "Import",
+    text: "Import a file.",
+    source: "task",
+    result: "passed",
+    notes: "It works.",
+    output: "",
+    shots: [],
+  };
+
+  await flow.push("a".repeat(40), "p1", [], 1);
+  await flow.answer({ summary: "", findings: [], proof: [passes] });
+  expect(await flow.list()).toMatchObject([{ change: "#1", proof: [{ id: "own-1" }] }]);
+
+  await flow.push("b".repeat(40), "p2", [], 2);
+
+  const [review] = await flow.list();
+
+  // The scenarios of the merged change say nothing about the new one.
+  expect(review).toMatchObject({ change: "#2", state: "running" });
+  expect(review).not.toHaveProperty("proof");
+  expect(review?.runs).toMatchObject([
+    { change: "#1", head: "a".repeat(40), label: "1 passed", result: "passed" },
+  ]);
+});

@@ -70,6 +70,17 @@ pub fn main_of(thread: &ThreadSummary) -> Option<ThreadChange> {
     changes.iter().find(|change| is_open(change)).or(changes.first()).cloned()
 }
 
+/// The changes that newer ones of the thread replaced, oldest first (`earlierOf`).
+pub fn earlier_of(thread: &ThreadSummary) -> &[ThreadChange] {
+    thread.earlier.as_deref().unwrap_or_default()
+}
+
+/// How a review names the change that it read (`changeKey`).
+pub fn key(change: &ThreadChange) -> String {
+    let counted = || change.number.map(|number| format!("#{}", number.0)).unwrap_or_default();
+    change.url.clone().unwrap_or_else(counted)
+}
+
 /// Whether a thread has a change that is not merged yet (`hasOpenChange`).
 pub fn has_open(thread: &ThreadSummary) -> bool {
     thread.state != ThreadState::Resolved && of(thread).iter().any(is_open)

@@ -1478,6 +1478,21 @@ addThread(
   summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
     prUrl: "https://github.com/kcc989/farstep/pull/12",
     prHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+    // The first try was merged, and this is the work after it.
+    earlier: [
+      {
+        repository: "kcc989/farstep",
+        branch: "farstep/fix-safari-export",
+        base: "main",
+        head: "91c0de7a0b3e5d6c7f8091a2b3c4d5e6f7081920",
+        commits: 3,
+        files: 4,
+        insertions: 58,
+        deletions: 12,
+        state: "merged",
+        url: "https://github.com/kcc989/farstep/pull/9",
+      },
+    ],
   }),
   [
     Entry.cases.User.make({
@@ -3954,6 +3969,31 @@ const devExplanations: ReadonlyArray<Explanation> = [
   },
 ];
 
+/** Runs before the one on show: two of the change now, and one of the change before it. */
+const devRuns = (found: string): NonNullable<Review["runs"]> => [
+  {
+    change: "https://github.com/kcc989/farstep/pull/9",
+    head: "91c0de7a0b3e5d6c7f8091a2b3c4d5e6f7081920",
+    label: "4 passed",
+    result: "passed",
+    startedAt: now - 180 * MINUTE,
+  },
+  {
+    change: "https://github.com/kcc989/farstep/pull/12",
+    head: "c03fa1190b3e5d6c7f8091a2b3c4d5e6f7081920",
+    label: found,
+    result: "failed",
+    startedAt: now - 45 * MINUTE,
+  },
+  {
+    change: "https://github.com/kcc989/farstep/pull/12",
+    head: "e8812bd40b3e5d6c7f8091a2b3c4d5e6f7081920",
+    label: "Stopped for newer work",
+    result: "partial",
+    startedAt: now - 25 * MINUTE,
+  },
+];
+
 let devReviews: ReadonlyArray<Review> = [
   devReview("thr_safari", {
     findings: [
@@ -4002,6 +4042,8 @@ let devReviews: ReadonlyArray<Review> = [
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
     reviewerId: ThreadId.make("thr_verifier"),
+    change: "https://github.com/kcc989/farstep/pull/12",
+    runs: devRuns("1 of 2 failed"),
     summary: "I started the app and exported two lists. Both files open.",
     proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
     proof: [

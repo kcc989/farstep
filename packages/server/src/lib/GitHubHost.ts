@@ -3,7 +3,14 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Diff from "./Diff.ts";
-import { type Host, HostRefused, type Pull, type PullRow, type Remark } from "./GitHost.ts";
+import {
+  type EndedPull,
+  type Host,
+  HostRefused,
+  type Pull,
+  type PullRow,
+  type Remark,
+} from "./GitHost.ts";
 import * as GitHubCi from "./GitHubCi.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import * as MergeMethod from "./MergeMethod.ts";
@@ -44,6 +51,13 @@ const Row = Schema.Struct({
   title: Schema.String,
   draft: Schema.optional(Schema.Boolean),
   html_url: Schema.String,
+});
+
+const EndedRow = Schema.Struct({
+  html_url: Schema.String,
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  head: Schema.Struct({ sha: Schema.String }),
+  base: Schema.Struct({ ref: Schema.String }),
 });
 
 const Review = Schema.Struct({
@@ -115,6 +129,10 @@ export type ReadLog = (
   slug: string,
   job: string,
 ) => Effect.Effect<string | null, never, RuntimeContext>;
+
+/** GitHub wants the owner of the branch ahead of its name. */
+const headOf = (slug: string, branch: string) =>
+  `head=${encodeURIComponent(`${slug.split("/")[0] ?? ""}:${branch}`)}`;
 
 /** `address` is github.com, or the host name of a GitHub Enterprise Server. */
 export const make = (
@@ -191,10 +209,24 @@ export const make = (
     openPulls: (slug) => rows(slug, "per_page=100"),
 
     find: (slug, branch) =>
-      rows(
-        slug,
-        `head=${encodeURIComponent(`${slug.split("/")[0] ?? ""}:${branch}`)}&per_page=1`,
-      ).pipe(Effect.map(([row]) => row ?? null)),
+      rows(slug, `${headOf(slug, branch)}&per_page=1`).pipe(Effect.map(([row]) => row ?? null)),
+
+    ended: (slug, branch) =>
+      GitHubWork.ask(
+        call,
+        Schema.Array(EndedRow),
+        "GET",
+        `${root(slug)}/pulls?state=closed&${headOf(slug, branch)}&sort=created&direction=asc&per_page=100`,
+      ).pipe(
+        Effect.map((found) =>
+          found.map((row): EndedPull => ({
+            url: row.html_url,
+            state: (row.merged_at ?? null) === null ? "closed" : "merged",
+            head: row.head.sha,
+            base: row.base.ref,
+          })),
+        ),
+      ),
 
     openPull: (slug, { title, body, branch, base }) =>
       GitHubWork.ask(call, Page, "POST", `${root(slug)}/pulls`, {

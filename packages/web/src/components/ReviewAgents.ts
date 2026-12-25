@@ -4,6 +4,7 @@ import {
   ACCEPTANCE_DIR,
   type Finding,
   findingComments,
+  isAbout,
   isOldProof,
   isRunning,
   isVerifier,
@@ -13,6 +14,7 @@ import {
   openProblems,
   type Proof,
   type Review,
+  type ReviewRun,
   REVIEW_FILE,
   ReviewAgent,
   reviewAgentProblem,
@@ -20,6 +22,7 @@ import {
   RUN_NOTES_LIMIT,
   RunNotes,
   runningText,
+  runsAbout,
   type Severity,
   VERIFIER,
   worstResult,
@@ -52,7 +55,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
-import { field } from "../ui/View.ts";
+import { ago, field } from "../ui/View.ts";
 import { Dropdown } from "./Dropdown.ts";
 
 /**
@@ -252,6 +255,28 @@ export const staysBeside =
   (press: Html.PointerPayload) =>
     !beside || press.meta || press.ctrl || press.shift || press.alt ? undefined : message;
 
+/** How many earlier runs a line shows before a press opens it. */
+const RUNS_SHOWN = 3;
+
+const RUN_ICON = { passed: "check", failed: "failed", partial: "info" } as const;
+
+/** Runs that ended, one line for each: the commit, how it ended and when it started. */
+export const runRows = <M>(h: Html.H<M>, runs: ReadonlyArray<ReviewRun>, now: number) =>
+  h.ul.class("past-runs").children(
+    runs.map((run) =>
+      h.li
+        .key(`${run.head}-${run.startedAt}`)
+        .class("past-run", run.result === "failed" && "past-run-failed")
+        .children(
+          icon(h, RUN_ICON[run.result], 13, 2),
+          h.span.class("past-run-commit").children(run.head.slice(0, 7)),
+          h.span.class("past-run-label").children(run.label),
+          h.span.class("spacer"),
+          h.span.class("past-run-time").children(`${ago(run.startedAt, now)} ago`),
+        ),
+    ),
+  );
+
 /** The scenarios that a person must look at come first. */
 const PROOF_ORDER: Record<Proof["result"], number> = { failed: 0, blocked: 1, passed: 2 };
 
@@ -285,6 +310,7 @@ const reviewBlock = (
     readonly projectId: string;
     readonly open: boolean;
     readonly head: string | null;
+    readonly change: string;
     readonly reviewer: string | null;
     readonly beside: boolean;
     /** The agent of this review is on and nothing runs, so it can start again. */
@@ -308,6 +334,7 @@ const reviewBlock = (
   const closed = review.findings.filter((finding) => finding.status !== "open");
   const proof = review.proof ?? [];
   const old = isOldProof(review, at.head);
+  const runs = runsAbout(review, at.change, true, now);
   const lost = !running && (review.state === "failed" || review.state === "running");
 
   const findings = unfolded
@@ -340,6 +367,10 @@ const reviewBlock = (
         .children(
           glyph,
           h.span.class("fold-name", here && "review-agent-here").children(review.agentName),
+          h.span
+            .class("past-run-commit")
+            .attr("title", "The commit that this run is about")
+            .children(review.head.slice(0, 7)),
           h.span.class("spacer"),
           h.span.class("review-agent-state").children(reviewLabel(review, now)),
           icon(h, "chevronRight", 12, 2),
@@ -348,7 +379,9 @@ const reviewBlock = (
         ? h.p
             .class("review-agent-note")
             .children(
-              `This is for the older commit ${(review.proofHead ?? "").slice(0, 7)}. It says nothing about the newest one.`,
+              running
+                ? `Until this run ends, this is the result for the older commit ${(review.proofHead ?? "").slice(0, 7)}.`
+                : `This is for the older commit ${(review.proofHead ?? "").slice(0, 7)}. It says nothing about the newest one.`,
             )
         : null,
       review.state === "failed" && review.problem !== null
@@ -371,6 +404,16 @@ const reviewBlock = (
         : h.ul
             .class("findings", old && "proof-old")
             .children(scenarios.map((item) => proofRow(h, at, review, item, model))),
+      runs.length === 0
+        ? null
+        : h.div
+            .class("runs-before")
+            .children(
+              h.span
+                .class("runs-label")
+                .children(`${runs.length} earlier ${runs.length === 1 ? "run" : "runs"}`),
+              runRows(h, unfolded ? runs : runs.slice(0, RUNS_SHOWN), now),
+            ),
       unfolded || old || lost
         ? h.div.class("review-agents-foot").children(
             // A skipped change never had a reviewer to look at.
@@ -419,6 +462,8 @@ export const ReviewFindings = Html.component({
     repository: Schema.NullOr(Schema.String),
     /** The change is open: it can be reviewed, and the owner can merge it. */
     open: Schema.Boolean,
+    /** Which change it is, as `changeKey` names it: the reviews of an earlier one are not here. */
+    change: Schema.String,
     /** The newest commit of the change; null when it is not known. */
     head: Schema.NullOr(Schema.String),
     /** The reviewer whose thread is on show with this card; null: the thread of the change is. */
@@ -553,7 +598,11 @@ export const ReviewFindings = Html.component({
       const reviews = AsyncResult.getOrElse(
         h.queries.reviews,
         (): ReadonlyArray<Review> => [],
-      ).filter((review) => repository === null || review.repository === repository);
+      ).filter(
+        (review) =>
+          (repository === null || review.repository === repository) &&
+          isAbout(review, h.props.change, true),
+      );
 
       // Only an agent that is on can be asked for a review.
       const on = AsyncResult.getOrElse(
@@ -580,6 +629,7 @@ export const ReviewFindings = Html.component({
               projectId: h.props.projectId,
               open: h.props.open,
               head: h.props.head,
+              change: h.props.change,
               reviewer: h.props.reviewer,
               beside: h.props.beside,
               again: !busy && on.some((agent) => agent.id === review.agentId),
@@ -641,8 +691,7 @@ const ChipsEvents = UiSchema.TaggedEnum({
 /**
  * One chip for each review that runs: a merge can wait for these. The gear leads to the setting,
  * because the verifier is on with nobody asking for it. One more chip has the result to know of
- * first. It opens the panel with the change's card, and the styles show it only while that panel
- * is not on show.
+ * first. It opens the tab with the change's card.
  */
 export const ReviewChips = Html.component({
   name: "ReviewChips",

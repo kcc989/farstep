@@ -4,11 +4,11 @@
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, link, spinner, step_link};
-use super::thread::set_details;
+use super::thread::show_pulls;
 use crate::app::{Route, State};
 use crate::beside::on_side;
 use crate::changes;
-use crate::generated::contract::{CheckState, Review, ThreadState, ThreadSummary};
+use crate::generated::contract::{CheckState, Review, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews;
@@ -146,7 +146,7 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
-/// `.review-result`: how the reviews ended, the worst first. It opens the panel that has them.
+/// `.review-result`: how the reviews ended, the worst first. It opens the tab that has them.
 fn result_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref().filter(|thread| changes::has_open(thread))?;
     let result = reviews::worst_result(thread, &s.data.reviews, s.now)?;
@@ -171,7 +171,7 @@ fn result_chip(s: &State, p: &Palette) -> Option<El> {
         elevate(chip, p.lift)
             .key(s.at("review-result"))
             .help("Show what the reviews found")
-            .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, true))),
+            .on_press(move |s: &mut State| on_side(s, right, show_pulls)),
     )
 }
 
@@ -221,23 +221,19 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
 }
 
 /// `.pr-chips`: they wrap where the thread is narrow.
-fn chips(s: &State, p: &Palette, card_away: bool) -> Option<El> {
+fn chips(s: &State, p: &Palette) -> Option<El> {
     let chip = pr_chip(s, p)?;
     let line = row().min_w(0.0).shrink().flex_wrap().gap(8.0).justify_center();
     // The review pane has a Merge of its own.
-    let stored = |thread: &&ThreadSummary| {
-        s.review.is_none() && changes::of(thread).iter().any(|change| change.url.is_none() && changes::is_open(change))
-    };
-    let merge = || super::merging::merge_chip(s, p, s.data.thread.as_ref().filter(stored)?);
-    let merge = card_away.then(merge).flatten();
-    let result = card_away.then(|| result_chip(s, p)).flatten();
-    Some(line.child(chip).children(merge).children(result).children(review_chips(s, p)))
+    let thread = s.data.thread.as_ref().filter(|thread| s.review.is_none() && changes::has_open(thread));
+    let merge = thread.and_then(|thread| super::merging::merge_chip(s, p, thread));
+    Some(line.child(chip).children(merge).children(result_chip(s, p)).children(review_chips(s, p)))
 }
 
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
 /// stand side by side in the middle; a task list fills the line, and then the arrow is above.
-fn status(s: &State, p: &Palette, card_away: bool) -> Option<El> {
-    let (tasks, chip) = (task_list(s, p), chips(s, p, card_away));
+fn status(s: &State, p: &Palette) -> Option<El> {
+    let (tasks, chip) = (task_list(s, p), chips(s, p));
     if tasks.is_none() && chip.is_none() {
         return None;
     }
@@ -249,9 +245,8 @@ fn status(s: &State, p: &Palette, card_away: bool) -> Option<El> {
     Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
-/// `room`: a thread can open beside the chat. `card_away`: the panel with the change's card is not on
-/// show, so chips have its Merge and say how the reviews ended.
-pub fn over_composer(s: &State, p: &Palette, room: bool, card_away: bool) -> Vec<El> {
+/// `room`: a thread can open beside the chat.
+pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
@@ -259,7 +254,7 @@ pub fn over_composer(s: &State, p: &Palette, room: bool, card_away: bool) -> Vec
         super::goals::card(s, p, room),
         super::auto_notice::card(s, p),
         super::principles::offer(s, p, room),
-        status(s, p, card_away),
+        status(s, p),
     ]
     .into_iter()
     .flatten()

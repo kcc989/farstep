@@ -21,7 +21,13 @@ import {
 import { ThreadId } from "@farstep/contract/Ids";
 import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import type { Controls } from "@farstep/contract/Controls";
-import { changeAt, changesOf, Entry, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  changeAt,
+  changeKey,
+  changesOf,
+  Entry,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
@@ -88,6 +94,8 @@ export interface Change {
   readonly pull: number | null;
   readonly head: string;
   readonly patch: string | null;
+  /** Which change it is, as `changeKey` names it. */
+  readonly key: string;
 }
 
 /** The thread's open changes whose newest commit is known, one for each repository. */
@@ -102,6 +110,7 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
             pull: change.url === null ? null : (changeAt(change.url)?.number ?? null),
             head: change.head,
             patch: change.patch ?? null,
+            key: changeKey(change),
           },
         ],
   );

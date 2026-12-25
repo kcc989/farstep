@@ -6,6 +6,7 @@ import {
   isRunning,
   isVerifier,
   MAX_REVIEW_AGENTS,
+  MAX_REVIEW_RUNS,
   MAX_REVIEW_ROUNDS,
   openHigh,
   openProblems,
@@ -15,6 +16,7 @@ import {
   ReviewAgent,
   RUN_NOTES_LIMIT,
   RunNotes,
+  runOf,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { type Attachment, MAX_ATTACHMENTS, ThreadSummary } from "@farstep/contract/Thread";
@@ -237,6 +239,10 @@ export const make = (deps: Deps) => {
       const retry = ReviewAgents.retryOf(before);
       const instead = before !== null && retry === null && isRunning(before, Date.now());
 
+      // The same start again is no run of its own.
+      const ended = before === null || retry !== null ? null : runOf(before, Date.now());
+      const runs = [...(before?.runs ?? []), ...(ended === null ? [] : [ended])];
+
       const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
@@ -259,11 +265,14 @@ export const make = (deps: Deps) => {
         gaveUp: byOwner ? false : (before?.gaveUp ?? false),
         // The same start again has the same message id, so a reviewer that got it works once.
         starts: (before?.starts ?? 0) + (retry !== null && before?.head === change.head ? 0 : 1),
+        ...(change.key === "" ? undefined : { change: change.key }),
+        ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
       };
 
-      // The last proof stays on show until this run gives its own.
+      // The last proof stays on show until this run gives its own. That of another change does not.
       const stored =
-        before?.proof === undefined
+        before?.proof === undefined ||
+        (before.change !== undefined && change.key !== "" && before.change !== change.key)
           ? fresh
           : { ...fresh, proof: before.proof, proofHead: before.proofHead ?? before.head };
 
@@ -357,6 +366,8 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const before = yield* reviewOf(author.id, agent.id, change.repository);
       const now = Date.now();
+      const ended = before === null ? null : runOf(before, now);
+      const runs = [...(before?.runs ?? []), ...(ended === null ? [] : [ended])];
 
       yield* save({
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
@@ -379,6 +390,8 @@ export const make = (deps: Deps) => {
         submitted: false,
         gaveUp: false,
         starts: before?.starts ?? 0,
+        ...(change.key === "" ? undefined : { change: change.key }),
+        ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
       });
     });
 
@@ -460,7 +473,12 @@ export const make = (deps: Deps) => {
         const stored = yield* reviewOf(threadId, agent.id, slug);
         const step = next(agent, stored, change, author, Date.now());
 
-        if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
+        if (step === "keep" && stored !== null)
+          yield* save({
+            ...stored,
+            head: change.head,
+            ...(change.key === "" ? undefined : { change: change.key }),
+          });
 
         if (step === "start") {
           // It was to run already when its start failed.

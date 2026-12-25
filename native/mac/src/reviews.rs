@@ -7,9 +7,10 @@ use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
     ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
-    ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
-    SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
-    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadKind, ThreadState, ThreadSummary,
+    ReviewAgentKind, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, RunNotes, SaveReviewAgent,
+    SaveReviewAgentPayload, SaveRunNotes, SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding,
+    SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadKind, ThreadState,
+    ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -210,6 +211,43 @@ pub fn state_text(review: &Review, now: f64) -> String {
         (ReviewState::Done, 1) => "1 open finding".into(),
         (ReviewState::Done, count) => format!("{count} open findings"),
     }
+}
+
+/// What stays of a review when its next run starts (`runOf`). `None`: it did not run.
+fn run_of(review: &Review, now: f64) -> Option<ReviewRun> {
+    let done = review.state == ReviewState::Done;
+    let good =
+        open_findings(review).is_empty() && proof_of(review).iter().all(|item| item.result == ProofResult::Passed);
+    let result = match (done, good) {
+        // The findings and the proof of a run with no result are those of the run before it.
+        (true, _) if open_problems(review) > 0 => ReviewRunResult::Failed,
+        (true, true) => ReviewRunResult::Passed,
+        _ => ReviewRunResult::Partial,
+    };
+    let stopped = is_running(review, now);
+    (review.state != ReviewState::Skipped).then(|| ReviewRun {
+        change: review.change.clone(),
+        head: review.head.clone(),
+        label: if stopped { "Stopped for newer work".into() } else { state_text(review, now) },
+        result,
+        started_at: review.started_at,
+    })
+}
+
+/// Whether a review or a run of `change` is about the one that `key` names (`isAbout`). Nobody
+/// knows which change one from before this was kept read, so it stays with the `newest`.
+pub fn is_about(change: Option<&str>, key: &str, newest: bool) -> bool {
+    change.map_or(newest, |change| change == key)
+}
+
+/// The runs of a review that ended and are about one change, newest first (`runsAbout`).
+pub fn runs_about(review: &Review, key: &str, newest: bool, now: f64) -> Vec<ReviewRun> {
+    // On the card of an earlier change, the last run is one of those before.
+    let last = (!newest && is_about(review.change.as_deref(), key, newest)).then(|| run_of(review, now)).flatten();
+    let before = review.runs.iter().flatten().filter(|run| is_about(run.change.as_deref(), key, newest)).cloned();
+    let mut runs: Vec<ReviewRun> = before.chain(last).collect();
+    runs.reverse();
+    runs
 }
 
 /// The verifier's result is about another commit than the newest one, `head` (`isOldProof`).
@@ -586,5 +624,30 @@ mod tests {
                 part(None, "Open findings:\n- f1"),
             ]
         );
+    }
+
+    /// The same cases as in `ReviewAgent.test.ts`.
+    #[test]
+    fn the_runs_of_each_change_are_apart() {
+        let ran = |head: &str, change: Option<&str>| {
+            let mut run = serde_json::json!({ "head": head, "label": "Passed", "result": "passed", "startedAt": 0 });
+            if let Some(change) = change {
+                run["change"] = change.into();
+            }
+            run
+        };
+        let review: Review = serde_json::from_value(serde_json::json!({
+            "id": "r", "agentId": "verify", "agentName": "Verifier", "threadId": "t", "reviewerId": "r",
+            "repository": "a/b", "head": "new", "state": "done", "summary": "", "problem": null, "findings": [],
+            "rounds": 1, "startedAt": 0, "endedAt": 1, "change": "#2",
+            "runs": [ran("old", None), ran("a", Some("#1")), ran("b", Some("#2")), ran("c", Some("#2"))],
+        }))
+        .unwrap();
+        let heads = |key: &str, newest: bool| -> Vec<String> {
+            runs_about(&review, key, newest, 2.0).into_iter().map(|run| run.head).collect()
+        };
+        assert_eq!(heads("#2", true), ["c", "b", "old"]);
+        assert_eq!(heads("#1", false), ["a"]);
+        assert_eq!(heads("#2", false), ["new", "c", "b"]);
     }
 }

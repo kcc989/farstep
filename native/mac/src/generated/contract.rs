@@ -673,6 +673,8 @@ pub struct ThreadSummary {
     pub change: Option<ChangeRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<ThreadChange>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<Vec<ThreadChange>>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
     #[serde(default)]
@@ -2186,6 +2188,27 @@ pub struct Proof {
     pub shots: Vec<Attachment>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewRunResult {
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "partial")]
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    pub head: String,
+    pub label: String,
+    pub result: ReviewRunResult,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub id: String,
@@ -2213,6 +2236,10 @@ pub struct Review {
     pub started_at: Num,
     #[serde(rename = "endedAt", default)]
     pub ended_at: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<ReviewRun>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

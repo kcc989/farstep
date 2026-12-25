@@ -1,0 +1,4 @@
+[
+  { "t": 0.4, "type": "tap", "key": "thread-tab-pulls", "wait_s": 5 },
+  { "t": 2.0, "type": "mark", "name": "end" }
+]

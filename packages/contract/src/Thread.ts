@@ -286,6 +286,11 @@ export const ThreadSummary = Schema.Struct({
    * these, for clients that know only one.
    */
   changes: Schema.optionalKey(Schema.Array(ThreadChange)),
+  /**
+   * Changes that ended before newer work of the thread got a change of its own, oldest first.
+   * Missing when there are none: read them with `earlierOf`.
+   */
+  earlier: Schema.optionalKey(Schema.Array(ThreadChange)),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
   /** Context window use after the last model call; missing before the first one. */
@@ -360,6 +365,48 @@ export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
 
   return [summary.prHead === undefined ? change : { ...change, head: summary.prHead }];
 };
+
+/** How a review names the change that it read; empty for a stored one with no number yet. */
+export const changeKey = ({ number, url }: Pick<ThreadChange, "number" | "url">) =>
+  url ?? (number === undefined ? "" : `#${number}`);
+
+/** The changes that newer ones of the thread replaced, oldest first. */
+export const earlierOf = (summary: Pick<ThreadSummary, "earlier">): ReadonlyArray<ThreadChange> =>
+  (summary.earlier ?? []).map(received);
+
+/** `summary` with these earlier changes. One that it has already stays as it is. */
+export const withEarlier = (
+  summary: ThreadSummary,
+  ended: ReadonlyArray<ThreadChange>,
+): ThreadSummary => {
+  const known = earlierOf(summary);
+
+  const added = ended.filter(
+    (change) =>
+      !known.some((item) =>
+        change.url === null
+          ? sameRepo(item.repository, change.repository) &&
+            item.head === change.head &&
+            changeKey(item) === changeKey(change)
+          : item.url === change.url,
+      ),
+  );
+
+  return added.length === 0 ? summary : { ...summary, earlier: [...known, ...added].map(sent) };
+};
+
+/** The changes of `summary` that ended and that `next` has another one for. */
+export const replacedBy = (summary: ThreadSummary, next: ReadonlyArray<ThreadChange>) =>
+  changesOf(summary).filter(
+    (before) =>
+      before.state !== "open" &&
+      next.some(
+        (after) =>
+          sameRepo(after.repository, before.repository) &&
+          // Work after the merge of a stored change is a new one. A pull request can open again.
+          (after.url === null ? after.state === "open" : after.url !== before.url),
+      ),
+  );
 
 /** The one change that stands for all: the first that is open, else the first. */
 export const mainChangeOf = (changes: ReadonlyArray<ThreadChange>) =>

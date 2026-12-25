@@ -6,7 +6,7 @@
     "key": "thread-tab-thr_two:code-review:field-notes-right",
     "wait_s": 5
   },
-  { "t": 4.0, "type": "tap", "key": "details-toggle-right", "wait_s": 5 },
+  { "t": 4.0, "type": "tap", "key": "thread-tab-pulls-right", "wait_s": 5 },
   { "t": 5.0, "type": "tap", "key": "review-open-field-notes", "wait_s": 5 },
   { "t": 7.0, "type": "mark", "name": "end" }
 ]

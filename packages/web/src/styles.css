@@ -714,6 +714,91 @@ button.side-row {
   text-decoration: none;
 }
 
+/* All changes of a thread, in the place of its chat. */
+.thread-pulls {
+  overflow-y: auto;
+}
+
+.pulls-column {
+  display: flex;
+  width: 100%;
+  max-width: 760px;
+  flex-direction: column;
+  padding: 24px 20px 40px;
+  margin: 0 auto;
+  gap: 16px;
+}
+
+.pulls-label {
+  margin: 12px 0 -4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+
+.runs-before {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+  gap: 6px;
+}
+
+.runs-label {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.past-runs {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 6px;
+  list-style: none;
+}
+
+.past-run {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+  gap: 8px;
+}
+
+.past-run > .icon {
+  flex: none;
+}
+
+.past-run-failed > .icon,
+.past-run-failed > .past-run-label {
+  color: var(--danger);
+}
+
+.past-run-commit {
+  flex: none;
+  color: var(--ink-3);
+  font: var(--text-code) var(--font-mono);
+}
+
+.past-run-label {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.past-run-time {
+  flex: none;
+  color: var(--ink-3);
+}
+
+/* It counts, and asks for nothing. */
+.thread-tabs .rail-tab-count {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
 .thread-tab-mark {
   display: grid;
 }
@@ -3086,6 +3171,7 @@ textarea:focus,
 
 /* Merge over the message box. How the merge goes stands in the same pill as its way out. */
 .merge-chip {
+  display: flex;
   min-width: 0;
   align-items: center;
   gap: 8px;
@@ -11686,13 +11772,10 @@ button.ask-choice:hover {
 }
 
 /*
- * A thread's own panel: its change, the reviews and the facts. It stands beside the chat where both
- * fit. On a narrow page and beside another chat it waits, and opens over the chat. While it is not
- * on show, a button in the bar and a chip with the result of the reviews lead to it, and Merge is a chip.
+ * A thread's own panel: its facts and what it cost. It stands beside the chat where both fit. On a
+ * narrow page and beside another chat it waits, and opens over the chat from a button in the bar.
  */
-.details-show,
-.merge-chip,
-.review-result {
+.details-show {
   display: none;
 }
 
@@ -11705,13 +11788,6 @@ button.ask-choice:hover {
 .details-closed .details-show,
 .sheet-split .thread:not(.details-open) .details-show {
   display: grid;
-}
-
-.details-closed .merge-chip,
-.sheet-split .thread:not(.details-open) .merge-chip,
-.details-closed .review-result,
-.sheet-split .thread:not(.details-open) .review-result {
-  display: flex;
 }
 
 .sheet-split .details-open .rail-details {
@@ -11733,11 +11809,6 @@ button.ask-choice:hover {
 
   .thread:not(.details-open) .details-show {
     display: grid;
-  }
-
-  .thread:not(.details-open) .merge-chip,
-  .thread:not(.details-open) .review-result {
-    display: flex;
   }
 }
 
