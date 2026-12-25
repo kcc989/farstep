@@ -87,6 +87,13 @@ when each task ends; whether the answers are good is for a reader. It runs only 
   the calls that failed or came back empty first: they show what a tool or a prompt lacks.
 - A full run takes about 35 minutes and costs a few cents with the default model.
 
+## Claude Code without a sign-in
+
+The check `background` runs the real Claude Code in a workspace, with `scripts/stand-in-model.cjs` as
+its model. It needs no key and costs no model use. It shows what happens between two turns: a command
+in the background that ends, a message at that time, and a workspace that stops. It takes about 12
+minutes and runs only when it is named: `{"checks":[{"name":"background"}]}`.
+
 ## The test guard
 
 The guard is a small Worker that holds the Cloudflare token for the tests of branches. A job shows it
