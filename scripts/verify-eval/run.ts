@@ -302,6 +302,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
       title: item.task.slice(0, 60),
       answer: null,
       previous: null,
+      cutShort: false,
     });
 
     const system = Prompts.render(
