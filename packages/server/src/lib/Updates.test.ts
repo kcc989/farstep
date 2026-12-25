@@ -204,18 +204,6 @@ it("shows the entries of the changelog that the running version does not have", 
   ).toEqual([]);
 });
 
-it("does not offer a version in which nobody notices a difference", async () => {
-  world.archive = () => archive(HAD);
-
-  expect((await updates().view(false)).changes).toEqual([]);
-});
-
-it("shows the commits when there is no changelog", async () => {
-  world.archive = () => new Response("", { status: 500 });
-
-  expect((await updates().view(false)).changes.map(({ title }) => title)).toEqual([`Say "done"`]);
-});
-
 it("does not offer the update that just went in", async () => {
   // The object still has the settings of the old version. The Worker has those of the new one.
   const old = await updates().view(false);

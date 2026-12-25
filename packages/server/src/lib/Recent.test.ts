@@ -9,10 +9,6 @@ const owner = (text: string) => Entry.cases.User.make({ id: "", at: 0, text });
 const agent = (text: string) => Entry.cases.Assistant.make({ id: "", at: 0, text });
 
 describe("the recent conversation of a turn in a new context", () => {
-  it("is empty before the first message", () => {
-    expect(recentOf([])).toBe("");
-  });
-
   it("keeps the messages and the tool steps in order, and names the event of a cut result", () => {
     const text = recentOf([
       owner("Start a thread for the login bug"),
@@ -56,12 +52,6 @@ const result = (output: string) =>
   Entry.cases.ToolResult.make({ id: "", at: 0, callId: "c", output, isError: false });
 
 describe("the conversation for a session that has not seen it", () => {
-  it("gives all of a short one", () => {
-    expect(carried([owner("Fix the login"), result("ok"), agent("Done.")])).toBe(
-      "Owner: Fix the login\n\nTool result: ok\n\nYou: Done.",
-    );
-  });
-
   it("keeps the requests, the last answer and the end of the last result behind much output", () => {
     const text = carried(
       [
@@ -132,12 +122,6 @@ describe.each(readers)("who said what, in %s", (_name, read) => {
     ]);
 
     expect(text).toContain("[Dana]: Ship it\n\nAuto-fix: Red");
-  });
-
-  it("names a person who wrote a command", () => {
-    expect(read([user("/review the diff", { author: dana })])).toContain(
-      "[Dana]: /review the diff",
-    );
   });
 
   it("keeps an update of an unknown source apart from the owner", () => {

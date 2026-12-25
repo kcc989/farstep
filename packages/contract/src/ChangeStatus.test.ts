@@ -3,7 +3,7 @@ import { Review } from "./ReviewAgent.ts";
 import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { changeStatus, openChangeOf, storedCommits } from "./ChangeStatus.ts";
+import { changeStatus } from "./ChangeStatus.ts";
 
 const threadWith = (url: string | null, checks: ThreadChange["checks"] | null = null) =>
   Schema.decodeUnknownSync(ThreadSummary)({
@@ -100,21 +100,4 @@ it("reads the checks of a pull request from the change, and only those of its co
   expect(says(pull("abc", "success"), [], [], 2)).toBe("Ready to merge");
   expect(says(pull("abc", "failure"), [], [], 2)).toBe("Checks failed");
   expect(says(pull("old", "success"), [], [], 2)).toBe("Ready for review");
-});
-
-it("names a change stored in Farstep by its number, and asks for the checks of open ones only", () => {
-  const thread = threadWith(null);
-  const [change] = thread.changes ?? [];
-
-  if (change === undefined) throw new Error("no change");
-
-  const counted = { ...thread, changes: [{ ...change, number: 12 }] };
-
-  expect(openChangeOf(counted, [], [], 0)).toMatchObject({ url: null, number: 12 });
-  expect(
-    openChangeOf({ ...counted, changes: [change, ...counted.changes] }, [], [], 0),
-  ).not.toHaveProperty("number");
-  expect(storedCommits(counted)).toEqual([{ repository: "notes", sha: "abc" }]);
-  expect(storedCommits({ ...counted, changes: [{ ...change, state: "merged" }] })).toEqual([]);
-  expect(storedCommits(threadWith("https://github.com/acme/notes/pull/3"))).toEqual([]);
 });

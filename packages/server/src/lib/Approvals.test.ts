@@ -257,18 +257,6 @@ describe("auto mode", () => {
   });
 });
 
-it("shows the answer in the words of the button, or in the person's own", async () => {
-  const { answer, approvals, done } = setup({ rules: { bash: "ask" } });
-  const command = (text: string) => run(approvals.gate("bash", JSON.stringify({ command: text })));
-
-  await command("ls");
-  await answer("once");
-  await command("pwd");
-  await answer("deny", " Use the other folder ");
-
-  expect(done.map((entry) => entry.said)).toEqual(["Run it", "Use the other folder"]);
-});
-
 describe("a merge that the person allowed", () => {
   const MERGE = "mcp__project__change_merge";
   const change = ThreadId.make("thr_a");

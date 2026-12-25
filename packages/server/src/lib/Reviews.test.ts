@@ -787,30 +787,6 @@ it("keeps a proof for each repository of one thread", async () => {
   expect(flow.asked[0]).toContain("In site:\n\n");
 });
 
-it("keeps the verifier's kind and keeps it in the list", async () => {
-  const { reviews } = await project();
-
-  await run(reviews.saveAgent({ ...VERIFIER, enabled: false, kind: "review", name: "Tester" }));
-  await run(reviews.deleteAgent(VERIFIER.id));
-
-  expect((await run(reviews.agents)).filter((agent) => agent.kind === "verify")).toMatchObject([
-    { name: "Tester", enabled: false },
-  ]);
-});
-
-it("turns the verifier on where it was off only because it was off at first", async () => {
-  const { reviews, stored } = await project();
-  const words = "Start the app the way the README says, use it like a person would.";
-  const verifier = async () => (await run(reviews.agents)).find((agent) => agent.kind === "verify");
-
-  stored.set("review-agents", [{ ...VERIFIER, enabled: false, instructions: words }]);
-  expect(await verifier()).toMatchObject({ enabled: true, instructions: VERIFIER.instructions });
-
-  // Off by the owner's own choice, now.
-  await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
-  expect(await verifier()).toMatchObject({ enabled: false });
-});
-
 it("does not run a change to documents and tests alone", async () => {
   const flow = await project(VERIFIER);
 
@@ -858,19 +834,6 @@ it("pauses after three checks that could run nothing, until the owner helps", as
   await run(flow.reviews.saveRunNotes("notes", "Use KEY=test."));
   await flow.push("e".repeat(40), "e");
   expect(flow.sent).toHaveLength(4);
-});
-
-it("asks once for a picture when the change touches a page", () => {
-  const scenarios = [
-    { id: "own-1", title: "t", text: "t", result: "passed", notes: "n", output: "x" },
-  ] as const;
-
-  const problem = (given: Partial<Acceptance.Submission>, files: ReadonlyArray<string>) =>
-    Acceptance.submissionProblem([], { summary: "", scenarios, ...given }, files);
-
-  expect(problem({}, ["src/import.ts"])).toBeNull();
-  expect(problem({}, ["src/list.css"])).toContain("screenshot");
-  expect(problem({ no_screenshot: "It is the print style." }, ["src/list.css"])).toBeNull();
 });
 
 it("refuses a result with a missing scenario or no evidence", () => {

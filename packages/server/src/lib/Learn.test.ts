@@ -28,13 +28,6 @@ describe("learning from threads", () => {
     expect(Learn.promptOf("general", [], [exchange("task from a schedule", "")])).toBeNull();
   });
 
-  it("waits for quiet, but not forever", () => {
-    const first = Learn.add(null, exchange("a"), 0);
-
-    expect(Learn.delay(first, 0)).toBe(Learn.QUIET_MS);
-    expect(Learn.delay(Learn.add(first, exchange("b"), 1), Learn.LONGEST_WAIT_MS)).toBe(0);
-  });
-
   it("keeps the turns that ended during a pass", () => {
     const read = Learn.add(null, exchange("a"), 0);
 

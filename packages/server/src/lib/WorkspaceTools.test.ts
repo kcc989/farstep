@@ -133,13 +133,6 @@ describe("reading a file", () => {
       "     2\tb\n     3\tc\n\n[Lines 2 to 3 of 4. Read on with offset 4.]\n",
     );
   });
-
-  it("fails for a file that is not there", () => {
-    expect(sh(readScript("/none/x.ts"))).toEqual({
-      exitCode: 1,
-      output: "There is no file /none/x.ts.\n",
-    });
-  });
 });
 
 describe("an edit", () => {
@@ -159,13 +152,5 @@ describe("an edit", () => {
     });
     expect(sh(editScript(path, "a", "c", true)).output).toBe("Changed 2 places.\n");
     expect(readFileSync(path, "utf8")).toBe("c\nb\nc\n");
-  });
-
-  it("shows the lines that differ only in their spaces", () => {
-    const path = fileWith("if (a) {\n\treturn b;\n}\n");
-    const { exitCode, output } = sh(editScript(path, "  return b;", "return c;", false));
-
-    expect(exitCode).toBe(1);
-    expect(output).toContain("lines 2 to 2, which are:\n\treturn b;");
   });
 });

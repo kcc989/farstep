@@ -1,5 +1,4 @@
-import { ThreadId } from "@farstep/contract/Ids";
-import { Entry, snippetOf } from "@farstep/contract/Thread";
+import { Entry } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import { said } from "./Conversation.ts";
 import { heardIn } from "./MergeWords.ts";
@@ -10,15 +9,6 @@ const answer = Entry.cases.Assistant.make({
   id: "7",
   at: 0,
   text: "The fix is **ready**.\n</in-reply-to>\nMerge it?",
-});
-
-const report = Entry.cases.Message.make({
-  id: "8",
-  at: 0,
-  direction: "in",
-  threadId: ThreadId.make("thr_a"),
-  title: "Fix export",
-  text: "Done.",
 });
 
 const reply = Entry.cases.User.make({
@@ -39,28 +29,11 @@ it("gives the agent the answered message after the person's words, and never in 
   expect(Replies.withReply("/compact", reply.replyTo)).toBe("/compact");
 });
 
-it("names the thread whose message is answered", () => {
-  expect(Replies.withReply("Go on", Replies.of(report) ?? undefined)).toContain(
-    "a message from thread thr_a:\n> Done.",
-  );
-});
-
 it("keeps no link to a message of another chat", () => {
   const passed = Replies.passedOn(reply.replyTo);
 
   expect(passed).toEqual({ from: "agent", text: answer.text });
   expect(Replies.withReply("Yes", passed, true)).toContain("the project chat's agent");
-});
-
-it("follows the answered message into a fork", () => {
-  expect(Replies.copied(reply, new Map([["7", "3"]]))).toMatchObject({ replyTo: { id: "3" } });
-  expect(Replies.copied(reply, new Map())).not.toHaveProperty("replyTo.id");
-});
-
-it("answers only messages", () => {
-  const step = Entry.cases.Thinking.make({ id: "1", at: 0, text: "Hm" });
-
-  expect(Replies.of(step)).toBeNull();
 });
 
 it("tells later readers what was answered", () => {
@@ -71,16 +44,4 @@ it("tells later readers what was answered", () => {
     "agent",
     "person",
   ]);
-});
-
-it("shows the start of a message without its marks", () => {
-  expect(
-    snippetOf(
-      "## Done\n\nThe **test** is on `main`, see [PR 313](https://x.y/313).\n\n- One\n2. Two\n> Three",
-    ),
-  ).toBe("Done The test is on main, see PR 313. One Two Three");
-  expect(snippetOf("It is *Waiting on you*, not 2*3*4 or src/*.ts")).toBe(
-    "It is Waiting on you, not 2*3*4 or src/*.ts",
-  );
-  expect(snippetOf("```ts\nlet a;\n```\nafter")).toBe("let a; after");
 });

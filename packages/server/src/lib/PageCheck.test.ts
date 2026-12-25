@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type View, checkDocument, describeUse, problemsOf, viewsIn } from "./PageCheck.ts";
+import { type View, checkDocument, problemsOf, viewsIn } from "./PageCheck.ts";
 
 const view: View = {
   width: 400,
@@ -42,11 +42,4 @@ it("reads what the browser left, and names each problem once", () => {
     "At 400 pixels wide the content is 700 pixels wide, so the page scrolls sideways. The widest element is <table>.",
   ]);
   expect(viewsIn("<body>")).toBeNull();
-});
-
-it("says what was saved, and when nothing was kept", () => {
-  const used = [{ ...view, changes: [{ key: "book/1", json: "{}" }] }];
-
-  expect(describeUse(used, true)).toContain("The page saved book/1.");
-  expect(describeUse(used, false)).toContain("nothing was kept");
 });

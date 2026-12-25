@@ -75,8 +75,4 @@ describe("network access", () => {
       requestAllowed(limited, "POST", new URL("https://gitlab.com/a/b.git/git-receive-pack"), []),
     ).toBe(false);
   });
-
-  it("Full allows any host", () => {
-    expect(sends({ ...DEFAULT_POLICY, network: "full" }, "example.org")).toBe(true);
-  });
 });

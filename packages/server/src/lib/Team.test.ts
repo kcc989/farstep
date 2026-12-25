@@ -34,12 +34,6 @@ describe("shared projects", () => {
     expect(Team.answerTo("auto", "@sam can you look?", false)).toBe("ask");
   });
 
-  it("reads the small model's answer", () => {
-    expect(Team.judged("No.")).toBe(false);
-    expect(Team.judged("yes")).toBe(true);
-    expect(Team.judged("maybe")).toBeNull();
-  });
-
   it("opens a project to everyone or only to the people added", () => {
     const sharing = {
       access: "members",

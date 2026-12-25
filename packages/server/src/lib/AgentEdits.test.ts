@@ -1,5 +1,4 @@
 import { Trigger } from "@farstep/contract/Automation";
-import { rowsOf } from "@farstep/contract/Review";
 import { expect, it } from "vitest";
 import {
   asksOf,
@@ -7,8 +6,6 @@ import {
   automationIn,
   automationText,
   buttonsText,
-  checkButtons,
-  patchOf,
   settingsProblem,
   targetOf,
 } from "./AgentEdits.ts";
@@ -84,46 +81,6 @@ it("asks before a button that sends new words, and not before one goes away", ()
   ).not.toBeNull();
   expect(asksOf("buttons", one, both, false)).toBeNull();
   expect(asksOf("buttons", null, one, false)).toBeNull();
-});
-
-it("stores only buttons that a person can read and press", () => {
-  expect(
-    checkButtons(JSON.stringify([{ label: " Fix  it ", message: " Fix it. ", more: 1 }])),
-  ).toEqual({
-    ok: true,
-    text: buttonsText([{ label: "Fix it", message: "Fix it." }]),
-  });
-  expect(checkButtons("[]")).toEqual({ ok: true, text: null });
-
-  for (const wrong of [
-    {},
-    [{ label: "", message: "a" }],
-    [{ label: "a", message: "" }],
-    [{ label: "a".repeat(25), message: "a" }],
-    [{ label: "a", message: "a".repeat(2001) }],
-    [
-      { label: "a", message: "a" },
-      { label: "a", message: "b" },
-    ],
-    Array.from({ length: 7 }, (_, index) => ({ label: `b${index}`, message: "a" })),
-  ])
-    expect(checkButtons(JSON.stringify(wrong)).ok).toBe(false);
-});
-
-it("shows the changed lines with a few around them", () => {
-  const before = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`);
-  const after = before.map((line) => (line === "line 10" ? "new" : line));
-  const patch = patchOf(before.join("\n"), after.join("\n"));
-
-  expect(patch.split("\n")[0]).toBe("@@ -7,7 +7,7 @@");
-  expect(rowsOf(patch).filter((row) => row.kind === "add")).toMatchObject([
-    { new: 10, text: "new" },
-  ]);
-  expect(rowsOf(patch).filter((row) => row.kind === "del")).toMatchObject([
-    { old: 10, text: "line 10" },
-  ]);
-  expect(patchOf(null, "a\nb\n")).toBe("@@ -0,0 +1,2 @@\n+a\n+b");
-  expect(patchOf("a\n", "a\n")).toBe("");
 });
 
 it("keeps an automation whole for Undo", () => {

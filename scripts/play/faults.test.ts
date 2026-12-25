@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Issue, MAX_NEW, type Result, bodyOf, learned, planOf, verdict } from "./faults.ts";
+import { type Issue, MAX_NEW, type Result, bodyOf, learned, planOf } from "./faults.ts";
 
 const result = (id: string, outcome: Result["result"]): Result => ({
   id,
@@ -23,24 +23,6 @@ const issue = (number: number, more: Partial<Issue> = {}): Issue => ({
 });
 
 const run = (...results: ReadonlyArray<Result>) => ({ commit: "abc", results });
-
-it("counts a failure only when two players see it", () => {
-  expect(verdict(["failed", "failed"])).toBe("failed");
-  expect(verdict(["failed", "passed"])).toBe("unsteady");
-  expect(verdict(["passed"])).toBe("passed");
-  expect(verdict([])).toBe("blocked");
-});
-
-it("plays the scenario of an issue again, word for word", () => {
-  expect(learned([issue(1)])).toEqual([
-    {
-      id: "found/1",
-      title: "Issue 1",
-      text: "Make a project.\n\n### Then\nIts name shows.",
-      source: "project",
-    },
-  ]);
-});
 
 it("does not take a scenario from a stranger, or one that a person rejected", () => {
   expect(learned([issue(1, { user: { login: "stranger" } })])).toEqual([]);

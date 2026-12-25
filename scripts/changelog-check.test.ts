@@ -14,13 +14,18 @@ it("asks for an entry only for a change of what people use", () => {
 });
 
 /** The apps leave out a file that they cannot read, so a fault must show here. */
-it.each(readdirSync(FOLDER).filter((file) => file !== "README.md"))(
-  "%s has words for the person who uses Farstep",
-  (name) => {
+it("has words for the person who uses Farstep in each entry", () => {
+  const wrong = readdirSync(FOLDER).filter((name) => {
+    if (name === "README.md") return false;
+
     const change = entryOf(name, readFileSync(join(FOLDER, name), "utf8"))?.change;
 
-    expect(change).toBeDefined();
-    expect(change?.title.length).toBeLessThanOrEqual(80);
-    expect(`${change?.title} ${change?.text ?? ""}`).not.toMatch(/#\d|\bPR\b|`|\*\*/);
-  },
-);
+    return (
+      change === undefined ||
+      change.title.length > 80 ||
+      /#\d|\bPR\b|`|\*\*/.test(`${change.title} ${change.text ?? ""}`)
+    );
+  });
+
+  expect(wrong).toEqual([]);
+});

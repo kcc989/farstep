@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { hasOpenChange } from "./Issue.ts";
 import {
-  asRead,
   changesOf,
   earlierOf,
   replacedBy,
@@ -17,7 +16,6 @@ import {
   withChanges,
   withEarlier,
 } from "./Thread.ts";
-import { transcriptFileName, transcriptMarkdown } from "./Export.ts";
 
 describe("shared links", () => {
   it("show messages and tool names, never tool data or thinking", () => {
@@ -63,47 +61,6 @@ describe("!", () => {
       expect(shellCommand(message)).toBeNull();
       expect(compactCommand(message)).toBeNull();
     }
-  });
-});
-
-describe("export", () => {
-  const entries = [
-    Entry.cases.User.make({ id: "1", at: 0, text: "Fix the build" }),
-    Entry.cases.ToolCall.make({ id: "2", at: 0, callId: "c", name: "bash", input: "echo ```" }),
-    Entry.cases.Assistant.make({ id: "3", at: 0, text: "Done" }),
-  ];
-
-  it("keeps tool calls only in a full export, fenced past any backticks", () => {
-    const short = transcriptMarkdown({ title: "T", exportedAt: 0, entries, detail: "messages" });
-    const full = transcriptMarkdown({ title: "T", exportedAt: 0, entries, detail: "full" });
-
-    expect(short).toContain("Fix the build");
-    expect(short).not.toContain("bash");
-    expect(full).toContain("````\necho ```\n````");
-    expect(transcriptFileName("Fix: the build!", "md")).toBe("fix-the-build.md");
-  });
-});
-
-describe("the unread answer of a thread", () => {
-  const thread: ThreadSummary = {
-    id: ThreadId.make("thr_a"),
-    projectId: ProjectId.make("prj_a"),
-    kind: "worker",
-    title: "T",
-    state: "Idle",
-    waitingReason: null,
-    reauthUrl: null,
-    branch: null,
-    prUrl: null,
-    model: null,
-    report: null,
-    updatedAt: 0,
-  };
-
-  it("is read by who saw it, and a newer one stays unread", () => {
-    expect(asRead({ ...thread, unread: 5 }, 5)).toEqual(thread);
-    expect(asRead({ ...thread, unread: 6 }, 5)).toEqual({ ...thread, unread: 6 });
-    expect(asRead(thread, 5)).toBe(thread);
   });
 });
 

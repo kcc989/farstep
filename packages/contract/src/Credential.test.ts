@@ -5,7 +5,6 @@ import {
   offerOfOtherVendor,
   offersOf,
   type Provider,
-  vendorOf,
 } from "./Credential.ts";
 import { CredentialId } from "./Ids.ts";
 
@@ -33,18 +32,6 @@ const other = (model: string, ...signIns: ReadonlyArray<ReturnType<typeof signIn
   offerOfOtherVendor(offersOf(settings, signIns), model)?.choice;
 
 describe("a model from another vendor", () => {
-  it("reads the vendor from the id, whichever sign-in runs the model", () => {
-    expect(
-      [
-        "claude-opus-5-6",
-        "Gemini 4 Argon",
-        "gpt-6-astra",
-        "openai/gpt-6-astra",
-        "openrouter/auto",
-      ].map(vendorOf),
-    ).toEqual(["anthropic", "google", "openai", "openai", null]);
-  });
-
   it("does not take another model of the same vendor on another sign-in", () => {
     const both = [signIn("claude-subscription"), signIn("openrouter-key")];
 

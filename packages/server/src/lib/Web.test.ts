@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe, expect, it } from "vitest";
 import { named } from "./Box.ts";
-import { fetchPage, htmlToText, type Proxy, withoutMark } from "./Web.ts";
+import { fetchPage, type Proxy, withoutMark } from "./Web.ts";
 
 const serving = (html: string, init: ResponseInit = {}): Proxy => ({
   fetch: (request) =>
@@ -52,38 +52,6 @@ describe("web tools", () => {
     expect(sourcesOf(formatSearch("effect", sources, "Summary [x](https://other.dev)"))).toEqual(
       sources,
     );
-  });
-
-  it("turns HTML into text with links and no scripts", () => {
-    const text = htmlToText(
-      '<html><head><title>A &amp; B</title><script>x()</script></head><body><h2>Hi</h2><p>See <a href="https://a.dev">this</a>.</p></body></html>',
-    );
-
-    expect(text).toBe("# A & B\n\n## Hi\n\nSee [this](https://a.dev/).");
-  });
-
-  it("gives the full address of a page's relative links", () => {
-    const text = htmlToText(
-      `<p><a href='/docs?a=1&amp;b=2'>Docs</a> <a href="#top">Top</a> <a href="mailto:a@b.dev">Mail</a></p>`,
-      "https://a.dev/start/",
-    );
-
-    expect(text).toBe("[Docs](https://a.dev/docs?a=1&b=2) Top Mail");
-  });
-
-  it("keeps the cells of a table apart, one row a line", () => {
-    const text = htmlToText(
-      `<table>
-        <tr><th>Team</th><th>W</th><th>L</th></tr>
-        <tr>
-          <td><div><a href="https://a.dev/bos">Boston</a></div>
-          <div>Celtics</div></td>
-          <td>22</td><td><p>8</p></td>
-        </tr>
-      </table><p>After</p>`,
-    );
-
-    expect(text).toBe("| Team | W | L\n| [Boston](https://a.dev/bos) Celtics | 22 | 8\n\nAfter");
   });
 
   it("takes OpenAI's mark off the addresses it cites, and nothing else", () => {

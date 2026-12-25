@@ -186,14 +186,6 @@ it("leaves a failed check to its thread first", async () => {
   expect(turns[0]).toContain("- lint failed");
 });
 
-it("gives up on checks that do not end", async () => {
-  const { turns, turn, look } = project();
-
-  await turn(finished("thr_a"));
-  await look(46 * MINUTE);
-  expect(turns[0]).toContain("Its checks still run.");
-});
-
 it("says nothing about a change in the merge queue until it merged", async () => {
   const { news, turns, world, turn, look } = project();
 

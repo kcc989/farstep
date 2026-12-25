@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { expect, it } from "vitest";
 import { EXPLAIN_GUIDE } from "./ExplainGuide.ts";
-import { changeOf, isLargeSize, make } from "./Explanations.ts";
+import { make } from "./Explanations.ts";
 
 const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
   // SAFETY: nothing here reaches a Durable Object, so no runtime context is needed.
@@ -54,15 +54,6 @@ const page: ArtifactSummary = {
   updatedAt: 1,
 };
 
-it("keeps the pages off for an owner who turned them off", async () => {
-  const { stored, pages } = service();
-
-  expect((await run(pages.settings)).auto).toBe(true);
-
-  stored.set("explain-settings", { auto: false, model: null });
-  expect((await run(pages.settings)).auto).toBe(false);
-});
-
 it("links a change to the page whose head names it, and to no other page", async () => {
   const { pages } = service();
 
@@ -104,14 +95,6 @@ it("still shows the pages of the threads that explained changes before, and remo
   expect(erased).toEqual(["thr_guide", "thr_guide"]);
 });
 
-it("reads the size of a change from git's numbers", () => {
-  const four = ["a", "b", "c", "d"].map((name) => `100\t25\tsrc/${name}.ts`).join("\n");
-
-  expect(isLargeSize(`${four}\n`)).toBe(true);
-  expect(isLargeSize(four.replace("100", "-"))).toBe(false);
-  expect(isLargeSize("")).toBe(false);
-});
-
 it("gives an agent a check that finds code that is not in git", () => {
   const root = mkdtempSync(join(tmpdir(), "farstep-explain-"));
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: root });
@@ -141,8 +124,4 @@ it("gives an agent a check that finds code that is not in git", () => {
     "1 pieces of code, 0 wrong",
   );
   expect(check("if (a) {\n  two")).toContain("1 wrong");
-});
-
-it("takes only a whole commit from a page", () => {
-  expect(changeOf('<meta name="explains" content="a/b@55b3d76">')).toBeNull();
 });

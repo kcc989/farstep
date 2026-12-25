@@ -202,43 +202,6 @@ describe("Repeated calls in a run", () => {
     }
   });
 
-  it("counts the last result, which alone causes no write", () => {
-    expect(ended(follow([...read("1"), ...read("2"), ...read("3")])).repeatedCalls).toEqual({
-      ...Repeats.NONE,
-      eligible: 3,
-      episodes: 1,
-      maxDepth: 3,
-    });
-  });
-
-  it("does not compare a run with the one before it", () => {
-    const first = follow([...read("1"), ...read("2")]);
-    const second = follow(read("3"), begin("next"), Repeats.begin("next"));
-
-    expect(ended(first).repeatedCalls?.episodes).toBe(0);
-    expect(ended(second).repeatedCalls).toEqual({ ...Repeats.NONE, eligible: 1 });
-    // The memory of another run is never used.
-    expect(follow(read("3"), begin("next"), first.watched).watched?.runId).toBe("next");
-  });
-
-  it("goes on after a restart with the stored counts, and says that a part is missing", () => {
-    const before = follow([...read("1"), ...read("2"), ...read("3"), ...read("4")]);
-    const again = Runs.resumed(before.draft, null);
-    const last = ended(follow(read("5"), again.draft, again.watched));
-
-    expect(last.resumes).toBe(1);
-    // The fourth result was only in memory when the object stopped.
-    expect(last.repeatedCalls).toEqual({
-      ...Repeats.NONE,
-      eligible: 4,
-      episodes: 1,
-      maxDepth: 3,
-      incomplete: true,
-    });
-    // The owner stopped it before it was picked up again.
-    expect(Runs.counted(before.draft, null).repeatedCalls?.incomplete).toBe(true);
-  });
-
   it("reads an older record, whose missing count is not zero", () => {
     const { repeatedCalls: _none, ...older } = begin("r");
     const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Run));

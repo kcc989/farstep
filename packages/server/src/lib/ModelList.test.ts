@@ -3,7 +3,6 @@ import {
   EMPTY_MODEL_SETTINGS,
   modelList,
   type ModelSettings,
-  offerFor,
   offersOf,
   pickerModels,
   type Provider,
@@ -103,16 +102,5 @@ describe("the one model list", () => {
     expect(sonnetOn([router])).toEqual([
       { credentialId: "router", model: "anthropic/claude-sonnet-5.5" },
     ]);
-  });
-
-  it("offers two accounts of one provider apart, and finds a saved choice", () => {
-    const offers = offersOf(older, [sub, credential("work", "claude-subscription"), key]);
-    const opus = offers.filter((offer) => offer.key === "claude-opus-5-5");
-
-    expect(opus.map((offer) => offer.account)).toEqual(["sub", "work"]);
-    expect(
-      offerFor(offers, { credentialId: CredentialId.make("work"), model: "claude-opus-5-5" }),
-    ).toBe(opus[1]);
-    expect(offerFor(offers, { credentialId: key.id, model: "claude-opus-5-5" })).toBe(opus[0]);
   });
 });

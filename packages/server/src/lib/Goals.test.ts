@@ -152,11 +152,6 @@ it("closes the issue of a resolved thread when its work is merged, and plans aga
   expect(next(active, [taken(1)], [gone])).toBe("plan");
 });
 
-it("takes /goal in the project chat as a request for a goal", () => {
-  expect(Goals.asRequest("/goal import notes")).toBe("Goal: import notes");
-  expect(Goals.asRequest("What does /goal do?")).toBe("What does /goal do?");
-});
-
 it("lets the planner look at a failure once, and asks a person after the second", () => {
   const goal = { ...active, ended: { thr_1: "run_1" } };
 

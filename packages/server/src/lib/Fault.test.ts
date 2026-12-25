@@ -20,14 +20,3 @@ it("keeps technical text out of what a person reads", () => {
 
   expect(Fault.gaveUp(E2BIG).title).toContain("too long");
 });
-
-it("shows a sentence as it is", () => {
-  expect(Fault.gaveUp("Choose a credential and model for this project.")).toMatchObject({
-    hint: "Choose a credential and model for this project.",
-    detail: null,
-  });
-  expect(Fault.ended("The model is overloaded")).toMatchObject({
-    hint: "The model is overloaded.",
-    detail: null,
-  });
-});

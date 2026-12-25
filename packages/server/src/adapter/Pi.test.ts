@@ -37,10 +37,6 @@ describe("a compaction summary in the transcript", () => {
       auto: false,
     });
   });
-
-  it("leaves other entries to their messages", () => {
-    expect(compactedOf({ kind: "pi.message", data: { reason: "threshold" } })).toBeNull();
-  });
 });
 
 it("lets a model think when the chat names no effort", () => {

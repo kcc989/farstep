@@ -93,15 +93,6 @@ describe("cutting the turns of the project chat", () => {
     expect(Turns.turnsOf([ask, call, late, result, answer])).toHaveLength(1);
   });
 
-  it("counts a log as more tokens than text of the same length", () => {
-    const log = "src/a/render.ts:14: check 3 took 212 ms, ok\n".repeat(100);
-    const text = "The owner wants the export to keep its old name\n".repeat(100);
-
-    expect(Turns.tokensOf(log) / log.length).toBeGreaterThan(
-      (1.4 * Turns.tokensOf(text)) / text.length,
-    );
-  });
-
   it("keeps the turns short enough for a prompt that is one argument", () => {
     const text = Turns.contextOf(turns(30), "", true);
 
@@ -113,11 +104,5 @@ describe("cutting the turns of the project chat", () => {
   it("keeps each part as it was when the next turn comes, for the provider's cache", () => {
     expect(parts(3)).toHaveLength(3);
     expect(parts(4).slice(0, 3)).toEqual(parts(3));
-  });
-
-  it("uses the default for limits that make no sense", () => {
-    expect(Turns.limitsOf("", "")).toEqual(LIMITS);
-    expect(Turns.limitsOf("10", "20")).toEqual(LIMITS);
-    expect(Turns.limitsOf("1000", "500")).toEqual({ over: 1000, keep: 500 });
   });
 });

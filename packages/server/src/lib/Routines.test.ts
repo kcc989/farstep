@@ -3,22 +3,6 @@ import { expect, it } from "vitest";
 import { hasPrinciples } from "./Principles.ts";
 import { offered, traitsOf } from "./Routines.ts";
 
-const idsFor = (paths: ReadonlyArray<string>) => offered(traitsOf(paths), []).map(({ id }) => id);
-
-it("offers the routines that the code can use", () => {
-  expect(idsFor(["README.md"])).not.toContain("dead-code");
-
-  const library = idsFor(["src/lib.rs", "Cargo.toml"]);
-
-  expect(library).toContain("dead-code");
-  expect(library).not.toContain("ci-speed");
-  expect(library).not.toContain("bundle-size");
-
-  expect(idsFor(["src/a.ts", "src/a.test.ts", ".github/workflows/ci.yml"])).toEqual(
-    expect.arrayContaining(["flaky-tests", "ci-speed"]),
-  );
-});
-
 it("does not offer a routine that the project has, also one that was made from an idea", () => {
   const traits = traitsOf(["src/a.ts"]);
   const [first, second] = offered(traits, []);

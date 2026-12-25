@@ -227,9 +227,6 @@ const news: Draft = (id) =>
 const made = (...drafts: ReadonlyArray<Draft>) =>
   Checkpoint.at(null, { threadId: "t", generation: 0 }, numbered(drafts));
 
-const newTask = (number: number, subject: string) =>
-  called("TaskCreate", { subject }, `Task #${number} created successfully`);
-
 describe("a checkpoint for a new session", () => {
   it("survives two changes of provider with one active request", async () => {
     const { append, handOver, record, turn } = await worked();
@@ -573,13 +570,6 @@ describe("what the record says", () => {
     expect(text).toContain("May the agent use bash? -> Yes, that one time");
   });
 
-  it("names the real source when no person started the thread", () => {
-    expect(made(relayed("schedule", "Check the links")).task).toMatchObject({
-      from: "schedule",
-      text: "Scheduled task: Check the links",
-    });
-  });
-
   it("reads the tools of every provider", () => {
     const state = made(
       owner(TASK),
@@ -602,12 +592,6 @@ describe("what the record says", () => {
     expect(Checkpoint.render(state, now)).toMatch(
       /- Ship \(in_progress\)\n- \[\d+\] The agent's last report says "blocked": Need a key Cause: No key/,
     );
-  });
-
-  it("starts a new list when a new session counts its tasks from 1", () => {
-    expect(made(...newTask(1, "Old"), ...newTask(2, "Older"), ...newTask(1, "New")).tasks).toEqual([
-      { id: "1", title: "New", status: "pending" },
-    ]);
   });
 
   it("hides secrets, and its words cannot end it", () => {

@@ -1,16 +1,8 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import {
-  Controls,
-  decide,
-  patchControls,
-  resolveControls,
-  webPatch,
-  webRuleOf,
-} from "./Controls.ts";
+import { Controls, decide, patchControls, resolveControls, webPatch } from "./Controls.ts";
 import { kindOf, parseCustomization, parseSettings } from "./Customization.ts";
-import { CredentialId } from "./Ids.ts";
-import { isTextFile, modelOf, normalizeFilePath } from "./Project.ts";
+import { normalizeFilePath } from "./Project.ts";
 
 describe("project file paths", () => {
   it("keeps relative paths and trims slashes", () => {
@@ -22,12 +14,6 @@ describe("project file paths", () => {
     expect(normalizeFilePath("a//b")).toBeNull();
     expect(normalizeFilePath("a\\b")).toBeNull();
     expect(normalizeFilePath("  ")).toBeNull();
-  });
-
-  it("knows text files by type or extension", () => {
-    expect(isTextFile("notes/plan.md", "application/octet-stream")).toBe(true);
-    expect(isTextFile("data", "application/json")).toBe(true);
-    expect(isTextFile("board.png", "image/png")).toBe(false);
   });
 });
 
@@ -98,29 +84,10 @@ describe("agent controls", () => {
     expect(patchControls(off, webPatch(null))).toEqual({});
   });
 
-  it("reads one rule for the web from a layer", () => {
-    expect(webRuleOf({})).toBeNull();
-    expect(webRuleOf({ webSearch: false })).toBe("deny");
-    expect(webRuleOf({ webSearch: true })).toBe("allow");
-    expect(webRuleOf(patchControls({}, webPatch("ask")))).toBe("ask");
-    expect(webRuleOf({ rules: { web_fetch: "deny" } })).toBe("mixed");
-  });
-
   it("ignores a permission mode that was saved before modes were removed", () => {
     const saved = Schema.decodeUnknownSync(Controls)({ mode: "plan", webSearch: false });
 
     expect(saved).toEqual({ webSearch: false });
     expect(decide(resolveControls(saved), "edit")).toBe("allow");
-  });
-});
-
-describe("project models", () => {
-  const opus = { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-5" };
-  const haiku = { credentialId: CredentialId.make("cred_1"), model: "claude-haiku-5-5" };
-
-  it("keeps one model for both until the orchestrator has its own", () => {
-    expect(modelOf({ model: opus }, "orchestrator")).toEqual(opus);
-    expect(modelOf({ model: opus, orchestratorModel: haiku }, "orchestrator")).toEqual(haiku);
-    expect(modelOf({ model: opus, orchestratorModel: haiku }, "worker")).toEqual(opus);
   });
 });

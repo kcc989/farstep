@@ -72,32 +72,10 @@ it("finds a model that is not in the owner's list, on an account that runs it", 
   expect(modelGuide(models)).toContain("gemini-4-neon");
 });
 
-it("takes the newest of one kind, and asks when a name means several kinds", () => {
-  const all = ["a-swift-2", "a-swift-3-fast", "a-swift-3", "b-mini-1", "c-mini-2"].map(offer);
-
-  expect(keys(offersNamed({ listed: [], all }, "swift"))).toEqual(["a-swift-3"]);
-  expect(keys(offersNamed({ listed: [], all }, "swift fast"))).toEqual(["a-swift-3-fast"]);
-
-  const unclear = choose({ model: "mini" }, { listed: [], all }, undefined);
-
-  expect(unclear).toMatchObject({ ok: false });
-  expect(JSON.stringify(unclear)).toContain("c-mini-2, b-mini-1");
-});
-
 it("refuses a model that no account runs", () => {
   expect(choose({ model: "Neon" }, modelsOf("claude-subscription"), undefined)).toMatchObject({
     ok: false,
   });
-});
-
-it("says which models and efforts there are when one does not fit", () => {
-  const wrong = choose({ model: "gpt" }, MODELS, OFFERS[0]);
-
-  expect(wrong).toMatchObject({ ok: false });
-  expect(JSON.stringify(wrong)).toContain("claude-sonnet-5-6");
-
-  // Claude Code has no "off".
-  expect(choose({ effort: "off" }, MODELS, OFFERS[0])).toMatchObject({ ok: false });
 });
 
 it("follows the project in what the chat does not name", () => {

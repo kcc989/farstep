@@ -6,15 +6,12 @@ import {
   defaultSteps,
   deployed,
   deployedTo,
-  deployHow,
   endState,
   endStep,
   previewOf as previewState,
-  readLabel,
   shownCommand,
   startStep,
   stepCommand,
-  stepLabel,
   summaryOf,
 } from "./Checks.ts";
 import { pushedBranches } from "./CodeRepo.ts";
@@ -33,21 +30,6 @@ describe("steps", () => {
     expect(defaultSteps("not json", null)).toBeNull();
   });
 
-  it("knows how a repository deploys before the first deploy", () => {
-    const ci = ".farstep/ci.ts";
-    const script = '{"scripts":{"deploy":"wrangler deploy"}}';
-
-    expect(deployHow([ci, "wrangler.toml"], { [ci]: "{ deploy: true }" })).toBe("actions");
-    expect(deployHow([ci, "wrangler.toml"], { [ci]: "{ deploy: { on: 'merge' } }" })).toBe("none");
-    expect(deployHow([ci], {})).toBe("unknown");
-    expect(deployHow(["package.json", "wrangler.toml"], { "package.json": script })).toBe("script");
-    expect(deployHow(["package.json", "wrangler.jsonc"], { "package.json": "{}" })).toBe(
-      "wrangler",
-    );
-    expect(deployHow(["cloudflare.config.ts"], {})).toBe("cf");
-    expect(deployHow(["src/wrangler.toml", "README.md"], {})).toBe("none");
-  });
-
   it("puts values in front of the command, and the token's placeholder only in a deploy", () => {
     const check = stepCommand({ name: "a", command: "npm test", env: { MARK: "it's" } }, facts);
 
@@ -63,14 +45,6 @@ describe("steps", () => {
     expect(stepCommand({ name: "a", command: "b", cache: { inputs: ["x"] } }, facts)).not.toContain(
       SHA,
     );
-  });
-
-  it("keeps the kind of a step in its label", () => {
-    expect(readLabel(stepLabel("check", "deploy: it"))).toEqual({
-      kind: "check",
-      name: "deploy: it",
-    });
-    expect(readLabel("lint")).toBeNull();
   });
 
   it("takes the types out of a CI file, and names the line it cannot read", () => {

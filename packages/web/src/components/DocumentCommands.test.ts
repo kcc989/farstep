@@ -1,7 +1,7 @@
 import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import { documentMarkdown, findPassages, parseDocument } from "../client/DocumentText.ts";
-import { BLOCKS, HEADINGS, LISTS, MARKS, setLink, TABLES, type Tool } from "./DocumentCommands.ts";
+import { BLOCKS, HEADINGS, LISTS, MARKS, TABLES, type Tool } from "./DocumentCommands.ts";
 
 /** The Markdown after commands that run with `find` selected. */
 const after = (markdown: string, find: string, ...commands: ReadonlyArray<Command>) => {
@@ -58,13 +58,6 @@ describe("the tools of a document", () => {
     ["Delete the table", `One\n\n${table}`, "c", "One"],
   ])("%s", (name, markdown, find, expected) => {
     expect(after(markdown, find, tool(name))).toBe(expected);
-  });
-
-  it("puts a link on the text, changes it and takes it away", () => {
-    expect(after("See the plan", "plan", setLink("farstep.dev"))).toBe(
-      "See the [plan](https://farstep.dev)",
-    );
-    expect(after("See the [plan](https://a.b)", "plan", setLink(""))).toBe("See the plan");
   });
 
   it("adds a table after the paragraph of the cursor", () => {

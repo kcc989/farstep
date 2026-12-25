@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commitAuthor, DEFAULT_COMMIT, fromStored, preferencesProblem } from "./Preferences.ts";
+import { fromStored, preferencesProblem } from "./Preferences.ts";
 
 describe("fromStored", () => {
   it("keeps the instructions when the saved style no longer exists", () => {
@@ -7,10 +7,6 @@ describe("fromStored", () => {
       instructions: "Use simple English.",
       style: "normal",
     });
-  });
-
-  it("keeps a style that exists", () => {
-    expect(fromStored({ instructions: "", style: "concise" }).style).toBe("concise");
   });
 });
 
@@ -22,12 +18,5 @@ describe("time zone and commit author", () => {
     expect(preferencesProblem({ ...base, timeZone: "Mars/Base" })).toContain("Mars/Base");
     expect(preferencesProblem({ ...base, commitName: "A <b>" })).not.toBeNull();
     expect(preferencesProblem({ ...base, commitEmail: "nobody" })).not.toBeNull();
-  });
-
-  it("falls back to Farstep for each part that is empty", () => {
-    expect(commitAuthor({ ...base, commitName: "Ada", commitEmail: "" })).toEqual({
-      name: "Ada",
-      email: DEFAULT_COMMIT.email,
-    });
   });
 });

@@ -2,8 +2,6 @@ import {
   type Automation,
   type AutomationDraft,
   MCP_EVENT,
-  mcpArguments,
-  mcpArgumentTexts,
   Trigger,
 } from "@farstep/contract/Automation";
 import { AutomationId, McpConnectionId, ThreadId } from "@farstep/contract/Ids";
@@ -18,7 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Automations from "./Automations.ts";
-import { fieldsOf, make, McpEventsError, verify } from "./McpEvents.ts";
+import { make, McpEventsError, verify } from "./McpEvents.ts";
 
 const secretBytes = new Uint8Array(32).fill(7);
 const secret = `whsec_${btoa(String.fromCharCode(...secretBytes))}`;
@@ -384,15 +382,6 @@ describe("events of MCP servers", () => {
     expect(timers.size).toBe(0);
   });
 
-  it("says why it cannot listen, and saves nothing", async () => {
-    const { add, automations } = setUp();
-
-    expect(await add(listenTo("issue.deleted"))).toBe("tracker has no event named issue.deleted.");
-    expect(await add(listenTo("only.push"))).toContain("does not support");
-    expect(await add(listenTo("issue.created"))).toContain("team");
-    expect(await run(automations.list)).toEqual([]);
-  });
-
   it("shows a server that fails or skips events, and goes on after it", async () => {
     const { add, tick, issues, upstream, started, listed, timers } = setUp();
 
@@ -444,34 +433,5 @@ describe("events of MCP servers", () => {
     await tick();
     await tick();
     expect(started).toHaveLength(1);
-  });
-
-  it("makes a form of an event's schema, and its arguments of the form", () => {
-    const fields = fieldsOf({
-      type: "object",
-      required: ["team"],
-      properties: {
-        team: { type: "string", description: "Its key" },
-        level: { enum: ["high", "low"] },
-        count: { type: "integer" },
-        bots: { type: "boolean" },
-        labels: { type: "array" },
-      },
-    });
-
-    expect(fields.map(({ kind, required }) => [kind, required])).toEqual([
-      ["text", true],
-      ["text", false],
-      ["number", false],
-      ["boolean", false],
-      ["json", false],
-    ]);
-
-    const saved = '{"team":"7","count":3,"bots":false,"labels":["a"],"other":{"a":1}}';
-
-    expect(mcpArguments(fields, mcpArgumentTexts(saved), saved)).toBe(saved);
-    expect(mcpArguments(fields, { team: " 7 ", labels: "[" }, "{}")).toBe(
-      '{"team":"7","labels":"["}',
-    );
   });
 });

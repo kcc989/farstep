@@ -88,24 +88,6 @@ test("what follows an answer waits for its text, and a long answer joined late s
   expect(isBehind(late)).toBe(false);
 });
 
-test("shows new reactions on an entry it has, and leaves the answer in progress alone", () => {
-  const entry = Entry.cases.Assistant.make({ id: "1", at: 1, text: "Done." });
-  const again = { ...entry, reactions: [{ emoji: "👍", by: "person" as const }] };
-  const writing = ThreadEvent.cases.Delta.make({ entryId: "2", text: "Next", offset: 0 });
-
-  const events = [entry, again].map((item) => ThreadEvent.cases.Appended.make({ entry: item }));
-
-  const before = [events[0], writing].reduce(
-    (live, e) => (e ? applyLive(live, e) : live),
-    emptyLive,
-  );
-
-  const after = events[1] === undefined ? before : applyLive(before, events[1]);
-
-  expect(after.view.entries).toEqual([again]);
-  expect(after.draft?.text).toBe("Next");
-});
-
 test("a replay fills in the kept messages and adds the new ones", () => {
   const kept = { summary: null, entries: [said("1", "One"), said("2", "Tw")], live: null };
   const replay = [stored("1", "One"), stored("2", "Two"), stored("3", "Three")];

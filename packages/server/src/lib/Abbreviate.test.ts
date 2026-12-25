@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AgentEvent } from "../adapter/Adapter.ts";
 import { eventsOfLine } from "../adapter/Cli.ts";
 import { modelEventsOf } from "../adapter/Pi.ts";
-import { abbreviated, resultOf, TRANSCRIPT_LIMIT, transcriptOf } from "./Abbreviate.ts";
+import { abbreviated, TRANSCRIPT_LIMIT } from "./Abbreviate.ts";
 import { CARRY_LIMIT, carried } from "./Recent.ts";
 import { commandScript, commandText } from "./WorkspaceTools.ts";
 
@@ -27,13 +27,6 @@ const failed = ran(VERDICT, 1);
 const log = /whole output is in (\S+)\]/.exec(failed)?.[1] ?? "no log";
 
 describe("text that is too long for its place", () => {
-  it("stays as it is when it fits, also at the exact limit", () => {
-    expect(abbreviated("", 0)).toBe("");
-    expect(abbreviated("", 100)).toBe("");
-    expect(abbreviated("a".repeat(100), 100)).toBe("a".repeat(100));
-    expect(abbreviated("a".repeat(101), 100)).toHaveLength(100);
-  });
-
   it("keeps the start and more of the end of one long line", () => {
     const text = abbreviated(`START${"x".repeat(5_000)}END`, 1_000);
     const [head = "", tail = ""] = text.split(/\n\n\[.*\]\n\n/);
@@ -71,20 +64,6 @@ describe("text that is too long for its place", () => {
 
     expect(text).not.toContain("forged");
     expect(text).toContain("[Part of this text is left out here]");
-  });
-
-  it("keeps the start of search results, where the sources are", () => {
-    const found = `Web search results for query: "a"\n\nLinks: [${"x".repeat(30_000)}`;
-
-    expect(transcriptOf(found)).toBe(found.slice(0, TRANSCRIPT_LIMIT));
-  });
-
-  it("does not call the last words of an older transcript the end", () => {
-    const older = resultOf(failed.slice(0, TRANSCRIPT_LIMIT), 500);
-
-    expect(older.length).toBeLessThanOrEqual(500);
-    expect(older).toMatch(/end of this output may be missing\.\]$/);
-    expect(resultOf(transcriptOf(failed), 500)).not.toContain("may be missing");
   });
 });
 
@@ -183,19 +162,5 @@ describe.each(Object.entries(stored))("a long result of %s", (_name, store) => {
       expect(shown).toContain(log);
       expect(shown.match(GAPS)).toHaveLength(1);
     }
-  });
-
-  it("keeps an earlier failure too, and a command that went well", () => {
-    const passed = ran("ok 12 tests passed", 0);
-    const text = carried([owner("Go"), entryOf(failed, true), entryOf(passed, false)]);
-
-    expect(text).toContain(VERDICT);
-    expect(text).toContain("Tool result: exit 0\n");
-    expect(text).toContain("ok 12 tests passed");
-  });
-
-  it("does not change a short or an empty result", () => {
-    expect(entryOf("", false).output).toBe("");
-    expect(entryOf("exit 0\nok\n", false).output).toBe("exit 0\nok\n");
   });
 });

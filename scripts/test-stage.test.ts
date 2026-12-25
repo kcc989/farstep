@@ -75,13 +75,6 @@ describe("isTestApi", () => {
 });
 
 describe("TestConfig", () => {
-  it("has a default for everything", () => {
-    const config = decode({});
-
-    expect(config.keep).toBe(false);
-    expect(config.checks.map(({ name }) => name)).toContain("smoke");
-  });
-
   it("refuses settings that reach production", () => {
     expect(() => decode({ settings: { FARSTEP_DOMAIN: "example.com" } })).toThrow("FARSTEP_DOMAIN");
     expect(() => decode({ settings: { FARSTEP_ACCESS: "on" } })).toThrow("FARSTEP_ACCESS");

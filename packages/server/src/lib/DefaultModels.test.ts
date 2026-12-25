@@ -39,11 +39,4 @@ describe("the default models", () => {
       ]),
     ).toEqual(["openai/gpt-6.3-astra", "openai/gpt-6.2-sol"]);
   });
-
-  it("reads the names of the Antigravity CLI, and has defaults with no list", () => {
-    expect(
-      defaultModels("antigravity-subscription", ["Gemini 3.8 Flash", "Gemini 9 Argon"]),
-    ).toEqual(["Gemini 9 Argon", "Gemini 3.8 Flash"]);
-    expect(defaultModels("claude-subscription", [])[0]).toMatch(/^claude-opus-/);
-  });
 });

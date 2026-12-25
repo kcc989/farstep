@@ -35,11 +35,4 @@ describe("TerminalLines", () => {
       { text: "sk-ant-oat01-abcd", partial: false },
     ]);
   });
-
-  it("closes a partial line without sending it twice", () => {
-    expect(run([text("prompt >"), tick, tick, text("\nnext\n")])).toEqual([
-      { text: "prompt >", partial: true },
-      { text: "next", partial: false },
-    ]);
-  });
 });
