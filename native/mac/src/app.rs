@@ -519,8 +519,9 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
-    /// The thread whose diff opens as soon as the thread is here.
-    pub changes_of: Option<String>,
+    /// The thread whose diff opens as soon as the thread is here, and of which repository when it
+    /// changed several (None: its first open change).
+    pub changes_of: Option<(String, Option<String>)>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
     /// The buttons that ask for a page that explains a change.

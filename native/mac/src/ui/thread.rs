@@ -521,9 +521,11 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
     let diff = crate::review::can_open(thread).then(|| {
         let tab = tab("changes".into(), "Changes", icon(&icons::PULL_REQUEST, 15.0, ink(changes)), changes);
         let (project_id, id) = (thread.project_id.clone(), thread.id.clone());
+        // From a reviewer's tab: the change that it reads.
+        let read = crate::reviews::read_by(&s.data.reviews, &shown).map(|review| review.repository.clone());
         tab.help("Read the diff and comment on lines").on_press(move |s: &mut State| {
             if !home {
-                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone());
+                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), read.clone());
             } else if !changes {
                 on_side(s, right, crate::review::toggle);
             }

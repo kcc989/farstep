@@ -51,6 +51,7 @@ import {
   type Reaction,
   WaitingMessage,
   autoFixes,
+  sameRepo,
   takesMessages,
 } from "@farstep/contract/Thread";
 import {
@@ -192,7 +193,7 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute, CHANGES_HASH } from "../routes.ts";
+import { AppRoute, changesHash, changesIn } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
@@ -280,7 +281,11 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   PickedStarter: { text: Schema.String },
   OpenedContext: {},
   /** A thread of this project, opened in the panel beside its chat. */
-  OpenedThread: { threadId: Schema.String, changes: Schema.optionalKey(Schema.Boolean) },
+  OpenedThread: {
+    threadId: Schema.String,
+    changes: Schema.optionalKey(Schema.Boolean),
+    repository: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  },
   /** The person deleted a thread in the Threads panel. */
   DeletedOther: { threadId: Schema.String },
   ToggledAside: {},
@@ -1373,16 +1378,31 @@ const originalOf = (
   return threads.find(({ id }) => id === review?.threadId) ?? null;
 };
 
-/** A link to a thread that opens where this one is, also beside another chat. */
-const threadHere = (h: H, thread: ThreadSummary, beside: boolean, changes = false) =>
+/**
+ * A link to a thread that opens where this one is, also beside another chat. `changes`: with its
+ * diff open, of this repository when the thread changed several.
+ */
+const threadHere = (
+  h: H,
+  thread: ThreadSummary,
+  beside: boolean,
+  changes: { readonly repository: string | null } | null = null,
+) =>
   h.a
     .attr(
       "href",
-      `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes ? CHANGES_HASH : ""}`,
+      `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes.repository)}`,
     )
     .on(
       "click",
-      staysBeside(beside, ThreadPageMessage.OpenedThread({ threadId: thread.id, changes })),
+      staysBeside(
+        beside,
+        ThreadPageMessage.OpenedThread({
+          threadId: thread.id,
+          changes: changes !== null,
+          repository: changes?.repository ?? null,
+        }),
+      ),
       { preventDefault: true },
     );
 
@@ -1550,7 +1570,15 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
 const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
   const home = shown === thread.id;
   const several = new Set(reviews.map(({ repository }) => repository)).size > 1;
-  const hasChanges = changesOf(thread).length > 0 || thread.branch !== null;
+  const changes = changesOf(thread);
+  const hasChanges = changes.length > 0 || thread.branch !== null;
+  const read = reviews.find(({ reviewerId }) => reviewerId === shown)?.repository;
+
+  /** From a reviewer's tab: the change that it reads. A thread with one change does not name it. */
+  const repository =
+    read === undefined || changes.length < 2
+      ? null
+      : (changes.find((change) => sameRepo(change.repository, read))?.repository ?? null);
 
   /** The chat of the thread, or of one of its reviewers. */
   const chat = (id: ThreadId) => ({
@@ -1575,7 +1603,7 @@ const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
               ? h.button
                   .attr("type", "button")
                   .on("click", ThreadPageMessage.OpenedReview({ repository: null }))
-              : threadHere(h, thread, beside, true),
+              : threadHere(h, thread, beside, { repository }),
           },
         ]
       : []),
@@ -2458,14 +2486,11 @@ const changeCard = (
                 ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
               )
               .children("Review changes")
-          : // `changesOf` makes new objects on each call, so the names are compared.
-            change.repository === mainChangeOf(changes)?.repository
-            ? // The comments go to the thread that made the change, so its chat is beside them.
-              threadHere(h, summary, at.beside, true)
-                .class("button")
-                .attr("title", "Read the diff and comment on lines")
-                .children("Review changes")
-            : null,
+          : // The comments go to the thread that made the change, so its chat is beside them.
+            threadHere(h, summary, at.beside, { repository: alone ? null : change.repository })
+              .class("button")
+              .attr("title", "Read the diff and comment on lines")
+              .children("Review changes"),
       ),
       url === null
         ? own.length === 0
@@ -3908,6 +3933,8 @@ const ThreadPageEvents = UiSchema.TaggedEnum({
     threadId: Schema.String,
     /** Its changes open with it. */
     changes: Schema.Boolean,
+    /** Of a thread that changed several repositories: the one whose changes open. */
+    repository: Schema.NullOr(Schema.String),
   },
   /** This thread is no more: it cannot stay beside the page. */
   Deleted: { threadId: Schema.String },
@@ -3924,6 +3951,8 @@ export const ThreadPageNoDeps = Html.component({
     beside: Schema.optional(Schema.Boolean),
     /** Its changes are open from the start. */
     changes: Schema.optional(Schema.Boolean),
+    /** Of a thread that changed several repositories: the one whose changes are open. */
+    repository: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   model: Schema.Struct({
     draft: Schema.String,
@@ -4119,8 +4148,12 @@ export const ThreadPageNoDeps = Html.component({
     menu: null,
     copied: null,
     artifact: null,
-    review: props.changes ?? (props.beside !== true && globalThis.location.hash === CHANGES_HASH),
-    reviewOf: null,
+    review:
+      props.changes ?? (props.beside !== true && changesIn(globalThis.location.hash) !== null),
+    reviewOf:
+      props.beside === true
+        ? (props.repository ?? null)
+        : (changesIn(globalThis.location.hash)?.repository ?? null),
     browser: false,
     share: false,
     change: false,
@@ -4453,10 +4486,10 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
-    OpenedThread: ($, { threadId, changes = false }) =>
+    OpenedThread: ($, { threadId, changes = false, repository = null }) =>
       // The thread takes the panel's place, beside the chat.
       $.evolve({ panelFull: false }).emit(
-        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId, changes }),
+        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId, changes, repository }),
       ),
     DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),

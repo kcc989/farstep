@@ -3996,6 +3996,18 @@ let devReviews: ReadonlyArray<Review> = [
     startedAt: Date.now(),
     endedAt: null,
   }),
+  // One reviewer for each repository that the thread changed.
+  devReview("thr_two", {
+    reviewerId: ThreadId.make("thr_two_service"),
+    summary: "The old endpoint still answers, so older apps go on.",
+  }),
+  devReview("thr_two", {
+    id: "thr_two:code-review:field-notes",
+    reviewerId: ThreadId.make("thr_two_app"),
+    repository: "field-notes",
+    head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    summary: "The app uses the new endpoint everywhere.",
+  }),
 ];
 
 for (const review of devReviews) {

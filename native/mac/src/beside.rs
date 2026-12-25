@@ -125,12 +125,13 @@ pub fn step(s: &mut State, right: bool, project_id: String, thread_id: String) {
     }
 }
 
-/// `step`, with the thread's changes open beside its chat.
-pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id: String) {
+/// `step`, with the thread's changes open beside its chat: those to `repository`, when it changed
+/// several.
+pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id: String, repository: Option<String>) {
     step(s, right, project_id, thread_id.clone());
     let right = right && s.beside.is_some();
     on_side(s, right, |s| {
-        s.changes_of = Some(thread_id);
+        s.changes_of = Some((thread_id, repository));
         crate::review::open_asked(s);
     });
 }
@@ -148,7 +149,7 @@ pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: Str
 pub fn open_changes(s: &mut State, room: bool, project_id: String, thread_id: String) {
     open_thread(s, room, project_id, thread_id.clone());
     on_side(s, room, |s| {
-        s.changes_of = Some(thread_id);
+        s.changes_of = Some((thread_id, None));
         crate::review::open_asked(s);
     });
 }

@@ -514,21 +514,20 @@ pub fn openers(s: &State, p: &Palette, thread: &crate::generated::contract::Thre
     if !review::can_open(thread) {
         return Vec::new();
     }
-    // Beside a reviewer's chat: the comments go to the thread that made the change, so its chat
-    // comes with them.
-    if crate::app::thread_on_show(s).as_ref() != Some(&thread.id) {
-        let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
-        let open = button(p, "Review changes", false, 36.0).key("review-open").grow(1.0);
-        return vec![open.help("Read the diff and comment on lines").on_press(move |s: &mut State| {
-            crate::beside::step_to_changes(s, right, project_id.clone(), id.clone());
-        })];
-    }
+    let home = crate::app::thread_on_show(s).as_ref() == Some(&thread.id);
     let opener = |text: &str, key: String, repository: Option<String>| {
-        button(p, text, false, 36.0)
-            .key(key)
-            .grow(1.0)
-            .help("Read the diff and comment on lines")
-            .on_press(move |s: &mut State| review::open(s, repository.clone()))
+        let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
+        button(p, text, false, 36.0).key(key).grow(1.0).help("Read the diff and comment on lines").on_press(
+            move |s: &mut State| {
+                if home {
+                    review::open(s, repository.clone());
+                } else {
+                    // Beside a reviewer's chat: the comments go to the thread that made the change,
+                    // so its chat comes with them.
+                    crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), repository.clone());
+                }
+            },
+        )
     };
     let many = review::repositories(thread);
     if many.is_empty() {

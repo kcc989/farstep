@@ -79,8 +79,9 @@ Its chat is a tab of the thread that made the change. A thread has one navigatio
 web app, `tabs` in `ui/thread.rs`): Chat, Changes, one tab for each reviewer, and the page or the
 browser while it is open. The bar above it, its menu and the panel beside it are of the thread on
 every tab; a tab changes only what is between them. Beside another chat, all tabs open on the same
-side. A new part of a thread gets a tab there. To find the thread of a reviewer, the apps ask
-`ListReviews` with the reviewer's id.
+side. A new part of a thread gets a tab there. When the thread changed several repositories, each card
+opens its own diff on every tab, and Changes on a reviewer's tab opens the change that it read. To
+find the thread of a reviewer, the apps ask `ListReviews` with the reviewer's id.
 
 The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
