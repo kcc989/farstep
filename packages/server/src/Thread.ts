@@ -198,6 +198,7 @@ import * as Replies from "./lib/Replies.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
+import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
@@ -249,6 +250,9 @@ interface LandHooks {
 
 /** The report that the agent gave in the running turn. */
 const REPORTED = "reported";
+
+/** The turn in which the agent heard that its context is full. */
+const FULL_TOLD = "full:told";
 
 /** The agent was asked for the page that explains its large change. That happens once. */
 const EXPLAIN_ASKED = "explain:asked";
@@ -3464,6 +3468,63 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
 
+      /** Asks a worker for its report when its context is full, once in a turn. */
+      const tellFull = (session: AgentSession, turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { summary } = current;
+
+          if (
+            session.join === undefined ||
+            summary.kind !== "worker" ||
+            !Handover.isFull(summary.context, choiceOf(current)?.model ?? "") ||
+            (yield* state.storage.get<string>(FULL_TOLD).pipe(Effect.orDie)) === turn.requestId
+          )
+            return;
+
+          const taken = yield* session.join({
+            text: Handover.ASK,
+            requestId: `full:${turn.requestId}`,
+            attachments: [],
+          });
+
+          if (!taken) return;
+
+          yield* kv.remove(REPORTED);
+          yield* state.storage.put(FULL_TOLD, turn.requestId).pipe(Effect.orDie);
+        }).pipe(Semaphore.withPermit(offering));
+
+      const relatedMemory = (goal: string) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          return (
+            (yield* upcallAsk(summary.projectId, UpcallBody.cases.Related.make({ goal }))) ?? ""
+          );
+        });
+
+      /** The next turn of this worker starts a new session, from its goal and its last report. */
+      const handOver = (
+        report: WorkerReport | null,
+        left: string,
+        next: ReadonlyArray<Queued> = [],
+      ) =>
+        Effect.gen(function* () {
+          const goal = Handover.goalOf(yield* entriesBetween(0, 50));
+          const memory = yield* relatedMemory(goal);
+          const { context: _full, ...summary } = (yield* meta).summary;
+          const current = withoutSession(yield* meta);
+
+          yield* saveMeta({
+            ...current,
+            summary,
+            queue: [...next, ...current.queue],
+            generation: (current.generation ?? 0) + 1,
+            carry: Handover.carryOf({ goal, memory, report, left }),
+          });
+          yield* noted(Handover.NOTICE);
+        });
+
       /** What System One decides here, as the person whose project this is set it. */
       const fastDecisions = (current: Meta) => {
         const off = { routes: false, results: false };
@@ -4073,7 +4134,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if (AgentEvent.guards.ToolCall(event) && event.name !== REACT_CALL) worked = true;
 
               if (AgentEvent.guards.ToolResult(event))
-                return Effect.andThen(record(event), joinWaiting(session, turn));
+                return record(event).pipe(
+                  Effect.andThen(joinWaiting(session, turn)),
+                  Effect.andThen(tellFull(session, turn)),
+                );
 
               if (!AgentEvent.guards.TurnEnded(event)) return record(event);
 
@@ -4148,6 +4212,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The same for work that the turn of a message has in it.
           if (compacting || (silent && (reacted || follow) && !worked && turn.attempt === 0)) {
             return yield* settleBack(current.summary.report, changesOf(current.summary));
+          }
+
+          const handed = yield* reportedIn((yield* meta).turn ?? turn);
+          const left = handed?.left?.trim() ?? "";
+
+          if (
+            handed !== null &&
+            left !== "" &&
+            !failed &&
+            (yield* state.storage.get<string>(FULL_TOLD).pipe(Effect.orDie)) === turn.requestId
+          ) {
+            const { changes, problems } = yield* ship(current, null, null);
+
+            yield* Effect.forEach(problems, noted, { discard: true });
+            yield* setChanges(changes);
+
+            if (!(yield* stands(turn))) return;
+
+            return yield* handOver(Report.reportOf(handed, ""), left, [
+              {
+                requestId: `full:next:${crypto.randomUUID()}`,
+                source: "tool-result",
+                text: Handover.GO_ON,
+              },
+            ]);
           }
 
           // The result of the thread that it waits for starts its next turn. Until then the work
@@ -4453,6 +4542,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
+          } else if (
+            current.summary.kind === "worker" &&
+            !next.text.startsWith("/") &&
+            (current.carry ?? "") === "" &&
+            current.copies !== true &&
+            Handover.isFull(current.summary.context, choiceOf(current)?.model ?? "")
+          ) {
+            yield* handOver(current.summary.report, "");
+
+            return true;
           } else {
             let knows = true;
 
@@ -4514,6 +4613,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 };
               }
             }
+
+            if (
+              current.summary.kind === "worker" &&
+              current.sessionKey === null &&
+              current.sessionId === null &&
+              turn.prefix === undefined
+            )
+              turn = { ...turn, prefix: yield* relatedMemory(next.text) };
 
             if (next.again?.began === true)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Fault.AGAIN}` };

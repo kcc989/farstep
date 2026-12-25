@@ -2,7 +2,9 @@
 
 A worker's thread gets a new provider session after a change to another kind of account, a fork, or a
 restart from a clean disk, and after a rewind that cannot go on in a copy of the session
-([below](#a-rewind)). The conversation goes with it as text (`lib/Recent.ts`). The
+([below](#a-rewind)). The conversation goes with it as text (`lib/Recent.ts`). A thread whose context is
+full gets one too, with its goal and last report in place of the conversation
+([architecture.md](architecture.md), "A full thread"). The
 checkpoint goes ahead of that text and says what the words do not: which checks ran and whether they
 still count, what the workspace is now, what is left on the task list, which files the agent edited,
 and what people answered on question and approval cards. When the conversation is too long and is cut,

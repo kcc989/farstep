@@ -21,7 +21,7 @@ import { ThreadId } from "@farstep/contract/Ids";
 
 /** A call that started or continued a thread. */
 export interface Handoff {
-  readonly tool: "thread_start" | "thread_message";
+  readonly tool: "start_thread" | "message_thread";
   readonly to: string | null;
   readonly title: string;
   /** The owner's message, which each thread gets whole. Empty when no person wrote it. */
@@ -222,7 +222,7 @@ export const answer = (
       : said(reply, handoff);
   };
 
-  if (name === "thread_start") {
+  if (name === "start_thread") {
     const title = text("title");
 
     if (title === "") return failed("Give a title.");
@@ -237,7 +237,7 @@ export const answer = (
     );
   }
 
-  if (name === "thread_message") {
+  if (name === "message_thread") {
     const to = text("to");
 
     if (to === "") return failed("Give to.");

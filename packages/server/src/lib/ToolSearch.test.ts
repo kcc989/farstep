@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toolsFor } from "./ProjectMcp.ts";
 import { marked } from "./RareTools.ts";
 import { alwaysLoaded, deferredPrompt, deferredTools } from "./ToolSearch.ts";
 
@@ -46,10 +47,25 @@ describe("tool search", () => {
       marked("project", tools, kind).flatMap((tool) => ("_meta" in tool ? [tool.name] : []));
 
     expect(loaded("worker")).toEqual([]);
-    expect(loaded("orchestrator")).toEqual(["ci_status", "issue_create"]);
     expect(loaded("reviewer")).toEqual(["ci_status", "issue_create"]);
     expect(alwaysLoaded("cards", "worker")).toBe(false);
     expect(alwaysLoaded("cards", "orchestrator")).toBe(true);
+  });
+
+  it("starts the project chat with five of the project's tools", () => {
+    const tools = toolsFor({ threadId: "thr_chat", kind: "orchestrator" });
+
+    const first = marked("project", tools, "orchestrator").flatMap((tool) =>
+      "_meta" in tool ? [tool.name] : [],
+    );
+
+    expect(first.toSorted()).toEqual([
+      "message_thread",
+      "remember",
+      "search_history",
+      "start_thread",
+      "stop_thread",
+    ]);
   });
 
   it("names the servers and tools to look for", () => {

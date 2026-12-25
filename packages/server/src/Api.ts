@@ -3481,8 +3481,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
           );
 
+        if (UpcallBody.guards.Related(body))
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+
         yield* UpcallBody.match(body, {
           Keep: () => Effect.void,
+          Related: () => Effect.void,
           ReadPage: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
