@@ -2506,7 +2506,8 @@ process.exit(1);
 
     case "flow": {
       // What a person does with a thread, with a real model and workspace: give work, look at
-      // the last turn, run a command, ask about its output, stop a command, and rewind.
+      // the last turn, run a command, ask about its output, stop a command of the agent and one of
+      // their own, and rewind.
       const project = yield* newProject(`acceptance-flow-${Date.now()}`);
 
       yield* client.CreateCodeRepo({
@@ -2597,6 +2598,39 @@ process.exit(1);
         "I just ran a command. Without a tool, answer with its exit code and the word that it printed.",
       );
 
+      // The owner stops a command of the agent, and writes before the agent has ended.
+      yield* send(
+        threadId,
+        "Run this command with your bash tool, exactly as it is and not in the background, and wait for it: sleep 100; echo late",
+      );
+
+      let agentRuns = false;
+
+      for (let tries = 0; tries < 90 && !agentRuns; tries += 1) {
+        yield* Effect.sleep("1 second");
+
+        const last = (yield* transcript(threadId)).findLast(
+          (entry) => Entry.guards.ToolCall(entry) || Entry.guards.User(entry),
+        );
+
+        agentRuns = last !== undefined && Entry.guards.ToolCall(last);
+      }
+
+      yield* Effect.sleep("3 seconds");
+
+      const [, next] = yield* Effect.all(
+        [
+          client.StopThread({ threadId }),
+          Effect.andThen(
+            Effect.sleep("300 millis"),
+            say("Without a tool, answer with the word ready."),
+          ),
+        ],
+        { concurrency: 2 },
+      );
+
+      const left = yield* say("!pgrep -f 'sleep 10[0]' || echo none");
+
       const slow = "!sleep 120; echo late";
       const from = Date.now();
 
@@ -2618,6 +2652,8 @@ process.exit(1);
         commandRuns: ran.said.includes("two") && ran.said.includes("Exit code 3"),
         commandIsNoTurn: turnAfter.includes("b.txt"),
         agentReadsOutput: asked.said.includes("3") && /two/i.test(asked.said),
+        agentCommandStops: agentRuns && left.said.includes("none"),
+        agentAnswersAfterStop: /ready/i.test(next.said) && next.ms < MINUTE,
         commandStops: stopped.said.includes("none") && stoppedMs < MINUTE,
         filesGoBack: back.said.includes("one") && back.said.includes("No such file"),
         changeGoesBack: allBack.includes("one") && !allBack.includes("b.txt"),
