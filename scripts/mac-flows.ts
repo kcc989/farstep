@@ -38,13 +38,21 @@ const FLOWS = {
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
+  // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
+  "document-beside": { scene: "chat", shows: "Third way", size: "1440x1300" },
+  // A chat with no project has no side panel, but opens a document. Only the open one has this.
+  "document-chat": { scene: "conversation", shows: "Comment on the whole document" },
   // A file dropped on the project chat stays there, also after a press on the thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },
+  // The note of the project chat shows after a press on the line under the message.
+  "forwarded-note": { scene: "thread", shows: "not the usage export", size: "1280x1500" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
+  // One item answered and one dismissed: both are in the history.
+  "inbox-history": { scene: "home", shows: "Dismissed, still open · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
   // The thread is open beside the list already, farther up: the button goes to the question.
@@ -79,7 +87,10 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
-  "review-agents": { scene: "review-agents", shows: "Review agents" },
+  // In place of the message box: to the author, back by the change's card, and run again.
+  "reviewer-again": { scene: "verifier", shows: '"Stop"' },
+  "reviewer-author": { scene: "reviewer", shows: "Reply to this thread" },
+  "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {

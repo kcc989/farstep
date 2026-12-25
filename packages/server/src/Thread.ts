@@ -114,6 +114,7 @@ import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as AgyHook from "./lib/AgyHook.ts";
+import * as BackgroundWork from "./lib/BackgroundWork.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as Asks from "./lib/Asks.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
@@ -142,7 +143,7 @@ import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
 import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
-import { REACT_TOOL } from "./lib/OwnerTools.ts";
+import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
@@ -170,6 +171,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as Settled from "./lib/Settled.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
@@ -255,6 +257,8 @@ const SEEN_ON = "react:seen";
 /** The turn in which the agent reacted: its emoji can be the whole answer. */
 const REACTED_IN = "react:turn";
 
+const MERGE_KEY = `mcp__${PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
+
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
@@ -328,6 +332,14 @@ export const TurnContext = Schema.Struct({
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
+  /** Only for the verifier: what the project's ready workspace is made from, as for a worker. */
+  ready: Schema.optionalKey(
+    Schema.Struct({
+      repositories: Schema.Array(Repository),
+      script: Schema.String,
+      inputs: Schema.String,
+    }),
+  ),
 });
 
 export type TurnContext = typeof TurnContext.Type;
@@ -622,6 +634,12 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 /** A command that the agent left running keeps an unused workspace up for this long at most. */
 const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * The same for one that uses no processor, such as a wait for a build elsewhere. It is shorter,
+ * because a server that the agent forgot looks the same.
+ */
+const WAITS_MAX_MS = 30 * 60 * 1000;
+
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
@@ -659,6 +677,9 @@ const proofRefused = (problem: string) => ({ ok: false as const, problem });
 
 /** What the verifier's result must cover, read from git at the start of its turn. */
 const SCENARIOS_KEY = "scenarios";
+
+/** The reviewer's turn whose commit the workspace shows. */
+const SHOWN_KEY = "shown";
 
 /** What the verifier's change touches, read at the same time. */
 const FACTS_KEY = "change-facts";
@@ -780,6 +801,10 @@ const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
 
+/** Whether these are the owner's own words from the project chat, and not a question about the work. */
+const isPassedOn = (source: MessageSource, forwarded: Forwarded | undefined) =>
+  source === "route" && forwarded !== undefined && forwarded.question === undefined;
+
 /** The command of a message with `!`. Only a person runs one, and only where a workspace is. */
 const shellIn = (
   current: Meta,
@@ -803,6 +828,15 @@ const HEARD_LIMIT = 100;
 
 /** The messages before one that System One reads with it. */
 const SAID_BEFORE = 4;
+
+/** Why a finished change could not go on, so that the thread waits for the person. */
+const Stuck = Schema.Struct({
+  reason: Schema.String,
+  /** What can end the wait, but for a merge or a close: checks that pass, or findings that a person closes. */
+  by: Schema.Literals(["checks", "host", "review"]),
+});
+
+const STUCK = "stuck";
 
 const slug = (text: string) =>
   text
@@ -1476,6 +1510,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
+      /** Wait for the person because the change cannot go on. */
+      const waitWithChange = (reason: string, by: (typeof Stuck.Type)["by"]) =>
+        kv
+          .put(Stuck, STUCK, { reason, by })
+          .pipe(Effect.andThen(setState("WaitingOnYou", reason)), Effect.asVoid);
+
+      /** What the change waits for, or null when the thread waits for something else or works. */
+      const stuckBy = Effect.gen(function* () {
+        const { queue, summary, turn } = yield* meta;
+
+        if (summary.state !== "WaitingOnYou" || turn !== null || queue.length > 0) return null;
+
+        const stuck = Option.getOrNull(yield* kv.get(Stuck, STUCK));
+
+        return stuck !== null && summary.ask === undefined && stuck.reason === summary.waitingReason
+          ? stuck.by
+          : null;
+      });
+
+      /** What stopped the change is gone: it is for review again. */
+      const unstick = (by: (typeof Stuck.Type)["by"]) =>
+        Effect.gen(function* () {
+          if ((yield* stuckBy) === by) yield* setState(PullNews.restOf((yield* meta).summary));
+        });
+
       const entriesAfter = (after: number, limit = 500) =>
         kv
           .list(Entry, "e:", { start: entryKey(after + 1), limit })
@@ -1726,23 +1785,37 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         inputs: current.context?.cacheInputs ?? "",
       });
 
-      /** The ready workspace that a worker can start from; null for the other kinds of threads. */
-      const readySpec = (current: Meta): ReadyWorkspace.Spec | null =>
-        current.summary.kind !== "worker" ||
-        current.summary.branch === null ||
-        current.context === null ||
-        current.context.repositories.length === 0
+      /** The ready workspace that a worker or the verifier can start from; null for the others. */
+      const readySpec = (current: Meta): ReadyWorkspace.Spec | null => {
+        const { context, summary } = current;
+
+        if (context === null) return null;
+
+        const setup = setupOf(current);
+
+        // The verifier has one repository, but its project has one ready workspace for all threads.
+        const from =
+          summary.kind === "worker" && summary.branch !== null
+            ? { repositories: context.repositories, setup }
+            : runsChange(current) && context.ready !== undefined
+              ? {
+                  repositories: context.ready.repositories,
+                  setup: { ...setup, script: context.ready.script, inputs: context.ready.inputs },
+                }
+              : null;
+
+        return from === null || from.repositories.length === 0
           ? null
           : {
-              projectId: current.summary.projectId,
-              space: current.context.space ?? null,
-              repositories: current.context.repositories,
-              size: current.context.size ?? DEFAULT_SIZE,
-              setup: setupOf(current),
+              ...from,
+              projectId: summary.projectId,
+              space: context.space ?? null,
+              size: context.size ?? DEFAULT_SIZE,
             };
+      };
 
-      /** `ready`: it started from the project's ready workspace, so only what is new is missing. */
-      const prepareWorkspace = (current: Meta, ready: boolean) => {
+      /** `ready`: it started from this ready workspace of the project, so only what is new is missing. */
+      const prepareWorkspace = (current: Meta, ready: ReadyWorkspace.Spec | null) => {
         const places = placesIn(current);
         const [first, ...others] = places;
         const branch = current.summary.branch;
@@ -1756,14 +1829,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 "mkdir -p /workspace/scratch /var/farstep",
                 // Above the checkout, so a CLI takes no settings from the reviewed code.
                 `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
-                ...places.map(WorkTree.clone),
+                ...(ready !== null && first !== undefined
+                  ? [ReadyWorkspace.keepOnly(ready, first), ...ReadyWorkspace.forReviewer(first)]
+                  : places.map(WorkTree.clone)),
                 // The setup runs on the default branch, before the change is on the disk.
                 ...(runsChange(current) && first !== undefined
                   ? [
                       "set -e",
                       `cd /workspace/${quote(first.dir)}`,
                       NO_STEP,
-                      ...SetupCache.setupLines(setupOf(current)),
+                      ...(ready === null
+                        ? SetupCache.setupLines(setupOf(current))
+                        : ReadyWorkspace.catchUp(
+                            WorkTree.placesOf(ready.repositories),
+                            setupOf(current),
+                          )),
                     ]
                   : []),
                 `touch ${READY_FILE}`,
@@ -1797,7 +1877,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
               `echo "$PWD" > /var/farstep/cwd`,
               NO_STEP,
-              ...(ready
+              ...(ready !== null
                 ? ReadyWorkspace.catchUp(places, setupOf(current))
                 : SetupCache.setupLines(setupOf(current))),
               `touch ${READY_FILE}`,
@@ -1857,6 +1937,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (target === undefined || (!started && turn === shownFor)) return;
 
+          // Another object can take over a turn that runs. Its workspace shows the commit already, and
+          // a second checkout would remove what the verifier made there.
+          if (
+            !started &&
+            turn !== null &&
+            (yield* state.storage.get<string>(SHOWN_KEY).pipe(Effect.orDie)) === turn
+          ) {
+            shownFor = turn;
+
+            return;
+          }
+
           const out = yield* asStep((env) =>
             Box.sh(
               box,
@@ -1886,6 +1978,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
             );
           }
+
+          if (turn !== null) yield* state.storage.put(SHOWN_KEY, turn).pipe(Effect.orDie);
 
           shownFor = turn;
         });
@@ -2103,7 +2197,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* egress(current.summary.projectId, current.summary.id, provider, true),
             );
 
-            const made = yield* prepareWorkspace(current, fromReady).pipe(
+            const made = yield* prepareWorkspace(current, fromReady ? spec : null).pipe(
               Effect.ensuring(
                 egress(current.summary.projectId, current.summary.id, provider).pipe(
                   Effect.flatMap((plain) => Box.armEgress(box, plain)),
@@ -2155,7 +2249,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           lastStart = { ...times, prepareMs: Date.now() - preparing };
           yield* followForTurn;
-          yield* showReviewed(true);
+          yield* showReviewed(started);
           prepared = { armed, config };
           yield* state.storage.delete(RESTED_KEY).pipe(Effect.ignore);
           yield* touch;
@@ -3597,9 +3691,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           active = session;
 
           const compacting = compactCommand(turn.text) !== null;
+          // The agent does this work already, so it gets no message with the news.
+          const follow = BackgroundWork.isWork(turn.requestId);
 
           // A command must open the message, so its turn leaves the news for the next one.
-          const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
+          const tells = keepsPrompt(provider) && !turn.text.startsWith("/") && !follow;
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
           const fresh = startsFresh(current, provider, turn.text);
           const heard = tells ? (yield* toldAt(promptKey))?.now : undefined;
@@ -3612,6 +3708,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
             newContext: fresh,
+            follow,
           };
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
@@ -3794,13 +3891,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted && !waitsForThread) yield* showFault(Fault.NO_REPLY);
+          if (silent && !reacted && !waitsForThread && !follow) yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
-          if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
+          // The same for work that the turn of a message has in it.
+          if (compacting || (silent && (reacted || follow) && !worked && turn.attempt === 0)) {
             return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
@@ -3816,6 +3914,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           const done = (yield* meta).turn ?? turn;
+
+          // A server of its own that ended says nothing about work that the agent reported as done.
+          if (
+            follow &&
+            current.summary.kind === "worker" &&
+            !failed &&
+            (done.joined ?? []).length === 0 &&
+            current.summary.report?.outcome === "done" &&
+            (yield* reportedIn(done)) === null
+          ) {
+            const { changes, problems } = yield* ship(current, null, null);
+
+            yield* Effect.forEach(problems, noted, { discard: true });
+
+            return yield* settleBack(current.summary.report, changesOf(yield* setChanges(changes)));
+          }
 
           // The owner has the answer in the project chat. The report and state from before stand.
           if (
@@ -3935,12 +4049,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its end starts the idle time again; this is for a turn that ends in no usual way.
           if (needsBox(current)) return yield* touch;
 
-          const { busy, saved } = yield* Box.use(box);
+          const { busy, saved, waits } = yield* Box.use(box);
 
           // So soon after the turn, the load still counts the reviewer's own tests.
-          const works = busy && current.summary.kind !== "reviewer";
+          const works = (busy || waits) && current.summary.kind !== "reviewer";
 
-          if (works && Date.now() - since < BUSY_MAX_MS) {
+          if (works && Date.now() - since < (busy ? BUSY_MAX_MS : WAITS_MAX_MS)) {
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
@@ -4022,8 +4136,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             failures: 0,
           };
 
-          // `/compact` and `!` leave the carry for the next real message.
-          if (compactCommand(next.text) !== null || shellIn(current, next) !== null) {
+          // `/compact`, `!` and work that goes on already leave the carry for the next real message.
+          if (
+            compactCommand(next.text) !== null ||
+            shellIn(current, next) !== null ||
+            BackgroundWork.isWork(next.requestId)
+          ) {
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -4286,6 +4404,108 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         return ended;
       });
 
+      /** The question that the thread shows can be closed by now: show the next one, or rest. */
+      const settleAsk = Effect.gen(function* () {
+        const { queue, summary, turn } = yield* meta;
+        const { ask } = summary;
+
+        if (summary.state !== "WaitingOnYou" || ask === undefined) return;
+
+        if (turn !== null || queue.length > 0) return;
+
+        const open = [
+          ...(yield* approvals.open).map((item) => item.approvalId),
+          ...(yield* McpThread.openInputs(kv)).map((item) => item.id),
+          ...(yield* selfWake.questions).map((item) => item.inputId),
+        ];
+
+        if (open.includes(ask.id)) return;
+
+        if (!(yield* waitWithQuestion)) yield* setState(PullNews.restOf(summary));
+      });
+
+      /** The open questions of this chat's agent, but for the forms of MCP servers. */
+      const openAsks = Effect.gen(function* () {
+        const calls = (yield* approvals.open).map((item): Settled.Open => ({
+          id: item.approvalId,
+          tool: item.tool,
+          input: item.input,
+          question: item.card?.question ?? `Allow ${item.tool}?`,
+          merge: item.merge ?? null,
+          secret: null,
+        }));
+
+        const questions = (yield* selfWake.questions).map((item): Settled.Open => ({
+          id: item.inputId,
+          tool: null,
+          input: "",
+          question: item.question,
+          merge: null,
+          secret: item.secret ?? null,
+        }));
+
+        return [...calls, ...questions];
+      });
+
+      const closeAsks = (over: ReadonlyArray<Settled.Over>) =>
+        Effect.gen(function* () {
+          yield* approvals.close(over);
+          yield* selfWake.settle(over);
+          yield* settleAsk;
+        });
+
+      /** Close the cards of this chat that ask to merge this change. Gives how many. */
+      const closeMergeCards = (
+        threadId: string,
+        repository: string | null,
+        end: Omit<Settled.Over, "id">,
+      ) =>
+        Effect.gen(function* () {
+          const about = (yield* openAsks).filter(
+            ({ merge }) =>
+              merge?.threadId === threadId &&
+              (repository === null || sameRepo(merge.repository, repository)),
+          );
+
+          if (about.length > 0) yield* closeAsks(about.map(({ id }) => ({ id, ...end })));
+
+          return about.length;
+        });
+
+      let askedCardsAt = 0;
+
+      /** The cards to merge a pull request that no thread made: only its host knows its state. */
+      const closeHostCards = (told: boolean) =>
+        Effect.gen(function* () {
+          const cards = (yield* openAsks).filter(
+            ({ merge, tool }) => merge === null && tool === MERGE_KEY,
+          );
+
+          if (cards.length === 0) return;
+
+          if (!told && Date.now() - askedCardsAt < PullNews.LOOK_MS) return;
+
+          askedCardsAt = Date.now();
+
+          const { context } = yield* meta;
+
+          for (const { id, input } of cards) {
+            const named = ChangeTools.pullIn(input);
+            const repo = context?.repositories.find((item) => item.slug === named?.slug);
+
+            if (named === null || repo === undefined || serverOf(repo) === null) continue;
+
+            const end = yield* hostOf("system", repo)
+              .pull(repo.slug, named.number)
+              .pipe(
+                Effect.map((pull) => Settled.ofChange(pull.state)),
+                Effect.catchTag("HostRefused", () => Effect.succeed(null)),
+              );
+
+            if (end !== null) yield* closeAsks([{ id, ...end }]);
+          }
+        });
+
       const drive = yield* Alchemy.makeCallback(
         "drive",
         Effect.fn(function* () {
@@ -4519,6 +4739,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         requestId: string,
         text: string,
         shown: EntryDraft | null,
+        first = false,
       ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -4533,7 +4754,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, source, text }] });
+          const item = { requestId, source, text };
+
+          yield* saveMeta({
+            ...current,
+            queue: first ? [item, ...current.queue] : [...current.queue, item],
+          });
           yield* kick;
         });
 
@@ -4975,7 +5201,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if ((yield* meta).queue.length > 0)
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
 
-          yield* setState("WaitingOnYou", reason);
+          yield* waitWithChange(reason, "host");
         });
 
       /** A merge ended with the change in: what the thread does next. */
@@ -5000,6 +5226,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         yield* dropBox;
       });
 
+      /** The change is merged or closed: no card of its own thread asks to merge it any more. */
+      const closeOwnCards = (change: ThreadChange, now: ThreadChange["state"]) =>
+        Effect.gen(function* () {
+          const end = Settled.ofChange(now);
+
+          if (end !== null)
+            yield* closeMergeCards((yield* meta).summary.id, change.repository, end);
+        });
+
       /** One change is in, with the commit that its host names. The others may still wait. */
       const markMerged = (change: ThreadChange, head = change.head) =>
         Effect.gen(function* () {
@@ -5015,6 +5250,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? `Merged the change to ${change.repository}.`
               : "Merged.",
           );
+          yield* closeOwnCards(change, "merged");
         });
 
       /** Someone merged, closed or opened a pull request again on its host: follow that. */
@@ -5033,6 +5269,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else {
             yield* editChange(change.repository, { state: news.state, head: pull.head });
             yield* noted(news.text);
+            yield* closeOwnCards(change, news.state);
           }
 
           yield* keepPullNews(news.text);
@@ -5043,6 +5280,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             news,
             now.summary,
             now.turn !== null || now.queue.length > 0,
+            (yield* stuckBy) !== null,
           );
 
           if (next === "land") yield* closeLanded;
@@ -5064,6 +5302,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (change !== undefined && PullNews.isNewResult(change.checks, checks))
             yield* editChange(change.repository, { checks }, true);
+
+          const open = changesOf((yield* meta).summary).filter((item) => item.state === "open");
+
+          if (open.length > 0 && open.every((item) => item.checks?.state === "success"))
+            yield* unstick("checks");
 
           return ci;
         });
@@ -5499,7 +5742,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail${several ? ` in ${repository}` : ""}.`;
 
               yield* noted(text);
-              yield* setState("WaitingOnYou", text);
+              yield* waitWithChange(text, "checks");
 
               return "again" as const;
             }),
@@ -5662,6 +5905,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           author: Author | undefined,
           source: MessageSource,
           forwarded?: Forwarded,
+          /** End the running turn, whose work nobody needs any more, and run this one next. */
+          instead = false,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -5674,7 +5919,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const text = plansGoals ? Goals.asRequest(given) : given;
 
             // The owner's own words answer open questions, and let the thread wake itself again.
-            if (source === "person") yield* selfWake.ownerWrote;
+            if (source === "person" || isPassedOn(source, forwarded)) yield* selfWake.ownerWrote;
 
             const before = yield* meta;
 
@@ -5733,7 +5978,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kick;
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
-          }),
+
+            if (instead && before.turn !== null)
+              yield* endTurn(
+                (now) => now.queue.filter((item) => item.requestId === requestId),
+                false,
+              );
+            // The running agent must not take the message between the two steps.
+          }).pipe(instead ? Semaphore.withPermit(offering) : (same) => same),
 
         /**
          * A message that people wrote to each other in a shared project's chat. The agent gets
@@ -6024,16 +6276,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (SelfWake.isQuestion(inputId)) yield* selfWake.answer(inputId, answers);
             else yield* mcp.answer(inputId, answers);
 
-            const current = yield* meta;
-
-            if (
-              current.summary.state === "WaitingOnYou" &&
-              current.turn === null &&
-              current.queue.length === 0 &&
-              (yield* mcp.openInputs).length === 0
-            ) {
-              yield* setState("Idle");
-            }
+            yield* settleAsk;
           }),
 
         mcpApp: (appId: string) => mcp.app(appId),
@@ -6122,6 +6365,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const next = patchControls(current.controls ?? {}, patch);
 
             yield* saveMeta({ ...current, controls: next });
+            // A new rule can answer a question that waits.
+            yield* approvals.closeRuled;
+            yield* settleAsk;
 
             return next;
           }),
@@ -6152,7 +6398,76 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /** The owner answered a tool approval. */
         answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
-          approvals.answer(approvalId, decision, reason),
+          approvals.answer(approvalId, decision, reason).pipe(
+            // "Allow in this chat" answers the other cards about the same tool.
+            Effect.andThen(approvals.closeRuled),
+            Effect.andThen(settleAsk),
+          ),
+
+        /** The questions of this chat that wait for the person. */
+        openAsks: () => openAsks,
+
+        /**
+         * Close the questions that something else answered. `controls` are the rules above this
+         * chat's own as they are now; `told`: a pull request changed on its host.
+         */
+        settle: (
+          over: ReadonlyArray<Settled.Over>,
+          controls: ReadonlyArray<Controls>,
+          told: boolean,
+        ) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // A turn that runs keeps the rules that it began with.
+            if (current.context !== null && current.turn === null)
+              yield* saveMeta({ ...current, context: { ...current.context, controls } });
+
+            yield* closeAsks(over);
+            yield* closeHostCards(told);
+            yield* approvals.closeRuled;
+            yield* settleAsk;
+          }),
+
+        /** Nobody wants this change merged now: no card asks for it. Gives how many did. */
+        callOffMerge: (threadId: ThreadId) =>
+          closeMergeCards(threadId, null, {
+            done: false,
+            how: "The merge was called off.",
+            tell: null,
+          }),
+
+        /** The agent takes one of its questions back. */
+        withdrawAsk: (id: string) =>
+          closeAsks([{ id, done: false, how: "The agent took this back.", tell: null }]),
+
+        /** No finding on this thread's change is open any more. */
+        noProblems: () => unstick("review"),
+
+        /** The CLI works by itself (lib/BackgroundWork.ts). False: that conversation is over. */
+        followWork: (work: BackgroundWork.Work) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const goesOn =
+              current.summary.state !== "Resolved" &&
+              current.sessionId === work.session &&
+              current.copies !== true &&
+              choice !== null &&
+              current.sessionKey !== null &&
+              sameTalk(
+                "claude-subscription",
+                current.sessionKey,
+                sessionKeyOf(choice, current.generation ?? 0),
+              );
+
+            // Ahead of a message that waits: that one can join it.
+            if (goesOn)
+              yield* enqueue("tool-result", work.id, BackgroundWork.textOf(work), null, true);
+
+            return goesOn;
+          }),
 
         /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
@@ -6362,6 +6677,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* queued.lookNow;
 
             if (
+              change?.url === null &&
+              change.head === ended.pipeline.sha &&
+              ended.pipeline.state === "success"
+            )
+              yield* unstick("checks");
+
+            if (
               change?.state !== "open" ||
               // A pull request's checks run on its Git host. Only its preview is built here.
               (change.url !== null && ended.pipeline.state !== "failure") ||
@@ -6402,14 +6724,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
-        waitForOwner: (reason: string) =>
+        waitForOwner: (reason: string, by: (typeof Stuck.Type)["by"]) =>
           Effect.gen(function* () {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
 
             const current = yield* meta;
 
             if (current.turn === null && current.queue.length === 0)
-              yield* setState("WaitingOnYou", reason);
+              yield* waitWithChange(reason, by);
           }),
 
         entries: (after: number) => entriesAfter(after),
@@ -6793,6 +7115,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         lookAtTicket: () => queued.lookNow,
 
         /** The checks of a commit on a Git host, such as the one that a merge left. */
+        /** Whether the checks of the default branch of a repository on a Git host pass now. */
+        branchPasses: (repository: string) =>
+          Effect.gen(function* () {
+            const { context } = yield* meta;
+            const repo = context?.repositories.find((item) => item.slug === repository);
+
+            if (repo === undefined || serverOf(repo) === null) return false;
+
+            const ci = yield* hostOf("system", repo).ci(repo.slug, repo.defaultBranch);
+
+            return ci.state === "success" && ci.problem === null;
+          }).pipe(Effect.catchTag("HostRefused", () => Effect.succeed(false))),
+
         commitChecks: (repository: string, commit: string) =>
           meta.pipe(
             Effect.flatMap(({ summary }) =>
@@ -7246,8 +7581,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         watchCi: (change: string) => selfWake.watch(change),
 
-        askOwner: (question: string, options: ReadonlyArray<AskChoice>) =>
-          selfWake.ask(question, options),
+        askOwner: (question: string, options: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
+          selfWake.ask(question, options, secret),
 
         /** Turn auto-fix on or off for the thread's pull request. */
         setAutoFix: (on: boolean) =>

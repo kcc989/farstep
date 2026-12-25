@@ -80,7 +80,8 @@ it("takes the offer to merge away after a close, and leaves a thread that works 
     state: ThreadSummary["state"],
     changes = [closed],
     busy = false,
-  ) => nextOf({ state: news }, { ...withChanges(thread, changes), report, state }, busy);
+    stuck = false,
+  ) => nextOf({ state: news }, { ...withChanges(thread, changes), report, state }, busy, stuck);
 
   expect(next("closed", "ReadyForReview")).toBe("Idle");
   // The change to another repository still waits for the owner.
@@ -92,6 +93,28 @@ it("takes the offer to merge away after a close, and leaves a thread that works 
   expect(next("closed", "ReadyForReview", [closed], true)).toBeNull();
   expect(next("closed", "WaitingOnYou")).toBeNull();
   expect(next("merged", "Resolved")).toBeNull();
+  // It waited only because its change could not go on.
+  expect(next("closed", "WaitingOnYou", [closed], false, true)).toBe("Idle");
+});
+
+it("does not wait for the person any more when all of its work merged", () => {
+  const merged: ThreadChange = { ...change, state: "merged" };
+  const waiting = { ...withChanges(thread, [merged]), report, state: "WaitingOnYou" as const };
+
+  const ask: ThreadSummary["ask"] = {
+    kind: "question",
+    id: "ask:1",
+    text: "Which color?",
+    options: [],
+    detail: null,
+    reason: null,
+    whole: false,
+  };
+
+  expect(nextOf({ state: "merged" }, waiting, false)).toBe("land");
+  // The merge says nothing about a question or a sign-in.
+  expect(nextOf({ state: "merged" }, { ...waiting, ask }, false)).toBeNull();
+  expect(nextOf({ state: "merged" }, { ...waiting, reauthUrl: "/settings" }, false)).toBeNull();
 });
 
 it("opens a new pull request after a close only for new work", () => {

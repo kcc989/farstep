@@ -73,6 +73,7 @@ const project = () => {
   const stopped: Array<string> = [];
   let own: After = { state: "success", text: "" };
   let after: After = { state: "pending", text: "" };
+  let tip = false;
   let now = 1_000_000;
   let ids = 0;
 
@@ -149,6 +150,7 @@ const project = () => {
     waitForOwner: (id) => Effect.sync(() => void waits.push(id)),
     checks: () => Effect.sync(() => own),
     checksAfter: () => Effect.sync(() => after),
+    tipPasses: () => Effect.sync(() => tip),
     startThread: (title) =>
       Effect.sync(() => {
         started.push(title);
@@ -229,6 +231,7 @@ const project = () => {
     ownChecks: (next: After) => (own = next),
     press: (id: string) => run(queue.press(ThreadId.make(id), null)),
     checks: (next: After) => (after = next),
+    fixTip: () => (tip = true),
   };
 };
 
@@ -570,6 +573,48 @@ it("only offers a revert when a person merged the change", async () => {
   expect(record?.after).toBe("failed");
   await run(flow.queue.answerBroken(record?.id ?? "", "revert"));
   expect(flow.started).toHaveLength(1);
+});
+
+const fixed = async (flow: ReturnType<typeof project>) =>
+  (await flow.state()).records[0]?.after === "passed";
+
+it("asks for no revert any more when the default branch passes again", async () => {
+  const broken = async () => {
+    const flow = project();
+
+    await flow.finish("a", "h1");
+    await flow.press("a");
+    await run(flow.queue.advance);
+    await flow.end(merged);
+    flow.checks({ state: "failure", text: "test failed" });
+    await run(flow.queue.advance);
+
+    return flow;
+  };
+
+  const checks = await broken();
+
+  // A deploy that works does not say that the checks pass.
+  await run(checks.queue.mainEnded("notes", "c1", true, "", checks.now() + 1));
+  await run(checks.queue.recheck);
+  expect(await fixed(checks)).toBe(false);
+
+  checks.fixTip();
+  await run(checks.queue.recheck);
+  expect(await fixed(checks)).toBe(true);
+
+  const both = await broken();
+
+  await run(both.queue.mainEnded("notes", "c1", false, "deploy failed", both.now()));
+  both.fixTip();
+  await run(both.queue.recheck);
+  expect(await fixed(both)).toBe(false);
+
+  // One from before the merge says nothing; one of newer work does.
+  await run(both.queue.mainEnded("notes", "c0", true, "", both.now() - 1));
+  expect(await fixed(both)).toBe(false);
+  await run(both.queue.mainEnded("notes", "c2", true, "", both.now() + 1));
+  expect(await fixed(both)).toBe(true);
 });
 
 it("waits for proof when the rule needs it, and goes on when the verifier ends", async () => {

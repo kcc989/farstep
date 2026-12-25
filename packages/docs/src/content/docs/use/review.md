@@ -23,6 +23,8 @@ A review agent reads each new commit of a thread's change and lists what is wron
 
 While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
 
+The thread of a review agent is read only: you see each step and the result. **Stop** ends the review, **Run again** checks the newest commit, and **Message the main thread** opens the thread that can change the work.
+
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
 When a review ends, its result is on the change's card, in the panel at the right of the thread. Each agent has one line there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
@@ -32,6 +34,8 @@ The findings are on the change's card and on their lines in the diff. Press one 
 Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, turn off **Fix high findings** in the agent's settings.
 
 An agent cannot merge a change with an open high finding. You still can.
+
+A review agent uses the model of the project's threads. In the agent's settings you can pick another model, or **A model from another vendor**: the first model in **Settings > Models** that is not from the vendor of the model that wrote the change. This can use a paid key. If your sign-ins have no such model, the agent uses the model of the project's threads.
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 

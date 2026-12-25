@@ -168,7 +168,7 @@ The project chat hands out work with the same `thread_start` and `thread_message
 schema of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). It writes no task. The thread
 gets the person's message word for word, with its files and author, and clients show it as
 "Forwarded from project chat" (`forwarded` on the `User` entry). The chat may add a `note` of at
-most 800 characters: which ask is the thread's part, or a fact from the chat. When a thread's
+most 200 characters, folded behind that line: which ask is the thread's part, or a fact from the chat. When a thread's
 message started the turn there are no words to forward, so the note is the whole message.
 
 `Project.routeFromChat` runs the call for the message that is answered now. The chat learns in

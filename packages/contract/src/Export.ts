@@ -63,7 +63,7 @@ const entryMarkdown = (entry: Entry, detail: ExportDetail): string | null => {
     ApprovalDone: (value) =>
       answer(value) ??
       (full
-        ? `_Approval: ${value.withdrawn === true ? "no longer needed" : value.decision}_`
+        ? `_Approval: ${value.withdrawn === true ? (value.over ?? "no longer needed") : value.decision}_`
         : null),
     McpApp: () => null,
   });

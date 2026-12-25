@@ -11,7 +11,7 @@ Write what you want in the project chat. To start several tasks, put them in one
 
 > Update our dependencies, fix the flaky login test, and tell me why the build got slower last week.
 
-A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one.
+A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one: press the line to read it.
 
 Small questions get an answer in the chat, with no thread.
 
@@ -46,6 +46,8 @@ Tell the chat when you want less news, such as "only write when something needs 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
 - Press an item to open its thread beside the list.
 - Press the clock to put an item away for a day. It comes back sooner if it changes.
+- Press the cross to dismiss an item. It stays away until there is something new, such as another question or a new commit. This does not answer the agent: a thread that waits for you still waits.
+- **History** shows what you dismissed, what you answered or merged, and what ended without you. Open the thread from there, or answer or put back an item that is still open.
 - **Suggested by your agents** holds changes that agents propose to how they work. They do not count in the number.
 
 ## Step in

@@ -10,6 +10,7 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
   offerFor,
+  offerOfOtherVendor,
   offersOf,
 } from "@farstep/contract/Credential";
 import {
@@ -128,6 +129,7 @@ import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
 import * as ChatTitle from "./lib/ChatTitle.ts";
+import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
@@ -140,6 +142,7 @@ import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
@@ -156,12 +159,15 @@ interface Reader {
   readonly role: string;
   /** The owner's choice for it; null: none. */
   readonly model: ModelChoice | null;
+  /** With no choice: a model from another vendor than the one that made the change. */
+  readonly otherVendor: boolean;
   readonly target: ReviewAgents.Target;
 }
 
 const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   role: ReviewAgents.role(agent),
   model: agent.model,
+  otherVendor: agent.otherVendor === true,
   target,
 });
 
@@ -386,6 +392,12 @@ export type ProjectPatch = {
 const PULLS_LOOK_MS = 2 * 60_000;
 const PULLS_LOOK_LIMIT = 50;
 
+/** How often a look at the threads checks if what waits for the person is over. */
+const SETTLE_MS = 15_000;
+
+/** The credential that a link to sign in again names. */
+const credentialIn = (url: string) => /#credential-(.+)$/.exec(url)?.[1];
+
 /** How far each of a thread's changes is, to see that one moved. */
 const standOf = (summary: ThreadSummary) =>
   changesOf(summary)
@@ -446,6 +458,24 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
     const owners = yield* Owner;
     const credentials = yield* Credential;
+
+    /** Resume a thread that waits for a sign-in or for the spend limit, when that is over. */
+    const resumeIn = ({ id, model, reauthUrl }: ThreadSummary) =>
+      Effect.gen(function* () {
+        const lost = reauthUrl === null ? model?.credentialId : credentialIn(reauthUrl);
+
+        if (lost === undefined) return;
+
+        const credential = credentials.getByName(lost);
+
+        const works =
+          reauthUrl === null
+            ? !(yield* credential.paused())
+            : ((yield* credential.info())?.status ?? "failed") !== "failed";
+
+        if (works) yield* threads.getByName(id).resume();
+      });
+
     const ai = yield* SystemOne.AiBinding;
     const browserRun = yield* Cloudflare.Browser("BROWSER");
     const memoryRepos = yield* MemoryRepo.Binding;
@@ -1792,13 +1822,29 @@ This project is shared, so it has no general memory: use only the project scope,
 
       /* ---------- review agents ---------- */
 
+      /**
+       * A model from another vendor than the one that a thread runs on now. A project with no
+       * such model still gets its review, on the model that it would have had.
+       */
+      const modelOfOther = (threadId: ThreadId, standard: ModelChoice | null) =>
+        Effect.gen(function* () {
+          const author = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+          const { listed } = yield* modelsNow;
+          const own = author?.model ?? standard ?? listed[0]?.choice;
+
+          return own === undefined
+            ? standard
+            : (offerOfOtherVendor(listed, own.model)?.choice ?? standard);
+        });
+
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = ({ role, model, target }: Reader) =>
+      const reviewContextNow = ({ role, model, otherVendor, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen = model ?? standard;
+          const chosen =
+            model ?? (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1830,7 +1876,13 @@ This project is shared, so it has no general memory: use only the project scope,
             review: target,
           };
 
-          return context;
+          if (own === null || !ReadyWorkspace.holds(own.repositories, target.repository))
+            return context;
+
+          // The same as for the project's workers, so that all of them share one.
+          const { repositories, setupScript: script, cacheInputs: inputs } = own;
+
+          return { ...context, ready: { repositories, script, inputs } };
         });
 
       const reviewContext = (reader: Reader) =>
@@ -1867,16 +1919,27 @@ This project is shared, so it has no general memory: use only the project scope,
               threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
             ),
           ),
-        send: (reviewer, agent, target, text, requestId) =>
+        send: (reviewer, agent, target, text, requestId, instead) =>
           reviewContext(readerOf(agent, target)).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(reviewer)
-                .send(text, requestId, context, undefined, [], undefined, "review"),
+                .send(
+                  text,
+                  requestId,
+                  context,
+                  undefined,
+                  [],
+                  undefined,
+                  "review",
+                  undefined,
+                  instead,
+                ),
             ),
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
-        waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason, "review"),
+        noProblems: (id) => threads.getByName(id).noProblems(),
         tell: (reviewer, text, shots) =>
           threads.getByName(reviewer).note(
             Entry.cases.Assistant.make({
@@ -1993,7 +2056,12 @@ This project is shared, so it has no general memory: use only the project scope,
         stopped: (id) => mergeNews.stopped(id),
         look: (id) => threads.getByName(id).lookAtTicket(),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
-        waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        waitForOwner: (id, reason, by) => threads.getByName(id).waitForOwner(reason, by),
+        tipPasses: (record) =>
+          threads
+            .getByName(record.threadId)
+            .branchPasses(record.repository)
+            .pipe(Effect.catchCause(() => Effect.succeed(false))),
         checks: checksAt,
         checksAfter: (record) =>
           Effect.gen(function* () {
@@ -2067,6 +2135,84 @@ This project is shared, so it has no general memory: use only the project scope,
                   ),
                 ),
             { concurrency: "unbounded", discard: true },
+          );
+        });
+
+      /** Close the questions of these chats that something else answered (lib/Settled.ts). */
+      const settleIn = (chats: ReadonlyArray<ThreadSummary>, told: boolean) =>
+        Effect.gen(function* () {
+          if (chats.length === 0) return;
+
+          const { environmentId } = yield* info;
+
+          const now = {
+            threads: yield* summaries,
+            environment: environmentId === null ? null : yield* owner.environment(environmentId),
+            grant: (yield* merges.state).grant,
+            at: Date.now(),
+          };
+
+          yield* Effect.forEach(
+            chats,
+            (chat) =>
+              Effect.gen(function* () {
+                if (chat.reauthUrl !== null || chat.waitingReason === Team.LIMIT_REACHED)
+                  return yield* resumeIn(chat);
+
+                const stub = threads.getByName(chat.id);
+                const over = Settled.overOf(yield* stub.openAsks(), { ...now, chat });
+
+                yield* stub.settle(over, yield* controlLayers(chat.kind), told);
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("project: open questions not looked at", cause),
+                ),
+              ),
+            { concurrency: 4, discard: true },
+          );
+        });
+
+      let settledAt = 0;
+
+      /** Look at all that waits for the person, and end what is over. */
+      const settleAll = (told: boolean) =>
+        Effect.gen(function* () {
+          if (!told && Date.now() - settledAt < SETTLE_MS) return;
+
+          settledAt = Date.now();
+
+          yield* settleIn(
+            (yield* summaries).filter((thread) => thread.state === "WaitingOnYou"),
+            told,
+          );
+        });
+
+      /** A change was merged or closed, or its thread resolved: the cards about it are over. */
+      const settleFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const before = new Map(
+            previous === null
+              ? []
+              : changesOf(previous).map((change) => [change.repository, change.state]),
+          );
+
+          const ended =
+            (next.state === "Resolved" && previous?.state !== "Resolved") ||
+            changesOf(next).some(
+              ({ repository, state }) => state !== "open" && before.get(repository) !== state,
+            );
+
+          if (!ended) return;
+
+          const { orchestratorId } = yield* info;
+
+          // Its own thread closes its cards itself.
+          yield* settleIn(
+            (yield* summaries).filter(
+              ({ id, state }) =>
+                id !== next.id && (state === "WaitingOnYou" || id === orchestratorId),
+            ),
+            false,
           );
         });
 
@@ -3268,6 +3414,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 pipeline.sha,
                 pipeline.state === "success",
                 Lifecycle.failureText(ended),
+                pipeline.createdAt,
               ));
 
             if (notice !== null)
@@ -3311,7 +3458,15 @@ This project is shared, so it has no general memory: use only the project scope,
                     draft.facts["from"] !== OUTSIDE,
                 ));
 
-            if (thread === undefined) return yield* emit(draft);
+            if (thread === undefined) {
+              yield* emit(draft);
+
+              // A card can ask to merge a pull request that no thread made.
+              if (draft.name === "change.merged" || draft.name === "change.closed")
+                yield* settleAll(true);
+
+              return;
+            }
 
             if (draft.name === "change.merged")
               yield* kv.put(ThreadId, `landed:${slug}`, thread.id);
@@ -3333,9 +3488,13 @@ This project is shared, so it has no general memory: use only the project scope,
          */
         lookAtPulls: () =>
           Effect.gen(function* () {
+            yield* settleAll(false);
+
             if (Date.now() - pullsLookedAt < PULLS_LOOK_MS) return;
 
             pullsLookedAt = Date.now();
+
+            yield* merges.recheck;
 
             const open = (yield* summaries)
               .filter(
@@ -3519,6 +3678,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
             yield* tellBehind(previous, next);
+            yield* settleFor(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
@@ -3599,7 +3759,29 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeChanged: (threadId: ThreadId, repository: string) =>
           merges.changedSince(threadId, repository),
 
-        leaveQueue: (threadId: ThreadId, byAgent = false) => merges.leave(threadId, byAgent),
+        /** Gives how many changes were in the queue, or on a card. */
+        leaveQueue: (threadId: ThreadId, byAgent = false) =>
+          Effect.gen(function* () {
+            const taken = yield* merges.leave(threadId, byAgent);
+            const { orchestratorId } = yield* info;
+
+            const chats = (yield* summaries).filter(
+              ({ id, state }) =>
+                state === "WaitingOnYou" || id === orchestratorId || id === threadId,
+            );
+
+            const closed = yield* Effect.forEach(
+              chats,
+              ({ id }) =>
+                threads
+                  .getByName(id)
+                  .callOffMerge(threadId)
+                  .pipe(Effect.catchCause(() => Effect.succeed(0))),
+              { concurrency: 4 },
+            );
+
+            return taken + closed.reduce((sum, count) => sum + count, 0);
+          }),
 
         pressMerge: (threadId: ThreadId, by: Author | null) =>
           Effect.gen(function* () {
@@ -3715,28 +3897,16 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
+            // The Api refuses these. Here it would get the context of a worker, which can write.
+            if ((yield* reviews.reviewer(threadId)) !== null)
+              return yield* Effect.die(new Error("a reviewer takes no messages"));
+
             if (sender !== undefined) {
               yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
               yield* notePerson(threadId, sender.author);
             }
 
             if (source === "person") yield* automations.clearChain(threadId);
-
-            const reviewed = yield* readerContextOf(threadId);
-
-            // A question to a reviewer: it stays read-only, on the commit that it reviewed.
-            if (reviewed !== null)
-              return yield* threads
-                .getByName(threadId)
-                .send(
-                  text,
-                  requestId,
-                  yield* reviewContext(reviewed),
-                  undefined,
-                  attachments,
-                  sender?.author,
-                  source,
-                );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 

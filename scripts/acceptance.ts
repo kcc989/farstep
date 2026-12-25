@@ -12,6 +12,7 @@
  *   … bun scripts/acceptance.ts work [task,task]
  *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts rewind
+ *   … bun scripts/acceptance.ts background
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -778,6 +779,153 @@ const program = Effect.gen(function* () {
         knowsTheNumber: knows(back),
         dropsLater: back !== "" && !back.includes("PELICAN"),
       };
+
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "background": {
+      // The real Claude Code in a real workspace, with a model that follows a script
+      // (stand-in-model.cjs) and a sign-in that no provider knows: what it does between two turns.
+      const signedIn = yield* client
+        .StartAuth({ provider: "claude-subscription", label: "stand-in", method: "token" })
+        .pipe(
+          Stream.tap((step) =>
+            AuthStep.guards.NeedInput(step)
+              ? client.AuthInput({ sessionId: step.sessionId, text: FAKE_CLAUDE_TOKEN })
+              : Effect.void,
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.runLast,
+          Effect.timeout(4 * MINUTE),
+        );
+
+      if (!Option.exists(signedIn, AuthStep.guards.Done))
+        throw new Error("background: the sign-in was not stored.");
+
+      const credential = (yield* client.ListCredentials()).find(
+        (item) => item.provider === "claude-subscription",
+      );
+
+      if (credential === undefined) throw new Error("background: no Claude account.");
+
+      const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Stand-in model",
+        setupScript: `echo ${model} | base64 -d > /root/model.cjs`,
+        envVars: "ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--require=/root/model.cjs",
+        network: "limited",
+        packageManagers: false,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      const project = yield* newProject(`acceptance-background-${Date.now()}`);
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        model: { credentialId: credential.id, model: DEFAULT_MODEL[credential.provider] },
+      });
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `background-${Date.now().toString(36)}`,
+      });
+
+      let shown = 0;
+
+      /** Wait until the agent has said all of `parts` since entry `from`. False: it did not. */
+      const hears = (threadId: ThreadId, from: number, parts: ReadonlyArray<string>, ms: number) =>
+        Effect.gen(function* () {
+          const started = Date.now();
+
+          for (;;) {
+            const entries = yield* transcript(threadId);
+            const said = spoken(entries.slice(from));
+
+            for (const entry of entries.slice(shown))
+              console.log(`  ${JSON.stringify(entry).slice(0, 400)}`);
+
+            shown = Math.max(shown, entries.length);
+
+            if (parts.every((part) => said.includes(part))) return true;
+
+            if (Date.now() - started > ms) return false;
+
+            yield* Effect.sleep("3 seconds");
+          }
+        });
+
+      const say = (threadId: ThreadId, text: string) =>
+        Effect.gen(function* () {
+          const from = (yield* transcript(threadId)).length;
+
+          yield* send(threadId, text);
+
+          return from;
+        });
+
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: "Wait for a command",
+        body: "LEAVE 3000",
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("background: no thread started.");
+
+      const normalTurn = yield* hears(threadId, 0, ["LEFT-RUNNING"], 6 * MINUTE);
+
+      console.log("background: the workspace stops while the command runs");
+      // The save comes 20 seconds after the turn, and takes some seconds.
+      yield* Effect.sleep("60 seconds");
+      yield* client.KillContainer({ threadId });
+
+      const afterStop = yield* hears(
+        threadId,
+        yield* say(threadId, "SAY one"),
+        ["ANSWER-one"],
+        4 * MINUTE,
+      );
+
+      console.log("background: the command ends, and nobody writes");
+
+      const goesOn = yield* hears(
+        threadId,
+        yield* say(threadId, "LEAVE 15"),
+        ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
+        2 * MINUTE,
+      );
+
+      console.log("background: a message comes while the agent goes on");
+
+      const from = yield* say(threadId, "LEAVE 15");
+      const wentOn = yield* hears(threadId, from, ["LEFT-RUNNING", "WENT-ON"], 2 * MINUTE);
+
+      yield* send(threadId, "SAY two");
+
+      const during = wentOn && (yield* hears(threadId, from, ["ANSWER-two"], 2 * MINUTE));
+
+      console.log(
+        "background: a command that is quiet for longer than an unused workspace stays up",
+      );
+
+      const quiet = yield* hears(
+        threadId,
+        yield* say(threadId, "LEAVE 400"),
+        ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
+        9 * MINUTE,
+      );
+
+      const checks = { normalTurn, afterStop, goesOn, during, quiet };
 
       console.log(JSON.stringify(checks));
 
@@ -2506,7 +2654,8 @@ process.exit(1);
 
     case "flow": {
       // What a person does with a thread, with a real model and workspace: give work, look at
-      // the last turn, run a command, ask about its output, stop a command, and rewind.
+      // the last turn, run a command, ask about its output, stop a command of the agent and one of
+      // their own, and rewind.
       const project = yield* newProject(`acceptance-flow-${Date.now()}`);
 
       yield* client.CreateCodeRepo({
@@ -2597,6 +2746,39 @@ process.exit(1);
         "I just ran a command. Without a tool, answer with its exit code and the word that it printed.",
       );
 
+      // The owner stops a command of the agent, and writes before the agent has ended.
+      yield* send(
+        threadId,
+        "Run this command with your bash tool, exactly as it is and not in the background, and wait for it: sleep 100; echo late",
+      );
+
+      let agentRuns = false;
+
+      for (let tries = 0; tries < 90 && !agentRuns; tries += 1) {
+        yield* Effect.sleep("1 second");
+
+        const last = (yield* transcript(threadId)).findLast(
+          (entry) => Entry.guards.ToolCall(entry) || Entry.guards.User(entry),
+        );
+
+        agentRuns = last !== undefined && Entry.guards.ToolCall(last);
+      }
+
+      yield* Effect.sleep("3 seconds");
+
+      const [, next] = yield* Effect.all(
+        [
+          client.StopThread({ threadId }),
+          Effect.andThen(
+            Effect.sleep("300 millis"),
+            say("Without a tool, answer with the word ready."),
+          ),
+        ],
+        { concurrency: 2 },
+      );
+
+      const left = yield* say("!pgrep -f 'sleep 10[0]' || echo none");
+
       const slow = "!sleep 120; echo late";
       const from = Date.now();
 
@@ -2618,6 +2800,8 @@ process.exit(1);
         commandRuns: ran.said.includes("two") && ran.said.includes("Exit code 3"),
         commandIsNoTurn: turnAfter.includes("b.txt"),
         agentReadsOutput: asked.said.includes("3") && /two/i.test(asked.said),
+        agentCommandStops: agentRuns && left.said.includes("none"),
+        agentAnswersAfterStop: /ready/i.test(next.said) && next.ms < MINUTE,
         commandStops: stopped.said.includes("none") && stoppedMs < MINUTE,
         filesGoBack: back.said.includes("one") && back.said.includes("No such file"),
         changeGoesBack: allBack.includes("one") && !allBack.includes("b.txt"),
@@ -2811,7 +2995,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

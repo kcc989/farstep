@@ -75,6 +75,11 @@ export interface TurnInput {
    * input, which then carries the recent conversation itself. The earlier context is not resumed.
    */
   readonly newContext?: boolean;
+  /**
+   * The agent does this work already, with no message (lib/BackgroundWork.ts): read it from the
+   * start. `text` is for an agent whose workspace stopped meanwhile.
+   */
+  readonly follow?: boolean;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */

@@ -9,9 +9,9 @@ use super::flat::{
 };
 use super::parts::{icon, label, quiet_button};
 use crate::account::{Form, make_token, no_email, remove_passkey, revoke_device, save_profile, toggle};
-use crate::app::{State, ago, save_access, save_server, save_token};
+use crate::app::{State, ago, save_access, save_token};
 use crate::config::{self, Deployment};
-use crate::deployments::{rename, sign_out, start_sign_in, switch};
+use crate::deployments::{rename, save_server, sign_out, start_sign_in, switch};
 use crate::generated::contract::{Device, Passkey, Role};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};

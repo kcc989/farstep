@@ -65,7 +65,7 @@ const textIn = (args: Schema.JsonObject, ...names: ReadonlyArray<string>) => {
 };
 
 /** Its tools that read files of the workspace. */
-export const READS = new Set([
+const READS = new Set([
   "view_file",
   "read_file",
   "list_dir",
@@ -167,4 +167,77 @@ export const callOf = (name: string, raw: string): AgyCall => {
   }
 
   return own(name, kept);
+};
+
+/** Its tools under the names that Farstep and its apps know, for the steps in the chat. */
+const STEPS = new Map([
+  ["view_file", "read"],
+  ["read_file", "read"],
+  ["view_file_outline", "read"],
+  ["view_code_item", "read"],
+  ["list_dir", "ls"],
+  ["list_directory", "ls"],
+  ["grep_search", "grep"],
+  ["find_by_name", "glob"],
+  ["write_to_file", "write"],
+  ["write_file", "write"],
+  ["edit_file", "edit"],
+  ["replace_file_content", "edit"],
+  ["multi_replace_file_content", "edit"],
+]);
+
+/** The fields that say what a step touches, by the names that the apps look for. */
+const FIELDS = new Map([
+  ["Path", "path"],
+  ["AbsolutePath", "path"],
+  ["TargetFile", "path"],
+  ["DirectoryPath", "path"],
+  ["SearchPath", "path"],
+  ["SearchDirectory", "path"],
+  ["Query", "pattern"],
+  ["Pattern", "pattern"],
+  ["Url", "url"],
+]);
+
+/** A call of the CLI as a step in the chat, like the same call of the other agents. */
+export const stepOf = (name: string, args: Schema.JsonObject) => {
+  const call = callOf(name, JSON.stringify(args));
+
+  if (name === "run_command") return { name: "bash", input: call.input };
+
+  if (call.server !== null && call.tool !== null)
+    return { name: call.tool, input: JSON.stringify(args["Arguments"] ?? args) };
+
+  return {
+    name: STEPS.get(name) ?? name,
+    input: JSON.stringify(
+      Object.fromEntries(
+        Object.entries(args)
+          .filter(([field]) => !SHOWN.has(field))
+          .map(([field, value]) => [
+            FIELDS.get(field) ?? field,
+            Predicate.isString(value) ? plain(value) : value,
+          ]),
+      ),
+    ),
+  };
+};
+
+const EXIT = /^Command exited with code (\d+)\.\n*/m;
+
+const OUTPUT = "Command output:\n";
+
+/** What a tool gave. A command's starts with "exit 1", as from Farstep's own shell. */
+export const outputOf = (name: string, text: string) => {
+  if (name !== "run_command") return text;
+
+  const lines = text.replaceAll("\r\n", "\n");
+  const at = lines.indexOf(OUTPUT);
+  const head = at === -1 ? lines : lines.slice(0, at);
+  const code = EXIT.exec(head)?.[1];
+
+  // Without a code the command still runs, and the CLI says so.
+  return code === undefined
+    ? lines
+    : `exit ${code}\n${head.replace(EXIT, "")}${at === -1 ? "" : lines.slice(at + OUTPUT.length)}`;
 };
