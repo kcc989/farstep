@@ -7,7 +7,7 @@ use super::flat::{
     avatar, bad, buttons, copy_row, danger, field, input, line, more, note, page, press_if, primary, rows, section,
     share, soft_button,
 };
-use super::parts::{icon, label, quiet_button};
+use super::parts::{icon, label, mark, quiet_button};
 use crate::account::{Form, make_token, no_email, remove_passkey, revoke_device, save_profile, toggle};
 use crate::app::{State, ago, save_access, save_token};
 use crate::config::{self, Deployment};
@@ -51,7 +51,7 @@ pub fn gate(s: &State, p: &Palette) -> El {
         col()
             .w(480.0)
             .gap(12.0)
-            .child(middle(icon(&icons::MARK, 52.0, p.primary.c())))
+            .child(middle(mark(p, 52.0)))
             .child(middle(label("Sign in to Farstep", sans(28.0, 42.0, 600.0).tracking(-0.56), p.ink.c())))
             .child(middle(note(p, "Your browser signs you in and sends you back here.")))
             .child(browser_form(s, p))

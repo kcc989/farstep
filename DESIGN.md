@@ -200,7 +200,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Primary
 
-- **Forest** (#2F8A57): the send button and the logo. The mark is the same in light and dark. It also colors the three dots of an agent at work and the icon of an open pull request.
+- **Forest** (#2F8A57): the send button and the logo. The logo has two greens: a ring and a darker base, Forest and #1F6941 on light, #5DB681 and Forest on dark. Forest also colors the three dots of an agent at work and the icon of an open pull request.
 
 ### Secondary
 
@@ -291,7 +291,7 @@ Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft
 - Corners are soft and follow size: 6px for a chip in the text, a key or a small tile, 8px for icon buttons and tabs, 9px for buttons, fields and rows of the sidebar, 12px for cards and menus, 18px for the message box and messages, 20px for windows. A shape under 5px, such as the stop square or a bar of a chart, is a drawing and keeps its own corner.
 - Full rounds (999px) are for send, chips, pills, dots and switches.
 - Icons are outlines on a 24 unit grid, drawn at about 17px with a 1.8 stroke and round ends.
-- The logo is the plain circle with three steps. In the app it has no tile behind it.
+- The logo is a ring that runs down three steps, and a base below them. An open groove separates the two and shows what is behind. In the app it has no tile behind it.
 
 ## Components
 

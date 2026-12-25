@@ -297,10 +297,6 @@
   }
 }
 
-.shell .project-icon.hue-green {
-  color: var(--primary);
-}
-
 .model-picker .icon-chevronDown {
   opacity: 1;
 }
