@@ -1171,7 +1171,7 @@ export const MemoryPage = Html.component({
                 h.p
                   .class("page-sub")
                   .children(
-                    "What agents know about you, in every project and chat. They look it up when a task needs it and save what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory in its settings.",
+                    "What agents know about you, in every project and chat. They start with the notes that fit their work, look up more when they need it, and save what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory in its settings.",
                   ),
               ),
           ),
@@ -1201,7 +1201,7 @@ export const ProjectMemoryPage = Html.component({
               h.p
                 .class("page-sub")
                 .children(
-                  "What threads of this project know. They look it up when a task needs it and save what they learn. Facts about you go in your own memory, in Settings.",
+                  "What threads of this project know. They start with the notes that fit their work, look up more when they need it, and save what they learn. The project chat saves your decisions here. Facts about you go in your own memory, in Settings.",
                 ),
             ),
         ),

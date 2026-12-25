@@ -28,6 +28,12 @@ interface Flow {
 const FLOWS = {
   ask: { scene: "home", shows: "Only the folders" },
   attach: { scene: "home", shows: "Here is a screenshot" },
+  // An element of the running app gets a comment, which goes to the agent.
+  "browser-comment": {
+    scene: "browser",
+    shows: "The agent has your comments.",
+    data: { FARSTEP_DEV_BROWSER: "sample" },
+  },
   // The verifier's line opens, then one of its scenarios.
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },

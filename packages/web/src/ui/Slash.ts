@@ -175,6 +175,7 @@ export const rowsOf = (
   mentions: Mentions = NO_MENTIONS,
   /** What `/goal` puts in the draft; null where nothing can work toward one. */
   goal: string | null = null,
+  compacts = true,
 ): ReadonlyArray<MenuRow> => {
   const token = tokenOf(draft);
 
@@ -241,7 +242,7 @@ export const rowsOf = (
       item: SlashItem.cases.Insert.make({ text: goal }),
     });
 
-  if (matches(token.query, "compact"))
+  if (compacts && matches(token.query, "compact"))
     rows.push({
       key: "b:compact",
       label: "/compact [instructions]",

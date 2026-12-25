@@ -499,6 +499,8 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
+    /// The browser of the thread's workspace, beside its chat.
+    pub browser: Option<Box<crate::workspace_browser::Pane>>,
     /// The thread whose diff opens as soon as the thread is here, and which one.
     pub changes_of: Option<(String, crate::review::Place)>,
     /// What holds in the project, on its General settings.
@@ -727,6 +729,7 @@ impl Default for State {
             merging: crate::merging::Panel::default(),
             inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
+            browser: None,
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
@@ -840,6 +843,7 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
+    Browser(crate::workspace_browser::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -1121,6 +1125,7 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     if !opened {
         crate::review::read_again(s);
+        crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
         crate::cost::read(s);
@@ -2019,6 +2024,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
+            Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {

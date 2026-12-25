@@ -507,6 +507,7 @@ pub fn ask_for_fix(s: &mut State, repository: &str, finding: &Finding) {
     s.reviews.expanded = None;
     change(s, move |client, thread_id| {
         let payload = SendReviewPayload {
+            page: None,
             thread_id: thread_id.to_owned(),
             request_id,
             comments: vec![comment],

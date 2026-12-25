@@ -69,6 +69,7 @@ mod version;
 mod web;
 mod web_view;
 mod window;
+mod workspace_browser;
 
 use app::{Route, State};
 use generated::contract::DiffScope;
@@ -161,6 +162,11 @@ const SCENES: &[Scene] = &[
     ("review-turn", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         review::show_now(s, &app::client(), DiffScope::Turn);
+    }),
+    // The browser of a thread's workspace, with the sample page.
+    ("browser", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        workspace_browser::show_now(s, &app::client());
     }),
     ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),

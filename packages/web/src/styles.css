@@ -6786,6 +6786,52 @@ input.search-input:focus {
   cursor: pointer;
 }
 
+.browser-screen-pick {
+  cursor: crosshair;
+}
+
+/* The outline of an element is placed in parts of the picture's size. */
+.browser-page {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+}
+
+.browser-outline {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  box-shadow: 0 0 0 2px var(--signal);
+  pointer-events: none;
+}
+
+.browser-outline-picked {
+  background: none;
+}
+
+.browser-comments {
+  display: flex;
+  overflow: auto;
+  max-height: 45%;
+  flex: none;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+
+.browser-comments .review-input {
+  padding: 4px 6px;
+}
+
+.browser-element {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .browser-image {
   display: block;
   width: 100%;

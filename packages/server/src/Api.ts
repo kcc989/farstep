@@ -89,6 +89,7 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
+import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import {
@@ -5935,7 +5936,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           GetBrowser: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserState(payload.at)),
+              asApiError,
+            ),
 
           StartBrowser: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
@@ -6032,6 +6036,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { stub, summary } = yield* threadOf(payload.threadId);
 
               yield* refuseReadOnly(summary);
+
+              const page = (payload.page ?? []).filter((comment) => comment.text.trim() !== "");
+
+              if (page.length > 0) {
+                if (page.some((comment) => comment.text.length > MAX_BROWSER_COMMENT))
+                  return yield* new Invalid({ message: "A comment is too long." });
+
+                if (page.some((comment) => !isElementId(comment.element.id)))
+                  return yield* new Invalid({ message: "A comment has no element." });
+
+                return yield* projects
+                  .getByName(summary.projectId)
+                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+              }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
