@@ -691,6 +691,37 @@ button.side-row {
   color: var(--ink-3);
 }
 
+/* The parts of a thread. The bar above and the panel beside stay the same on each. */
+.thread-tabs {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  height: 40px;
+  flex: none;
+  align-items: flex-start;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  scrollbar-width: none;
+}
+
+.thread-head:has(+ .thread-tabs) {
+  border-bottom: 0;
+}
+
+.thread-tabs .rail-tab {
+  flex: none;
+  text-decoration: none;
+}
+
+.thread-tab-mark {
+  display: grid;
+}
+
+.thread-tab-mark.danger {
+  color: var(--danger);
+}
+
 .thread-title {
   overflow: hidden;
   min-width: 0;
@@ -2072,6 +2103,15 @@ button.model-picker {
   font-size: var(--text-prose);
   font-weight: 600;
   line-height: 1.35;
+}
+
+.pr-card-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.pr-card-title a:hover {
+  text-decoration: underline;
 }
 
 .pr-card-branch {
@@ -13203,6 +13243,11 @@ button.ask-choice:hover {
 
 .review-agent-head > .icon {
   flex: none;
+}
+
+.review-agent-here {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .review-agent-state {

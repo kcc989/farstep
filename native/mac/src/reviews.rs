@@ -257,6 +257,36 @@ pub fn running_text(review: &Review) -> String {
     format!("{} is {does} this change", review.agent_name)
 }
 
+/// For the thread of a reviewer: the review it works on, which says whose change it reads.
+pub fn read_by<'a>(reviews: &'a [Review], thread_id: &str) -> Option<&'a Review> {
+    reviews.iter().find(|review| review.reviewer_id == thread_id)
+}
+
+/// What the bar, the tabs and the panel of a thread's page are about (`subjectOf`): for the thread
+/// of a reviewer, the one whose change it reads.
+pub fn subject(s: &State) -> Option<&ThreadSummary> {
+    let Route::Thread(_, id) = &s.route else { return s.data.thread.as_ref() };
+    let author = read_by(&s.data.reviews, id).map(|review| &review.thread_id);
+    let original = author.and_then(|author| s.data.threads.iter().find(|thread| &thread.id == author));
+    original.or(s.data.thread.as_ref())
+}
+
+/// The id of `subject`, also before its summary is here.
+pub fn subject_id(s: &State) -> Option<String> {
+    subject(s).map(|thread| thread.id.clone()).or_else(|| crate::app::thread_on_show(s))
+}
+
+/// Changes what this app knows of `subject`, until the server says it too.
+pub fn change_subject(s: &mut State, change: impl Fn(&mut ThreadSummary)) {
+    let Some(id) = subject_id(s) else { return };
+    s.data.threads.iter_mut().chain(&mut s.data.thread).filter(|thread| thread.id == id).for_each(change);
+}
+
+/// Whether these reviews are of the change that the thread `thread_id` made or reads.
+pub fn are_of(reviews: &[Review], thread_id: &str) -> bool {
+    reviews.iter().any(|review| review.thread_id == thread_id || review.reviewer_id == thread_id)
+}
+
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()
@@ -344,6 +374,8 @@ fn change(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> +
     if s.reviews.busy {
         return;
     }
+    // Beside a reviewer's chat, the card is still that of the thread that made the change.
+    let thread_id = subject_id(s).unwrap_or(thread_id);
     s.reviews.busy = true;
     s.reviews.notice = None;
     run_jobs(s, move |client, send| {
