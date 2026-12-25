@@ -605,12 +605,12 @@ export const App = Html.component({
         ProjectMemory: () => null,
         ProjectControls: () => null,
         Environment: () => null,
-        Mcp: plugins,
-        Skills: plugins,
+        Mcp: () => null,
+        Skills: () => null,
+        ProjectPlugins: () => null,
+        ProjectPluginsTab: () => null,
         Plugins: plugins,
         PluginsTab: plugins,
-        ProjectPlugins: plugins,
-        ProjectPluginsTab: plugins,
         ReviewAgents: () => null,
         Deploys: () => null,
         Automations: () => null,
@@ -769,7 +769,10 @@ export const App = Html.component({
             : ProjectSettingsWindow(h, {
                 fallback: untilOpened(h),
                 key: `settings-${settings.projectId}`,
-                props: settings,
+                props: {
+                  ...settings,
+                  pluginsTab: pluginsOf(model.route)?.tab ?? "connections",
+                },
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
               }),
           accountSettings === null

@@ -5,7 +5,7 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, automations, controls, deploys, environment, general, integrations, memory, models,
+    account, app_general, automations, controls, deploys, environment, general, integrations, memory, models, plugins,
     preferences, reviews, shortcuts, sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
@@ -23,7 +23,6 @@ const SECTIONS: [Section; 8] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
-    // A page of its own: the window closes.
     ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
     ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
     ("Review agents", &icons::SEARCH, Route::ReviewAgents),
@@ -45,11 +44,13 @@ fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, do
 
 fn project_tab(s: &State, p: &Palette, id: &str, (name, glyph, route): Section) -> El {
     let route = route(id.to_owned());
-    let expired = matches!(route, Route::Plugins(..))
+    let plugins = matches!(route, Route::Plugins(..));
+    let expired = plugins
         && s.data.project.as_ref().is_some_and(|project| {
             project.mcp.iter().any(|connection| connection.status == McpConnectionStatus::Expired)
         });
-    let on = s.route == route;
+    // Each part of Plugins has a route of its own.
+    let on = if plugins { matches!(s.route, Route::Plugins(..)) } else { s.route == route };
     tab(p, name, glyph, route, on, expired)
 }
 
@@ -321,6 +322,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Route::ReviewAgents(_) => reviews::view(s, p),
         Route::Deploys(_) => deploys::view(s, p),
         Route::Automations(id) => automations::view(s, p, id),
+        Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),
         _ => general::view(s, p),
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();

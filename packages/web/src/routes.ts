@@ -101,6 +101,7 @@ export const ProjectSection = Schema.Literals([
   "reviewAgents",
   "deploys",
   "automations",
+  "plugins",
 ]);
 
 export type ProjectSection = typeof ProjectSection.Type;
@@ -174,7 +175,7 @@ export const PluginsTab = Schema.Literals(["connections", "skills", "plugins", "
 
 export type PluginsTab = typeof PluginsTab.Type;
 
-/** What the Plugins page shows for a route, or null on every other page. */
+/** What Plugins shows for a route: a page, or a project's in its settings. Else null. */
 export const pluginsOf = (
   route: AppRoute,
 ): { readonly projectId: string | null; readonly tab: PluginsTab } | null => {

@@ -1,12 +1,14 @@
 //! Plugins (`Plugins.ts`): everything that adds to what agents can do, of the person or as one
-//! project uses it. A normal page, not a section of Settings.
+//! project uses it. The person's is a normal page; a project's is a section of its settings.
 
 use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
 use super::general::select_box;
 use super::mcp::{monogram, short_url, status_text};
-use super::parts::{icon, label, list_box, page_head, quiet_button, segmented, settings_scroll};
+use super::parts::{
+    icon, label, list_box, page_head, quiet_button, segmented, settings_scroll, window_head, window_page,
+};
 use super::{edits, mcp, skills};
 use crate::app::{Route, State};
 use crate::beside::go;
@@ -26,30 +28,23 @@ fn pick_part(s: &mut State, part: Part) {
     }
 }
 
-/// `.plug-scope`: all projects, or one.
-fn scope(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
-    let found = |id: &str| s.data.projects.iter().find(|project| project.id == id);
-    let name = project_id.map_or("All projects", |id| found(id).map_or("Project", |project| project.name.as_str()));
-    let chosen = project_id.unwrap_or(ALL).to_owned();
-    row().w(220.0).child(select_box(p, name).key("plugins-scope").on_press(move |s: &mut State, tx: &mut Tx| {
-        let shown = |project: &&Project| project.kind != Some(Some(ProjectKind::Conversation)) || project.id == chosen;
+/// `.plug-scope`: this page is for all projects, and one project opens in its settings.
+fn scope(p: &Palette, part: Part) -> El {
+    let field = select_box(p, "All projects").key("plugins-scope");
+    row().w(220.0).child(field.on_press(move |s: &mut State, tx: &mut Tx| {
+        let shown = |project: &&Project| project.kind != Some(Some(ProjectKind::Conversation));
         let mut items = vec![(ALL.to_owned(), "All projects".to_owned())];
         items.extend(s.data.projects.iter().filter(shown).map(|project| (project.id.clone(), project.name.clone())));
-        crate::select::open(
-            s,
-            tx,
-            "plugins-scope",
-            Options::new(items, chosen.as_str()),
-            move |s: &mut State, picked| {
-                go(s, Route::Plugins((picked != ALL).then(|| picked.to_owned()), part));
-            },
-        );
+        crate::select::open(s, tx, "plugins-scope", Options::new(items, ALL), move |s: &mut State, picked| {
+            if picked != ALL {
+                go(s, Route::Plugins(Some(picked.to_owned()), part));
+            }
+        });
     }))
 }
 
 pub fn view(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
-    let head =
-        page_head(p, "Plugins", "What agents can use besides their own tools.", Some(scope(s, p, project_id, part)));
+    let sub = "What agents can use besides their own tools.";
     let parts = [
         (Part::Connections, "Connections"),
         (Part::Skills, "Skills"),
@@ -63,7 +58,11 @@ pub fn view(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El 
         (Part::Changes, _) => edits::view(s, p, project_id),
         (Part::Skills | Part::Plugins, _) => skills::view(s, p, project_id.is_none(), part),
     };
-    settings_scroll("plugins-page", [head, tabs, col().w_full().gap(16.0).children(body)])
+    let body = col().w_full().gap(16.0).children(body);
+    if project_id.is_some() {
+        return window_page(window_head(p, "Plugins", sub, None), [tabs, body]);
+    }
+    settings_scroll("plugins-page", [page_head(p, "Plugins", sub, Some(scope(p, part))), tabs, body])
 }
 
 /// A part's title with a control at its right, and what it is.
