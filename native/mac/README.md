@@ -215,7 +215,8 @@ Documents (`src/document.rs`, `src/ui/document.rs`) are edited here in place, no
 rich text field, a field for each cell of a table, a bar with the formats, and the comments under
 the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
 saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
-check, and `--scene document` renders one beside its thread.
+check, and `--scene document` renders one beside its thread. Where another chat stands beside the thread,
+the document takes the place of its messages, as the diff does (`parity/flows/document-beside.json`).
 
 Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
 `src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.

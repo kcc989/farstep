@@ -601,8 +601,10 @@ pub fn on_show(s: &State) -> Option<&str> {
     s.page.open.as_deref().filter(|id| s.page.listed || tab_of(s, id).is_some())
 }
 
-/// Shows a page from the list in the Context tab, which stays open behind it.
+/// Shows a page from the list in the Context tab, which stays open behind it, or from a card in a
+/// chat. The diff gives it its place.
 pub fn show_listed(s: &mut State, artifact_id: String) {
+    crate::review::close(s);
     s.page.open = Some(artifact_id);
     s.page.listed = true;
 }
@@ -712,18 +714,19 @@ pub fn answer(s: &mut State, grant: ArtifactToolGrant) {
 
 /// Keeps the frame of the page on show, and moves it on.
 pub fn track(s: &mut State, tx: &mut Tx) -> bool {
-    // The chat beside another one has no side panel, and a headless run has no window.
-    let Some(waker) = s.live.waker().filter(|_| !s.right) else { return false };
+    // A headless picture has no window.
+    let Some(waker) = s.live.waker() else { return false };
     if s.read && matches!(s.route, Route::Project(_) | Route::Thread(..)) {
         see_cards(s);
     }
-    let there = s.beside.is_none()
-        && match s.route {
-            Route::Project(_) => !s.panel_hidden,
-            // The diff takes the same place.
-            Route::Thread(..) => s.review.is_none(),
-            _ => false,
-        };
+    let there = match s.route {
+        Route::Project(_) if crate::app::conversation_on_show(s).is_some() => true,
+        // The project chat has no side panel while a thread stands beside it.
+        Route::Project(_) => s.beside.is_none() && !s.panel_hidden,
+        // The diff takes the same place.
+        Route::Thread(..) => s.review.is_none(),
+        _ => false,
+    };
     let wanted = on_show(s).filter(|_| there).map(str::to_owned).zip(s.route.project_id());
     let Some((artifact_id, project_id)) = wanted else {
         document::keep(s);

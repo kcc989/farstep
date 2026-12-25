@@ -36,6 +36,10 @@ const FLOWS = {
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
+  // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
+  "document-beside": { scene: "chat", shows: "Third way", size: "1440x1300" },
+  // A chat with no project has no side panel, but opens a document. Only the open one has this.
+  "document-chat": { scene: "conversation", shows: "Comment on the whole document" },
   // A file dropped on the project chat stays there, also after a press on the thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
   "drop-files": { scene: "home", shows: "notes.md" },
@@ -45,6 +49,8 @@ const FLOWS = {
   "forwarded-note": { scene: "thread", shows: "not the usage export", size: "1280x1500" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
+  // One item answered and one dismissed: both are in the history.
+  "inbox-history": { scene: "home", shows: "Dismissed, still open · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
   // The thread is open beside the list already, farther up: the button goes to the question.
