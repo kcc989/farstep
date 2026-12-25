@@ -60,7 +60,7 @@ const LAST = {
  */
 const FOR_PROJECT_CHAT = new Map([
   [
-    "thread_start",
+    "start_thread",
     {
       description:
         "Start a new worker thread, with its own workspace, branch and pull request. Farstep gives it the owner's message that you answer, word for word, with its files. The result says whether the thread started.",
@@ -87,7 +87,7 @@ const FOR_PROJECT_CHAT = new Map([
     },
   ],
   [
-    "thread_message",
+    "message_thread",
     {
       description:
         "Pass the owner's message that you answer on to a worker thread that exists, word for word, with its files. It arrives as that thread's next task. When a thread's message is what you answer, only your note is sent, so write the whole answer there. The result says whether it was sent.",
@@ -114,6 +114,14 @@ const UPDATE_TOOL = "thread_update";
 
 const REMEMBER_TOOL = "remember";
 const HISTORY_TOOL = "search_history";
+
+const STOP_TOOL = "stop_thread";
+
+/** A conversation that began before an update still knows these. */
+const OLD_NAMES = new Map([
+  ["thread_start", "start_thread"],
+  ["thread_message", "message_thread"],
+]);
 
 /** How a worker answers a question that the project chat passed to it. Its turn goes on. */
 const ANSWER_TOOL = {
@@ -194,18 +202,30 @@ const CHAT_ONLY_TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: STOP_TOOL,
+    description:
+      "End the running turn of a worker thread. The thread stays open, and a message that waits there runs next. The result says what changed.",
+    inputSchema: {
+      type: "object",
+      properties: { threadId: { type: "string", description: "A worker thread's id." } },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
     name: UPDATE_TOOL,
     description:
-      "Stop, resolve, reopen or rename a worker thread. The result says what changed. To give a thread work, use thread_message.",
+      "Resolve, reopen or rename a worker thread. The result says what changed. To give a thread work, use message_thread.",
     inputSchema: {
       type: "object",
       properties: {
         threadId: { type: "string", description: "A worker thread's id." },
         action: {
           type: "string",
-          enum: ["stop", "resolve", "reopen"],
+          enum: ["resolve", "reopen"],
           description:
-            "stop: end the running turn; the thread stays open, and a message that waits there runs next. resolve: the thread is finished; it also ends a running turn. reopen: a resolved thread is open again, with no new work.",
+            "resolve: the thread is finished; it also ends a running turn. reopen: a resolved thread is open again, with no new work.",
         },
         title: { type: "string", description: "A new title. Sentence case, 3 to 6 words." },
       },
@@ -425,7 +445,7 @@ const WORK_TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
-    name: "thread_start",
+    name: "start_thread",
     description:
       "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started. Starts are limited per hour.",
     inputSchema: {
@@ -445,7 +465,7 @@ const WORK_TOOLS = [
     annotations: { readOnlyHint: false },
   },
   {
-    name: "thread_message",
+    name: "message_thread",
     description:
       'Send a message to another thread of this project; it arrives as that thread\'s next task. "project" names the project chat. The result says whether it was sent.',
     inputSchema: {
@@ -519,7 +539,7 @@ const WORK_TOOLS = [
   {
     name: "issue_start",
     description:
-      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also call thread_start for it.",
+      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also call start_thread for it.",
     inputSchema: {
       type: "object",
       properties: { number, repository },
@@ -1017,8 +1037,9 @@ const updateIssue = (deps: Deps, wanted: number, args: Args) =>
   });
 
 /** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =>
+export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) =>
   Effect.gen(function* (): Effect.fn.Return<ChangeTools.Result, never, RuntimeContext> {
+    const call = { ...asked, name: OLD_NAMES.get(asked.name) ?? asked.name };
     const tool = toolsFor(caller).find((item) => item.name === call.name);
 
     if (tool === undefined) return fail(`No tool named ${call.name}.`);
@@ -1170,16 +1191,19 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
     if (call.name === "thread_read")
       return yield* readThread(deps, caller, args.threadId ?? "", args.before ?? null);
 
-    if (call.name === "thread_start") return yield* startThread(deps, caller, args);
+    if (call.name === "start_thread") return yield* startThread(deps, caller, args);
 
     if (call.name === HISTORY_TOOL)
       return (args.query ?? "").trim() === "" && args.event === undefined
         ? fail("Give a query or an event.")
         : ok(yield* deps.history(args.query ?? "", args.event ?? null, args.page ?? 1));
 
+    if (call.name === STOP_TOOL)
+      return yield* updateThread(deps, { threadId: args.threadId, action: "stop" });
+
     if (call.name === UPDATE_TOOL) return yield* updateThread(deps, args);
 
-    if (call.name === "thread_message") {
+    if (call.name === "message_thread") {
       const fromChat = caller.kind === "orchestrator";
       const text = fromChat ? noteOf(args, args.text) : (args.text ?? "").trim();
 

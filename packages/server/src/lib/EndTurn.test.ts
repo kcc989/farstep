@@ -11,11 +11,11 @@ const call = (id: string, name: string, args: Schema.JsonObject = {}) => ({
 
 it("lets the calls beside the last one of a turn end it too", () => {
   const note = call("a", "memory__memory_append");
-  const start = call("b", "project__thread_start", { last: true });
+  const start = call("b", "project__start_thread", { last: true });
 
   expect(lastCallsIn([note, start])).toEqual(["a", "b"]);
   expect(lastCallsIn([note, call("b", "project__work_report")])).toEqual(["a", "b"]);
-  expect(lastCallsIn([note, call("b", "project__thread_start")])).toEqual([]);
+  expect(lastCallsIn([note, call("b", "project__start_thread")])).toEqual([]);
   // The same word in the tool of another server means something else.
   expect(lastCallsIn([note, call("b", "acme__list", { last: true })])).toEqual([]);
 });

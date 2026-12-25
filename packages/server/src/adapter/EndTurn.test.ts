@@ -55,7 +55,7 @@ it("ends a turn after its report", () => {
 });
 
 it("ends a turn after another call when the agent says so, with or without words to the owner", () => {
-  const call = { tool_name: "mcp__project__thread_start" };
+  const call = { tool_name: "mcp__project__start_thread" };
 
   expect(ends({ ...call, tool_input: { last: true } })).toBe(true);
   expect(ends({ ...call, tool_input: {} })).toBe(false);

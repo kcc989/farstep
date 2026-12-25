@@ -1,20 +1,72 @@
-// A model with a script, for Claude Code in a workspace. The checks `background` and `context` of
+// A model with a script, for Claude Code in a workspace. The checks `background`, `context` and `threads` of
 // scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
 // it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
 // "LEAVE <seconds>" leaves a command in the background. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
+// "HAND <word>" starts four threads: one gets an error of the model, two wait, and one fills its context.
 "use strict";
 
 const http = process.getBuiltinModule("node:http");
 
 const text = (said) => ({ type: "text", text: said });
 
-const bash = (command, background) => ({
+let calls = 0;
+
+const tool = (name, input) => ({
   type: "tool_use",
-  id: `toolu_${Date.now()}`,
-  name: "Bash",
-  input: { command, description: "Wait", run_in_background: background },
+  id: `toolu_${name}_${Date.now()}_${(calls += 1)}`,
+  name,
+  input,
 });
+
+const bash = (command, background) =>
+  tool("Bash", { command, description: "Wait", run_in_background: background });
+
+const report = (input) => tool("mcp__project__work_report", input);
+
+/** At this size a thread hears that its context is full. */
+const FULL = 352_000;
+
+const PARTS = ["CRASH one", "WAIT two", "WAIT three", "FULL four"];
+
+/** What the threads of "HAND" do, or null. */
+const inThread = (heard, asked) => {
+  const has = (word) => JSON.stringify(asked.messages).includes(word);
+  const waited = /WAITED-(\w+)/.exec(heard);
+
+  if (heard.includes("News of your threads")) return [text("NOTED")];
+
+  if (heard.includes("Started the thread")) return [text("STARTED")];
+
+  if (heard.includes("<context-full>"))
+    return [report({ outcome: "blocked", summary: "Half is done.", left: "NEXT four" })];
+
+  if (heard.includes("OLDTOOL-42")) return [bash("sleep 4; echo OLDTOOL-$((40+2))", false)];
+
+  if (waited !== null)
+    return [
+      report({ outcome: "done", summary: `ENDED-${waited[1]} memory=${has("REMEMBERED-77")}` }),
+    ];
+
+  const [, does, word] = [...heard.matchAll(/\b(HAND|WAIT|FULL|NEXT) (\w+)/g)].at(-1) ?? [];
+
+  if (does === "HAND")
+    return PARTS.map((note) => tool("mcp__project__start_thread", { title: `Do ${note}`, note }));
+
+  if (does === "WAIT") return [bash(`sleep 25; echo WAITED-${word}`, false)];
+
+  if (does === "FULL") return [bash("echo OLDTOOL-$((40+2))", false)];
+
+  if (does === "NEXT")
+    return [
+      report({
+        outcome: "done",
+        summary: `ENDED-${word} memory=${has("REMEMBERED-77")} goal=${has("FULL four")} old=${has("OLDTOOL-42")}`,
+      }),
+    ];
+
+  return null;
+};
 
 /** Where the request has the word: in what the agent starts with, or in the turns before this one. */
 const look = (word, { messages, system }) => {
@@ -42,7 +94,7 @@ const answer = (asked) => {
   const found = messages
     .slice(from)
     .flatMap(({ content }) => (Array.isArray(content) ? content : []))
-    .find((block) => block.tool_use_id?.startsWith("toolu_search"));
+    .find((block) => block.tool_use_id?.includes("search_history"));
 
   if (found !== undefined) return [text(`SEARCHED ${JSON.stringify(found.content)}`)];
 
@@ -50,15 +102,11 @@ const answer = (asked) => {
 
   if (last?.[1] === "LOOK") return [text(look(last[2], asked))];
 
-  if (last?.[1] === "SEARCH")
-    return [
-      {
-        type: "tool_use",
-        id: `toolu_search${Date.now()}`,
-        name: "mcp__project__search_history",
-        input: { query: last[2] },
-      },
-    ];
+  if (last?.[1] === "SEARCH") return [tool("mcp__project__search_history", { query: last[2] })];
+
+  const threads = last === undefined ? inThread(heard, asked) : null;
+
+  if (threads !== null) return threads;
 
   const say = [...heard.matchAll(/\bSAY (\w+)/g)].at(-1);
   const leave = [...heard.matchAll(/\bLEAVE (\d+)/g)].at(-1);
@@ -76,7 +124,8 @@ const answer = (asked) => {
 };
 
 const events = (blocks) => {
-  const usage = { input_tokens: 10, output_tokens: 5 };
+  const full = blocks.some((block) => block.input?.command?.includes("OLDTOOL"));
+  const usage = { input_tokens: full ? FULL : 10, output_tokens: 5 };
 
   const message = {
     id: `msg_${Date.now()}`,
@@ -122,6 +171,21 @@ const server = http.createServer((request, response) => {
     if (asked.stream !== true) {
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ input_tokens: 10, content: [text("ok")] }));
+
+      return;
+    }
+
+    const said = JSON.stringify(asked.messages);
+
+    if (said.includes("<project-chat-note>\\nCRASH one")) {
+      response.statusCode = 400;
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          type: "error",
+          error: { type: "invalid_request_error", message: "CRASHED" },
+        }),
+      );
 
       return;
     }

@@ -662,7 +662,7 @@ const comment = (target: Target, text: string) =>
 
     if (target.host === null)
       return fail(
-        `A change request has no comments. Message its thread with thread_message (to ${target.thread.id}).`,
+        `A change request has no comments. Message its thread with message_thread (to ${target.thread.id}).`,
       );
 
     const url = yield* target.host.remark(

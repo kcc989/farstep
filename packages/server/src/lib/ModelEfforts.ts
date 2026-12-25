@@ -15,6 +15,12 @@ const CATALOG = {
   "antigravity-subscription": null,
 } as const;
 
+/** The context window of a Claude model: Claude Code names it only at the end of a turn. */
+export const claudeWindow = (model: string) =>
+  anthropicProvider()
+    .getModels()
+    .find((item) => item.id === model)?.contextWindow ?? null;
+
 /** The effort levels a model takes, lowest first. Empty: its effort cannot be set. */
 export const effortsOf = (provider: Provider, model: string): ReadonlyArray<Effort> => {
   const catalog = CATALOG[provider];

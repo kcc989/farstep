@@ -5,7 +5,7 @@ Both parts are on. Each person can turn each part off.
 
 | Part        | What the small model decides                                       | Model              | Without it                                                        |
 | ----------- | ------------------------------------------------------------------ | ------------------ | ----------------------------------------------------------------- |
-| **routes**  | Where a message in a project chat goes: a new thread or an old one | Clef 2             | The project chat takes a turn and calls `thread_start` or similar |
+| **routes**  | Where a message in a project chat goes: a new thread or an old one | Clef 2             | The project chat takes a turn and calls `start_thread` or similar |
 | **results** | How a turn with no report ended, and its test counts               | Clef 2 and Clairic | The thread waits for the person                                   |
 
 The switch is **Settings > Models > Fast decisions**, in the web app and the Mac app. Code:

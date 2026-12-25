@@ -776,7 +776,8 @@ const END_TURN = JSON.stringify({
   hooks: {
     PostToolUse: [
       {
-        matcher: "mcp__project__(work_report|thread_start|thread_message)",
+        matcher:
+          "mcp__project__(work_report|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",
