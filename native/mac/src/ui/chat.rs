@@ -68,15 +68,23 @@ struct At {
     ms: f64,
 }
 
+fn add_link(links: &mut Vec<Link>, link: Link) {
+    if !links.iter().any(|known| known.thread_id == link.thread_id) {
+        links.push(link);
+    }
+}
+
 fn items_of(entries: &[Entry]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
-    let hang = |items: &mut Vec<Item>, link: Link| match items.last_mut() {
-        Some(Item::Agent(_, _, _, links) | Item::Threads(links)) => {
-            if !links.iter().any(|known| known.thread_id == link.thread_id) {
-                links.push(link);
-            }
+    // Where the items of the present turn start. A thread hangs under a reply of its own turn only.
+    let mut turn_from = 0;
+    let hang = |items: &mut Vec<Item>, link: Link, turn_from: usize| {
+        let own = items.len() > turn_from;
+        match items.last_mut() {
+            Some(Item::Threads(links)) => add_link(links, link),
+            Some(Item::Agent(_, _, _, links)) if own => add_link(links, link),
+            _ => items.push(Item::Threads(vec![link])),
         }
-        _ => items.push(Item::Threads(vec![link])),
     };
     // What a thread says has its title over it, so its row just before goes.
     let drop_row = |items: &mut Vec<Item>, thread_id: &str| {
@@ -98,8 +106,9 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                 items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default(), reply_to.clone()))
             }
             Entry::Assistant { text, attachments, .. } => {
+                // A turn can start a thread with no words: its row stays when the next turn speaks.
                 let held = match items.last() {
-                    Some(Item::Threads(_)) => match items.pop() {
+                    Some(Item::Threads(_)) if items.len() > turn_from => match items.pop() {
                         Some(Item::Threads(links)) => links,
                         _ => Vec::new(),
                     },
@@ -108,7 +117,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                 items.push(Item::Agent(at, text.clone(), attachments.clone().unwrap_or_default(), held));
             }
             Entry::Routed { thread_id, title, .. } => {
-                hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
+                hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from)
             }
             Entry::Report { thread_id, report, attachments, .. } => {
                 drop_row(&mut items, thread_id);
@@ -134,7 +143,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     });
                 }
                 EntryMessageDirection::Out => {
-                    hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
+                    hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from)
                 }
             },
             Entry::Notice { text, edit, fault, .. } => {
@@ -147,6 +156,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                 }
                 items.push(Item::Notice(at.id, text.clone(), edit.clone(), fault.clone(), 1));
             }
+            Entry::StateChanged { state: ThreadState::Working, .. } => turn_from = items.len(),
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
                 items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
             }
@@ -606,4 +616,33 @@ fn report_meta(p: &Palette, report: &WorkerReport) -> El {
         meta = meta.child(label(format!("Tests {tests}"), style, p.ink3.c()));
     }
     meta
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape(entries: serde_json::Value) -> Vec<(&'static str, usize)> {
+        let entries: Vec<Entry> = serde_json::from_value(entries).unwrap();
+        items_of(&entries)
+            .iter()
+            .map(|item| match item {
+                Item::Agent(_, _, _, links) => ("agent", links.len()),
+                Item::Threads(links) => ("threads", links.len()),
+                _ => ("other", 0),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_thread_hangs_under_a_reply_of_its_own_turn_only() {
+        let turn = serde_json::json!({ "_tag": "StateChanged", "id": "0", "at": 0, "state": "Working" });
+        let start = serde_json::json!({ "_tag": "Routed", "id": "1", "at": 0, "threadId": "thr_a", "title": "A", "action": "started" });
+        let said = serde_json::json!({ "_tag": "Assistant", "id": "2", "at": 0, "text": "Ready." });
+
+        assert_eq!(shape(serde_json::json!([turn, start, said])), [("agent", 1)]);
+        // Started with no words. Then the chat speaks of another thread.
+        assert_eq!(shape(serde_json::json!([turn, start, turn, said])), [("threads", 1), ("agent", 0)]);
+        assert_eq!(shape(serde_json::json!([turn, said, turn, start])), [("agent", 0), ("threads", 1)]);
+    }
 }
