@@ -49,6 +49,8 @@ export interface Deps {
     target: ReviewAgents.Target,
     text: string,
     requestId: string,
+    /** End the run that is under way first. */
+    instead: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** Give the thread that made the change work, shown as a notice. */
   readonly ask: (
@@ -67,8 +69,8 @@ export interface Deps {
     text: string,
     shots: ReadonlyArray<Attachment>,
   ) => Effect.Effect<void, never, RuntimeContext>;
-  /** What the owner first asked of a thread. */
-  readonly taskOf: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** What a thread was asked to do, up to now. */
+  readonly askedOf: (thread: ThreadId) => Effect.Effect<ReviewAgents.Asked, never, RuntimeContext>;
   /** The files that a thread's change touches; null when they cannot be read. */
   readonly filesOf: (
     thread: ThreadId,
@@ -231,6 +233,7 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
       const retry = ReviewAgents.retryOf(before);
+      const instead = before !== null && retry === null && isRunning(before, Date.now());
 
       const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
@@ -286,9 +289,11 @@ export const make = (deps: Deps) => {
         const round = {
           dir: folderOf(repository),
           title: author.title,
-          task: previous === null ? yield* deps.taskOf(author.id) : null,
+          // In each round: people can ask for more between two rounds.
+          ...(yield* deps.askedOf(author.id)),
           answer: author.report?.summary ?? null,
           previous,
+          cutShort: instead,
         };
 
         const text = isVerifier(agent)
@@ -311,6 +316,7 @@ export const make = (deps: Deps) => {
           },
           text,
           `review:${stored.id}:${stored.starts}`,
+          instead,
         );
 
         // Deleted while the message was on its way: it can have started the reviewer again.
@@ -565,8 +571,14 @@ export const make = (deps: Deps) => {
     saveAgent: (agent: ReviewAgent) =>
       Effect.gen(function* () {
         const before = yield* agents;
-        const { kind: _kind, ...given } = agent;
+        const { kind: _kind, otherVendor, ...rest } = agent;
         const old = before.find((item) => item.id === agent.id);
+
+        // A client that does not know the field leaves it out, and a picked model ends it.
+        const given: ReviewAgent =
+          agent.model === null && (otherVendor ?? old?.otherVendor) === true
+            ? { ...rest, otherVendor: true }
+            : rest;
 
         if (
           old === undefined &&
@@ -622,12 +634,14 @@ export const make = (deps: Deps) => {
         stuck: 0,
       }),
 
-    /** For a reviewer's thread: those of the change that it reads, which say whose change it is. */
+    /**
+     * The reviews of a thread's changes, or of the project. For a reviewer's thread: those of the
+     * change that it reads, its own among them, which say whose change it is.
+     */
     list: (thread: ThreadId | null) =>
       Effect.gen(function* () {
-        const own = yield* storedOf(thread);
-        const read = thread === null || own.length > 0 ? null : yield* ofReviewer(thread);
-        const all = read === null ? own : yield* storedOf(read.threadId);
+        const read = thread === null ? null : yield* ofReviewer(thread);
+        const all = yield* storedOf(read === null ? thread : read.threadId);
 
         return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
       }),
@@ -893,7 +907,7 @@ export const make = (deps: Deps) => {
         yield* deps.later(stored.threadId);
       }),
 
-    /** What a message from the owner to a reviewer needs: its agent and the commit it reads. */
+    /** What the context of a reviewer needs: its agent and the commit it reads. */
     contextOf: (reviewer: string) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);

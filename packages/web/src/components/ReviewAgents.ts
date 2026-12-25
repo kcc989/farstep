@@ -24,6 +24,8 @@ import {
   VERIFIER,
   worstResult,
 } from "@farstep/contract/ReviewAgent";
+import { hasOpenChange } from "@farstep/contract/Issue";
+import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -37,11 +39,13 @@ import {
   ListReviewAgents,
   ListReviews,
   ListRunNotes,
+  ListThreads,
   SaveReviewAgent,
   SaveRunNotes,
   SendReview,
   SetFinding,
   StartReview,
+  StopThread,
 } from "../client/Rpc.ts";
 import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute } from "../routes.ts";
@@ -54,7 +58,7 @@ import { Dropdown } from "./Dropdown.ts";
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
  * what they found; `ReviewChips` says over the message box which ones work now
- * and how the others ended;
+ * and how the others ended; `ReviewerBar` stands in place of that box in a reviewer's own thread;
  * `ReviewAgentsPage` is the project's list of agents in its settings.
  */
 
@@ -661,6 +665,152 @@ export const ReviewChips = Html.component({
   })
   .pipe(Component.provide([ListReviews.layer]));
 
+/* ---------- The foot of a reviewer's own thread ---------- */
+
+const BarMessage = UiSchema.TaggedEnum({
+  ClickedMain: { threadId: ThreadId },
+  ClickedStop: {},
+  ClickedAgain: { threadId: ThreadId, agentId: Schema.String },
+  Finished: { notice: Schema.NullOr(Schema.String) },
+});
+
+const barFinished = (failure: string) =>
+  Command.match({
+    onSuccess: () => BarMessage.Finished({ notice: null }),
+    onFailure: () => BarMessage.Finished({ notice: failure }),
+  });
+
+/**
+ * A reviewer's thread takes no messages (`takesMessages`), so this stands where the message box is
+ * in other threads. It leads to the thread whose agent can change the work.
+ */
+export const ReviewerBar = Html.component({
+  name: "ReviewerBar",
+  props: Schema.Struct({
+    projectId: Schema.String,
+    /** The reviewer's own thread. */
+    threadId: Schema.String,
+    working: Schema.Boolean,
+    /** The thread on show is beside another chat. */
+    beside: Schema.Boolean,
+  }),
+  model: Schema.Struct({ notice: Schema.NullOr(Schema.String) }),
+  message: BarMessage,
+  events: Events,
+  queries: {
+    reviews: {
+      query: ListReviews,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        threadId: ThreadId.make(props.threadId),
+      }),
+    },
+    agents: {
+      query: ListReviewAgents,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    threads: {
+      query: ListThreads,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+  },
+})
+  .make({
+    init: () => ({ notice: null }),
+    update: {
+      ClickedMain: ($, { threadId }) => $.emit(Events.Opened({ threadId })),
+      ClickedStop: ($) =>
+        $.evolve({ notice: null }).run(
+          StopThread.make({ threadId: ThreadId.make($.props.threadId) }).pipe(
+            barFinished("It did not stop. Try again."),
+          ),
+        ),
+      ClickedAgain: ($, { threadId, agentId }) =>
+        $.evolve({ notice: null }).run(
+          StartReview.make({ threadId, agentId }).pipe(barFinished("It did not start. Try again.")),
+        ),
+      Finished: ($, { notice }) => $.evolve({ notice }),
+    },
+    view: (h, model) => {
+      const { beside, projectId, threadId, working } = h.props;
+
+      // The other reviews of the change come too.
+      const review = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []).find(
+        (item) => item.reviewerId === threadId,
+      );
+
+      const author = AsyncResult.getOrElse(
+        h.queries.threads,
+        (): ReadonlyArray<ThreadSummary> => [],
+      ).find((thread) => thread.id === review?.threadId);
+
+      const on = AsyncResult.getOrElse(h.queries.agents, (): ReadonlyArray<ReviewAgent> => []).some(
+        (agent) => agent.id === review?.agentId && agent.enabled,
+      );
+
+      const again =
+        !working &&
+        on &&
+        review !== undefined &&
+        !isRunning(review, Date.now()) &&
+        author !== undefined &&
+        hasOpenChange(author);
+
+      return h.div.class("reviewer-bar").children(
+        model.notice === null
+          ? h.p.class("reviewer-bar-text").children("This thread is read only.")
+          : h.p.class("reviewer-bar-text danger").attr("role", "alert").children(model.notice),
+        working
+          ? h.button
+              .key("stop")
+              .class("button button-quiet")
+              .attr("type", "button")
+              .disabled(h.isRunning(StopThread))
+              .on("click", BarMessage.ClickedStop())
+              .children("Stop")
+          : null,
+        again
+          ? h.button
+              .key("again")
+              .class("button button-quiet")
+              .attr("type", "button")
+              .attr("title", "Check the newest commit now")
+              .disabled(h.isRunning(StartReview))
+              .on(
+                "click",
+                BarMessage.ClickedAgain({ threadId: review.threadId, agentId: review.agentId }),
+              )
+              .children("Run again")
+          : null,
+        review === undefined
+          ? null
+          : h.a
+              .key("main")
+              .class("button button-primary button-small")
+              .attr(
+                "href",
+                AppRoute.Thread.href({ params: { projectId, threadId: review.threadId } }),
+              )
+              .attr("title", author?.title ?? "The thread whose change this checks")
+              .on(
+                "click",
+                staysBeside(beside, BarMessage.ClickedMain({ threadId: review.threadId })),
+                { preventDefault: true },
+              )
+              .children("Message the main thread"),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([
+      ListReviews.layer,
+      ListReviewAgents.layer,
+      ListThreads.layer,
+      StartReview.layer,
+      StopThread.layer,
+    ]),
+  );
+
 /* ---------- The agents, in the project's settings ---------- */
 
 const Field = Schema.Literals(["name", "instructions", "paths"]);
@@ -671,7 +821,7 @@ const PageMessage = UiSchema.TaggedEnum({
   ClosedForm: {},
   Changed: { field: Field, value: Schema.String },
   ChangedNotes: { repository: Schema.String, value: Schema.String },
-  /** `value` is "credentialId|model", or empty for the threads' model. */
+  /** `value` is "credentialId|model", `OTHER_VENDOR`, or empty for the threads' model. */
   PickedModel: { value: Schema.String },
   ToggledFix: {},
   ToggledOn: { id: Schema.String },
@@ -679,6 +829,9 @@ const PageMessage = UiSchema.TaggedEnum({
   ClickedDelete: { id: Schema.String },
   Saved: { ok: Schema.Boolean },
 });
+
+/** The model picker's value for `ReviewAgent.otherVendor`. */
+const OTHER_VENDOR = "other-vendor";
 
 type PageMsg = typeof PageMessage.Type;
 
@@ -756,6 +909,7 @@ const agentForm = (
 ) => {
   const { agent } = form;
   const { options, current } = modelOptions(modelSettings, credentials, agent.model);
+  const otherVendor = agent.model === null && agent.otherVendor === true;
 
   return h.form
     .key("form")
@@ -810,13 +964,21 @@ const agentForm = (
             label: "Model",
             options: [
               { value: "", label: "The model of the project's threads" },
+              { value: OTHER_VENDOR, label: "A model from another vendor" },
               ...options.map((option) => ({ value: option.value, label: optionName(option) })),
             ],
-            value: current,
+            value: otherVendor ? OTHER_VENDOR : current,
           },
           onEmit: { Picked: ({ value }) => PageMessage.PickedModel({ value }) },
         }),
       ),
+      otherVendor
+        ? h.p
+            .class("setting-sub")
+            .children(
+              "The first model in Settings > Models that is not from the vendor of the model that wrote the change. It can use a paid key. With no such model, it is the model of the project's threads.",
+            )
+        : null,
       h.div
         .class("review-agent-fix")
         .children(
@@ -950,7 +1112,13 @@ export const ReviewAgentsPage = Html.component({
             : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
 
         return $.evolve({
-          form: (form) => (form === null ? null : { ...form, agent: { ...form.agent, model } }),
+          form: (form) =>
+            form === null
+              ? null
+              : {
+                  ...form,
+                  agent: { ...form.agent, model, otherVendor: value === OTHER_VENDOR },
+                },
         });
       },
       ToggledFix: ($) =>

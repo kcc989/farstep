@@ -1,0 +1,9 @@
+[
+  { "t": 0.4, "type": "tap", "key": "panel-thr_safari", "wait_s": 5 },
+  { "t": 2.0, "type": "tap", "key": "s9", "wait_s": 5 },
+  { "t": 4.0, "type": "tap", "key": "doc-cell-0-2-3-right", "wait_s": 5 },
+  { "t": 4.4, "type": "move", "x": 400, "y": 400 },
+  { "t": 4.8, "type": "key", "name": "Tab" },
+  { "t": 5.2, "type": "type", "text": "Third way" },
+  { "t": 6.4, "type": "mark", "name": "end" }
+]

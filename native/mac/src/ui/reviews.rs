@@ -13,7 +13,7 @@ use crate::app::{State, model_name, thread_on_show};
 use crate::changes;
 use crate::generated::contract::{
     Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
-    ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadChange, ThreadSummary,
+    ReviewState, RunNotes, SetFindingPayloadStatus, Severity, ThreadChange, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -239,6 +239,47 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
         .children(words.map(|text| note(text, false, p)))
         .children((!rows.is_empty()).then(|| col().w_full().gap(2.0).children(rows)))
         .children(played)
+}
+
+/// `ReviewerBar`: where other threads have the message box. A reviewer takes no messages, so it
+/// leads to the thread whose agent can change the work.
+pub fn reviewer_bar(s: &State, p: &Palette) -> El {
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let found = reviews::of_reviewer(s);
+    let (text, ink) = match &s.reviews.notice {
+        Some(reason) => (reason.as_str(), p.danger.c()),
+        None => ("This thread is read only.", p.ink2.c()),
+    };
+    let text = el()
+        .grow(1.0)
+        .flex_basis(160.0)
+        .min_w(0.0)
+        .px(6.0)
+        .child(label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wrap());
+    let stop = working.then(|| quiet_button(p, "Stop").key(s.at("reviewer-stop")).on_press(crate::app::stop_thread));
+    let again = found.filter(|(_, again)| *again).map(|_| {
+        quiet_button(p, "Run again")
+            .key(s.at("reviewer-again"))
+            .help("Check the newest commit now")
+            .on_press(reviews::run_again)
+    });
+    let author = found.zip(s.data.thread.as_ref()).map(|((review, _), own)| {
+        let main = button(p, "Message the main thread", true, 32.0).key(s.at("reviewer-author"));
+        step_link(main, s, &own.project_id, &review.thread_id)
+    });
+    let bar = row()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .padding(10.0)
+        .gap(8.0)
+        .radius(tokens::RADIUS_COMPOSER)
+        .fill(p.raised.c())
+        .child(text)
+        .children(stop)
+        .children(again)
+        .children(author);
+    elevate(bar, p.composer)
 }
 
 /// `.review-agents`: the part of a change's card with what its review agents found.
@@ -477,11 +518,24 @@ fn run_notes(p: &Palette, alone: bool, at: usize, known: &RunNotes, edit: &TextE
     col().w_full().gap(6.0).child(input).child(note(whose, false, p))
 }
 
+/// The model picker's rows that name no model, and the value of the second one (`OTHER_VENDOR`).
+const USUAL: &str = "The model of the project's threads";
+const ANOTHER: &str = "A model from another vendor";
+const OTHER_VENDOR: &str = "other-vendor";
+
 fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El {
     let model = form
         .model
         .as_ref()
-        .map_or_else(|| "The model of the project's threads".to_owned(), |choice| model_name(&choice.model));
+        .map_or_else(|| if form.other_vendor { ANOTHER } else { USUAL }.to_owned(), |choice| model_name(&choice.model));
+    let picks = form.other_vendor.then(|| {
+        note(
+            "The first model in Settings > Models that is not from the vendor of the model that wrote the change. It \
+             can use a paid key. With no such model, it is the model of the project's threads.",
+            false,
+            p,
+        )
+    });
     let runs = form.kind == Some(ReviewAgentKind::Verify);
     let (fix_title, sends) = if runs {
         ("Fix failed scenarios", "Sends failed scenarios to the thread's agent, then runs the fix.")
@@ -550,14 +604,22 @@ fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El 
             |form| &mut form.paths,
         ))
         .child(titled(p, "Model", select_box(p, &model).key("review-agent-model").on_press(pick_model)))
+        .children(picks)
         .child(fix)
         .child(buttons)
 }
 
 fn pick_model(s: &mut State, tx: &mut Tx) {
-    let own = s.review_agents.form.as_ref().and_then(|form| form.model.clone());
-    crate::select::open(s, tx, "review-agent-model", model_field_options(s, own.as_ref()), |s: &mut State, picked| {
+    let Some(form) = &s.review_agents.form else { return };
+    let mut options = model_field_options(s, form.model.as_ref());
+    if form.other_vendor {
+        options.selected = OTHER_VENDOR.to_owned();
+    }
+    let first = [(String::new(), USUAL.to_owned()), (OTHER_VENDOR.to_owned(), ANOTHER.to_owned())];
+    options.items.splice(0..0, first);
+    crate::select::open(s, tx, "review-agent-model", options, |s: &mut State, picked| {
         let Some(form) = s.review_agents.form.as_mut() else { return };
+        form.other_vendor = picked == OTHER_VENDOR;
         form.model = picked
             .split_once('|')
             .map(|(credential_id, model)| ModelChoice { credential_id: credential_id.into(), model: model.into() });
