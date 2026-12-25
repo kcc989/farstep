@@ -3766,9 +3766,14 @@ This project is shared, so it has no general memory: use only the project scope,
                 .pipe(Effect.map(Option.getOrElse(() => 0)));
         },
 
-        queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
+        queueMerge: (
+          threadId: ThreadId,
+          repository: string | null,
+          allowed: MergeAllowed,
+          afterReviews = false,
+        ) =>
           Effect.gen(function* () {
-            const problem = yield* merges.queue(threadId, repository, allowed);
+            const problem = yield* merges.queue(threadId, repository, allowed, afterReviews);
 
             // A rule can still leave the change to the person.
             if (problem === null && !MergeAllowed.guards.Rule(allowed))
@@ -3802,6 +3807,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         mergeAllowed: (threadId: ThreadId, repository: string) =>
           merges.allowed(threadId, repository),
+
+        mergeAfterReviews: (threadId: ThreadId, repository: string) =>
+          merges.afterReviewsSince(threadId, repository),
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),

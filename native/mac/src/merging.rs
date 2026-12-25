@@ -144,10 +144,19 @@ pub fn merge(s: &mut State, thread_id: String) {
     });
 }
 
+/// Merges a thread's changes when the reviews that run now pass.
+pub fn merge_when_verified(s: &mut State, thread_id: String) {
+    change(s, move |client, _| {
+        let payload = QueueMergePayload { thread_id, on: true, after_reviews: Some(Some(true)) };
+        client.call::<QueueMerge>(&payload).map_err(|e| error_text(e, FAILED))
+    });
+}
+
 /// Puts a thread's changes in the queue, or takes them out.
 pub fn queue(s: &mut State, thread_id: String, on: bool) {
     change(s, move |client, _| {
-        client.call::<QueueMerge>(&QueueMergePayload { thread_id, on }).map_err(|e| error_text(e, FAILED))
+        let payload = QueueMergePayload { thread_id, on, after_reviews: None };
+        client.call::<QueueMerge>(&payload).map_err(|e| error_text(e, FAILED))
     });
 }
 
