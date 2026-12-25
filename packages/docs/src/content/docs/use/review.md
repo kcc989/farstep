@@ -101,7 +101,7 @@ Changes that merge by a rule or a grant, with no yes from you, go one at a time.
 
 If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
-After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. If it finds one after the merge, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
+After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. When the change merges, a Verifier that still runs stops. An agent that reads the change goes on, and if it finds a serious problem, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 
 If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
 

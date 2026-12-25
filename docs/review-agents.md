@@ -73,6 +73,10 @@ commit is no proof, and the new one would wait for it. The run goes on while the
 and when only newer work of the base came in. An agent that reads always ends its round, because its
 findings stay.
 
+When the change merges while the verifier runs, that run ends with no result (`endMerged` in
+`lib/Reviews.ts`), wherever the merge was made. The change's card says why. A run that gave its result
+already ends as usual, and so does an agent that reads.
+
 A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
 base came in, keeps its result and starts no review.
 
@@ -289,8 +293,8 @@ none.
 - It carries the mark of Farstep's own comments, so auto-fix does not handle the findings twice.
 - It is written as the thread's agent. When writes to the Git host are off or ask first, there is none.
 
-A change can merge before its review ends, because a person's yes does not wait for it. If that
-review then finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
+A change can merge before its review ends, because a person's yes does not wait for it. The verifier
+then stops, and an agent that reads goes on. If that one finds a serious problem, the project chat hears it ([project-news.md](project-news.md)).
 
 ## Limits
 
