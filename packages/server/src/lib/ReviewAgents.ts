@@ -587,7 +587,7 @@ const askedText = ({ task, later }: Asked) =>
     task === null ? "" : `What the author was asked to do:\n${block("task", task)}`,
     later === null
       ? ""
-      : `What people asked for in the thread after that, in their own words, oldest first. It is part of the task, and a newer request goes before an older one:\n${block("later-requests", later)}`,
+      : `Later requests are part of the task too. They are oldest first, and a newer one wins over an older one.\n\nWhat people asked for after that, in their own words:\n${block("later-requests", later)}`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");
