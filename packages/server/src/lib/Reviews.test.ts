@@ -277,6 +277,38 @@ it("sends high findings back and closes them when the fix holds", async () => {
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
 });
 
+it("gives a reviewer the author's report only as the answer to open findings", async () => {
+  const flow = await project();
+
+  const report = {
+    outcome: "done" as const,
+    summary: "All rows import.",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  flow.be("Idle", { report });
+  await flow.push("a".repeat(40), "p1");
+  expect(flow.sent[0]).toContain("Import notes from CSV.");
+  expect(flow.sent[0]).not.toContain(report.summary);
+
+  await flow.answer({ summary: "", findings: [HIGH] });
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[1]).toContain(report.summary);
+
+  await flow.answer({
+    summary: "",
+    findings: [],
+    closed: [{ id: "f1", status: "fixed", reason: "" }],
+  });
+  await flow.push("c".repeat(40), "p3");
+  expect(flow.sent[2]).toContain("No findings are open.");
+  expect(flow.sent[2]).not.toContain(report.summary);
+});
+
 it("reviews each repository's change, and sends all findings at once", async () => {
   const flow = await project();
 

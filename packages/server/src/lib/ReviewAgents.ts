@@ -470,7 +470,6 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `git checkout -q --force --detach ${quote(target.head)}`,
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
-    `git log --no-decorate "origin/$B..HEAD" > ${REVIEW_DIR}/commits.txt`,
     fromBase(REVIEW_FILE, [REVIEW_FILE]),
     ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
     target.previous === null || target.previous === target.head
@@ -501,6 +500,7 @@ const RULES = `You review one code change that another agent made. You do not ch
 
 How to review:
 - Read ${REVIEW_DIR}/change.diff first, then the changed files, then the code that calls them or that they call. A small change needs a short review.
+- Judge the change by the task and the code. Do not look up its commit messages or the text of its pull request: they are the author's own view.
 - Read ${REVIEW_DIR}/${REVIEW_FILE} when it exists: it holds the owner's rules for reviews, and they go before the rules here.
 - ${PRINCIPLES_FILES.join(", ")} in ${REVIEW_DIR} hold the owner's principles, when they exist. Read the ones that the change touches. A change that breaks one is a finding: quote the line it breaks. Do not report a risk that SECURITY.md accepts.
 - Check every finding against the code before you report it. Open the lines that prove it, and look for a guard, a caller or a test that makes it wrong. Drop it when you cannot show how it goes wrong.
@@ -567,17 +567,18 @@ export const runRequest = (
     .filter((part) => part !== "")
     .join("\n\n");
 
-/** The message that starts one round of a reviewer. */
+/**
+ * The message that starts one round of a reviewer. The author's report is in it only as the answer
+ * to open findings: before that, the author's own view would steer what the reviewer looks for.
+ */
 export const request = (stored: Stored, round: Round) => {
-  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff and its commits are in ${REVIEW_DIR}/commits.txt.`;
-  const answer = round.answer === null ? "" : block("author-report", round.answer);
+  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff.`;
 
   if (round.previous === null)
     return [
       `Review the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`,
       place,
       round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
-      answer === "" ? "" : `What the author says about it:\n${answer}`,
     ]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -593,7 +594,9 @@ export const request = (stored: Stored, round: Round) => {
     open.length === 0
       ? "No findings are open."
       : `Open findings:\n${open.map(findingLine).join("\n")}`,
-    answer === "" ? "" : `The author's answer:\n${answer}`,
+    open.length === 0 || round.answer === null
+      ? ""
+      : `The author's answer:\n${block("author-report", round.answer)}`,
     `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only. Do not go over the rest again.`,
   ]
     .filter((part) => part !== "")
