@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { agentUse } from "../lib/Box.ts";
 import { AgentEvent } from "./Adapter.ts";
 import { eventsOfLine, findWork } from "./Cli.ts";
 
@@ -278,5 +279,21 @@ it("does not take a note of a command that was cut off for the answer", async ()
   await talk.ended("w1");
 
   expect(talk.results("w1")).toEqual(["", "cut"]);
+  talk.close();
+}, 20_000);
+
+it("shows when a command in the background was cut off with its process", async () => {
+  const talk = await leaver();
+
+  const use = () =>
+    execFileSync("sh", ["-c", agentUse(join(talk.root, "chat"))], { encoding: "utf8" }).trim();
+
+  talk.send("w1", "first");
+  await talk.ended("w1");
+  expect(use()).toBe("waits");
+
+  process.kill(-Number(readFileSync(join(talk.root, "chat/pid"), "utf8")), "SIGKILL");
+  await sleep(200);
+  expect(use()).toBe("gone");
   talk.close();
 }, 20_000);

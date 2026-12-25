@@ -1,8 +1,12 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { CommandTimeout, instanceFor, machineFor, readUse, run, sizeFor } from "./Box.ts";
+import { agentUse, CommandTimeout, instanceFor, machineFor, readUse, run, sizeFor } from "./Box.ts";
 
 describe("run", () => {
   it("fails when the workspace never answers", async () => {
@@ -22,15 +26,44 @@ describe("run", () => {
 
 describe("readUse", () => {
   it("sees a quiet workspace whose files are all saved", () => {
-    expect(readUse("0.02\nsaved\nrests\n")).toEqual({ busy: false, saved: true, waits: false });
+    expect(readUse("0.02\nsaved\nrests\n")).toEqual({
+      busy: false,
+      saved: true,
+      waits: false,
+      gone: false,
+    });
   });
 
   it("sees a command that still runs, and files newer than the save", () => {
-    expect(readUse("0.84\nchanged\nwaits\n")).toEqual({ busy: true, saved: false, waits: true });
+    expect(readUse("0.84\nchanged\nwaits\n")).toEqual({
+      busy: true,
+      saved: false,
+      waits: true,
+      gone: false,
+    });
   });
 
-  it("saves again when it cannot read the workspace", () => {
-    expect(readUse("")).toEqual({ busy: false, saved: false, waits: false });
+  it("saves again, and calls nothing cut off, when it cannot read the workspace", () => {
+    expect(readUse("")).toEqual({ busy: false, saved: false, waits: false, gone: false });
+  });
+});
+
+describe("agentUse", () => {
+  it("tells work in the background from none, and from work that ended with its process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "farstep-use-"));
+    const look = () => execFileSync("sh", ["-c", agentUse(dir)], { encoding: "utf8" }).trim();
+
+    expect(look()).toBe("gone");
+
+    writeFileSync(join(dir, "pid"), `${process.pid}\n`);
+    expect(look()).toBe("rests");
+
+    writeFileSync(join(dir, "background"), "1\n");
+    expect(look()).toBe("waits");
+
+    // Above the highest process id of Linux. A process that was killed leaves its files.
+    writeFileSync(join(dir, "pid"), "99999999\n");
+    expect(look()).toBe("gone");
   });
 });
 

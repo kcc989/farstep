@@ -231,8 +231,10 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
   (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread
   has it takes the work into its own turn. While something runs in the background, an unused workspace
-  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command, and
-  Claude Code tells the agent so with the next message.
+  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command,
+  whatever caused it. The thread noted at the end of the turn that something still ran, so it then
+  starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
+  the agent reported its work as done: what still runs then is a server that nobody waits for.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
