@@ -37,6 +37,11 @@ it("offers /goal only where something can work toward one", () => {
   expect(rowsOf("/goa", [], [], true)).toEqual([]);
 });
 
+it("does not offer /compact in a project chat", () => {
+  expect(rowsOf("/comp", [], [], false)).toHaveLength(1);
+  expect(rowsOf("/comp", [], [], false, NO_MENTIONS, null, false)).toEqual([]);
+});
+
 it("lists a person's skills and commands before the chat exists", () => {
   const own = (["skill", "command", "agent"] as const).map((kind) => ({
     kind,

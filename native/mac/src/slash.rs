@@ -202,7 +202,12 @@ fn command_rows(s: &State, query: &str) -> Vec<Row> {
         ),
     ];
     let builtins = (builtins.into_iter())
-        .filter(|(name, ..)| if *name == "goal" { has_goal } else { worker || *name != "land" })
+        .filter(|(name, ..)| match *name {
+            "goal" => has_goal,
+            "land" => worker,
+            "compact" => !chat,
+            _ => true,
+        })
         .filter(|(name, ..)| matches(query, &[name]))
         .map(|(_, label, detail, pick)| Row {
             group: "Farstep".into(),

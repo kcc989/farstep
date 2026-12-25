@@ -5608,6 +5608,7 @@ export const ThreadPageNoDeps = Html.component({
                 : credential?.provider === "claude-subscription"
                   ? "/goal "
                   : null,
+              !orchestrator,
             );
 
         const storedChecks = AsyncResult.getOrElse(
@@ -6100,6 +6101,7 @@ export const ThreadPageNoDeps = Html.component({
                                 h.div.class("composer-foot").children(
                                   model.notice === null &&
                                     !inShell &&
+                                    !orchestrator &&
                                     isAlmostFull(summary?.context)
                                     ? h.div
                                         .class("composer-almost-full")
@@ -6145,6 +6147,7 @@ export const ThreadPageNoDeps = Html.component({
                                           spend: summary.spend ?? null,
                                           credentialId: effective?.credentialId ?? null,
                                           runsHref: runsHref(summary),
+                                          compacts: !orchestrator,
                                         },
                                         onEmit: {
                                           Compact: () => ThreadPageMessage.ClickedCompact(),
