@@ -2450,7 +2450,8 @@ const changeCard = (
                 ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
               )
               .children("Review changes")
-          : change === mainChangeOf(changes)
+          : // `changesOf` makes new objects on each call, so the names are compared.
+            change.repository === mainChangeOf(changes)?.repository
             ? // The comments go to the thread that made the change, so its chat is beside them.
               threadHere(h, summary, at.beside, true)
                 .class("button")
