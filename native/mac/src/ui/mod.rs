@@ -225,14 +225,14 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
     .on_drop_hover(move |s: &mut State, over, _| s.side(right).files_over = over)
 }
 
-/// `.beside`: the second thread, with a button back to the list of threads.
+/// `.beside`: the second thread, with a button back to the list of threads in the thread's own bar.
 fn beside(s: &State, p: &Palette, width: f32) -> El {
     let close = icon_button(p, &icons::BACK)
         .help("Back to the list")
         .key("beside-close")
         .on_press(crate::beside::close)
-        .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, crate::beside::ROOM, width, 54.0, None)
+        .pin(Some(8.0), Some(59.0), None, None);
+    side(s, p, true, crate::beside::ROOM, width, 48.0, None)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .grow(0.0)

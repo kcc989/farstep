@@ -11,7 +11,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::reviews::{self, VERIFIER};
+use crate::reviews::{self, RunAt, VERIFIER};
 use crate::theme::{mono, sans};
 
 /// `.review-agent-note`.
@@ -185,8 +185,10 @@ fn commit_mark(p: &Palette, commit: &str) -> El {
 /// How many earlier runs a line shows before a press opens it.
 const RUNS_SHOWN: usize = 3;
 
-/// `.past-runs`: runs that ended, one line for each: the commit, how it ended and when it started.
-fn past_runs(s: &State, p: &Palette, runs: &[ReviewRun]) -> El {
+/// `.past-runs`: runs that ended, one line for each: the commit, how it ended and when it started. A
+/// press shows the run in the reviewer's chat.
+fn past_runs(s: &State, p: &Palette, project_id: &str, review: &Review, runs: &[ReviewRun]) -> El {
+    let right = s.right;
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
     col().w_full().gap(6.0).children(runs.iter().map(|run| {
         let (glyph, ink) = match run.result {
@@ -194,10 +196,22 @@ fn past_runs(s: &State, p: &Palette, runs: &[ReviewRun]) -> El {
             ReviewRunResult::Failed => (&icons::FAILED_W2, p.danger.c()),
             ReviewRunResult::Partial => (&icons::INFO_W2, p.ink2.c()),
         };
+        let at = run.started_at.0;
+        let before = review.runs.as_deref().unwrap_or_default();
+        let place = before.iter().position(|other| other.started_at == run.started_at).unwrap_or(before.len());
+        let (project_id, reviewer_id) = (project_id.to_owned(), review.reviewer_id.clone());
         row()
             .w_full()
             .gap(8.0)
             .items_center()
+            .radius(tokens::RADIUS_SMALL)
+            .hover_fill(p.sunken.c())
+            .key(s.at(&format!("run-{}-{place}", review.id)))
+            .help("See what the reviewer did in this run")
+            .on_press(move |s: &mut State| {
+                let run = RunAt::Started(at);
+                crate::beside::step_to_run(s, right, project_id.clone(), reviewer_id.clone(), run);
+            })
             .child(icon(glyph, 13.0, ink))
             .child(commit_mark(p, &run.head))
             .child(label(&run.label, small, ink).shrink().min_w(0.0).truncate())
@@ -207,12 +221,12 @@ fn past_runs(s: &State, p: &Palette, runs: &[ReviewRun]) -> El {
 }
 
 /// The runs that checked an earlier change, for each reviewer.
-pub fn checked_by(s: &State, p: &Palette, change: &ThreadChange) -> Vec<El> {
+pub fn checked_by(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Vec<El> {
     let own = s.data.reviews.iter().filter(|review| review.repository.eq_ignore_ascii_case(&change.repository));
     own.filter_map(|review| {
         let runs = reviews::runs_about(review, &changes::key(change), false, s.now);
         let name = label(&review.agent_name, sans(13.0, 19.5, 500.0), p.ink.c());
-        (!runs.is_empty()).then(|| part(p).child(name).child(past_runs(s, p, &runs)))
+        (!runs.is_empty()).then(|| part(p).child(name).child(past_runs(s, p, &thread.project_id, review, &runs)))
     })
     .collect()
 }
@@ -338,7 +352,7 @@ fn review_block(
         let count = format!("{} earlier {}", runs.len(), if runs.len() == 1 { "run" } else { "runs" });
         let shown = if unfolded { runs.len() } else { runs.len().min(RUNS_SHOWN) };
         let head = label(count, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-        col().w_full().pt(4.0).gap(6.0).child(head).child(past_runs(s, p, &runs[..shown]))
+        col().w_full().pt(4.0).gap(6.0).child(head).child(past_runs(s, p, &thread.project_id, review, &runs[..shown]))
     });
     // A skipped change never had a reviewer to look at, and the one on show is open already.
     let here = thread_on_show(s).as_ref() == Some(&review.reviewer_id);

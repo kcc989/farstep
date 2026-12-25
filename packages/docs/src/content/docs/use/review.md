@@ -13,6 +13,8 @@ Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conv
 
 Choose **Last turn** to see only what changed since your last message. It also shows work in progress, before the thread has a change.
 
+When the thread opened several pull requests, choose one from the list above the diff. The merged and closed ones are there too. Comments on one of those go to the agent as new work.
+
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
 With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
@@ -30,6 +32,8 @@ Your agent starts a missing review itself and does not ask you to. With no revie
 When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, a chip over the message box says how the review ended. Press it to open the tab.
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
+
+The tab of a review agent shows one run at a time, the newest one first. The list above it names each run with its pull request, its commit and its result. Choose another one there, or press a run on the tab **Pull requests**.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 

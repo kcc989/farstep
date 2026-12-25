@@ -33,6 +33,8 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
+use crate::review::Place;
+use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
 use crate::theme::sans;
 use crate::web::steps_live;
@@ -336,13 +338,16 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
     let over = split || !sizes::details_fit(room);
     let pulls = pulls_on_show(s);
     let tabs = tabs(s, p, thread, page.is_some());
-    let bar = col()
-        .w_full()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-        .border_layout()
-        .child(header(s, p, project, thread, room, title_at, details).h(55.0))
-        .children(tabs);
-    col().w_full().h_full().child(bar).child(
+    let lined = || col().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout();
+    let head = header(s, p, project, thread, room, title_at, details);
+    // Beside another chat the first bar is as high as that chat's own, so that one line goes across
+    // both. The tabs stand in it, and the thread has a second bar under it.
+    let bars = if s.right {
+        [Some(lined().child(beside_bar(s, p, tabs, details).h(55.0))), Some(lined().child(head.h(43.0)))]
+    } else {
+        [Some(lined().child(head.h(55.0)).children(tabs)), None]
+    };
+    col().w_full().h_full().children(bars.into_iter().flatten()).child(
         row()
             .w_full()
             .grow(1.0)
@@ -492,6 +497,8 @@ fn header(
                 step_link(title(500.0, p.ink2.c()).key(s.at("thread-up")), s, project_id, &thread.id)
                     .help(&thread.title)
             }
+            // Beside another chat the tab on show is what stands out.
+            None if right => title(500.0, p.ink2.c()).help(&thread.title),
             None => title(600.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
@@ -499,20 +506,16 @@ fn header(
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
     let share = icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share);
-    let panel = icon_button(p, &icons::PANEL_RIGHT)
-        .key(s.at("details-toggle"))
-        .help(if details { "Hide details" } else { "Show details" })
-        .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, !details)));
+    // Beside another chat it stands in the first bar.
+    let panel = (!right).then(|| row().pl(10.0).child(details_toggle(s, p, details)));
     // A reviewer whose original thread is not known: it is not renamed, resolved, forked or deleted by hand.
     if thread.kind == ThreadKind::Reviewer {
-        return head.child(share).child(el().w(10.0)).child(panel);
+        return head.child(share).children(panel);
     }
     let more = icon_button(p, &icons::MORE).key(s.at("thread-menu")).help("More thread actions").on_press(thread_menu);
-    // Beside another chat only the full-page button and the menu stay; the rest is in the menu.
+    // Beside another chat only the menu stays; the rest is in it.
     if right {
-        let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
-        let expand = expand.on_press(crate::beside::expand);
-        return head.child(expand).child(el().w(10.0)).child(more).child(el().w(10.0)).child(panel);
+        return head.child(more);
     }
     let resolved = thread.state == ThreadState::Resolved;
     head.child(
@@ -524,8 +527,30 @@ fn header(
     .child(share)
     .child(el().w(10.0))
     .child(more)
-    .child(el().w(10.0))
-    .child(panel)
+    .children(panel)
+}
+
+/// `.details-show` and `.details-hide`: opens and closes the thread's own panel.
+fn details_toggle(s: &State, p: &Palette, details: bool) -> El {
+    let right = s.right;
+    icon_button(p, &icons::PANEL_RIGHT)
+        .key(s.at("details-toggle"))
+        .help(if details { "Hide details" } else { "Show details" })
+        .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, !details)))
+}
+
+/// `.beside-bar`: the first bar of a thread that stands beside another chat, level with that chat's
+/// bar: the tabs, the full-page button and the button of the thread's panel.
+fn beside_bar(s: &State, p: &Palette, tabs: Option<El>, details: bool) -> El {
+    let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
+    row()
+        .w_full()
+        .pr(16.0)
+        .gap(4.0)
+        .items_center()
+        .child(row().grow(1.0).flex_basis(0.0).min_w(0.0).children(tabs))
+        .child(expand.on_press(crate::beside::expand))
+        .child(details_toggle(s, p, details))
 }
 
 /// How a review stands, on its tab: it works, it found a problem, or it is good (`reviewGlyph`).
@@ -540,8 +565,8 @@ fn review_glyph(s: &State, p: &Palette, review: &Review, ink: rune::Color) -> El
     }
 }
 
-/// `.thread-tabs`: the one navigation of a thread, under its bar. The bar and the panel are of the
-/// thread on every tab; a tab changes only what is between them. A new part of a thread gets a tab
+/// `.thread-tabs`: the one navigation of a thread, under its bar, or in the first bar beside another
+/// chat. The bar and the panel are of the thread on every tab; a tab changes only what is between them. A new part of a thread gets a tab
 /// here, not a link of its own. A page beside the chat has a tab while it is open.
 fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El> {
     let right = s.right;
@@ -575,14 +600,16 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
     let chat = opens(tab("chat".into(), "Chat", icon(&icons::CHAT, 15.0, ink(on)), on), &thread.id);
     // It is about the thread, so a reviewer's page can show it too.
     let all = changes::of(thread).len() + changes::earlier_of(thread).len();
+    let counted = |count: usize| {
+        (count > 1).then(|| {
+            let count = label(count.to_string(), sans(tokens::TYPE_MICRO, 17.0, 600.0), p.ink2.c());
+            row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.sunken.c()).child(count)
+        })
+    };
     let pull = (all > 0).then(|| {
         let name = super::pulls::name(changes::of(thread).iter().chain(changes::earlier_of(thread)));
-        let count = (all > 1).then(|| {
-            let count = label(all.to_string(), sans(tokens::TYPE_MICRO, 17.0, 600.0), p.ink2.c());
-            row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.sunken.c()).child(count)
-        });
         tab("pulls".into(), &name, icon(&icons::PULL_REQUEST, 15.0, ink(pulls)), pulls)
-            .children(count)
+            .children(counted(all))
             .help("The checks, the reviews and the merge")
             .on_press(move |s: &mut State| on_side(s, right, show_pulls))
     });
@@ -593,7 +620,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
         let read = crate::reviews::read_by(&s.data.reviews, &shown).map(|review| review.repository.clone());
         tab.help("Read the diff and comment on lines").on_press(move |s: &mut State| {
             if !home {
-                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), read.clone());
+                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), Place::of(read.clone()));
             } else if !changes {
                 on_side(s, right, crate::review::toggle);
             }
@@ -608,17 +635,19 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
         let on = chat_on && shown == review.reviewer_id;
         let tab = tab(review.id.clone(), &reviewer_name(s, review), review_glyph(s, p, review, ink(on)), on);
         let says = format!("{}: {}", review.agent_name, crate::reviews::state_text(review, s.now));
-        opens(tab.help(says), &review.reviewer_id)
+        let runs = review.runs.as_ref().map_or(0, Vec::len) + 1;
+        opens(tab.children(counted(runs)).help(says), &review.reviewer_id)
     });
     let open = page.then(|| tab("page".into(), "Page", icon(&icons::REPORT, 15.0, ink(true)), true));
-    // One tab has nowhere to go.
-    if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
+    // One tab has nowhere to go. Beside another chat the bar is there anyway.
+    if !right && pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
         return None;
     }
+    let height = if right { 32.0 } else { 40.0 };
     let row = row()
         .px(14.0)
         .gap(2.0)
-        .h(40.0)
+        .h(height)
         .items_start()
         .child(chat)
         .children(pull)
@@ -626,7 +655,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool) -> Option<El
         .children(reviewers)
         .children(open);
     // Many tabs, or a narrow thread: the row moves sideways.
-    Some(el().w_full().h(40.0).key(s.at("thread-tabs")).scroll_x().child(row))
+    Some(el().w_full().h(height).key(s.at("thread-tabs")).scroll_x().child(row))
 }
 
 /// `.thread-menu`: Resolve and Share beside another chat, Fork, Pin or Unpin, Rename, and
@@ -749,16 +778,23 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
     let entries = shown(&s.answer, &s.data.entries);
-    let live = writing(&s.answer, &s.data.entries);
-    let results = results_of(&entries);
-    let reacted = reactions::by_id(&entries);
+    let runs = if read_only { runs_here(s) } else { Vec::new() };
+    let (run, part) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
+    // The chat shows a run that ended, also while a newer one works.
+    let past = run + 1 < runs.len();
+    // The text that is written now can still be held back at the end.
+    let entries = &entries[part.start.min(entries.len())..part.end.min(entries.len())];
+    let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
+    let results = results_of(entries);
+    let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let open: std::collections::HashSet<&str> =
-        entries.iter().filter(|entry| ask::waits(&entries, entry)).map(steady_id).collect();
-    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(&entries).into_iter().partition(|(id, _)| open.contains(id));
+        entries.iter().filter(|entry| ask::waits(entries, entry)).map(steady_id).collect();
+    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(entries).into_iter().partition(|(id, _)| open.contains(id));
     let unsent = crate::first::unsent(s);
-    let working =
-        crate::first::waits(s) || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let working = !past
+        && (crate::first::waits(s)
+            || s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working));
     let at_rest = !working && s.data.thread.as_ref().is_some_and(|thread| thread.state != ThreadState::Resolved);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
@@ -945,14 +981,14 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == last && at_rest),
-            Block::Ask(entry) => ask::view(s, p, &entries, entry),
+            Block::Ask(entry) => ask::view(s, p, entries, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
         (id.to_owned(), view.key(id.to_owned()))
     });
 
     let activity = working.then(|| activity_line(s, p, activity));
-    let banner = waiting_banner(s, p);
+    let banner = waiting_banner(s, p).filter(|_| !past);
     let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
@@ -978,7 +1014,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
     let scroll = col()
-        .key(s.at("thread-scroll"))
+        .key(s.at(&if past { format!("thread-scroll-{}", runs[run].id) } else { "thread-scroll".into() }))
         .w_full()
         .h_full()
         .items_center()
@@ -990,7 +1026,60 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .child(column);
     let foot = if read_only { super::reviews::reviewer_bar(s, p) } else { composer(s, p, placeholder) };
     let dock = dock(p, split, over_composer(s, p, false), foot);
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+    let bar = runs.get(run).map(|shown| run_bar(s, p, &runs, shown, past));
+    let scroll = row().w_full().grow(1.0).min_h(0.0).child(scroll);
+    col().grow(1.0).min_w(0.0).h_full().children(bar).child(scroll).child(dock)
+}
+
+/// The runs in the chat of the reviewer on show.
+fn runs_here(s: &State) -> Vec<ChatRun> {
+    let read = crate::app::thread_on_show(s).and_then(|id| crate::reviews::read_by(&s.data.reviews, &id));
+    let made: Vec<_> = crate::reviews::subject(s)
+        .filter(|thread| thread.kind == ThreadKind::Worker)
+        .map(|thread| changes::of(thread).iter().chain(changes::earlier_of(thread)).cloned().collect())
+        .unwrap_or_default();
+    crate::reviews::chat_runs(&s.data.entries, read, &made, s.now)
+}
+
+/// `.run-bar`: over a reviewer's chat, which of its runs is on show, and the way to the others.
+fn run_bar(s: &State, p: &Palette, runs: &[ChatRun], run: &ChatRun, past: bool) -> El {
+    let name = if runs.len() < 2 {
+        label(&run.name, sans(14.0, 21.0, 400.0), p.ink.c()).shrink().min_w(0.0).truncate()
+    } else {
+        super::general::select_box(p, &run.name)
+            .key(s.at("run-pick"))
+            .label("Run to show")
+            .max_w(420.0)
+            .shrink()
+            .min_w(0.0)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                let runs = runs_here(s);
+                let (at, _) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
+                let Some(now) = runs.get(at).map(|run| run.id.clone()) else { return };
+                let newest = runs.last().map(|run| run.id.clone());
+                let rows = runs.into_iter().rev().map(|run| (run.id, run.name));
+                let anchor = s.at("run-pick");
+                crate::select::open(s, tx, anchor, crate::select::Options::new(rows, now), move |s: &mut State, id| {
+                    // The newest one stays the newest when the next run starts.
+                    s.run = (newest.as_deref() != Some(id)).then(|| RunAt::Entry(id.to_owned()));
+                });
+            })
+    };
+    let back = past
+        .then(|| quiet_button(p, "Go to the newest").key(s.at("run-newest")).on_press(|s: &mut State| s.run = None));
+    row()
+        .w_full()
+        .min_h(54.0)
+        .py(8.0)
+        .px(14.0)
+        .gap(12.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(name)
+        .child(label(format!("{} ago", ago(run.at, s.now)), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .child(el().grow(1.0))
+        .children(back)
 }
 
 /// `.composer-dock`: the message box over the foot of the transcript, which runs down to the box

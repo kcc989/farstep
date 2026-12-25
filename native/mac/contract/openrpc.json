@@ -26217,6 +26217,20 @@
           "required": false
         },
         {
+          "name": "change",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
           "name": "scope",
           "schema": {
             "anyOf": [
@@ -26407,6 +26421,16 @@
               }
             ]
           },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scope": {
             "anyOf": [
               {
@@ -26519,6 +26543,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "change",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -26589,6 +26627,16 @@
             "maxLength": 4000
           },
           "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
             "anyOf": [
               {
                 "type": "string"

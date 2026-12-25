@@ -1,0 +1,7 @@
+[
+  { "t": 0.4, "type": "tap", "key": "thread-tab-pulls", "wait_s": 5 },
+  { "t": 1.4, "type": "tap", "key": "run-thr_safari:verify-1", "wait_s": 5 },
+  { "t": 2.4, "type": "tap", "key": "run-pick", "wait_s": 5 },
+  { "t": 3.0, "type": "tap", "key": "select-row-3", "wait_s": 5 },
+  { "t": 4.4, "type": "mark", "name": "end" }
+]

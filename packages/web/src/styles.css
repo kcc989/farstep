@@ -760,10 +760,15 @@ button.side-row {
 .past-run {
   display: flex;
   min-width: 0;
+  text-decoration: none;
   align-items: center;
   color: var(--ink-2);
   font-size: var(--text-meta);
   gap: 8px;
+}
+
+.past-run:hover .past-run-label {
+  text-decoration: underline;
 }
 
 .past-run > .icon {
@@ -791,6 +796,41 @@ button.side-row {
 .past-run-time {
   flex: none;
   color: var(--ink-3);
+}
+
+/* Which run of a reviewer its chat shows. */
+.run-bar {
+  display: flex;
+  min-height: 54px;
+  flex: none;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+
+.run-bar > .dropdown {
+  width: auto;
+  flex: 0 1 auto;
+}
+
+.run-bar-name {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-bar-time {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.run-bar > .button {
+  flex: none;
+  margin-left: auto;
 }
 
 /* It counts, and asks for nothing. */
@@ -9288,9 +9328,20 @@ input.search-input:focus {
 }
 
 .review-scope {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   padding: 10px 16px;
+  gap: 8px 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.review-scope > .dropdown {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 .review-title-block {
@@ -11367,15 +11418,39 @@ button.ask-choice:hover {
   border-left: 1px solid var(--line);
 }
 
+/* As high as the bar of the chat at its left, so that one line goes across both. */
+.beside-bar {
+  display: flex;
+  height: 56px;
+  flex: none;
+  align-items: center;
+  padding-right: 16px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+
+.beside-bar .thread-tabs {
+  height: 32px;
+  flex: 1;
+  border-bottom: 0;
+}
+
+/* The thread's own bar, under the first one. The tab on show is what stands out. */
+.beside .thread-head {
+  height: 44px;
+  padding-left: 48px;
+}
+
+.beside .thread-title {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
 .beside-close {
   position: absolute;
   z-index: 4;
-  top: 12px;
-  left: 14px;
-}
-
-.beside .thread-head {
-  padding-left: 54px;
+  top: 59px;
+  left: 8px;
 }
 
 /*

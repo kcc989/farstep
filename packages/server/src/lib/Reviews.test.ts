@@ -1,6 +1,7 @@
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
+  chatRuns,
   mergeProblem,
   type Proof,
   proofState,
@@ -998,5 +999,13 @@ it("keeps the runs that ended, each with the change that it read", async () => {
   expect(review).not.toHaveProperty("proof");
   expect(review?.runs).toMatchObject([
     { change: "#1", head: "a".repeat(40), label: "1 passed", result: "passed" },
+  ]);
+
+  // The apps divide the reviewer's chat by what its tasks say.
+  const tasks = flow.sent.map((text, at) => ({ id: String(at), at, text }));
+
+  expect(chatRuns(tasks, review, [], Date.now())).toMatchObject([
+    { change: "#1", head: "a".repeat(12), label: "1 passed" },
+    { change: "#2", head: "b".repeat(12), label: "Running the app" },
   ]);
 });

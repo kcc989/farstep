@@ -2,16 +2,20 @@
 
 use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
 
+use super::general::select_box;
 use super::parts::{button, elevate, icon, label, quiet_button, segmented, spinner};
 use super::prose::color_of;
 use super::reviews::severity_word;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::code::{language_of_path, pieces};
-use crate::generated::contract::{BranchDiff, DiffFile, DiffFileStatus, DiffScope, Finding, ReviewComment};
+use crate::generated::contract::{
+    BranchDiff, DiffFile, DiffFileStatus, DiffScope, Finding, ReviewComment, ThreadChange,
+};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::review::{self, MAX_TEXT, Pane, Row, RowKind, Shown};
+use crate::review::{self, MAX_TEXT, Pane, Place, Row, RowKind, Shown};
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `--text-meta` in the pane.
@@ -302,10 +306,6 @@ fn head_button(p: &Palette, glyph: El) -> El {
 }
 
 fn head(s: &State, p: &Palette, pane: &Pane) -> El {
-    let title = match &pane.repository {
-        Some(repository) => format!("Review changes to {repository}"),
-        None => "Review changes".to_owned(),
-    };
     let diff = if let Shown::Diff(diff, _) = &pane.shown { Some(diff) } else { None };
     let sub = diff.map(|diff| {
         let files = match diff.files.len() {
@@ -352,7 +352,7 @@ fn head(s: &State, p: &Palette, pane: &Pane) -> El {
                 .flex_basis(0.0)
                 .min_w(0.0)
                 .pl(4.0)
-                .child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()).truncate())
+                .child(label("Review changes", sans(14.0, 21.0, 600.0), p.ink.c()).truncate())
                 .children(sub),
         )
         .child(refresh.key(s.at("review-refresh")).help("Read the diff again"))
@@ -426,12 +426,16 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
     // Words that are not sent go first: a merge would leave them behind.
     let is_written = pane.sending || pane.is_ready() || pane.editing.is_some();
     let thread = s.data.thread.as_ref().filter(|thread| thread.id == pane.thread_id);
-    let mergeable = thread.filter(|_| !is_written && matches!(pane.shown, Shown::Diff(..)));
+    let mergeable =
+        thread.filter(|_| !is_written && pane.place.change.is_none() && matches!(pane.shown, Shown::Diff(..)));
     let merge = mergeable.and_then(|thread| super::merging::queue_button(s, p, thread));
     let problems: usize = s.data.reviews.iter().map(crate::reviews::open_problems).sum();
     let waits = match (&pane.notice, pane.comments.len()) {
         (Some(notice), _) => label(notice, META, p.danger.c()),
         (None, _) if merge.is_some() && problems > 0 => hint(&problems_hint(problems), p),
+        (None, 0) if pane.place.change.is_some() => {
+            hint("This one has ended. The agent gets your comments as new work.", p)
+        }
         (None, 0) => hint("Click a line to comment on it.", p),
         (None, 1) => hint("1 comment waits to be sent.", p),
         (None, count) => hint(&format!("{count} comments wait to be sent."), p),
@@ -483,16 +487,36 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         Shown::Diff(diff, rows) => files(s, p, pane, diff, rows, width),
     };
     let scopes = [(DiffScope::All, "All changes"), (DiffScope::Turn, "Last turn")];
+    let thread = s.data.thread.as_ref().filter(|thread| thread.id == pane.thread_id);
+    let choices = thread.map(review::choices).filter(|choices| choices.len() > 1);
+    let choice = thread.zip(choices).map(|(thread, choices)| {
+        let key = review::picked(thread, &pane.place);
+        let name =
+            choices.iter().find(|choice| choice.key == key).map(|choice| choice.name.clone()).unwrap_or_default();
+        select_box(p, &name)
+            .key(s.at("review-change"))
+            .label("Change to show")
+            .max_w(420.0)
+            .shrink()
+            .min_w(0.0)
+            .on_press(pick_change)
+    });
+    // The last turn worked on the newest change.
+    let scopes = pane.place.change.is_none().then(|| segmented(p, &scopes, pane.scope, review::pick_scope));
     let scope = row()
         .w_full()
+        .gap(12.0)
+        .items_center()
+        .justify_between()
         .py(10.0)
         .px(16.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(segmented(p, &scopes, pane.scope, review::pick_scope));
-    let explained = s.data.thread.as_ref().filter(|_| pane.scope == DiffScope::All);
-    let explained =
-        explained.and_then(|thread| super::explain::lines(s, p, thread, pane.repository.as_deref(), &s.at("review")));
+        .children(choice)
+        .children(scopes);
+    let explained = s.data.thread.as_ref().filter(|_| pane.scope == DiffScope::All && pane.place.change.is_none());
+    let explained = explained
+        .and_then(|thread| super::explain::lines(s, p, thread, pane.place.repository.as_deref(), &s.at("review")));
     let explained = explained.map(|lines| el().w_full().py(10.0).px(16.0).child(lines));
     col()
         .key(s.at("review"))
@@ -508,25 +532,39 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .child(foot(s, p, pane))
 }
 
-/// Opens the diff of a thread's change, from its card or its panel. `repository`: which one, when
-/// there are several.
+/// Opens the list of the thread's changes under its field.
+fn pick_change(s: &mut State, tx: &mut Tx) {
+    let Some((thread, pane)) = s.data.thread.as_ref().zip(s.review.as_ref()) else { return };
+    let choices = review::choices(thread);
+    let rows = choices.iter().map(|choice| (choice.key.clone(), choice.name.clone()));
+    let options = Options::new(rows, review::picked(thread, &pane.place));
+    let anchor = s.at("review-change");
+    crate::select::open(s, tx, anchor, options, move |s: &mut State, key| {
+        if let Some(choice) = choices.into_iter().find(|choice| choice.key == key) {
+            review::open(s, choice.place);
+        }
+    });
+}
+
+/// Opens the diff of one of the thread's changes, from its card or its panel.
 fn opener(
     s: &State,
     p: &Palette,
     thread: &crate::generated::contract::ThreadSummary,
     key: String,
-    repository: Option<String>,
+    name: &str,
+    place: Place,
 ) -> El {
     let home = crate::app::thread_on_show(s).as_ref() == Some(&thread.id);
     let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
-    button(p, "Review changes", false, 36.0).key(key).grow(1.0).help("Read the diff and comment on lines").on_press(
+    button(p, name, false, 36.0).key(key).grow(1.0).help("Read the diff and comment on lines").on_press(
         move |s: &mut State| {
             if home {
-                review::open(s, repository.clone());
+                review::open(s, place.clone());
             } else {
                 // Beside a reviewer's chat: the comments go to the thread that made the change,
                 // so its chat comes with them.
-                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), repository.clone());
+                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), place.clone());
             }
         },
     )
@@ -534,10 +572,26 @@ fn opener(
 
 /// The button of a thread with one change, or with a branch and no change yet.
 pub fn opener_of_all(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Option<El> {
-    review::can_open(thread).then(|| opener(s, p, thread, "review-open".into(), None))
+    review::can_open(thread).then(|| opener(s, p, thread, "review-open".into(), "Review changes", Place::default()))
 }
 
 /// The button on the card of one change of several.
 pub fn opener_of(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary, repository: &str) -> El {
-    opener(s, p, thread, format!("review-open-{repository}"), Some(repository.to_owned()))
+    let place = Place::of(Some(repository.to_owned()));
+    opener(s, p, thread, format!("review-open-{repository}"), "Review changes", place)
+}
+
+/// The button on the card of a change that newer work replaced.
+pub fn opener_of_earlier(
+    s: &State,
+    p: &Palette,
+    thread: &crate::generated::contract::ThreadSummary,
+    change: &ThreadChange,
+) -> Option<El> {
+    let key = crate::changes::key(change);
+    let place = Place { repository: Some(change.repository.clone()), change: Some(key.clone()) };
+    (!key.is_empty()).then(|| {
+        let button = opener(s, p, thread, format!("review-open-{key}"), "View changes", place);
+        row().w_full().child(button.help("Read the diff of this one"))
+    })
 }

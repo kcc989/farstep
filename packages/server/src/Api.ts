@@ -121,7 +121,9 @@ import {
   sharedEntriesOf,
   type SharedThread,
   THREAD_TITLE_LIMIT,
+  changeKey,
   changesOf,
+  earlierOf,
   mainChangeOf,
   sameRepo,
   MCP_APP_MESSAGE_LIMIT,
@@ -5958,7 +5960,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetThreadDiff: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.diff(payload.repository, payload.scope)),
+              Effect.flatMap(({ stub }) =>
+                stub.diff(payload.repository, payload.scope, payload.change),
+              ),
             ),
 
           SendReview: (payload) =>
@@ -5976,12 +5980,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A comment is too long." });
 
               // The branch and commit the owner looked at, when the code host still has them.
-              const { diff } = yield* stub.diff(payload.repository);
+              const { diff } = yield* stub.diff(payload.repository, "all", payload.change);
+
+              const ended = earlierOf(summary).find((item) => changeKey(item) === payload.change);
 
               const place =
-                diff === null || changesOf(summary).length < 2
-                  ? diff
-                  : { ...diff, head: `${diff.head} of ${diff.repository}` };
+                diff === null
+                  ? null
+                  : ended !== undefined
+                    ? { ...diff, head: `${changeKey(ended)}, which is ${ended.state},` }
+                    : changesOf(summary).length < 2
+                      ? diff
+                      : { ...diff, head: `${diff.head} of ${diff.repository}` };
 
               yield* projects
                 .getByName(summary.projectId)

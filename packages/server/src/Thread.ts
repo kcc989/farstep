@@ -61,6 +61,7 @@ import {
   type Reaction,
   autoFixes,
   changeAt,
+  changeKey,
   changesOf,
   earlierOf,
   mainChangeOf,
@@ -1016,6 +1017,9 @@ const turnDiffKey = (repository: string) => `turn-diff:${repository}`;
 /** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
 const OLD_DIFF = "change-diff";
 const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
+
+/** The diff of a stored change that ended, from when newer work took its place. */
+const endedDiffKey = (repository: string, change: string) => `ended-diff:${repository}:${change}`;
 
 const StoredDiff = Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean });
 
@@ -3055,6 +3059,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!again && PullNews.isOldWork(known, change)) return before;
 
           if (isStored(repo)) {
+            if (last !== undefined && last.state !== "open" && changeKey(last) !== "")
+              yield* kv.put(
+                StoredDiff,
+                endedDiffKey(repo.slug, changeKey(last)),
+                yield* storedDiffOf(repo.slug),
+              );
+
             yield* kv.put(StoredDiff, diffKey(repo.slug), {
               patch: patch.slice(0, WorkTree.DIFF_LIMIT),
               truncated: patch.length > WorkTree.DIFF_LIMIT,
@@ -5766,9 +5777,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
         );
 
-      const readDiff = (current: Meta, repository: string | undefined) =>
+      /** `key`: one change of all that the thread made, as `changeKey` names it. */
+      const readDiff = (
+        current: Meta,
+        repository: string | undefined,
+        key: string | undefined = undefined,
+      ) =>
         Effect.gen(function* () {
-          const change = changeIn(current, repository);
+          const earlier = earlierOf(current.summary).find((item) => changeKey(item) === key);
+
+          const change =
+            key === undefined
+              ? changeIn(current, repository)
+              : (earlier ?? changesOf(current.summary).find((item) => changeKey(item) === key));
+
+          if (key !== undefined && change === undefined)
+            return { diff: null, problem: "This thread has no such change." };
+
           const pull = pullAt(hostsFor("agent", current), change?.url ?? null);
 
           if (pull !== null)
@@ -5776,7 +5801,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // A repository stored in Farstep: the diff the thread kept at its last push.
           if (change !== undefined && change.url === null) {
-            const stored = yield* storedDiffOf(change.repository);
+            const stored =
+              earlier === undefined
+                ? yield* storedDiffOf(change.repository)
+                : Option.getOrNull(
+                    yield* kv.get(StoredDiff, endedDiffKey(change.repository, changeKey(change))),
+                  );
+
+            if (stored === null)
+              return { diff: null, problem: "Farstep did not keep the diff of this change." };
 
             return { diff: Diff.ofPatch(change, stored.patch, stored.truncated), problem: null };
           }
@@ -8143,10 +8176,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: (repository?: string, scope?: DiffScope) =>
+        diff: (repository?: string, scope?: DiffScope, change?: string) =>
           meta.pipe(
             Effect.flatMap((current) =>
-              scope === "turn" ? turnDiff(current, repository) : readDiff(current, repository),
+              scope === "turn"
+                ? turnDiff(current, repository)
+                : readDiff(current, repository, change),
             ),
             Effect.catch(() =>
               Effect.succeed({

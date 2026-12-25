@@ -90,7 +90,17 @@ that run goes to `runs` in short: the commit, how it ended and the change that i
 The newest 30 stay. The scenarios of one change do not go over to the next change.
 
 The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each
-with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`).
+with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
+reviewer's chat.
+
+The tab Changes shows the diff of one change, and a list picks which (`changesToRead` in `ThreadPage.ts`,
+`choices` in `review.rs`). For an earlier one, `GetThreadDiff` takes its `change`. The Git host still has
+the diff of an ended pull request. Of a stored change the thread keeps it when newer work takes its place
+(`endedDiffKey` in `Thread.ts`), so one that was replaced before this has none.
+
+A reviewer has one chat for all its runs, and the tab shows one run at a time (`chatRuns`, `pickRun`). A
+run starts with a task from Farstep. The commit in the text of the task finds the run in `runs`, so
+those words must stay as they are.
 
 ## The reviewer is a thread
 
