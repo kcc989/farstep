@@ -52,6 +52,12 @@ fn context_of(s: &State) -> Option<&ContextUsage> {
     s.data.thread.as_ref()?.context.as_ref()
 }
 
+/// A project chat has nothing to compact: each message starts a new session.
+fn compacts(s: &State) -> bool {
+    let orchestrator = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Orchestrator);
+    !orchestrator || crate::app::conversation_on_show(s).is_some()
+}
+
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
 fn send_button(p: &Palette, enabled: bool) -> El {
     let (fill, ink) = if enabled { (p.primary.c(), p.on_primary.c()) } else { (p.track.c(), p.ink3.c()) };
@@ -210,7 +216,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .children(windows)
         .children(balance)
         .children(credits)
-        .child(compact);
+        .children(compacts(s).then_some(compact));
     Some(
         elevate(panel, p.group)
             .anchored(s.at("usage-ring"), Side::Top, Align::End, 6.0)
@@ -221,7 +227,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
 fn almost_full(s: &State, p: &Palette) -> Option<El> {
-    context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
+    context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN && compacts(s))?;
     let style = sans(tokens::TYPE_META, 18.75, 400.0);
     Some(
         row()
