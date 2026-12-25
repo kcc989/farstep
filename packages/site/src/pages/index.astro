@@ -15,7 +15,8 @@ import Tools from "../app/Tools.astro";
 import Tour from "../app/Tour.astro";
 import TourIcon from "../app/TourIcon.astro";
 import View from "../app/View.astro";
-import { diff, models, questions, safariChoices, topics } from "../app/content";
+import Working from "../app/Working.astro";
+import { diff, models, questions, safariChoices, scenarios, topics } from "../app/content";
 import { COMMENT } from "../app/tour";
 import Head from "../components/Head.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
@@ -23,11 +24,23 @@ import { DOCS, PROMPT, REPOSITORY } from "../install";
 const description =
   "Open source coding agents that run in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way.";
 
-const setup = [
-  ["Skills", "Farstep reads the .claude files you have, for every provider.", "/agents/skills/"],
-  ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
-  ["Rules", "Choose what agents may do and what asks you first.", "/agents/controls/"],
-  ["Machine", "Choose the container size and write its setup script.", "/agents/environments/"],
+/** What a person writes in the project chat to change how the project works. */
+const requests = [
+  [
+    "Update the dependencies every Monday",
+    "The work starts by itself, on a schedule or an event.",
+    "/use/automations/",
+  ],
+  [
+    "You are free to merge for the next 6 hours",
+    "Finished changes merge and do not ask you.",
+    "/use/review/#let-finished-changes-merge-by-themselves",
+  ],
+  [
+    "Give the threads a larger container",
+    "Agents can also write the setup script. You approve it first.",
+    "/agents/environments/",
+  ],
 ] as const;
 
 const results = [
@@ -466,14 +479,32 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           <div class="block block-agent">
             <div class="prose">
               <p>
-                Yes. Bring your skills, tools and rules, on the <a href="#plugins">Plugins</a> page.
-                Agents also learn: correct the same thing twice, and an agent can suggest a change.
+                Yes. Say it in the project chat, and the project changes. You do not have to look
+                for a setting.
+              </p>
+            </div>
+          </div>
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">Turn on the security review.</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
+              <p>
+                It is on. A review agent now looks for security faults in the changes of this
+                project, and serious ones go back to the thread.
+              </p>
+              <p>
+                You can also bring your skills, tools and rules, on the{" "}
+                <a href="#plugins">Plugins</a> page. And agents learn: correct the same thing twice,
+                and an agent can suggest a change.
               </p>
             </div>
             <ReleaseNotes />
             <div class="prose">
               <p>
-                Nothing changes until you press Apply, and you can undo it. And{" "}
+                A suggestion changes nothing until you press Apply, and you can undo it. And{" "}
                 <a href={REPOSITORY}>the source</a> is open, so you can change anything.
               </p>
             </div>
@@ -481,11 +512,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           </div>
           <aside slot="rail" class="rail">
             <section class="rail-section">
-              <h2 class="rail-label">What you can set</h2>
+              <h2 class="rail-label">More that you can say</h2>
               <div class="setup">
-                {setup.map(([name, text, path]) => (
+                {requests.map(([words, text, path]) => (
                   <a href={`${DOCS}${path}`}>
-                    <strong>{name}</strong>
+                    <strong>“{words}”</strong>
                     <span>{text}</span>
                   </a>
                 ))}
@@ -507,11 +538,26 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 agents in the project can read and change the same list.
               </p>
               <p>
-                Ask for a report, a chart, a tracker or a prototype. Farstep opens each page in a
+                Ask for a chart, a dashboard, a tracker or a prototype. Farstep opens each page in a
                 browser first, and the agent corrects the errors it finds.
               </p>
+            </div>
+            <Tools place="thread" />
+          </div>
+          <div class="block block-user">
+            <div class="msg-user-body">
+              <div class="bubble">And when I want a plan or a report?</div>
+            </div>
+          </div>
+          <div class="block block-agent">
+            <div class="prose">
               <p>
-                <a href={`${DOCS}/use/artifacts/`}>Read about artifacts</a>
+                Then you get a document beside the chat. Click in the text to change it, or select
+                words to comment on them. The agent gets all your comments in one message, changes
+                the text and answers each one.
+              </p>
+              <p>
+                <a href={`${DOCS}/use/artifacts/`}>Read about pages and documents</a>
               </p>
             </div>
             <Tools place="thread" />
@@ -744,6 +790,20 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <span>#48</span>
               <span class="pr-chip-status">Merged</span>
             </span>
+            <span class="pr-chip" data-if="testing" hidden>
+              <Working />
+              <span>Verifier is testing this change</span>
+            </span>
+            <button
+              class="pr-chip review-result"
+              type="button"
+              data-if="verified"
+              data-tip="The Verifier ran the app and used it like a person. Its results are on the change's card."
+            >
+              <Icon name="ready" size={15} />
+              <span>Verifier</span>
+              <span class="pr-chip-status">{scenarios.length} passed</span>
+            </button>
           </div>
           <Fragment slot="rail">
             <aside class="rail" data-unless="review">
@@ -822,7 +882,32 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   </button>
                 </div>
                 <div class="review-agents">
-                  <div class="review-agents-foot">
+                  <div class="review-agent" data-if="testing" hidden>
+                    <div class="review-agent-head">
+                      <Working />
+                      <span class="fold-name">Verifier</span>
+                      <span class="spacer"></span>
+                      <span class="review-agent-state">Running the app</span>
+                    </div>
+                  </div>
+                  <details class="review-agent" data-if="verified" data-proof>
+                    <summary class="review-agent-head fold-line">
+                      <Icon name="check" size={13} />
+                      <span class="fold-name">Verifier</span>
+                      <span class="spacer"></span>
+                      <span class="review-agent-state">{scenarios.length} passed</span>
+                      <Icon name="chevronRight" size={12} />
+                    </summary>
+                    <ul class="findings">
+                      {scenarios.map((title) => (
+                        <li class="proof-line">
+                          <span class="finding-severity">Passed</span>
+                          <span class="finding-title">{title}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                  <div class="review-agents-foot" data-unless="testing">
                     <button
                       class="button button-quiet button-small"
                       type="button"
@@ -833,7 +918,9 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     <button
                       class="button button-quiet button-small"
                       type="button"
+                      data-unless="verified"
                       data-tip="A separate agent runs the change and uses it like a person."
+                      hidden
                     >
                       Check that it works
                     </button>
@@ -1791,6 +1878,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           picker?.setAttribute("aria-expanded", "true");
           picker?.nextElementSibling?.removeAttribute("hidden");
         }
+
+        view.querySelector("[data-proof]")?.toggleAttribute("open", beat.proof === true);
 
         if (view.dataset["kind"] !== "project") return;
 

@@ -212,6 +212,13 @@
   font-size: var(--text-meta);
 }
 
+.proof-line {
+  display: flex;
+  align-items: baseline;
+  padding: 4px 0;
+  gap: 8px;
+}
+
 .agent-edit {
   margin-block: 4px 16px;
 }
