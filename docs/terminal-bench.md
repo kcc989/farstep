@@ -45,6 +45,35 @@ In a Farstep workspace, also:
   packages on PyPI.
 - `python3 -I scripts/terminal-bench/prepare.py <suite> /etc/cloudflare/certs/cloudflare-containers-ca.crt`
 
+- After the workspace was stopped and started again, put its new certificate in the suite, and empty
+  `/var/lib/docker`: the certificate changes, and the images do not survive.
+
+## Results (2026-12-25, Sonnet 5.6, medium effort, one run of each)
+
+| Task                         | `native`        | `claude`      | `own`           |
+| ---------------------------- | --------------- | ------------- | --------------- |
+| `photonic-waveguide-routing` | passed, 12 min  | passed, 8 min | passed, 50 min  |
+| `music-harmony`              | failed          | failed        | failed          |
+| `bun-sourcemap-leak`         | failed          | failed        | failed          |
+| `foodstuff-beta-activity`    | failed          | failed        | failed          |
+| `cargo-flight-dispatch`      | failed          | failed        | failed          |
+| `production-planning`        | passed, 18 min  | failed, 8 min | failed, 3 min   |
+| `sound-change-cascade`       | failed, stopped | failed, 5 min | failed, stopped |
+| `wal-recovery-ordering`      | failed          | failed        | passed, 2 min   |
+| `session-window-debug`       | failed          | failed        | failed          |
+| Passed, of 9                 | 2               | 1             | 2               |
+| USD                          | 3.33            | 3.39          | 3.34            |
+| Requests                     | 65              | 89            | 103             |
+
+"Stopped" is the limit of 60 minutes. The tasks tell the agents that they have 8 hours.
+
+The three sides are too near to each other to rank them: each result that differs is one run. The
+tenth task, `interleaved-vigenere`, does not count, because the model's safety filter refused it on
+`native` and `own` after seconds; `claude` was not refused and passed.
+
+In `production-planning`, both Farstep sides handed in a plan and ended early. `claude` knew that it
+broke a rule of the task, and asked the owner. `native` worked on until its plan passed.
+
 ## What it does not show
 
 - One agent gets one task. The project chat, parallel threads, reviews and the Verifier take no part.
