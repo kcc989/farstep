@@ -179,63 +179,125 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
     col().w_full().child(head).children(expanded.then(|| proof_detail(s, p, open, item)))
 }
 
-/// `.review-agent`: one agent, how its review stands and what it found.
-fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
+/// `.review-agent`: one part of a change's card, with a line above it.
+pub fn part(p: &Palette) -> El {
+    col().w_full().pt(10.0).gap(6.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line.c()).border_layout()
+}
+
+/// `.fold-line`: a glyph, a name and its result. With an `id` it opens, and its mark turns.
+pub fn fold_line(s: &State, p: &Palette, glyph: El, name: &str, says: &str, bad: bool, id: Option<&str>) -> El {
+    let ink = if bad { p.danger.c() } else { p.ink3.c() };
+    let line = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(glyph)
+        .child(label(name, sans(13.0, 19.5, 500.0), p.ink.c()).truncate())
+        .child(el().grow(1.0))
+        .child(label(says, sans(tokens::TYPE_META, 18.75, 400.0), ink).shrink().min_w(0.0).truncate());
+    let Some(id) = id else { return line };
+    let mark = if s.reviews.is_unfolded(id) { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
+    let owned = id.to_owned();
+    line.child(icon(mark, 12.0, p.ink3.c()))
+        .key(format!("fold-{id}"))
+        .on_press(move |s: &mut State| s.reviews.toggle(&owned))
+}
+
+/// A button that starts reviews of the newest commit: with one agent, or with each one that reads.
+fn start_button(s: &State, p: &Palette, text: &str, key: &'static str, agent: Option<&'static str>) -> El {
+    let help = if agent.is_some() {
+        "A separate agent runs the newest commit and uses it like a person"
+    } else {
+        "Review the newest commit now"
+    };
+    let start = quiet_button(p, text).key(key).help(help);
+    if s.reviews.busy { start.opacity(0.45) } else { start.on_press(move |s: &mut State| reviews::start(s, agent)) }
+}
+
+/// `.review-agent`: one review. Folded, it shows its result and only what stops the merge: failed
+/// scenarios and open findings of high severity. `again`: the agent can start once more.
+fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review, again: bool) -> El {
+    let unfolded = s.reviews.is_unfolded(&review.id);
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
+    let running = reviews::is_running(review, s.now);
     let old = reviews::is_old_proof(review, reviews::head_of(thread, &review.repository).as_deref());
+    let lost = !running && matches!(review.state, ReviewState::Failed | ReviewState::Running);
+    let bad = !running && reviews::open_problems(review) > 0;
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
         && proof.iter().all(|item| item.result == ProofResult::Passed);
-    let glyph = if reviews::is_running(review, s.now) {
+    let glyph = if running {
         spinner(13.0, p, p.ink2.c())
     } else if good {
         icon(&icons::CHECK_W2, 13.0, p.ink2.c())
+    } else if bad {
+        icon(&icons::FAILED_W2, 13.0, p.danger.c())
     } else {
-        icon(&icons::FORWARD_W2, 13.0, p.ink2.c())
+        icon(&icons::INFO_W2, 13.0, p.ink2.c())
     };
-    let name = label(&review.agent_name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c());
-    // A skipped change never had a reviewer to look at.
-    let name = if review.state == ReviewState::Skipped {
-        name
-    } else {
-        link(row().child(name), Route::Thread(thread.project_id.clone(), review.reviewer_id.clone()))
-            .key(format!("review-{}", review.id))
-            .help("See what the reviewer read and wrote")
-    };
-    let head = row().w_full().gap(6.0).items_center().child(glyph).child(name).child(el().grow(1.0)).child(label(
-        reviews::state_text(review, s.now),
-        sans(tokens::TYPE_META, 18.75, 400.0),
-        p.ink3.c(),
-    ));
+    let says = reviews::state_text(review, s.now);
+    let head = fold_line(s, p, glyph, &review.agent_name, &says, bad, Some(&review.id));
     let words = match review.state {
         ReviewState::Failed => review.problem.as_deref(),
-        ReviewState::Done | ReviewState::Skipped if open.is_empty() => {
+        ReviewState::Done | ReviewState::Skipped if unfolded => {
             Some(review.summary.as_str()).filter(|text| !text.is_empty())
         }
         _ => None,
     };
-    let closed =
-        review.findings.iter().filter(|finding| s.reviews.show_closed && finding.status != FindingStatus::Open);
-    let rows: Vec<El> = open.into_iter().chain(closed).map(|finding| finding_row(s, p, review, finding)).collect();
+    let closed: Vec<&Finding> =
+        review.findings.iter().filter(|finding| finding.status != FindingStatus::Open).collect();
+    let show = (unfolded && !closed.is_empty()).then(|| {
+        let text =
+            if s.reviews.show_closed { "Hide closed".to_owned() } else { format!("Show {} closed", closed.len()) };
+        quiet_button(p, &text)
+            .key("review-closed")
+            .on_press(|s: &mut State| s.reviews.show_closed = !s.reviews.show_closed)
+    });
+    let with_closed = unfolded && s.reviews.show_closed;
+    let rows: Vec<El> = open
+        .into_iter()
+        .filter(|finding| unfolded || finding.severity == Severity::High)
+        .chain(closed.into_iter().filter(|_| with_closed))
+        .map(|finding| finding_row(s, p, review, finding))
+        .collect();
     let stale = old.then(|| {
         let commit: String = review.proof_head.as_deref().unwrap_or_default().chars().take(7).collect();
         note(&format!("This is for the older commit {commit}. It says nothing about the newest one."), false, p)
     });
-    let played = (!proof.is_empty()).then(|| {
-        let can_keep = changes::has_open(thread);
-        let list = col().w_full().gap(2.0).children(proof.iter().map(|item| proof_row(s, p, can_keep, review, item)));
+    // The scenarios that a person must look at come first.
+    let of = |result: ProofResult| proof.iter().filter(move |item| item.result == result);
+    let rest = of(ProofResult::Blocked).chain(of(ProofResult::Passed)).filter(|_| unfolded);
+    let can_keep = changes::has_open(thread);
+    let played: Vec<El> =
+        of(ProofResult::Failed).chain(rest).map(|item| proof_row(s, p, can_keep, review, item)).collect();
+    let played = (!played.is_empty()).then(|| {
+        let list = col().w_full().gap(2.0).children(played);
         if old { list.opacity(0.6) } else { list }
     });
-    col()
-        .w_full()
-        .gap(6.0)
+    // A skipped change never had a reviewer to look at.
+    let visit = (unfolded && review.state != ReviewState::Skipped).then(|| {
+        link(quiet_button(p, "Open its thread"), Route::Thread(thread.project_id.clone(), review.reviewer_id.clone()))
+            .key(format!("review-{}", review.id))
+            .help("See what the reviewer read and wrote")
+    });
+    let restart = (again && (unfolded || old || lost)).then(|| {
+        if review.agent_id == VERIFIER {
+            start_button(s, p, "Check again", "verify-start", Some(VERIFIER))
+        } else {
+            start_button(s, p, "Review again", "review-start", None)
+        }
+    });
+    let foot = (visit.is_some() || restart.is_some() || show.is_some())
+        .then(|| row().ml(-12.0).flex_wrap().children(visit).children(restart).children(show));
+    part(p)
         .child(head)
         .children(stale)
         .children(words.map(|text| note(text, false, p)))
         .children((!rows.is_empty()).then(|| col().w_full().gap(2.0).children(rows)))
         .children(played)
+        .children(foot)
 }
 
 /// `ReviewerBar`: where other threads have the message box. A reviewer takes no messages, so it
@@ -295,56 +357,50 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     }
     let running = all.iter().any(|review| reviews::is_running(review, s.now));
     let high = all.iter().flat_map(reviews::open_findings).any(|finding| finding.severity == Severity::High);
-    let closed =
-        all.iter().flat_map(|review| &review.findings).filter(|item| item.status != FindingStatus::Open).count();
     let failed = all.iter().flat_map(reviews::proof_of).any(|item| item.result == ProofResult::Failed);
-    let read = all.iter().any(|review| review.agent_id != VERIFIER);
-    let ran = all.iter().any(|review| review.agent_id == VERIFIER);
-    let starts = |text: &str, key: &'static str, help: &str, agent: Option<&'static str>| {
-        (on(agent.is_some()) && !running).then(|| {
-            let start = quiet_button(p, text).key(key).help(help);
-            if s.reviews.busy {
-                start.opacity(0.45)
-            } else {
-                start.on_press(move |s: &mut State| reviews::start(s, agent))
-            }
-        })
+    let is_on = |id: &str| s.data.review_agents.iter().any(|agent| agent.enabled && agent.id == id);
+    // An agent that ran has the way to start again on its own line.
+    let new = |verifier: bool| {
+        open && !running
+            && s.data.review_agents.iter().any(|agent| {
+                agent.enabled
+                    && (agent.id == VERIFIER) == verifier
+                    && !all.iter().any(|review| review.agent_id == agent.id)
+            })
     };
-    let start = starts(
-        if read { "Review again" } else { "Run a review" },
-        "review-start",
-        "Review the newest commit now",
-        None,
-    );
-    let verify = starts(
-        if ran { "Check again that it works" } else { "Check that it works" },
-        "verify-start",
-        "A separate agent runs the newest commit and uses it like a person",
-        Some(VERIFIER),
-    );
-    let show = (closed > 0).then(|| {
-        let text = if s.reviews.show_closed { "Hide closed".to_owned() } else { format!("Show {closed} closed") };
-        quiet_button(p, &text)
-            .key("review-closed")
-            .on_press(|s: &mut State| s.reviews.show_closed = !s.reviews.show_closed)
-    });
-    let foot = (start.is_some() || verify.is_some() || show.is_some())
-        .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify).children(show));
+    let start = new(false).then(|| start_button(s, p, "Run a review", "review-start-new", None));
+    let verify = new(true).then(|| start_button(s, p, "Check that it works", "verify-start", Some(VERIFIER)));
+    let foot =
+        (start.is_some() || verify.is_some()).then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
     Some(
         col()
             .w_full()
-            .pt(10.0)
             .gap(10.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-            .border_layout()
-            .children(all.iter().map(|review| review_block(s, p, thread, review)))
+            .children(
+                all.iter()
+                    .map(|review| review_block(s, p, thread, review, open && !running && is_on(&review.agent_id))),
+            )
             .children((open && (high || failed)).then(|| {
                 let why = if high { "a high finding is open" } else { "a scenario fails" };
-                note(&format!("Your agent cannot merge while {why}. You still can."), false, p)
+                part(p).child(note(&format!("Your agent cannot merge while {why}. You still can."), false, p))
             }))
             .children(s.reviews.notice.as_ref().map(|text| note(text, true, p)))
             .children(foot),
     )
+}
+
+/// `.change-stats`: how large a change is. A pull request from before these numbers has none.
+pub fn stats(p: &Palette, change: &ThreadChange) -> Option<El> {
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
+    let count = |count: f64, one: &str| format!("{count} {one}{}", if count == 1.0 { "" } else { "s" });
+    (change.commits.0 > 0.0).then(|| {
+        row()
+            .gap(12.0)
+            .child(label(count(change.commits.0, "commit"), small, p.ink2.c()))
+            .child(label(count(change.files.0, "file"), small, p.ink2.c()))
+            .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
+            .child(label(format!("−{}", change.deletions.0), small, p.danger.c()))
+    })
 }
 
 /// `.change-card`: a change request in a repository that Farstep stores.
@@ -358,7 +414,6 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
         .flat_map(|found| &found.checks)
         .map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0)))
         .collect();
-    let count = |count: f64, one: &str| format!("{count} {one}{}", if count == 1.0 { "" } else { "s" });
     let card = col()
         .w_full()
         .padding(16.0)
@@ -373,6 +428,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.ink3.c()))
                 .child(
                     label(format!("Change {number}to {}", change.repository), small, p.ink3.c())
+                        .help(format!("{} → {}", change.branch, change.base))
                         .grow(1.0)
                         .flex_basis(0.0)
                         .min_w(0.0)
@@ -381,23 +437,11 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .child(label(status, small, p.ink3.c())),
         )
         .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap())
-        .child(
-            label(format!("{} → {}", change.branch, change.base), mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink3.c())
-                .truncate(),
-        )
-        .child(
-            row()
-                .gap(10.0)
-                .child(label(count(change.commits.0, "commit"), small, p.ink2.c()))
-                .child(label(count(change.files.0, "file"), small, p.ink2.c()))
-                .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
-                .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
-        )
-        .children(super::thread::check_list(p, checks.into_iter()))
-        .children(super::explain::on_card(s, p, thread))
+        .children(stats(p, change))
+        .children(super::merging::card_actions(s, p, thread))
+        .children(super::thread::check_list(s, p, &checks))
         .children(findings(s, p, thread))
-        .children(super::merging::merge_button(s, p, thread))
-        .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
+        .children(super::explain::on_card(s, p, thread));
     elevate(card, p.e1)
 }
 

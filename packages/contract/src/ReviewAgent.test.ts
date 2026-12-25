@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ThreadId } from "./Ids.ts";
-import { briefOf, type Proof, type Review, worstResult } from "./ReviewAgent.ts";
+import { briefOf, type Proof, type Review, reviewLabel, worstResult } from "./ReviewAgent.ts";
 
 const review = (agentName: string, over: Partial<Review>): Review => ({
   id: agentName,
@@ -60,6 +60,15 @@ describe("worstResult", () => {
       worst(review("Now", { state: "running" }), review("No", { state: "skipped" })),
     ).toBeNull();
   });
+});
+
+const says = (...results: ReadonlyArray<Proof["result"]>) =>
+  reviewLabel(review("Verifier", { proof: results.map(proof) }), 2);
+
+it("says what passed when a scenario could not run", () => {
+  expect(says("passed", "blocked", "passed")).toBe("2 passed, 1 not run");
+  expect(says("blocked")).toBe("1 not run");
+  expect(says("passed", "blocked", "failed")).toBe("1 of 3 failed");
 });
 
 it("takes the task of a reviewer apart, so that no tag hides text", () => {

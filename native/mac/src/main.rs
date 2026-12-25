@@ -174,6 +174,7 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
+        s.reviews.unfolded = s.data.reviews.iter().map(|review| review.id.clone()).collect();
     }),
     // A change that failed a scenario, with that scenario open.
     ("proof-open", |s| {

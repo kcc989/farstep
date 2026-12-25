@@ -34,8 +34,9 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
+use crate::reviews::CHECKS;
 use crate::sizes;
-use crate::theme::{mono, sans};
+use crate::theme::sans;
 use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
@@ -979,6 +980,7 @@ fn check_note(state: CheckState, seconds: Option<f64>) -> String {
     match state {
         CheckState::Pending => "Running".into(),
         CheckState::Failure => "Failed".into(),
+        CheckState::Neutral => "Skipped".into(),
         _ => match seconds {
             None => String::new(),
             Some(seconds) if seconds < 60.0 => format!("{seconds}s"),
@@ -987,28 +989,46 @@ fn check_note(state: CheckState, seconds: Option<f64>) -> String {
     }
 }
 
-/// `.pr-checks`: the checks of a change by name, and how each one stands.
-pub fn check_list<'a>(
-    p: &Palette,
-    checks: impl ExactSizeIterator<Item = (&'a str, CheckState, Option<f64>)>,
-) -> Option<El> {
-    if checks.len() == 0 {
-        return None;
-    }
-    Some(col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds)| {
-        let (glyph, color) = match state {
-            CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
-            CheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
-            CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
-            _ => (&icons::FORWARD_W2, p.ink2.c()),
-        };
+/// One check of a change: its name, how it stands and the seconds that it ran.
+pub type CheckLine<'a> = (&'a str, CheckState, Option<f64>);
+
+/// `.pr-checks`: the checks by name, and how each one stands.
+fn check_rows<'a>(p: &Palette, checks: impl Iterator<Item = &'a CheckLine<'a>>) -> El {
+    col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds)| {
         row()
             .gap(8.0)
             .items_center()
-            .child(icon(glyph, 13.0, color))
-            .child(label(name, sans(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).truncate())
-            .child(label(check_note(state, seconds), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-    })))
+            .child(check_glyph(p, *state, &icons::CLOSE_W2))
+            .child(label(*name, sans(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).truncate())
+            .child(label(check_note(*state, *seconds), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+    }))
+}
+
+fn check_glyph(p: &Palette, state: CheckState, failed: &'static rune::Icon) -> El {
+    let (glyph, color) = match state {
+        CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
+        CheckState::Failure => (failed, p.danger.c()),
+        CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
+        _ => (&icons::ARROW_RIGHT_W2, p.ink2.c()),
+    };
+    icon(glyph, 13.0, color)
+}
+
+/// The checks of a change in one line that opens. Those that failed are always on show.
+pub fn check_list(s: &State, p: &Palette, checks: &[CheckLine]) -> Option<El> {
+    if checks.is_empty() {
+        return None;
+    }
+    let states: Vec<CheckState> = checks.iter().map(|(_, state, _)| *state).collect();
+    let (state, says) = changes::checks_result(&states);
+    let failed = |check: &&CheckLine| check.1 == CheckState::Failure;
+    let others = checks.iter().any(|check| !failed(&check));
+    let unfolded = s.reviews.is_unfolded(CHECKS);
+    let shown = checks.iter().filter(failed).chain(checks.iter().filter(|check| unfolded && !failed(check)));
+    let bad = state == CheckState::Failure;
+    let glyph = check_glyph(p, state, &icons::FAILED_W2);
+    let head = reviews::fold_line(s, p, glyph, "Checks", &says, bad, others.then_some(CHECKS));
+    Some(reviews::part(p).child(head).children((bad || unfolded).then(|| check_rows(p, shown))))
 }
 
 /// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -1020,7 +1040,6 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
     let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
         .absolute(if on { 17.0 } else { 3.0 }, 3.0);
     let track = if on { p.ink.c() } else { p.track.c() };
-    let hint = if on { "Fixes CI and review comments" } else { "Off" };
     row()
         .pt(10.0)
         .gap(12.0)
@@ -1028,8 +1047,8 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
         .border_layout()
-        .child(col().gap(2.0).child(label("Auto-fix", sans(13.0, 19.5, 600.0), p.ink.c())).child(label(
-            hint,
+        .child(row().gap(8.0).items_center().child(label("Auto-fix", sans(13.0, 19.5, 500.0), p.ink.c())).child(label(
+            "CI and comments",
             sans(tokens::TYPE_META, 18.75, 400.0),
             p.ink3.c(),
         )))
@@ -1058,26 +1077,23 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
                 .gap(8.0)
                 .items_center()
                 .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.ink3.c()))
-                .child(label(format!("Pull request #{number}"), small, p.ink3.c()))
+                .child(
+                    label(format!("Pull request #{number}"), small, p.ink3.c())
+                        .help(format!("{} → {base}", thread.branch.as_deref().unwrap_or("branch"))),
+                )
                 .child(el().grow(1.0))
                 .child(label(status, small, p.ink3.c())),
         )
         .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()))
-        .child(
-            label(
-                format!("{} → {base}", thread.branch.as_deref().unwrap_or("branch")),
-                mono(tokens::TYPE_CODE, 16.0, 400.0),
-                p.ink3.c(),
-            )
-            .truncate(),
-        );
-    let checks = s.data.checks.iter().map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0)));
-    card = card.children(check_list(p, checks));
+        .children(reviews::stats(p, change))
+        .children(super::merging::card_actions(s, p, thread));
+    let checks: Vec<CheckLine> =
+        s.data.checks.iter().map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0))).collect();
     card = card
-        .children(changes::has_open(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
+        .children(check_list(s, p, &checks))
+        .children(reviews::findings(s, p, thread))
         .children(super::explain::on_card(s, p, thread))
-        .children(reviews::findings(s, p, thread));
-    let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
+        .children(changes::has_open(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))));
     let host = url.to_owned();
     let view = row().w_full().justify_center().child(
         label("View on GitHub", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
@@ -1086,8 +1102,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
             },
         ),
     );
-    card = card.children(super::merging::merge_button(s, p, thread)).child(actions).child(view);
-    elevate(card, p.e1)
+    elevate(card.child(view), p.e1)
 }
 
 /// `.rail` for a worker: the pull request, then who started the thread and where it runs.
