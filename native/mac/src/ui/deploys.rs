@@ -4,9 +4,10 @@ use rune::{El, Tx, col, row};
 
 use super::general::field_box;
 use super::parts::{button, icon, label, list_box, quiet_button, segmented, setting_head, window_head, window_page};
-use crate::app::State;
+use crate::app::{Route, State};
+use crate::beside::go;
 use crate::deploys::{self, deploys_of, failed_step, is_live, runs_here, standing};
-use crate::generated::contract::{PipelineState, Repository, Role};
+use crate::generated::contract::{DeployPlan, DeployPlanHow, PipelineState, Repository, Role};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::integrations::Service;
@@ -134,6 +135,24 @@ fn repositories(s: &State, p: &Palette, repos: &[Repository], ready: bool) -> El
     col().w_full().gap(12.0).child(setting_head(p, "Repositories", about)).child(list)
 }
 
+/// `.deploy-help`: an agent sets up a deploy that is missing, or corrects one that failed.
+fn help(s: &State, p: &Palette, plan: &DeployPlan, missing: bool, ready: bool) -> El {
+    let slug = plan.repository.clone();
+    let key = format!("deploy-help-{slug}");
+    let control = match (&plan.helper_id, &s.route) {
+        (Some(id), Route::Deploys(project_id)) => {
+            let thread = Route::Thread(project_id.clone(), id.clone());
+            button(p, "See the agent's work", false, 32.0).key(key).on_press(move |s: &mut State| go(s, thread.clone()))
+        }
+        _ => {
+            let words = if missing { "Set it up with an agent" } else { "Correct it with an agent" };
+            let ask = button(p, words, false, 32.0).key(key);
+            if ready { press(s, ask, move |s| deploys::help(s, slug.clone())) } else { ask.opacity(0.45) }
+        }
+    };
+    row().pt(6.0).child(control)
+}
+
 /// `.deploy-row`: how the last deploy went, where it is live, and Deploy.
 fn repository(s: &State, p: &Palette, repo: &Repository, ready: bool) -> El {
     let slug = repo.slug.clone();
@@ -141,11 +160,14 @@ fn repository(s: &State, p: &Palette, repo: &Repository, ready: bool) -> El {
     let pipelines = read.and_then(|(_, list)| list.as_deref()).unwrap_or_default();
     let last = deploys_of(pipelines, &repo.default_branch).next();
     let failed = last.filter(|last| last.state == PipelineState::Failure);
+    let plan = s.data.deploy_plans.iter().find(|plan| plan.repository == slug);
+    let how = plan.map_or(DeployPlanHow::Unknown, |plan| plan.how);
+    let missing = how == DeployPlanHow::None;
     let state = match read {
         _ if !runs_here(repo) => "Its Git host runs its actions, so Farstep does not deploy it.".into(),
         None => "Loading".into(),
         Some((_, None)) => "Could not load its deploys.".into(),
-        Some(_) => standing(last, s.now),
+        Some(_) => standing(last, how, s.now),
     };
     let addresses = deploys_of(pipelines, &repo.default_branch).find_map(|item| item.addresses.clone());
     let links = addresses.unwrap_or_default().into_iter().map(|address| {
@@ -171,7 +193,8 @@ fn repository(s: &State, p: &Palette, repo: &Repository, ready: bool) -> El {
         .child(small(state, if failed.is_some() { p.danger.c() } else { p.ink3.c() }).wrap())
         .children(failed.and_then(|last| last.note.as_ref()).map(|why| small(why, p.ink2.c()).wrap()))
         .children(links)
-        .children(refused.map(|(_, why)| small(why, p.danger.c()).wrap()));
+        .children(refused.map(|(_, why)| small(why, p.danger.c()).wrap()))
+        .children(plan.filter(|_| missing || failed.is_some()).map(|plan| help(s, p, plan, missing, ready)));
 
     let details = failed.and_then(|last| {
         let (at, _) = failed_step(last)?;
@@ -184,7 +207,8 @@ fn repository(s: &State, p: &Palette, repo: &Repository, ready: bool) -> El {
                 .on_press(move |s: &mut State| deploys::toggle_output(s, name.clone(), id.clone(), at)),
         )
     });
-    let deploy = runs_here(repo).then(|| {
+    // With nothing that says how, a deploy can only fail.
+    let deploy = (runs_here(repo) && !missing).then(|| {
         let again = button(p, if failed.is_some() { "Try again" } else { "Deploy" }, false, 32.0);
         let again = again.key(format!("deploy-{slug}"));
         let waits = !ready || last.is_some_and(is_live);

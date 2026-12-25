@@ -13226,6 +13226,14 @@ button.ask-choice:hover {
   font-size: var(--text-meta);
 }
 
+.deploy-state.danger {
+  color: var(--danger);
+}
+
+.deploy-help {
+  margin-top: 6px;
+}
+
 .deploy-address {
   display: inline-flex;
   max-width: 100%;

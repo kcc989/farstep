@@ -141,6 +141,17 @@ has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`, or `cf deploy` when it
 `cloudflare.config.ts`. A Deploy pressed by hand fails and
 says what to add when there is neither.
 
+`ListDeployPlans` reads from the default branch which of these a repository has
+(`deployHow`), so the page says it before the first deploy. When there is none, **Set it up with
+an agent** takes the place of Deploy; when the last deploy failed, **Correct it with an agent**
+is beside it. Both start a thread (`StartDeployHelp`, its task is `helpTask` in `Lifecycle.ts`), one
+for each repository at a time. The merge of its change deploys.
+
+An agent that finds no preview learns what is missing: the account, or only the project's
+setting (`missingOf` in `PreviewTools.ts`). For the setting it can ask with
+`settings_update` and `deploys: true`, and the owner answers a card. Only a person connects an
+account.
+
 The page shows how the last deploy went and where the project is live: the
 workers.dev, pages.dev and custom addresses are read from what the deploy command
 printed.

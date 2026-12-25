@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use crate::app::{Route, State, Update, run_job, run_jobs};
 use crate::generated::contract::{
-    EmptyPayload, GetCloudflare, GetPipelineLog, GetPipelineLogPayload, ListPipelines, ListPipelinesPayload, Pipeline,
-    PipelineState, PipelineStep, Project, RepositoryHost, StartPipeline, StartPipelinePayload, StepKind, StepState,
+    DeployPlan, DeployPlanHow, EmptyPayload, GetCloudflare, GetPipelineLog, GetPipelineLogPayload, ListDeployPlans,
+    ListDeployPlansPayload, ListPipelines, ListPipelinesPayload, Pipeline, PipelineState, PipelineStep, Project,
+    RepositoryHost, StartDeployHelp, StartDeployHelpPayload, StartPipeline, StartPipelinePayload, StepKind, StepState,
     UpdateProject, UpdateProjectPayload,
 };
 use crate::generated::num::Num;
@@ -38,7 +39,10 @@ pub enum News {
     /// Deploys were turned on or off.
     Saved(Result<Box<Project>, String>),
     Pipelines(Pipelines),
-    /// A deploy of this repository did not start.
+    Plans(Vec<DeployPlan>),
+    /// An agent works on a deploy now.
+    Helped(Vec<DeployPlan>),
+    /// A deploy of this repository, or an agent for it, did not start.
     Refused(String, String),
     Output(String, String),
 }
@@ -60,9 +64,21 @@ pub fn deploys_of<'a>(pipelines: &'a [Pipeline], branch: &'a str) -> impl Iterat
     })
 }
 
+/// What the first deploy will use, before there is one (`FIRST`).
+fn first(how: DeployPlanHow) -> &'static str {
+    match how {
+        DeployPlanHow::Actions => "Not deployed yet. .farstep/ci.ts says how.",
+        DeployPlanHow::Script => "Not deployed yet. It has a deploy script.",
+        DeployPlanHow::Wrangler => "Not deployed yet. It has a Wrangler file.",
+        DeployPlanHow::Cf => "Not deployed yet. It has a Cloudflare config file.",
+        DeployPlanHow::None => "Nothing in it says how to deploy it yet.",
+        _ => "Not deployed yet",
+    }
+}
+
 /// How the newest deploy stands, in a few words (`standing`).
-pub fn standing(last: Option<&Pipeline>, now: f64) -> String {
-    let Some(last) = last else { return "Not deployed yet".into() };
+pub fn standing(last: Option<&Pipeline>, how: DeployPlanHow, now: f64) -> String {
+    let Some(last) = last else { return first(how).into() };
     if is_live(last) {
         return if deploy_step(last).is_none() { "Getting ready" } else { "Deploying" }.into();
     }
@@ -88,11 +104,17 @@ fn read(client: &Client, project: &Project) -> Pipelines {
     project.repositories.iter().map(|repo| (repo.slug.clone(), read_one(&repo.slug))).collect()
 }
 
-/// Reads the account and the pipelines for the page.
+/// An older server does not know the call: then each repository can be deployed, as before.
+fn plans(client: &Client, project: &Project) -> Vec<DeployPlan> {
+    client.call::<ListDeployPlans>(&ListDeployPlansPayload { project_id: project.id.clone() }).unwrap_or_default()
+}
+
+/// Reads the account, the pipelines and how each repository deploys, for the page.
 pub fn load(client: &Client, data: &mut crate::app::Data) {
     data.cloudflare = Some(client.call::<GetCloudflare>(&EmptyPayload {}).map_err(drop));
     if let Some(project) = data.project.as_ref().filter(|project| is_on(project)) {
         data.pipelines = read(client, project);
+        data.deploy_plans = plans(client, project);
     }
 }
 
@@ -175,6 +197,20 @@ pub fn start(s: &mut State, repository: String) {
     });
 }
 
+/// Starts an agent that sets up a repository's deploy, or corrects the one that failed.
+pub fn help(s: &mut State, repository: String) {
+    let Route::Deploys(project_id) = s.route.clone() else { return };
+    let Some(project) = s.data.project.clone().filter(|_| !s.deploys.busy) else { return };
+    (s.deploys.busy, s.deploys.notice) = (true, None);
+    run_job(s, move |client| {
+        let payload = StartDeployHelpPayload { project_id, repository: repository.clone() };
+        Update::Deploys(match client.call::<StartDeployHelp>(&payload) {
+            Ok(_) => News::Helped(plans(client, &project)),
+            Err(e) => News::Refused(repository, error_text(e, "No agent started. Try again.")),
+        })
+    });
+}
+
 /// Shows the end of a failed step's output, or hides it.
 pub fn toggle_output(s: &mut State, repository: String, pipeline_id: String, step: usize) {
     let Route::Deploys(project_id) = s.route.clone() else { return };
@@ -211,7 +247,8 @@ pub fn take(s: &mut State, news: News) {
             s.deploys.busy = false;
             match result {
                 Ok(project) => {
-                    s.data.project = Some(*project);
+                    s.data.project = Some(*project.clone());
+                    run_job(s, move |client| Update::Deploys(News::Plans(plans(client, &project))));
                     follow(s);
                 }
                 Err(reason) => s.deploys.notice = Some((None, reason)),
@@ -225,6 +262,11 @@ pub fn take(s: &mut State, news: News) {
             if starts {
                 follow(s);
             }
+        }
+        News::Plans(all) => s.data.deploy_plans = all,
+        News::Helped(all) => {
+            s.deploys.busy = false;
+            s.data.deploy_plans = all;
         }
         News::Refused(repository, reason) => {
             s.deploys.busy = false;

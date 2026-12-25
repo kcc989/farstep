@@ -7529,6 +7529,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             .files(repo.slug, repo.defaultBranch)
             .pipe(Effect.catch(() => Effect.succeed(null))),
 
+        /** The text of a file on the default branch of a GitHub repository; null: it cannot be read. */
+        textOf: (repo: Repository, path: string) =>
+          GitHubWork.fileText(callAs("system", GITHUB), repo.slug, repo.defaultBranch, path).pipe(
+            Effect.catch(() => Effect.succeed(null)),
+          ),
+
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
         diff: (repository?: string, scope?: DiffScope) =>
           meta.pipe(

@@ -60,6 +60,26 @@ export const ask = <S extends Schema.Top>(
 export const repoPath = (slug: string) =>
   `/repos/${slug.split("/").map(encodeURIComponent).join("/")}`;
 
+const FileContent = Schema.Struct({
+  content: Schema.String,
+  encoding: Schema.Literal("base64"),
+});
+
+/** The text of one file at a branch. */
+export const fileText = (call: Call, slug: string, ref: string, path: string) =>
+  ask(
+    call,
+    FileContent,
+    "GET",
+    `${repoPath(slug)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`,
+  ).pipe(
+    Effect.map(({ content }) =>
+      new TextDecoder().decode(
+        Uint8Array.from(atob(content.replaceAll("\n", "")), (char) => char.charCodeAt(0)),
+      ),
+    ),
+  );
+
 const Person = Schema.NullOr(Schema.Struct({ login: Schema.String }));
 
 export const Issue = Schema.Struct({

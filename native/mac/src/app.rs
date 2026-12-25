@@ -255,6 +255,8 @@ pub struct Data {
     pub cloudflare: Option<Result<crate::generated::contract::CloudflareStatus, ()>>,
     /// The checks and deploys of the project's repositories, for the page Deploys.
     pub pipelines: crate::deploys::Pipelines,
+    /// How each of them deploys; empty from a server that cannot tell.
+    pub deploy_plans: Vec<crate::generated::contract::DeployPlan>,
     /// The person who uses the app.
     pub me: Option<crate::generated::contract::Member>,
     /// Where they are signed in, and their passkeys, on Account.

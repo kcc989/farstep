@@ -5,7 +5,13 @@ import {
 } from "@farstep/contract/Cloudflare";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
-import { type Action, CI_FILE, DEPLOY_ACTION, type Pipeline } from "@farstep/contract/Checks";
+import {
+  type Action,
+  CI_FILE,
+  DEPLOY_ACTION,
+  type DeployPlan,
+  type Pipeline,
+} from "@farstep/contract/Checks";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
@@ -17,7 +23,9 @@ import {
   GetMe,
   GetProject,
   ListActions,
+  ListDeployPlans,
   ListPipelines,
+  StartDeployHelp,
   StartPipeline,
   UpdateProject,
 } from "../client/Rpc.ts";
@@ -314,9 +322,20 @@ const isLive = (pipeline: Pipeline) => pipeline.state === "queued" || pipeline.s
 
 const deployStep = (pipeline: Pipeline) => pipeline.steps.find((step) => step.kind === "deploy");
 
+/** What the first deploy will use, before there is one. */
+const FIRST = {
+  actions: `Not deployed yet. ${CI_FILE} says how.`,
+  script: "Not deployed yet. It has a deploy script.",
+  wrangler: "Not deployed yet. It has a Wrangler file.",
+  cf: "Not deployed yet. It has a Cloudflare config file.",
+  none: "Nothing in it says how to deploy it yet.",
+  elsewhere: "Its Git host runs its actions, so Farstep does not deploy it.",
+  unknown: "Not deployed yet",
+} as const satisfies Record<DeployPlan["how"], string>;
+
 /** How the newest deploy stands, in a few words. */
-const standing = (pipeline: Pipeline | undefined) => {
-  if (pipeline === undefined) return "Not deployed yet";
+const standing = (pipeline: Pipeline | undefined, how: DeployPlan["how"]) => {
+  if (pipeline === undefined) return FIRST[how];
 
   if (isLive(pipeline)) return deployStep(pipeline) === undefined ? "Running checks" : "Deploying";
 
@@ -330,10 +349,14 @@ const standing = (pipeline: Pipeline | undefined) => {
 
 const RowMessage = UiSchema.TaggedEnum({
   ClickedDeploy: {},
+  ClickedHelp: {},
   Done: { error: Schema.NullOr(Schema.String) },
 });
 
-/** One repository: how its last deploy went, where it is live, and Deploy. */
+/**
+ * One repository: how its last deploy went, where it is live, and Deploy. An agent can set up a
+ * deploy that is missing, or correct one that failed.
+ */
 const DeployRow = Html.component({
   name: "DeployRow",
   props: Schema.Struct({
@@ -345,6 +368,10 @@ const DeployRow = Html.component({
   model: Schema.Struct({ notice: Schema.NullOr(Schema.String) }),
   message: RowMessage,
   queries: {
+    plans: {
+      query: ListDeployPlans,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
     actions: {
       query: ListActions,
       args: ({ props }) => ({
@@ -378,10 +405,30 @@ const DeployRow = Html.component({
             }),
           ),
         ),
+      ClickedHelp: ($) =>
+        $.evolve({ notice: null }).run(
+          StartDeployHelp.make({
+            projectId: ProjectId.make($.props.projectId),
+            repository: $.props.repository,
+          }).pipe(
+            Command.match({
+              onSuccess: () => RowMessage.Done({ error: null }),
+              onFailure: (error) =>
+                RowMessage.Done({ error: errorText(error, "No agent started. Try again.") }),
+            }),
+          ),
+        ),
       Done: ($, { error }) => $.evolve({ notice: error }),
     },
     view: (h, model) => {
       const { projectId, repository, branch, ready } = h.props;
+
+      const plan = AsyncResult.getOrElse(h.queries.plans, (): ReadonlyArray<DeployPlan> => []).find(
+        (item) => item.repository === repository,
+      );
+
+      const how = plan?.how ?? "unknown";
+      const threadId = plan?.helperId ?? null;
 
       const all = AsyncResult.getOrElse(h.queries.pipelines, (): ReadonlyArray<Pipeline> => []);
 
@@ -389,7 +436,8 @@ const DeployRow = Html.component({
       const deploys = all.filter(
         (item) =>
           item.branch === branch &&
-          (deployStep(item) !== undefined || (item.action === DEPLOY_ACTION.name && isLive(item))),
+          (deployStep(item) !== undefined ||
+            (item.action === DEPLOY_ACTION.name && item.state !== "success")),
       );
 
       const actions = AsyncResult.getOrElse(h.queries.actions, (): ReadonlyArray<Action> => []);
@@ -398,13 +446,34 @@ const DeployRow = Html.component({
       const failed = last !== undefined && !isLive(last) && last.state === "failure";
       const addresses = deploys.find((item) => item.addresses !== undefined)?.addresses ?? [];
 
+      const help =
+        how !== "none" && !failed
+          ? null
+          : threadId !== null
+            ? h.a
+                .class("button button-small")
+                .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
+                .children("See the agent's work")
+            : h.button
+                .class("button button-small")
+                .attr("type", "button")
+                .disabled(!ready || plan === undefined || h.isRunning(StartDeployHelp))
+                .on("click", RowMessage.ClickedHelp())
+                .children(how === "none" ? "Set it up with an agent" : "Correct it with an agent");
+
       return h.div.class("deploy-row").children(
         h.div.class("deploy-main").children(
           h.span.class("set-row-name").children(repository),
           h.span
             .class("deploy-state", failed && "danger")
-            .children(AsyncResult.isInitial(h.queries.pipelines) ? "" : standing(last)),
-          action === undefined ? null : h.span.class("deploy-state").children(whenOf(action)),
+            .children(
+              AsyncResult.isInitial(h.queries.pipelines) || AsyncResult.isInitial(h.queries.plans)
+                ? ""
+                : standing(last, how),
+            ),
+          action === undefined || how === "none" || how === "elsewhere"
+            ? null
+            : h.span.class("deploy-state").children(whenOf(action)),
           addresses.map((address) =>
             h.a
               .key(address)
@@ -417,22 +486,38 @@ const DeployRow = Html.component({
           model.notice === null
             ? null
             : h.span.class("bad").attr("role", "alert").children(model.notice),
+          help === null ? null : h.div.class("deploy-help").children(help),
         ),
-        h.a
-          .class("button button-quiet button-small")
-          .attr("href", AppRoute.Checks.href({ params: { projectId, repository } }))
-          .children("Logs"),
-        h.button
-          .class("button button-small")
-          .attr("type", "button")
-          .attr("title", `Deploy the tip of ${branch}`)
-          .disabled(!ready || h.isRunning(StartPipeline) || (last !== undefined && isLive(last)))
-          .on("click", RowMessage.ClickedDeploy())
-          .children("Deploy"),
+        how === "elsewhere" || (how === "none" && last === undefined)
+          ? null
+          : h.a
+              .class("button button-quiet button-small")
+              .attr("href", AppRoute.Checks.href({ params: { projectId, repository } }))
+              .children("Logs"),
+        // With nothing that says how, a deploy can only fail.
+        how === "elsewhere" || how === "none"
+          ? null
+          : h.button
+              .class("button button-small")
+              .attr("type", "button")
+              .attr("title", `Deploy the tip of ${branch}`)
+              .disabled(
+                !ready || h.isRunning(StartPipeline) || (last !== undefined && isLive(last)),
+              )
+              .on("click", RowMessage.ClickedDeploy())
+              .children(failed ? "Try again" : "Deploy"),
       );
     },
   })
-  .pipe(Component.provide([ListActions.layer, ListPipelines.layer, StartPipeline.layer]));
+  .pipe(
+    Component.provide([
+      ListActions.layer,
+      ListDeployPlans.layer,
+      ListPipelines.layer,
+      StartDeployHelp.layer,
+      StartPipeline.layer,
+    ]),
+  );
 
 /** One step of the setup: its number or a check, what it is, and what to do now. */
 const setupStep = <Msg, R = never>(

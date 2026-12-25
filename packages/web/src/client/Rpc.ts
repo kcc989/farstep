@@ -345,6 +345,27 @@ export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/List
   staleTime: "10 seconds",
 }) {}
 
+export class ListDeployPlans extends UiRpc.QueryService<ListDeployPlans>()(
+  "farstep/ListDeployPlans",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListDeployPlans",
+    tags: [PipelinesTag, ProjectsTag, ThreadsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class StartDeployHelp extends UiRpc.CommandService<StartDeployHelp>()(
+  "farstep/StartDeployHelp",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "StartDeployHelp",
+    invalidates: () => [ThreadsTag],
+  },
+) {}
+
 export class ListPipelines extends UiRpc.QueryService<ListPipelines>()("farstep/ListPipelines", {
   group: Api,
   client: ApiClient,
