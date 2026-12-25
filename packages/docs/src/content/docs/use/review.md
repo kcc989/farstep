@@ -71,6 +71,8 @@ It is on for every project and runs on each change. It does not run when a chang
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, ask in the project chat, such as "to run the app, use `bun dev`". What you say there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
+**A trial of shorter checks.** For the first 20 suitable changes of a project, the verifier also tries a short plan before its usual check: what must be true now, and the quickest way to see each point. Only the usual check counts, and these runs take longer. The summary on the change's card says what the plan found and what it missed. After the 20 changes the project chat tells you the result. To see how it stands before that, ask in the project chat.
+
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.

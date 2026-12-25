@@ -1882,7 +1882,8 @@ This project is shared, so it has no general memory: use only the project scope,
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
-            fast: null,
+            // System One judges the checks of a plan. A reviewer has no other use for it.
+            fast: target.plan === true ? (own?.fast ?? null) : null,
             space: spaceName,
             cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
@@ -1997,6 +1998,14 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
             ),
           ),
+        trialOver: (text) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("thread", "check-plan-trial", text, null, yield* contextFor("orchestrator"));
+          }),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
@@ -3871,6 +3880,9 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.andThen(steered(SUBJECTS.reviewAgent(agent.name)), reviews.saveAgent(agent)),
 
         runNotes: () => reviews.runNotes,
+
+        /** How the trial of the Verifier's check plan stands; empty before its first change. */
+        checkPlanTrial: () => reviews.trial,
 
         saveRunNotes: (repository: string, text: string) =>
           Effect.andThen(steered(SUBJECTS.runNotes), reviews.saveRunNotes(repository, text)),

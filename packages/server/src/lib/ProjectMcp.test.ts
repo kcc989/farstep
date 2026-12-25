@@ -247,6 +247,8 @@ const setup = (
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
+    submitPlan: () => Effect.succeed(null),
+    submitPlanResults: () => Effect.succeed("Give the plan first."),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(
@@ -318,6 +320,7 @@ const setup = (
             ? { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-6" }
             : `Not saved: no model fits "${name}".`,
         ),
+      checkPlanTrial: Effect.succeed(""),
       runNotes: Effect.succeed([
         { repository: "acme/app", text: "bun dev", byOwner: false, updatedAt: 0 },
       ]),

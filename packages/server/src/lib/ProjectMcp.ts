@@ -16,6 +16,7 @@ import * as OwnerTools from "./OwnerTools.ts";
 import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
+import * as CheckPlan from "./CheckPlan.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import { threadPage } from "./Routing.ts";
 import type { Wanted } from "./ThreadSetup.ts";
@@ -198,6 +199,14 @@ export interface Deps {
   /** Take the verifier's result, with its files. A string is why it was not taken. */
   readonly submitProof: (
     result: Acceptance.Submission,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take the verifier's check plan. A string is why it was not taken. */
+  readonly submitPlan: (
+    plan: CheckPlan.Plan,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take what its checks showed. A string is why it was not taken. */
+  readonly submitPlanResults: (
+    results: CheckPlan.Results,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Keep a worker's report until its turn ends. A string is why it was not taken. */
   readonly report: (
@@ -491,7 +500,7 @@ export const toolsFor = (caller: Caller) => {
   if (caller.kind === "reviewer")
     return (caller.runs ?? null) === null
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
-      : [Acceptance.TOOL, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
+      : [Acceptance.TOOL, ...CheckPlan.TOOLS, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
 
   const web = caller.cli === true ? [FETCH_TOOL] : [];
 
@@ -959,6 +968,34 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
       const problem = yield* deps.submitProof(given.value);
 
       return problem === null ? ok("The result is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === CheckPlan.PLAN_TOOL) {
+      const given = Schema.decodeUnknownOption(CheckPlan.Plan)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const problem = yield* deps.submitPlan(given.value);
+
+      return problem === null
+        ? ok(
+            `The plan is taken. Play its checks, then give the results with ${CheckPlan.RESULT_TOOL}.`,
+          )
+        : fail(problem);
+    }
+
+    if (call.name === CheckPlan.RESULT_TOOL) {
+      const given = Schema.decodeUnknownOption(CheckPlan.Results)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const problem = yield* deps.submitPlanResults(given.value);
+
+      return problem === null
+        ? ok(
+            `The results of the plan are saved. Now do the wide run, all of it, and give its result with ${Acceptance.PROOF_TOOL}.`,
+          )
+        : fail(problem);
     }
 
     if (call.name === Report.REPORT_TOOL) {
