@@ -211,6 +211,12 @@ fails, or would leave out a line, nothing is cut: the chat says so once, and the
 again. This also runs with "Learn from threads" off. A cut runs after a turn when nothing waits, so
 that the next message does not wait for it.
 
+Each turn goes to Claude Code as a block of its own (`recentParts` in `lib/Recent.ts`), and `chat-turn`
+marks the last one for the provider's cache. So a new session pays in full only for what came since
+the one before it. The mark lasts one hour, and so do Claude Code's own marks, because the API refuses
+a longer mark after a shorter one. After a cut, or a change of memory or instructions, one turn pays
+for all of it again. Mode A and Antigravity get the same text without blocks.
+
 A chat from before this rule first counts all but its newest 150,000 tokens as cut: its session had
 compacted them already. A rewind to a point before the cut brings those turns back.
 

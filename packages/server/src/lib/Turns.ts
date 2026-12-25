@@ -3,7 +3,7 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { recentOf } from "./Recent.ts";
+import { recentOf, recentParts } from "./Recent.ts";
 
 /** Which turns of the project chat go into its next model session (docs/architecture.md, "Context"). */
 
@@ -133,7 +133,7 @@ export const toCut = (turns: ReadonlyArray<Turn>, { keep, over }: Limits): Reado
 };
 
 /** What one pass of the small model reads. */
-const PART = 20_000;
+const PASS = 20_000;
 
 /** The turns in parts that a small model can read. */
 export const partsOf = (turns: ReadonlyArray<Turn>): ReadonlyArray<ReadonlyArray<Turn>> => {
@@ -142,7 +142,7 @@ export const partsOf = (turns: ReadonlyArray<Turn>): ReadonlyArray<ReadonlyArray
   for (const turn of turns) {
     const part = parts.at(-1);
 
-    if (part === undefined || sum(part) + turn.tokens > PART) parts.push([turn]);
+    if (part === undefined || sum(part) + turn.tokens > PASS) parts.push([turn]);
     else part.push(turn);
   }
 
@@ -207,7 +207,11 @@ export const contextOf = (
   /** The CLI gets it as one argument. */
   oneArgument = false,
 ) =>
-  `${recentOf(
-    turns.flatMap(({ entries }) => entries),
-    oneArgument ? ONE_ARGUMENT : undefined,
-  )}<threads>\n${threads}\n</threads>\n\n`;
+  `${
+    oneArgument
+      ? recentOf(
+          turns.flatMap(({ entries }) => entries),
+          ONE_ARGUMENT,
+        )
+      : recentParts(turns.map(({ entries }) => entries))
+  }<threads>\n${threads}\n</threads>\n\n`;

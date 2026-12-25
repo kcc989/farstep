@@ -109,6 +109,28 @@ it("takes a prompt from stdin that is too long for an argument", async () => {
   expect(JSON.parse(line).result).toBe(long);
 }, 20_000);
 
+it("sends the turns of a project chat as blocks, and marks the last one for the cache", async () => {
+  const echo = join(dir, "echo.cjs");
+
+  writeFileSync(
+    echo,
+    `process.stdin.once("data", (line) => console.log(JSON.stringify({ type: "result", result: JSON.parse(line).message.content })))`,
+  );
+
+  spawnSync(process.execPath, [script, "t4", "one\u001Etwo\u001Enow", "", process.execPath, echo], {
+    env: { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" },
+  });
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t4.exit")); tries++)
+    await sleep(100);
+
+  expect(JSON.parse(readFileSync(join(dir, "turn-t4.jsonl"), "utf8")).result).toEqual([
+    { type: "text", text: "one" },
+    { type: "text", text: "two", cache_control: { type: "ephemeral", ttl: "1h" } },
+    { type: "text", text: "now" },
+  ]);
+}, 20_000);
+
 it("goes on in a copy of a conversation that ends at a message", async () => {
   const says = `process.stdin.once("data", () => console.log(JSON.stringify({ type: "result", result: process.argv.slice(2).join(" ") })))`;
   const args = join(dir, "args.cjs");

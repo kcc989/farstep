@@ -214,25 +214,49 @@ const RECENT_HEAD =
 
 const RECENT: LineLimits = { input: 1_000, result: 4_000, report: 4_000 };
 
+const recentLines = (entries: ReadonlyArray<Entry>) =>
+  entries
+    .flatMap((entry) => {
+      const own = conversationLines([entry], RECENT);
+
+      return Entry.guards.ToolResult(entry) && entry.output.length > RECENT.result
+        ? own.map((line) => `(Event ${entry.id}) ${line}`)
+        : own;
+    })
+    .join("\n\n");
+
 /** The recent turns for a new session of the project chat (lib/Turns.ts), with their steps. */
 export const recentOf = (
   entries: ReadonlyArray<Entry>,
   /** Above this many characters, only what matters most of them (`carried`). */
   limit = Number.POSITIVE_INFINITY,
 ) => {
-  const lines = entries.flatMap((entry) => {
-    const own = conversationLines([entry], RECENT);
+  const said = recentLines(entries);
 
-    return Entry.guards.ToolResult(entry) && entry.output.length > RECENT.result
-      ? own.map((line) => `(Event ${entry.id}) ${line}`)
-      : own;
-  });
-
-  const said = lines.join("\n\n");
-
-  return lines.length === 0
+  return said === ""
     ? ""
     : `<recent-turns>\n${RECENT_HEAD}\n\n${said.length > limit ? carried(entries, limit) : said}\n</recent-turns>\n\n`;
+};
+
+/**
+ * Stands where one turn ends and the next starts. `bin/chat-turn` sends each part as a block of its
+ * own, so that the next session reads the turns before it from the provider's cache.
+ */
+export const PART = "\u001E";
+
+export const withoutParts = (text: string) => text.replaceAll(PART, "");
+
+/** The same text as `recentOf`, in parts. A part never changes when turns come after it. */
+export const recentParts = (turns: ReadonlyArray<ReadonlyArray<Entry>>) => {
+  const said = turns.flatMap((entries) => {
+    const text = withoutParts(recentLines(entries));
+
+    return text === "" ? [] : [`${text}\n\n${PART}`];
+  });
+
+  return said.length === 0
+    ? ""
+    : `<recent-turns>\n${RECENT_HEAD}\n\n${said.join("")}</recent-turns>\n\n`;
 };
 
 /** How much of an earlier conversation a new session gets, in characters (about 15K tokens). */

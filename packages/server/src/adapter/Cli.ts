@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
 import * as Abbreviate from "../lib/Abbreviate.ts";
+import { withoutParts } from "../lib/Recent.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -833,7 +834,8 @@ const claude: CliSpec = {
   // The same size as in Mode A. A variable and not a flag: an older CLI ignores it.
   compactsAt: ({ fresh, kind }) =>
     fresh === true
-      ? { DISABLE_AUTO_COMPACT: "1" }
+      ? // `chat-turn` marks the recent turns for the cache with this TTL too.
+        { DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
       : kind === "orchestrator"
         ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) }
         : {},
@@ -1047,7 +1049,7 @@ const cliAdapter =
             const texts = ShellText.make(`/var/farstep/text-${turnId.replaceAll(/[^\w.-]/g, "_")}`);
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
-              .command({ ...settings, prompt, sessionId, at })
+              .command({ ...settings, prompt: withoutParts(prompt), sessionId, at })
               .map(texts.word)
               .join(" ")}`;
 
