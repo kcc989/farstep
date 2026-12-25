@@ -1759,6 +1759,7 @@ addThread(
 
 addThread(
   summary("thr_fill", "Add sample notes for tests", "WaitingOnYou", 4, {
+    projectId: ProjectId.make("proj_notes"),
     waitingReason: fillCard.card.question,
     ask: Asks.ofApproval(fillCard),
   }),
