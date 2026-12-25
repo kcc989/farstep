@@ -101,6 +101,10 @@ also by a button, and only words after that count. So an agent cannot use an old
 the owner pressed **End now**. A no on a card ends the words before it too, also when the agent then
 asks for another end.
 
+"Ask me again before each merge" ends the project's rule and the rules of its repositories in one
+save (`alsoAsk` in `lib/ProjectRules.ts`), as the button **Ask me each time** does. After any other
+change of the project's rule, the agent hears which repositories keep a rule of their own.
+
 ## The queue
 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives a change a ticket, and the change's thread

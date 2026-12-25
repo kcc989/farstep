@@ -781,17 +781,21 @@ const setRule = (deps: Deps, args: ProjectRules.MergeArgs, reason: string) =>
     const slugs = (yield* deps.project).repositories.map((repo) => repo.slug);
 
     return yield* confirmed(deps, ProjectRules.askRule(rules, slugs, args, reason), (next) =>
-      deps
-        .saveRule(next)
-        .pipe(
-          Effect.as(
-            ok(
-              grant === null
-                ? "Saved. It holds for every change from now on."
-                : `Saved. Until ${new Date(grant.until).toISOString()} finished changes still merge without a question, because the owner allowed that for a time. When they want that to stop too, call ${GRANT_TOOL} with end.`,
-            ),
+      Effect.forEach([next, ...(next.alsoAsk ?? [])], deps.saveRule, { discard: true }).pipe(
+        Effect.as(
+          ok(
+            [
+              "Saved. It holds from now on.",
+              ...ProjectRules.ownRulesLeft(rules, next),
+              ...(grant === null
+                ? []
+                : [
+                    `Until ${new Date(grant.until).toISOString()} finished changes still merge without a question, because the owner allowed that for a time. When they want that to stop too, call ${GRANT_TOOL} with end.`,
+                  ]),
+            ].join("\n"),
           ),
         ),
+      ),
     );
   });
 

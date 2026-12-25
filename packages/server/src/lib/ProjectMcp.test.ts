@@ -1,7 +1,7 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { DEFAULT_MERGE_RULES, MergeAllowed } from "@farstep/contract/Merge";
+import { DEFAULT_MERGE_RULES, MergeAllowed, type MergeRules } from "@farstep/contract/Merge";
 import { type Review, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -140,6 +140,7 @@ const setup = (
   words: string | null = null,
   problem = "The merge rule asks each time.",
   place: Place = { account: "Acme", on: true },
+  rules: MergeRules = DEFAULT_MERGE_RULES,
 ) => {
   const ran: Array<Review> = [];
   const issues: Array<Issue> = [];
@@ -291,7 +292,7 @@ const setup = (
         instructions: "",
         repositories: [{ slug: "acme/app", defaultBranch: "main" }],
       }),
-      merges: Effect.succeed({ rules: DEFAULT_MERGE_RULES, grant: null }),
+      merges: Effect.succeed({ rules, grant: null }),
       saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
       saveMergeMethod: (next) => Effect.sync(() => void acts.push(`method ${next}`)),
       reviewAgents: Effect.succeed([VERIFIER, ...REVIEW_PRESETS]),
@@ -764,6 +765,23 @@ it("needs no card for a merge permission or a rule that the owner asked for in w
 
   expect(await unclear.call("merge_grant", { until })).toMatchObject({ isError: true });
   expect(unclear.acts).toEqual([`ask ${JSON.stringify({ until, allPaths: false })}`]);
+});
+
+it("ends the rule of each repository when the owner wants to be asked again", async () => {
+  const auto = { ...DEFAULT_MERGE_RULES.project, mode: "auto" } as const;
+  const rules = { project: auto, repositories: { "acme/app": { ...auto, maxLines: 200 } } };
+  const caller = { threadId: "thr_a", kind: "orchestrator" } as const;
+  const { acts, call } = setup(caller, false, "ask me again", undefined, undefined, rules);
+
+  await call("settings_update", { merge: { mode: "ask" }, reason: "You asked." });
+
+  expect(acts).toHaveLength(2);
+  expect(acts.every((act) => act.startsWith("rule ") && act.includes('"mode":"ask"'))).toBe(true);
+  expect(acts[1]).toContain('"repository":"acme/app"');
+
+  const more = { merge: { maxLines: 50 }, reason: "You asked." };
+
+  expect((await call("settings_update", more)).text).toContain("acme/app keeps its own rule");
 });
 
 it("says whether the account or the project's deploys are missing, and turns them on after a yes", async () => {

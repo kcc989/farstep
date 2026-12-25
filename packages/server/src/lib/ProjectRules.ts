@@ -58,7 +58,7 @@ export const FIELDS = {
         type: "string",
         enum: ["ask", "auto"],
         description:
-          "ask: the owner says yes to each merge. auto: a change merges by itself when it is done, its checks passed and no review has an open high finding.",
+          "ask: the owner says yes to each merge; without repository, also in each repository with its own rule. auto: a change merges by itself when it is done, its checks passed and no review has an open high finding.",
       },
       needsChecks: { type: "boolean", description: "With auto: a change with no checks asks." },
       needsProof: {
@@ -162,7 +162,33 @@ export interface NextRule {
   readonly repository: string | null;
   /** Null: the repository follows the project again. */
   readonly rule: MergeRule | null;
+  /** "Ask me each time" for the project ends the rules of these repositories too. */
+  readonly alsoAsk?: ReadonlyArray<OwnRule>;
 }
+
+interface OwnRule {
+  readonly repository: string;
+  readonly rule: MergeRule;
+}
+
+/** The repositories that merge by themselves by a rule of their own, with that rule on "ask". */
+const askingAgain = ({ repositories }: MergeRules): ReadonlyArray<OwnRule> =>
+  Object.entries(repositories).flatMap(([repository, rule]) =>
+    rule.mode === "auto" ? [{ repository, rule: { ...rule, mode: "ask" } }] : [],
+  );
+
+/** What a change of the project's rule leaves as it is, for the agent to tell. */
+export const ownRulesLeft = (rules: MergeRules, next: NextRule): ReadonlyArray<string> => {
+  if (next.repository !== null) return [];
+
+  const changed = new Set(next.alsoAsk?.map(({ repository }) => repository));
+
+  return Object.entries(rules.repositories).flatMap(([repository, rule]) =>
+    changed.has(repository)
+      ? []
+      : [`${repository} keeps its own rule: ${mergeRuleText(rule, Infinity)}`],
+  );
+};
 
 const ruleQuestion = (before: MergeRule, after: MergeRule, where: string) => {
   if (before.mode === after.mode)
@@ -231,9 +257,15 @@ export const askRule = (
 
   if (problem !== null) return problem;
 
-  if (sameRule(before, rule)) return "The merge rule is like this already.";
+  const alsoAsk = repository === null && args.mode === "ask" ? askingAgain(rules) : [];
 
-  const next: NextRule = { repository, rule };
+  if (sameRule(before, rule) && alsoAsk.length === 0) return "The merge rule is like this already.";
+
+  const next: NextRule = {
+    repository,
+    rule,
+    ...(alsoAsk.length === 0 ? undefined : { alsoAsk }),
+  };
 
   // With "ask" the conditions wait for a later "auto", so the card names them too.
   const conditions: ReadonlyArray<readonly [string, string]> =
@@ -250,10 +282,13 @@ export const askRule = (
     next,
     input: JSON.stringify({ merge: next }),
     card: cardOf(
-      ruleQuestion(before, rule, where),
+      alsoAsk.length === 0 ? ruleQuestion(before, rule, where) : "Ask you before each merge?",
       reason,
       [
         ["The rule after it", mergeRuleText(rule, Infinity)],
+        ...(alsoAsk.length === 0
+          ? []
+          : [["Also in", alsoAsk.map((own) => own.repository).join(", ")] as const]),
         ...conditions,
         ...(removed.size === 0
           ? []
@@ -266,8 +301,12 @@ export const askRule = (
         repository === null
           ? "The merge rule of the project, with no end"
           : `The merge rule of the repository ${repository}, with no end`,
-      before,
-      after: rule,
+      ...(alsoAsk.length === 0
+        ? { before, after: rule }
+        : {
+            before: { project: before, repositories: rules.repositories },
+            after: { project: rule, asksAgainToo: alsoAsk.map((own) => own.repository) },
+          }),
     },
   };
 };
@@ -408,19 +447,22 @@ export const describe = ({ mergeMethod, reviewAgents, rules }: Now): ReadonlyArr
   `Review agents: ${reviewAgents.map((agent) => `${agent.name} (${agent.enabled ? "on" : "off"})`).join(", ")}`,
 ];
 
+const Rule = Schema.Struct({
+  mode: Schema.Literals(["ask", "auto"]),
+  needsChecks: Schema.Boolean,
+  needsProof: Schema.Boolean,
+  maxLines: Schema.NullOr(Schema.Finite),
+  askPaths: Schema.Array(Schema.String),
+});
+
 const Input = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       merge: Schema.Struct({
         repository: Schema.NullOr(Schema.String),
-        rule: Schema.NullOr(
-          Schema.Struct({
-            mode: Schema.Literals(["ask", "auto"]),
-            needsChecks: Schema.Boolean,
-            needsProof: Schema.Boolean,
-            maxLines: Schema.NullOr(Schema.Finite),
-            askPaths: Schema.Array(Schema.String),
-          }),
+        rule: Schema.NullOr(Rule),
+        alsoAsk: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ repository: Schema.String, rule: Rule })),
         ),
       }),
     }),
@@ -463,8 +505,14 @@ export const isSaved = (input: string, now: Now): boolean => {
     return agent !== undefined && reviewerInput(agent) === input;
   }
 
-  const { repository, rule } = asked.merge;
-  const saved = repository === null ? now.rules.project : now.rules.repositories[repository];
+  const { alsoAsk = [], repository, rule } = asked.merge;
 
-  return rule === null ? saved === undefined : saved !== undefined && sameRule(saved, rule);
+  return [{ repository, rule }, ...alsoAsk].every((item) => {
+    const saved =
+      item.repository === null ? now.rules.project : now.rules.repositories[item.repository];
+
+    return item.rule === null
+      ? saved === undefined
+      : saved !== undefined && sameRule(saved, item.rule);
+  });
 };

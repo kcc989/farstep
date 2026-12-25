@@ -1,7 +1,7 @@
 import { DEFAULT_MERGE_RULE, DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { expect, it } from "vitest";
-import { askReviewer, askRule, type MergeArgs } from "./ProjectRules.ts";
+import { askReviewer, askRule, isSaved, type MergeArgs, ownRulesLeft } from "./ProjectRules.ts";
 
 const AGENTS = [VERIFIER, ...REVIEW_PRESETS];
 
@@ -49,6 +49,37 @@ it("gives a repository its own rule, and takes it away", () => {
   const back = { repository: "acme/app", followProject: true };
 
   expect(rule(back, rules).next).toEqual({ repository: "acme/app", rule: null });
+});
+
+it("asks again in every repository when the project asks again", () => {
+  const auto = { ...DEFAULT_MERGE_RULE, mode: "auto" } as const;
+  const own = { ...auto, maxLines: 200 };
+  const repositories = { "acme/api": own, "acme/app": { ...own, mode: "ask" } as const };
+  const alsoAsk = [{ repository: "acme/api", rule: { ...own, mode: "ask" } }];
+
+  for (const project of [auto, DEFAULT_MERGE_RULE]) {
+    const asked = rule({ mode: "ask" }, { project, repositories });
+
+    expect(asked.next).toMatchObject({ rule: DEFAULT_MERGE_RULE, alsoAsk });
+    expect(said(asked)).toContain("acme/api");
+
+    const now = { mergeMethod: "auto", reviewAgents: [] } as const;
+    const rules = { project: DEFAULT_MERGE_RULE, repositories };
+
+    expect(isSaved(asked.input, { ...now, rules })).toBe(false);
+
+    const ended = { ...rules, repositories: { "acme/api": { ...own, mode: "ask" } as const } };
+
+    expect(isSaved(asked.input, { ...now, rules: ended })).toBe(true);
+  }
+
+  // Another change of the project leaves them, and the agent hears of it.
+  const other = rule({ mode: "auto" }, { ...DEFAULT_MERGE_RULES, repositories });
+
+  expect(other.next.alsoAsk).toBeUndefined();
+  expect(ownRulesLeft({ ...DEFAULT_MERGE_RULES, repositories }, other.next).join()).toContain(
+    "acme/app keeps its own rule: You say yes",
+  );
 });
 
 const problem = (args: MergeArgs) => askRule(DEFAULT_MERGE_RULES, ["acme/app"], args, "");
