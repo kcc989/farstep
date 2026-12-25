@@ -1066,7 +1066,7 @@ fn reviewer_pick(s: &State, p: &Palette) -> Option<El> {
     // As wide as the name: the room is for the run.
     let width = (name.chars().count() as f32 * 7.5 + 52.0).min(240.0);
     let pick = super::general::select_box(p, &name).key(s.at("reviewer-pick")).label("Review agent to show");
-    Some(pick.w(width).shrink().min_w(0.0).on_press(move |s: &mut State, tx: &mut Tx| {
+    Some(pick.w(width).on_press(move |s: &mut State, tx: &mut Tx| {
         let Some(now) = crate::app::thread_on_show(s) else { return };
         let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
         let rows: Vec<(String, String)> =
