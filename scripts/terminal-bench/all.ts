@@ -8,7 +8,15 @@
  * `result.json` is not done again. No task starts when the money is used up.
  */
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import * as Schema from "effect/Schema";
@@ -37,6 +45,9 @@ const socket = `${values.out}/meter.sock`;
 const calls = `${values.out}/calls.jsonl`;
 
 mkdirSync(values.out, { recursive: true });
+
+// An earlier run leaves its socket, and the meter cannot listen on it.
+rmSync(socket, { force: true });
 
 const meter = spawn("bun", [`${ROOT}/scripts/native-eval/meter.ts`, calls, values.limit, socket], {
   stdio: "inherit",
