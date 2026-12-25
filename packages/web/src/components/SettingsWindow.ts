@@ -4,10 +4,11 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetProject } from "../client/Rpc.ts";
-import { AppRoute, PROJECT_TABS, ProjectSection } from "../routes.ts";
+import { AppRoute, PluginsTab, PROJECT_TABS, ProjectSection } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { EnvironmentPage } from "./Environment.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
+import { PluginsPage } from "./Plugins.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
 
@@ -26,6 +27,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   projectPeople: { label: "People", glyph: "people" },
   projectMemory: { label: "Memory", glyph: "book" },
   environment: { label: "Environment", glyph: "cloud" },
+  plugins: { label: "Plugins", glyph: "plug" },
 };
 
 /** Shows a section in place of the last one, so Back leaves the window. */
@@ -41,13 +43,20 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.ProjectMemory.replace(to);
     case "environment":
       return Navigation.Environment.replace(to);
+    case "plugins":
+      return Navigation.ProjectPlugins.replace(to);
   }
 };
 
 /** A project's settings: one window over the page, with its sections at the left. */
 export const ProjectSettingsWindow = Html.component({
   name: "ProjectSettingsWindow",
-  props: Schema.Struct({ projectId: Schema.String, section: ProjectSection }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    section: ProjectSection,
+    /** The part of Plugins, when that is the section. */
+    pluginsTab: PluginsTab,
+  }),
   model: Schema.Struct({}),
   message: Message,
   events: Events,
@@ -82,6 +91,8 @@ export const ProjectSettingsWindow = Html.component({
         projectPeople: () => ProjectPeoplePage(h, options),
         projectMemory: () => ProjectMemoryPage(h, options),
         environment: () => EnvironmentPage(h, options),
+        plugins: () =>
+          PluginsPage(h, { ...options, props: { projectId, tab: h.props.pluginsTab } }),
       };
 
       const tab = (item: ProjectSection) => {
@@ -96,6 +107,12 @@ export const ProjectSettingsWindow = Html.component({
           .children(
             h.span.class("side-icon").children(icon(h, sections[item].glyph)),
             h.span.class("side-label").children(sections[item].label),
+            item === "plugins" && expired > 0
+              ? h.span
+                  .class("dot-signal")
+                  .attr("role", "img")
+                  .attr("aria-label", `${expired} needs you`)
+              : null,
           );
       };
 
@@ -124,24 +141,7 @@ export const ProjectSettingsWindow = Html.component({
             h.nav
               .class("ps-nav")
               .attr("aria-label", "Project settings")
-              .children(
-                PROJECT_TABS.map(tab),
-                // A page of its own, with this project chosen.
-                h.a
-                  .key("plugins")
-                  .class("side-row ps-tab")
-                  .attr("href", AppRoute.ProjectPlugins.href({ params: { projectId } }))
-                  .children(
-                    h.span.class("side-icon").children(icon(h, "plug")),
-                    h.span.class("side-label").children("Plugins"),
-                    expired > 0
-                      ? h.span
-                          .class("dot-signal")
-                          .attr("role", "img")
-                          .attr("aria-label", `${expired} needs you`)
-                      : null,
-                  ),
-              ),
+              .children(PROJECT_TABS.map(tab)),
             h.div.key(section).class("ps-body").children(pages[section]()),
           ),
       );

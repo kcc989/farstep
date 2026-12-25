@@ -5,8 +5,8 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, environment, general, integrations, memory, models, preferences, shortcuts, sidebar, team,
-    tools, usage,
+    account, app_general, environment, general, integrations, memory, models, plugins, preferences, shortcuts, sidebar,
+    team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -25,7 +25,6 @@ const SECTIONS: [Section; 4] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
-    // A page of its own: the window closes.
     ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
 ];
 
@@ -43,11 +42,13 @@ fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, do
 
 fn project_tab(s: &State, p: &Palette, id: &str, (name, glyph, route): Section) -> El {
     let route = route(id.to_owned());
-    let expired = matches!(route, Route::Plugins(..))
+    let plugins = matches!(route, Route::Plugins(..));
+    let expired = plugins
         && s.data.project.as_ref().is_some_and(|project| {
             project.mcp.iter().any(|connection| connection.status == McpConnectionStatus::Expired)
         });
-    let on = s.route == route;
+    // Each part of Plugins has a route of its own.
+    let on = s.route == route || (plugins && matches!(s.route, Route::Plugins(..)));
     tab(p, name, glyph, route, on, expired)
 }
 
@@ -315,6 +316,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let section = match &s.route {
         Route::ProjectMemory(_) => memory::project_view(s, p),
         Route::Environment(_) => environment::view(s, p),
+        Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),
         _ => general::view(s, p),
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();

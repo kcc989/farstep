@@ -90,6 +90,7 @@ pub fn tell_page(s: &mut State) {
 mod tests {
     use super::{leave, make_way, on_page};
     use crate::app::{Route, State};
+    use crate::plugins::Part;
 
     #[test]
     fn the_page_stays_whole_under_the_window() {
@@ -100,6 +101,7 @@ mod tests {
 
         // Another section stays in the same window.
         make_way(&mut s, &Route::ProjectMemory("p".into()));
+        make_way(&mut s, &Route::Plugins(Some("p".into()), Part::Skills));
         assert!(s.under.as_ref().is_some_and(|page| page.under.is_none()));
         on_page(&mut s, |page| {
             assert_eq!(page.draft.text, "half a thought");

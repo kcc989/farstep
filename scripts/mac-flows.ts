@@ -92,7 +92,8 @@ const FLOWS = {
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },
-  plugins: { scene: "chat", shows: "Plugins" },
+  // A project's plugins stay in the window of its settings.
+  plugins: { scene: "chat", shows: "settings-close" },
   reply: { scene: "home", shows: "Hello from the Mac app" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },

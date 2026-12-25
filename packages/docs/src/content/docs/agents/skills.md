@@ -13,7 +13,7 @@ Farstep reads the same `.claude` files as Claude Code, for every provider. If yo
 | **Hook**          | A shell command that runs on an event, such as before each tool call.         |
 | **Plugin**        | A bundle of these, from a marketplace repository.                             |
 
-Set them on the **Plugins** page. At the top right, choose one project, or **All projects** for every project and chat. If both have a skill with the same name, the project's own wins.
+For every project and chat, set them on **Plugins** in the sidebar. For one project, open **Project settings > Plugins**. If both have a skill with the same name, the project's own wins.
 
 ## Add a skill
 

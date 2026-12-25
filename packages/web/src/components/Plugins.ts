@@ -351,6 +351,12 @@ const show = (projectId: string | null, tab: PluginsTab) =>
     : Navigation.ProjectPluginsTab.replace({ params: { projectId, tab } })
   ).pipe(Command.map(() => Message.Navigated()));
 
+/** Opens a project's settings over the page, so Back returns to it. */
+const openProject = (projectId: string, tab: PluginsTab) =>
+  Navigation.ProjectPluginsTab.push({ params: { projectId, tab } }).pipe(
+    Command.map(() => Message.Navigated()),
+  );
+
 const TABS: ReadonlyArray<readonly [PluginsTab, string]> = [
   ["connections", "Connections"],
   ["skills", "Skills"],
@@ -358,7 +364,10 @@ const TABS: ReadonlyArray<readonly [PluginsTab, string]> = [
   ["changes", "Changes by agents"],
 ];
 
-/** Everything that adds to what agents can do: of the person, or as one project uses it. */
+/**
+ * Everything that adds to what agents can do: of the person, on a page, or as one project uses it,
+ * in the window of its settings.
+ */
 export const PluginsPage = Html.component({
   name: "PluginsPage",
   props: Schema.Struct({ projectId: Schema.NullOr(Schema.String), tab: PluginsTab }),
@@ -371,7 +380,7 @@ export const PluginsPage = Html.component({
     update: {
       PickedTab: ($, { tab }) => $.run(show($.props.projectId, tab)),
       PickedScope: ($, { projectId }) =>
-        $.run(show(projectId === "" ? null : projectId, $.props.tab)),
+        projectId === "" ? $.model : $.run(openProject(projectId, $.props.tab)),
       Navigated: ($) => $.model,
     },
     view: (h) => {
@@ -381,7 +390,7 @@ export const PluginsPage = Html.component({
       const projects = AsyncResult.getOrElse(
         h.queries.projects,
         (): ReadonlyArray<Project> => [],
-      ).filter((project) => project.kind !== "conversation" || project.id === projectId);
+      ).filter((project) => project.kind !== "conversation");
 
       return h.section.class("page settings-page plug-page").children(
         h.div.class("page-head").children(
@@ -391,19 +400,21 @@ export const PluginsPage = Html.component({
               h.h1.class("page-title").children("Plugins"),
               h.p.class("page-sub").children("What agents can use besides their own tools."),
             ),
-          Dropdown(h, {
-            key: "scope",
-            props: {
-              label: "Show for",
-              options: [
-                { value: "", label: "All projects" },
-                ...projects.map((project) => ({ value: project.id, label: project.name })),
-              ],
-              value: projectId ?? "",
-              look: "plug-scope",
-            },
-            onEmit: { Picked: ({ value }) => Message.PickedScope({ projectId: value }) },
-          }),
+          projectId !== null
+            ? null
+            : Dropdown(h, {
+                key: "scope",
+                props: {
+                  label: "Show for",
+                  options: [
+                    { value: "", label: "All projects" },
+                    ...projects.map((project) => ({ value: project.id, label: project.name })),
+                  ],
+                  value: "",
+                  look: "plug-scope",
+                },
+                onEmit: { Picked: ({ value }) => Message.PickedScope({ projectId: value }) },
+              }),
         ),
         segments(h, "Part", TABS, tab, (next) => Message.PickedTab({ tab: next })),
         tab === "changes"

@@ -79,7 +79,7 @@ pub enum Route {
     /// `/p/:projectId/environment`: the secrets of its containers.
     Environment(String),
     /// `/plugins/:tab` and `/p/:projectId/plugins/:tab`: MCP connections, skills, plugins and
-    /// hooks, of the person or as one project uses them.
+    /// hooks, of the person on a page, or as one project uses them in its settings.
     Plugins(Option<String>, Part),
     /// `/settings/models`: the accounts that run agents, and the models the pickers offer.
     Models,
@@ -118,7 +118,14 @@ impl Route {
 
     /// Settings, the account's or a project's: a window over the page (`window.rs`).
     pub fn is_window(&self) -> bool {
-        self.is_account() || matches!(self, Route::ProjectSettings(_) | Route::ProjectMemory(_) | Route::Environment(_))
+        self.is_account()
+            || matches!(
+                self,
+                Route::ProjectSettings(_)
+                    | Route::ProjectMemory(_)
+                    | Route::Environment(_)
+                    | Route::Plugins(Some(_), _)
+            )
     }
 
     /// The account's settings.
