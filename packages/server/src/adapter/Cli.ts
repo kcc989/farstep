@@ -306,6 +306,12 @@ export const isAuthError = (error: string) => authPattern.test(error) && !usageP
  * when it ends. The CLI is not pinned, so a turn also works with the `result` line alone, which
  * holds the whole answer.
  */
+const NamedUsage = Schema.Struct({
+  input_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
+  cache_read_tokens: Schema.optional(Schema.Number),
+});
+
 const NamedLine = Schema.Struct({
   event: Schema.String,
   conversation_id: Schema.optional(Schema.String),
@@ -327,6 +333,8 @@ const NamedLine = Schema.Struct({
         }),
       ),
       subagent_info: Schema.optional(Schema.JsonObject),
+      /** On the last line of an answer: what this model call used. */
+      usage: Schema.optional(NamedUsage),
     }),
   ),
   result: Schema.optional(
@@ -335,13 +343,9 @@ const NamedLine = Schema.Struct({
       status: Schema.optional(Schema.String),
       response: Schema.optional(Schema.String),
       error: Schema.optional(Schema.String),
-      usage: Schema.optional(
-        Schema.Struct({
-          input_tokens: Schema.optional(Schema.Number),
-          output_tokens: Schema.optional(Schema.Number),
-          cache_read_tokens: Schema.optional(Schema.Number),
-        }),
-      ),
+      /** The messages of the conversation up to now, and what all of them used. */
+      num_turns: Schema.optional(Schema.Number),
+      usage: Schema.optional(NamedUsage),
     }),
   ),
 });
@@ -350,11 +354,23 @@ type NamedLine = typeof NamedLine.Type;
 
 const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
 
+const usageOf = (usage: typeof NamedUsage.Type | undefined) =>
+  AgentEvent.cases.Usage.make({
+    inputTokens: usage?.input_tokens ?? 0,
+    outputTokens: usage?.output_tokens ?? 0,
+    cacheReadTokens: usage?.cache_read_tokens ?? 0,
+    cacheWriteTokens: 0,
+    costUsd: 0,
+  });
+
 const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArray<AgentEvent> => {
   const text = step.text_delta ?? "";
 
   if (step.tool_name === undefined)
-    return text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })];
+    return [
+      ...(text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })]),
+      ...(step.usage === undefined ? [] : [usageOf(step.usage)]),
+    ];
 
   // The number goes on over the turns of a conversation.
   const callId = `${step.conversation_id ?? ""}:${step.step_index ?? ""}`;
@@ -401,13 +417,8 @@ const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
       return [
         ...(id === "" || failed ? [] : [AgentEvent.cases.Session.make({ sessionId: id })]),
         ...(answer === "" ? [] : [AgentEvent.cases.Text.make({ text: answer })]),
-        AgentEvent.cases.Usage.make({
-          inputTokens: result.usage?.input_tokens ?? 0,
-          outputTokens: result.usage?.output_tokens ?? 0,
-          cacheReadTokens: result.usage?.cache_read_tokens ?? 0,
-          cacheWriteTokens: 0,
-          costUsd: 0,
-        }),
+        // From the second message on, this has the earlier ones too.
+        ...((result.num_turns ?? 1) > 1 ? [] : [usageOf(result.usage)]),
         AgentEvent.cases.TurnEnded.make({
           stopReason: failed ? "error" : "end",
           error: failed ? (result.error ?? "The CLI gave no reason.") : null,
@@ -593,6 +604,8 @@ const ANSWERED = ['"step_type":"agent_response"', '"state":"DONE"'];
 export const turnReader = (joins: boolean) => {
   let pieces = "";
   let joined = false;
+  /** The answers said what they used, so the total in the last line would count it twice. */
+  let counted = false;
   /** The calls with no result yet. */
   const open = new Set<string>();
 
@@ -622,6 +635,12 @@ export const turnReader = (joins: boolean) => {
       pieces = "";
 
       return [event];
+    }
+
+    if (AgentEvent.guards.Usage(event)) {
+      if (ends && counted) return whole();
+
+      counted = true;
     }
 
     if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
