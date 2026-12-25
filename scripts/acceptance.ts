@@ -402,8 +402,8 @@ const program = Effect.gen(function* () {
     const environment = yield* client.SaveEnvironment({
       id: null,
       name: "Stand-in model",
-      setupScript: `echo ${model} | base64 -d > /root/model.cjs`,
-      envVars: "ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--require=/root/model.cjs",
+      setupScript: "",
+      envVars: `ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--import=data:text/javascript;base64,${model}`,
       network: "limited",
       packageManagers: false,
       allowedHosts: [],
@@ -981,6 +981,8 @@ const program = Effect.gen(function* () {
         "ANSWER-noted",
         6 * MINUTE,
       );
+
+      if (!decided) throw new Error("context: the project chat does not answer.");
 
       const cached = yield* says("LOOK CockroachDB", "turns=true marked=1h");
 

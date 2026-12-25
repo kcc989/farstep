@@ -1,11 +1,11 @@
 // A model with a script, for Claude Code in a workspace. The checks `background` and `context` of
-// scripts/acceptance.ts put this file there and have NODE_OPTIONS load it, so it runs in the process
-// that keeps Claude Code open, and comes back with a workspace that stopped.
+// scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
+// it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
 // "LEAVE <seconds>" leaves a command in the background. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
 "use strict";
 
-const http = require("node:http");
+const http = process.getBuiltinModule("node:http");
 
 const text = (said) => ({ type: "text", text: said });
 
