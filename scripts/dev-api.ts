@@ -18,6 +18,7 @@ import {
   patchOf,
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import * as Replies from "../packages/server/src/lib/Replies.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
@@ -3011,6 +3012,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         text: message.text,
         attachments: [...message.attachments],
         ...(message.author && { author: message.author }),
+        ...Replies.kept(message.replyTo),
         ...(!answers && { unanswered: true }),
       }),
     );
@@ -3907,12 +3909,33 @@ addThread(
     branch: null,
   },
   [
+    // The runs of `devRuns`, each with its task and what the verifier said.
+    ...(
+      [
+        ["91c0de7a0b3e", 180, "### 4 passed\n\nThe first version exports each list."],
+        ["c03fa1190b3e", 45, "### 1 of 2 failed\n\nIn Safari the file is empty."],
+        ["e8812bd40b3e", 25, "I start the app again."],
+      ] as const
+    ).flatMap(([commit, minutes, says], index) => [
+      Entry.cases.User.make({
+        id: `vf0${index}`,
+        at: now - minutes * MINUTE,
+        relayed: "review",
+        text: `Check the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.\n\nThe commit ${commit} is checked out in /workspace/farstep.`,
+      }),
+      Entry.cases.Assistant.make({
+        id: `vf0${index}s`,
+        at: now - (minutes - 2) * MINUTE,
+        text: says,
+      }),
+    ]),
     Entry.cases.User.make({
       id: "vf1",
       at: now - 9 * MINUTE,
       relayed: "review",
       text: [
         'Check that the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep works.',
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep.",
         "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n</task>",
       ].join("\n\n"),
     }),
@@ -4180,9 +4203,11 @@ const sendMessage = (
     text,
     requestId,
     attachments,
-  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    replyTo,
+  }: Omit<WaitingMessage, "attachments" | "author" | "replyTo"> & {
     readonly threadId: ThreadId;
     readonly attachments?: ReadonlyArray<Attachment> | undefined;
+    readonly replyTo?: string | undefined;
   },
   headers: Readonly<Record<string, string | undefined>>,
 ) =>
@@ -4194,7 +4219,14 @@ const sendMessage = (
 
     const { sharing } = yield* projectOf(thread.summary.projectId);
     const by = me(callerId(headers));
-    const base = { requestId, text, attachments: attachments ?? [] };
+    const answered = thread.entries.find((entry) => entry.id === replyTo);
+
+    const base = {
+      requestId,
+      text,
+      attachments: attachments ?? [],
+      ...Replies.kept(answered && Replies.of(answered)),
+    };
 
     const message: WaitingMessage =
       sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
@@ -4846,22 +4878,35 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ threadId, scope }) =>
+  GetThreadDiff: ({ change, threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
-        : {
-            diff: {
-              repository: "kcc989/farstep",
-              base: "main",
-              head: thread.summary.branch,
-              headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-              files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
-              truncated: false,
-              url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
+        : change !== undefined
+          ? {
+              diff: {
+                repository: "kcc989/farstep",
+                base: "main",
+                head: "farstep/fix-safari-export",
+                headSha: "91c0de7a0b3e5d6c7f8091a2b3c4d5e6f7081920",
+                files: SAMPLE_DIFF.slice(1),
+                truncated: false,
+                url: `${change}/files`,
+              },
+              problem: null,
+            }
+          : {
+              diff: {
+                repository: "kcc989/farstep",
+                base: "main",
+                head: thread.summary.branch,
+                headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+                files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
+                truncated: false,
+                url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
+              },
+              problem: null,
             },
-            problem: null,
-          },
     ),
   SendReview: ({ threadId, comments, note }) =>
     Effect.gen(function* () {

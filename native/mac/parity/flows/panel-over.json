@@ -1,0 +1,5 @@
+[
+  { "t": 0.4, "type": "tap", "key": "panel-thr_two", "wait_s": 5 },
+  { "t": 2.0, "type": "tap", "key": "tab-issues", "wait_s": 5 },
+  { "t": 4.0, "type": "mark", "name": "end" }
+]

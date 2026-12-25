@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ThreadId } from "./Ids.ts";
 import { DiffSide, MAX_REVIEW_COMMENTS, type ReviewComment } from "./Review.ts";
-import { Attachment } from "./Thread.ts";
+import { Attachment, changeAt, changeKey, type ThreadChange } from "./Thread.ts";
 
 /**
  * Review agents: agents that read a thread's change and report findings. They change
@@ -347,6 +347,104 @@ export const runsAbout = (
     ...(review.runs ?? []).filter((run) => isAbout(run, key, newest)),
     ...(last === null ? [] : [last]),
   ].toReversed();
+};
+
+/** One run in the chat of a reviewer. It starts with the task that Farstep gave. */
+export interface ChatRun {
+  /** The entry with the task. */
+  readonly id: string;
+  /** Its place among the runs of this chat, from 1. */
+  readonly number: number;
+  readonly at: number;
+  /** The start of the commit's name. Null: the task does not say it. */
+  readonly head: string | null;
+  /** The change that it read, as `changeKey` names it. Null: not known. */
+  readonly change: string | null;
+  /** How it stands or ended. Null: not known, for a run from before this was kept. */
+  readonly label: string | null;
+  /** The `startedAt` of the run in the review. */
+  readonly startedAt: number | null;
+}
+
+/** `runRequest` and `request` on the server write this in each task. */
+const TASK_COMMIT = /^The commit ([0-9a-f]{7,64}) is checked out/m;
+
+/** The clocks of two servers differ by less than this. */
+const CLOCKS_MS = 5000;
+
+/** The runs in a reviewer's chat, oldest first: `tasks` are the messages that Farstep sent there. */
+export const chatRuns = (
+  tasks: ReadonlyArray<{ readonly id: string; readonly at: number; readonly text: string }>,
+  review: Review | undefined,
+  /** All changes of the thread that made them. */
+  changes: ReadonlyArray<Pick<ThreadChange, "head" | "number" | "url">>,
+  now: number,
+): ReadonlyArray<ChatRun> => {
+  const last = review === undefined ? null : runOf(review, now);
+
+  const known = [
+    ...(review?.runs ?? []),
+    ...(review === undefined || last === null
+      ? []
+      : [{ ...last, label: reviewLabel(review, now) }]),
+  ];
+
+  return tasks.map(({ id, at, text }, index) => {
+    const head = TASK_COMMIT.exec(text)?.[1] ?? null;
+    const same = known.filter((run) => head !== null && run.head.startsWith(head));
+    // One commit can have several runs. A task that was sent again came before its start.
+    const run = same.findLast(({ startedAt }) => startedAt <= at + CLOCKS_MS) ?? same[0];
+
+    const change = changes.find((item) => head !== null && item.head?.startsWith(head) === true);
+
+    return {
+      id,
+      number: index + 1,
+      at,
+      head,
+      change: run?.change ?? (change === undefined ? null : changeKey(change) || null),
+      label: run?.label ?? null,
+      startedAt: run?.startedAt ?? null,
+    };
+  });
+};
+
+/**
+ * The run that `wanted` names: an entry in it, or its `startedAt`. Null, or one that is not here: the
+ * newest. `entries` are those of that run only.
+ */
+export const pickRun = <E extends { readonly id: string }>(
+  runs: ReadonlyArray<ChatRun>,
+  entries: ReadonlyArray<E>,
+  wanted: string | number | null,
+) => {
+  const starts = runs.map((run) => entries.findIndex(({ id }) => id === run.id));
+  const at = entries.findIndex(({ id }) => id === wanted);
+
+  const found =
+    at !== -1
+      ? Math.max(
+          0,
+          starts.findLastIndex((start) => start <= at),
+        )
+      : runs.findLastIndex(({ startedAt }) => wanted !== null && startedAt === wanted);
+
+  const index = found === -1 ? runs.length - 1 : found;
+
+  return {
+    run: runs[index] ?? null,
+    newest: index === runs.length - 1,
+    entries: entries.slice(index < 1 ? 0 : starts[index], starts[index + 1]),
+  };
+};
+
+/** A run in one line: "Run 2 · #12 · 4f9c2d1 · 3 passed". */
+export const runName = ({ change, head, label, number }: ChatRun) => {
+  const at = change === null ? null : changeAt(change);
+
+  return [`Run ${number}`, at === null ? change : `#${at.number}`, head?.slice(0, 7) ?? null, label]
+    .filter((part) => part !== null)
+    .join(" · ");
 };
 
 /**

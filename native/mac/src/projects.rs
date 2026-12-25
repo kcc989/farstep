@@ -272,6 +272,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
         text: text.clone(),
         request_id: format!("first-{}", form.id),
         attachments: None,
+        reply_to: None,
     };
     let sent = has_model && client.call::<SendMessage>(&message).is_ok();
     Ok(Made { project, unsent: (!sent).then_some(text) })
@@ -285,7 +286,7 @@ pub fn made(s: &mut State, id: &str, result: Result<Box<Made>, String>) {
             let shows = open.is_some();
             let route = Route::Project(id.to_owned());
             if let Some(text) = made.unsent {
-                crate::drafts::keep(s, &route, text, Vec::new());
+                crate::drafts::keep(s, &route, text, Vec::new(), None);
             }
             if shows {
                 navigate(s, route);

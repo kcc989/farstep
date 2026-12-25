@@ -1,14 +1,15 @@
 //! Review agents (`ReviewAgents.ts`): what they found in the change of the thread on show. The
 //! project's own choice of them is in `in_force.rs`.
 
-use crate::app::{Route, State, Update, now_ms, run_jobs};
+use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
 use crate::generated::contract::{
-    Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Proof, ProofResult,
-    Review, ReviewAgent, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, SendMessage, SendReview,
+    Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Proof,
+    ProofResult, Review, ReviewAgent, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, SendMessage, SendReview,
     SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
-    StartReviewPayload, ThreadKind, ThreadState, ThreadSummary,
+    StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
+use crate::reveal::steady_id;
 use crate::rpc::Client;
 
 /// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
@@ -214,6 +215,85 @@ pub fn runs_about(review: &Review, key: &str, newest: bool, now: f64) -> Vec<Rev
     let mut runs: Vec<ReviewRun> = before.chain(last).collect();
     runs.reverse();
     runs
+}
+
+/// Names one run in the chat of a reviewer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunAt {
+    /// The entry with its task.
+    Entry(String),
+    /// Its start in the review.
+    Started(f64),
+}
+
+/// One run in the chat of a reviewer. It starts with the task that Farstep gave (`ChatRun`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatRun {
+    /// The entry with the task.
+    pub id: String,
+    /// Where that entry is among the others.
+    start: usize,
+    pub at: f64,
+    /// "Run 2 · #12 · 4f9c2d1 · 3 passed" (`runName`).
+    pub name: String,
+    started_at: Option<f64>,
+}
+
+/// The start of the commit's name in a task: "The commit 4f9c2d17a0b3 is checked out in …".
+fn commit_in(task: &str) -> Option<&str> {
+    let commit = task.lines().find_map(|line| line.strip_prefix("The commit ")?.split_once(" is checked out"))?.0;
+    (commit.len() >= 7 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
+}
+
+/// The runs in a reviewer's chat, oldest first (`chatRuns`). `changes`: all of the thread that made
+/// them.
+pub fn chat_runs(entries: &[Entry], review: Option<&Review>, changes: &[ThreadChange], now: f64) -> Vec<ChatRun> {
+    /// The clocks of two servers differ by less than this.
+    const CLOCKS_MS: f64 = 5000.0;
+    let last = review.and_then(|review| Some(ReviewRun { label: state_text(review, now), ..run_of(review, now)? }));
+    let known: Vec<&ReviewRun> =
+        review.and_then(|review| review.runs.as_ref()).into_iter().flatten().chain(&last).collect();
+    let tasks = entries.iter().enumerate().filter_map(|(start, entry)| match entry {
+        Entry::User { text, relayed: Some(_), .. } => Some((start, entry, text)),
+        _ => None,
+    });
+    let runs = tasks.enumerate().map(|(index, (start, entry, text))| {
+        let (at, head) = (entry_at(entry), commit_in(text));
+        let is_same = |commit: &str| head.is_some_and(|head| commit.starts_with(head));
+        let same: Vec<_> = known.iter().filter(|run| is_same(&run.head)).collect();
+        // One commit can have several runs. A task that was sent again came before its start.
+        let run = same.iter().rfind(|run| run.started_at.0 <= at + CLOCKS_MS).or(same.first());
+        let read = changes.iter().find(|change| change.head.as_deref().is_some_and(is_same)).map(crate::changes::key);
+        let change = run.and_then(|run| run.change.clone()).or(read).filter(|key| !key.is_empty());
+        let parts = [
+            Some(format!("Run {}", index + 1)),
+            change.map(|key| if key.contains("://") { format!("#{}", crate::changes::number(&key)) } else { key }),
+            head.map(|head| head.chars().take(7).collect()),
+            run.map(|run| run.label.clone()),
+        ];
+        ChatRun {
+            id: steady_id(entry).to_owned(),
+            start,
+            at,
+            name: parts.into_iter().flatten().collect::<Vec<_>>().join(" · "),
+            started_at: run.map(|run| run.started_at.0),
+        }
+    });
+    runs.collect()
+}
+
+/// The run that `wanted` names, else the newest, by its index; and which entries are of it
+/// (`pickRun`).
+pub fn pick_run(runs: &[ChatRun], entries: usize, wanted: Option<&RunAt>) -> (usize, std::ops::Range<usize>) {
+    let found = wanted.and_then(|wanted| {
+        runs.iter().rposition(|run| match wanted {
+            RunAt::Entry(id) => run.id == *id,
+            RunAt::Started(at) => run.started_at == Some(*at),
+        })
+    });
+    let index = found.unwrap_or(runs.len().saturating_sub(1));
+    let start = if index == 0 { 0 } else { runs[index].start };
+    (index, start..runs.get(index + 1).map_or(entries, |next| next.start))
 }
 
 /// The verifier's result is about another commit than the newest one, `head` (`isOldProof`).
@@ -432,6 +512,7 @@ pub fn ask_for_fix(s: &mut State, repository: &str, finding: &Finding) {
             comments: vec![comment],
             note: String::new(),
             repository: Some(Some(repository)),
+            change: None,
         };
         client.call::<SendReview>(&payload).map(drop).map_err(|e| error_text(e, "The finding was not sent. Try again."))
     });
@@ -489,5 +570,48 @@ mod tests {
         assert_eq!(heads("#2", true), ["c", "b", "old"]);
         assert_eq!(heads("#1", false), ["a"]);
         assert_eq!(heads("#2", false), ["new", "c", "b"]);
+    }
+
+    /// The same cases as in `ReviewAgent.test.ts`.
+    #[test]
+    fn a_reviewers_chat_is_one_part_for_each_run() {
+        let url = |number: u32| format!("https://github.com/a/b/pull/{number}");
+        let task = |id: &str, at: u32, commit: &str| {
+            let text = format!("Check the change.\n\nThe commit {commit} is checked out in /workspace/b.");
+            serde_json::json!({ "_tag": "User", "id": id, "at": at, "text": text, "relayed": "review" })
+        };
+        let says = |id: &str| serde_json::json!({ "_tag": "Assistant", "id": id, "at": 0, "text": "" });
+        let entries: Vec<Entry> = serde_json::from_value(serde_json::json!([
+            task("t1", 0, "aaaaaaaa"),
+            says("x"),
+            task("t2", 20, "bbbbbbbb"),
+            says("y"),
+            task("t3", 90_000, "bbbbbbbb"),
+            says("z"),
+        ]))
+        .unwrap();
+        let review: Review = serde_json::from_value(serde_json::json!({
+            "id": "r", "agentId": "verify", "agentName": "Verifier", "threadId": "t", "reviewerId": "r",
+            "repository": "a/b", "head": "bbbbbbbbbb", "state": "done", "summary": "", "problem": null,
+            "findings": [], "rounds": 1, "startedAt": 90_000, "endedAt": 90_001, "change": url(2),
+            "runs": [{ "change": url(2), "head": "bbbbbbbbbb", "label": "1 of 2 failed", "result": "failed", "startedAt": 10 }],
+        }))
+        .unwrap();
+        // The first run is from before runs were kept, so only its commit tells which change it read.
+        let first: ThreadChange = serde_json::from_value(serde_json::json!({
+            "repository": "a/b", "branch": "b", "base": "main", "head": "aaaaaaaaaa", "commits": 1, "files": 1,
+            "insertions": 1, "deletions": 0, "state": "merged", "url": url(1),
+        }))
+        .unwrap();
+        let runs = chat_runs(&entries, Some(&review), &[first], 90_001.0);
+        let names: Vec<_> = runs.iter().map(|run| run.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Run 1 · #1 · aaaaaaa", "Run 2 · #2 · bbbbbbb · 1 of 2 failed", "Run 3 · #2 · bbbbbbb · Passed"]
+        );
+        assert_eq!(pick_run(&runs, 6, None), (2, 4..6));
+        assert_eq!(pick_run(&runs, 6, Some(&RunAt::Started(10.0))), (1, 2..4));
+        assert_eq!(pick_run(&runs, 6, Some(&RunAt::Entry("t1".into()))), (0, 0..2));
+        assert_eq!(pick_run(&[], 6, None), (0, 0..6));
     }
 }

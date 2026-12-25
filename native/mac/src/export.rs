@@ -145,6 +145,7 @@ mod tests {
                 author: None,
                 unanswered: None,
                 forwarded: None,
+                reply_to: None,
                 reactions: None,
                 relayed: None,
             },
