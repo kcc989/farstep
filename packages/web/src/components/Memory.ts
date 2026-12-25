@@ -793,16 +793,19 @@ export const MemoryBrowser = Html.component({
 
       return h.div.class("setting mem").children(
         head,
-        settingsRow(
-          h,
-          {
-            label: "Learn from threads",
-            sub: scoped
-              ? "When a thread goes quiet, a small model saves decisions, corrections and hard-won facts here."
-              : "When a chat goes quiet, a small model saves what you said about how you like work done.",
-          },
-          toggle(h, "Learn from threads", learning, Message.ToggledLearning({ on: !learning })),
-        ),
+        // For a project the chat turns it off, so only the way back is here.
+        scoped && learning
+          ? null
+          : settingsRow(
+              h,
+              {
+                label: "Learn from threads",
+                sub: scoped
+                  ? "Off. When it is on, a small model saves decisions and facts here from threads that went quiet."
+                  : "When a chat goes quiet, a small model saves what you said about how you like work done.",
+              },
+              toggle(h, "Learn from threads", learning, Message.ToggledLearning({ on: !learning })),
+            ),
         toolbar,
         notice,
         empty && model.mode !== "new" && model.view === "topics"

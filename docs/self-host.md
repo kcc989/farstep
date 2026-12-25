@@ -277,7 +277,7 @@ old token stays. A token that you pasted in the app stays the one for deploys un
 You can also connect an account in the app, this one or another. In the welcome flow, or in Settings > Tools >
 Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
 token and paste it back. This token is not the one that deploys Farstep itself.
-Then turn deploys on in each project: Project settings > Advanced > Deploys. See
+Then ask for deploys in the project chat of each project. See
 [checks.md](checks.md).
 
 ## Optional

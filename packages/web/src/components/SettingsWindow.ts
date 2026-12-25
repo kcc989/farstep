@@ -4,16 +4,12 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetProject } from "../client/Rpc.ts";
-import { ADVANCED_SECTIONS, AppRoute, PROJECT_TABS, ProjectSection } from "../routes.ts";
+import { AppRoute, PROJECT_TABS, ProjectSection } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
-import { AutomationsPage } from "./Automations.ts";
-import { DeploysPage } from "./Cloudflare.ts";
-import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
-import { ReviewAgentsPage } from "./ReviewAgents.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: ProjectSection },
@@ -23,8 +19,6 @@ const Message = UiSchema.TaggedEnum({
 
 const Events = UiSchema.TaggedEnum({ Closed: {} });
 
-type H = Html.H<typeof Message.Type>;
-
 const Navigation = Router.navigable(AppRoute);
 
 const sections: Record<ProjectSection, { readonly label: string; readonly glyph: IconName }> = {
@@ -32,60 +26,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   projectPeople: { label: "People", glyph: "people" },
   projectMemory: { label: "Memory", glyph: "book" },
   environment: { label: "Environment", glyph: "cloud" },
-  projectAdvanced: { label: "Advanced", glyph: "tuning" },
-  projectControls: { label: "Agent controls", glyph: "sliders" },
-  reviewAgents: { label: "Review agents", glyph: "search" },
-  deploys: { label: "Deploys", glyph: "rocket" },
-  automations: { label: "Automations", glyph: "bolt" },
 };
-
-const advancedSubs: Record<(typeof ADVANCED_SECTIONS)[number], string> = {
-  projectControls: "What agents may do in this project, and when they ask first.",
-  reviewAgents: "The agents that check each change before you see it.",
-  deploys: "Where the project goes live, and previews of its changes.",
-  automations: "Work that starts at a time or when something happens.",
-};
-
-const isAdvanced = (section: ProjectSection) =>
-  section === "projectAdvanced" || ADVANCED_SECTIONS.some((item) => item === section);
-
-/** One row for each page that few projects need. */
-const advancedPage = (h: H) =>
-  h.section.class("page settings-page").children(
-    h.div
-      .class("page-head")
-      .children(
-        h.div
-          .class("page-head-text")
-          .children(
-            h.h1.class("page-title").children("Advanced"),
-            h.p
-              .class("page-sub")
-              .children(
-                "Most projects need nothing here. You can also ask for a change in the project chat, such as “turn on the security review”.",
-              ),
-          ),
-      ),
-    h.div.children(
-      ADVANCED_SECTIONS.map((item) =>
-        h.button
-          .key(item)
-          .class("st-row st-row-button")
-          .attr("type", "button")
-          .on("click", Message.ClickedSection({ section: item }))
-          .children(
-            icon(h, sections[item].glyph, 18),
-            h.span
-              .class("st-text")
-              .children(
-                h.span.class("st-label").children(sections[item].label),
-                h.span.class("st-sub").children(advancedSubs[item]),
-              ),
-            icon(h, "chevronRight", 16),
-          ),
-      ),
-    ),
-  );
 
 /** Shows a section in place of the last one, so Back leaves the window. */
 const show = (section: ProjectSection, projectId: string) => {
@@ -100,16 +41,6 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.ProjectMemory.replace(to);
     case "environment":
       return Navigation.Environment.replace(to);
-    case "projectAdvanced":
-      return Navigation.ProjectAdvanced.replace(to);
-    case "projectControls":
-      return Navigation.ProjectControls.replace(to);
-    case "reviewAgents":
-      return Navigation.ReviewAgents.replace(to);
-    case "deploys":
-      return Navigation.Deploys.replace(to);
-    case "automations":
-      return Navigation.Automations.replace(to);
   }
 };
 
@@ -151,15 +82,10 @@ export const ProjectSettingsWindow = Html.component({
         projectPeople: () => ProjectPeoplePage(h, options),
         projectMemory: () => ProjectMemoryPage(h, options),
         environment: () => EnvironmentPage(h, options),
-        projectAdvanced: () => advancedPage(h),
-        projectControls: () => ProjectControlsPage(h, options),
-        reviewAgents: () => ReviewAgentsPage(h, options),
-        deploys: () => DeploysPage(h, options),
-        automations: () => AutomationsPage(h, options),
       };
 
       const tab = (item: ProjectSection) => {
-        const on = item === "projectAdvanced" ? isAdvanced(section) : item === section;
+        const on = item === section;
 
         return h.button
           .key(item)
@@ -215,21 +141,8 @@ export const ProjectSettingsWindow = Html.component({
                           .attr("aria-label", `${expired} needs you`)
                       : null,
                   ),
-                tab("projectAdvanced"),
               ),
-            h.div
-              .key(section)
-              .class("ps-body")
-              .children(
-                isAdvanced(section) && section !== "projectAdvanced"
-                  ? h.button
-                      .class("st-back ps-back")
-                      .attr("type", "button")
-                      .on("click", Message.ClickedSection({ section: "projectAdvanced" }))
-                      .children(icon(h, "back", 15, 2), sections.projectAdvanced.label)
-                  : null,
-                pages[section](),
-              ),
+            h.div.key(section).class("ps-body").children(pages[section]()),
           ),
       );
     },

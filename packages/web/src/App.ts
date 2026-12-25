@@ -613,7 +613,6 @@ export const App = Html.component({
         ProjectPeople: () => null,
         ProjectMemory: () => null,
         ProjectControls: () => null,
-        ProjectAdvanced: () => null,
         Environment: () => null,
         Mcp: plugins,
         Skills: plugins,

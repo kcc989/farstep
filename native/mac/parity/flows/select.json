@@ -1,6 +1,6 @@
 [
-  { "t": 0.4, "type": "scroll", "x": 750, "y": 600, "dy": -3000 },
-  { "t": 1.0, "type": "tap", "key": "thread-effort" },
+  { "t": 0.4, "type": "scroll", "x": 750, "y": 600, "dy": -600 },
+  { "t": 1.0, "type": "tap", "key": "project-model" },
   { "t": 1.5, "type": "key", "name": "Down" },
   { "t": 1.8, "type": "key", "name": "Enter" },
   { "t": 2.2, "type": "tap", "key": "form-save" },

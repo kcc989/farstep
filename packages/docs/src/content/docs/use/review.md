@@ -19,9 +19,9 @@ With nothing to say, merge from the same pane. The button is there when the chan
 
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. Ask for one in the project chat, such as "turn on the security review", or open **Project settings > Advanced > Review agents** and turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. With one of them on, **Run a review** on a change's card starts it at once.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. Ask for one in the project chat, such as "turn on the security review". There are three: **Code review**, **Slop** (code that does not need to be there) and **Security**. You can also describe one of your own, such as "review each change in packages/web for accessibility". **Project settings > General** lists the ones that are on, with a button to turn each one off. With one of them on, **Run a review** on a change's card starts it at once.
 
-While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
+While a review runs, a chip over the thread's message box says so. Press it to watch the review.
 
 The thread of a review agent is read only: you see each step and the result. **Stop** ends the review, **Run again** checks the newest commit, and **Message the main thread** opens the thread that can change the work.
 
@@ -31,11 +31,11 @@ When a review ends, its result is on the change's card, in the panel at the righ
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
-Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, turn off **Fix high findings** in the agent's settings.
+Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, tell the project chat, such as "do not fix what the security review finds".
 
 An agent cannot merge a change with an open high finding. You still can.
 
-A review agent uses the model of the project's threads. In the agent's settings you can pick another model, or **A model from another vendor**: the first model in **Settings > Models** that is not from the vendor of the model that wrote the change. This can use a paid key. If your sign-ins have no such model, the agent uses the model of the project's threads.
+A review agent uses the model of the project's threads. In the project chat you can ask for another model, or for "a model from another vendor": the first model in **Settings > Models** that is not from the vendor of the model that wrote the change. This can use a paid key. If your sign-ins have no such model, the agent uses the model of the project's threads.
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
@@ -65,11 +65,11 @@ The page uses the same model as the thread. If you do not want these pages, say 
 
 The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
-It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Advanced > Review agents > Verifier**. The button then goes away too.
+It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, say so in the project chat. The button then goes away too, and **Project settings > General** has a button to turn it on again.
 
-**You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, open **How to run it** in the verifier's settings. What you write there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
+**You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, ask in the project chat, such as "to run the app, use `bun dev`". What you say there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
-If three checks in a row can run nothing, the verifier stops and asks for your help. Say in **How to run it** what it needs.
+If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
 

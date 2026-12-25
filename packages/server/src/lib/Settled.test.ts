@@ -61,7 +61,13 @@ const NOW: Now = {
   threads: [threadWith("open")],
   environment,
   grant: null,
-  project: { rules: DEFAULT_MERGE_RULES, mergeMethod: "auto", reviewAgents: [VERIFIER] },
+  project: {
+    rules: DEFAULT_MERGE_RULES,
+    mergeMethod: "auto",
+    reviewAgents: [VERIFIER],
+    runNotes: [],
+    learning: true,
+  },
   at: 1000,
 };
 

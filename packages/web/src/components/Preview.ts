@@ -12,7 +12,7 @@ import { segments } from "../ui/Settings.ts";
 
 /**
  * Previews: a change runs at an address of its own before the merge. `ChangePreview` is the
- * line on a change's card; `PreviewKeys` is the part of a project's Deploys page with the test
+ * line on a change's card; `PreviewKeys` is the part of a project's Environment page with the test
  * keys that previews get.
  */
 

@@ -4,7 +4,7 @@ import { type RunModel, think } from "./AutoMode.ts";
 import { type Line, parse } from "./MergeWords.ts";
 
 /**
- * Whether the owner asked in words for a change of how the project merges or reviews, such as
+ * Whether the owner asked in words for a change of how the project merges, reviews or learns, such as
  * "you are free to merge for the next 6 hours". It works as `MergeWords` does: a second model
  * must give words that a person wrote, and any doubt is a card.
  */
@@ -30,7 +30,7 @@ export const localTime = (at: number, timeZone: string | null) =>
     hourCycle: "h23",
   }).format(at);
 
-const SYSTEM = `An agent wants to change how a project of its owner merges or reviews changes. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
+const SYSTEM = `An agent wants to change how a project of its owner merges changes, reviews them or learns from its threads. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
 
 The input is JSON:
 - "now": the time now. "timeZone": the owner's time zone, or null when it is not known. All times in the input are in that zone, or in UTC when it is null.
@@ -45,6 +45,7 @@ YES, for example:
 - "From now on merge what passes, you do not need to ask me", for a merge rule that goes to "auto".
 - "Ask me again before you merge", for a merge rule that goes to "ask".
 - "Run the security reviewer on each change", for that reviewer turned on.
+- "Use Opus for the security review", for that reviewer on a model of that name.
 - "Yes" to an agent's question that named this change.
 
 NO, for example:

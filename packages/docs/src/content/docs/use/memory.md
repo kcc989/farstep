@@ -16,7 +16,7 @@ When you correct something in the project chat, it also passes your message to t
 - Project memory learns from whole threads.
 - General memory learns only from what you write yourself, not from agents, web pages or repositories. So it saves without asking you.
 
-To turn it off, open the memory and switch off **Learn from threads**. Each project has its own switch.
+To turn it off for general memory, open it and switch off **Learn from threads**. To turn it off for a project, say so in the project chat. The project's memory then shows the switch to turn it on again.
 
 The model runs on your ChatGPT sign-in, OpenRouter key or Anthropic key. If you have none of these, it runs on Workers AI in your Cloudflare account, which costs a small amount.
 

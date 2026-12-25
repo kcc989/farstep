@@ -27,13 +27,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
-import {
-  AnswerApproval,
-  GetControls,
-  GetProject,
-  ListCustomizations,
-  SetControls,
-} from "../client/Rpc.ts";
+import { AnswerApproval, GetControls, SetControls } from "../client/Rpc.ts";
 import { choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { readable } from "../ui/Readable.ts";
@@ -45,12 +39,6 @@ import { Dropdown } from "./Dropdown.ts";
 
 const ruleLabel: Record<ToolRule, string> = { allow: "Allow", ask: "Ask", deny: "Off" };
 
-const scopeLabel: Record<ControlsScope, string> = {
-  general: "Settings",
-  project: "project",
-  chat: "this chat",
-};
-
 /** Which layer set a value: the one nearest the chat that has it. */
 const sourceOf = (view: ControlsView, has: (layer: Controls) => boolean): ControlsScope | null => {
   if (view.chat !== null && has(view.chat)) return "chat";
@@ -58,18 +46,6 @@ const sourceOf = (view: ControlsView, has: (layer: Controls) => boolean): Contro
   if (view.project !== null && has(view.project)) return "project";
 
   return has(view.general) ? "general" : null;
-};
-
-const layerOf = (view: ControlsView, scope: ControlsScope) => {
-  const layers = { general: view.general, project: view.project, chat: view.chat };
-
-  return layers[scope];
-};
-
-const scopeHint: Record<ControlsScope, string> = {
-  general: "Defaults for every project and chat.",
-  project: "Defaults for this project's threads. Each chat can change them.",
-  chat: "Only this chat. Changes apply from the next message.",
 };
 
 /* ---------- Tools ---------- */
@@ -108,6 +84,31 @@ const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.inclu
 const rulePatch = (keys: ReadonlyArray<string>, rule: ToolRule | null): ControlsPatch =>
   isWeb(keys) ? webPatch(rule) : { rules: Object.fromEntries(keys.map((key) => [key, rule])) };
 
+const onOff = (on: boolean) => (on ? "on" : "off");
+
+/** What a layer says besides the efforts, one short text for each choice. */
+export const controlFacts = (layer: Controls): ReadonlyArray<string> => {
+  const rows = ruleGroups.flatMap((group) => group.rows);
+  const known = new Set(rows.flatMap((item) => item.keys));
+
+  return [
+    ...rows.flatMap((item) => {
+      const rule = layerRule(layer, item.keys);
+
+      return rule === null ? [] : [`${item.label}: ${ruleText[rule].toLowerCase()}`];
+    }),
+    ...Object.entries(layer.rules ?? {}).flatMap(([key, rule]) =>
+      known.has(key)
+        ? []
+        : [`${key.replace(/^mcp__/, "").replace("__", ", ")}: ${ruleLabel[rule].toLowerCase()}`],
+    ),
+    ...Object.entries(layer.servers ?? {}).map(([name, on]) => `${name}: ${onOff(on)}`),
+    ...(layer.skills === undefined ? [] : [`Skills: ${onOff(layer.skills)}`]),
+    ...Object.entries(layer.skill ?? {}).map(([name, on]) => `Skill ${name}: ${onOff(on)}`),
+    ...(layer.goOn === undefined ? [] : [`Go on after a usage limit: ${onOff(layer.goOn)}`]),
+  ];
+};
+
 /* ---------- Editor ---------- */
 
 const EditorMessage = UiSchema.TaggedEnum({
@@ -145,20 +146,18 @@ const ruleText = { ...ruleLabel, mixed: "Mixed" };
 const layerRule = (layer: Controls, keys: ReadonlyArray<string>) =>
   isWeb(keys) ? webRuleOf(layer) : ruleFor(resolveControls(layer), keys[0] ?? "");
 
-/** One row of tools: where its rule comes from, and the choice of this layer. */
-const ruleRow = (h: H, view: ControlsView, scope: ControlsScope, { label, keys }: RuleRow) => {
-  const own = layerRule(layerOf(view, scope) ?? {}, keys);
-  const project = scope === "chat" && view.project !== null ? layerRule(view.project, keys) : null;
-  const below = project ?? (scope === "general" ? null : layerRule(view.general, keys));
+/** One row of tools: where its rule comes from, and the choice of this chat. */
+const ruleRow = (h: H, view: ControlsView, { label, keys }: RuleRow) => {
+  const own = layerRule(view.chat ?? {}, keys);
+  const project = view.project === null ? null : layerRule(view.project, keys);
+  const below = project ?? layerRule(view.general, keys);
 
   return row(
     h,
     keys.join(" "),
     label,
-    null,
     fromNote(
       h,
-      scope,
       sourceOf(view, (layer) => layerRule(layer, keys) !== null),
     ),
     Dropdown(h, {
@@ -179,43 +178,38 @@ const ruleRow = (h: H, view: ControlsView, scope: ControlsScope, { label, keys }
   );
 };
 
-const fromNote = (h: H, scope: ControlsScope, source: ControlsScope | null) =>
-  source === null || source === scope
+const fromNote = (h: H, source: ControlsScope | null) =>
+  source === null || source === "chat"
     ? null
-    : h.span.class("controls-from").children(`from ${scopeLabel[source]}`);
+    : h.span
+        .class("controls-from")
+        .children(`from ${source === "general" ? "Settings" : "project"}`);
 
 const row = (
   h: H,
   key: string,
   label: string,
-  hint: string | null,
   ...controls: ReadonlyArray<View.Input<EditorMsg, never>>
 ) =>
   h.div
     .key(key)
     .class("controls-row")
     .children(
-      h.div
-        .class("controls-row-text")
-        .children(
-          h.span.class("controls-row-label").children(label),
-          hint === null ? null : h.span.class("controls-row-hint").children(hint),
-        ),
+      h.div.class("controls-row-text").children(h.span.class("controls-row-label").children(label)),
       ...controls,
     );
 
 interface Target {
-  readonly scope: ControlsScope;
   readonly projectId: string | null;
-  readonly threadId: string | null;
+  readonly threadId: string;
 }
 
-/** Save a change to one layer. */
+/** Save a change to the chat. */
 const save = (target: Target, patch: ControlsPatch) =>
   SetControls.make({
-    scope: target.scope,
+    scope: "chat",
     projectId: target.projectId === null ? null : ProjectId.make(target.projectId),
-    threadId: target.threadId === null ? null : ThreadId.make(target.threadId),
+    threadId: ThreadId.make(target.threadId),
     patch,
   }).pipe(
     Command.match({
@@ -225,20 +219,18 @@ const save = (target: Target, patch: ControlsPatch) =>
   );
 
 /**
- * Every control for one layer. Each change saves at once. A value set in a lower
+ * Every control for one chat. Each change saves at once. A value set in a lower
  * layer shows where it came from; Default hands the choice back to it.
  */
 export const ControlsEditor = Html.component({
   name: "ControlsEditor",
   props: Schema.Struct({
-    scope: ControlsScope,
     projectId: Schema.NullOr(Schema.String),
-    threadId: Schema.NullOr(Schema.String),
-    /** The project's MCP connections; empty in Settings. */
+    threadId: Schema.String,
+    /** The project's MCP connections. */
     servers: Schema.Array(McpConnection),
-    /** The project's skill names; empty in Settings. */
+    /** The project's skill names. */
     skills: Schema.Array(Schema.String),
-    compact: Schema.Boolean,
   }),
   model: Schema.Struct({
     open: Schema.NullOr(Schema.String),
@@ -250,7 +242,7 @@ export const ControlsEditor = Html.component({
       query: GetControls,
       args: ({ props }) => ({
         projectId: props.projectId === null ? null : ProjectId.make(props.projectId),
-        threadId: props.threadId === null ? null : ThreadId.make(props.threadId),
+        threadId: ThreadId.make(props.threadId),
       }),
     },
   },
@@ -270,6 +262,7 @@ export const ControlsEditor = Html.component({
       ExpandedServer: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
       ClearedLayer: ($, { servers, rules, skill }) => {
         const patch: ControlsPatch = {
+          effort: null,
           webSearch: null,
           goOn: null,
           skills: null,
@@ -278,10 +271,7 @@ export const ControlsEditor = Html.component({
           rules: Object.fromEntries(rules.map((key) => [key, null])),
         };
 
-        // A project's efforts are set beside its models, not here.
-        return $.run(
-          save($.props, $.props.scope === "project" ? patch : { ...patch, effort: null }),
-        );
+        return $.run(save($.props, patch));
       },
       Saved: ($, { ok }) => $.evolve({ error: ok ? null : "Could not save. Try again." }),
     },
@@ -291,13 +281,12 @@ export const ControlsEditor = Html.component({
         onFailure: () => h.p.class("bad").children("Controls could not be loaded."),
         onSuccess: ({ value: view }) => {
           const props = h.props;
-          const scope = props.scope;
-          const own = layerOf(view, scope) ?? {};
+          const own = view.chat ?? {};
           const effective = resolveControls(view.general, view.project, view.chat);
           const skillsSource = sourceOf(view, (layer) => layer.skills !== undefined);
           const active = props.servers.filter((server) => server.status !== "pending");
 
-          return h.div.class("controls", props.compact && "compact").children(
+          return h.div.class("controls").children(
             h.div.class("controls-section").children(
               h.div
                 .class("controls-section-head")
@@ -306,12 +295,8 @@ export const ControlsEditor = Html.component({
                 h,
                 "go-on",
                 "Go on after a usage limit",
-                props.compact
-                  ? null
-                  : "Work that a limit stopped goes on by itself when it resets.",
                 fromNote(
                   h,
-                  scope,
                   sourceOf(view, (layer) => layer.goOn !== undefined),
                 ),
                 switchButton(
@@ -325,8 +310,7 @@ export const ControlsEditor = Html.component({
                 h,
                 "skills",
                 "Skills",
-                props.compact ? null : "Agents load the project's skills when a task fits.",
-                fromNote(h, scope, skillsSource),
+                fromNote(h, skillsSource),
                 switchButton(
                   h,
                   "Skills",
@@ -346,10 +330,8 @@ export const ControlsEditor = Html.component({
                       h,
                       `skill-${name}`,
                       name,
-                      null,
                       fromNote(
                         h,
-                        scope,
                         sourceOf(view, (layer) => layer.skill?.[name] !== undefined),
                       ),
                       switchButton(h, name, on, EditorMessage.ToggledSkill({ name, on: !on })),
@@ -396,7 +378,6 @@ export const ControlsEditor = Html.component({
                             ),
                           fromNote(
                             h,
-                            scope,
                             sourceOf(view, (layer) => layer.servers?.[server.name] !== undefined),
                           ),
                           switchButton(
@@ -411,7 +392,7 @@ export const ControlsEditor = Html.component({
                               tools.map((tool) => {
                                 const keys = [mcpToolKey(server.name, tool)];
 
-                                return ruleRow(h, view, scope, { label: tool, keys });
+                                return ruleRow(h, view, { label: tool, keys });
                               }),
                             )
                           : null,
@@ -425,17 +406,16 @@ export const ControlsEditor = Html.component({
                 h.div
                   .class("controls-section-head")
                   .children(h.span.class("controls-section-title").children("Built-in tools")),
-                ...ruleGroups.flatMap((group) =>
-                  group.rows.map((item) => ruleRow(h, view, scope, item)),
-                ),
+                ...ruleGroups.flatMap((group) => group.rows.map((item) => ruleRow(h, view, item))),
               ),
 
             h.div.class("controls-foot").children(
               model.error === null
-                ? h.span.class("controls-row-hint").children(scopeHint[scope])
+                ? h.span
+                    .class("controls-row-hint")
+                    .children("Only this chat. Changes apply from the next message.")
                 : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
-              Object.keys(own).every((key) => scope === "project" && key === "effort") ||
-                scope === "general"
+              Object.keys(own).length === 0
                 ? null
                 : h.button
                     .class("link-button")
@@ -463,8 +443,6 @@ export const skillNames = (result: AsyncResult.AsyncResult<ProjectCustomization,
     .map((item) => item.name) ?? [];
 
 /* ---------- Settings pages ---------- */
-
-const PageMessage = UiSchema.TaggedEnum({});
 
 const saveGeneral = <M>(patch: ControlsPatch, saved: (result: { readonly ok: boolean }) => M) =>
   SetControls.make({ scope: "general", projectId: null, threadId: null, patch }).pipe(
@@ -637,61 +615,6 @@ export const ThinkingSection = Html.component({
     },
   })
   .pipe(Component.provide([GetControls.layer, SetControls.layer]));
-
-/** Project settings > Agent controls. */
-export const ProjectControlsPage = Html.component({
-  name: "ProjectControlsPage",
-  props: Schema.Struct({ projectId: Schema.String }),
-  model: Schema.Struct({}),
-  message: PageMessage,
-  queries: {
-    project: {
-      query: GetProject,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    customization: {
-      query: ListCustomizations,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-  },
-})
-  .make({
-    init: () => ({}),
-    update: {},
-    view: (h) =>
-      h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
-          .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1.class("page-title").children("Agent controls"),
-                h.p
-                  .class("page-sub")
-                  .children(
-                    "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.",
-                  ),
-              ),
-          ),
-        ControlsEditor(h, {
-          key: `ctl-p-${h.props.projectId}`,
-          props: {
-            scope: "project",
-            projectId: h.props.projectId,
-            threadId: null,
-            servers: AsyncResult.match(h.queries.project, {
-              onInitial: () => [],
-              onFailure: () => [],
-              onSuccess: ({ value }) => value.mcp,
-            }),
-            skills: skillNames(h.queries.customization),
-            compact: false,
-          },
-        }),
-      ),
-  })
-  .pipe(Component.provide([GetProject.layer, ListCustomizations.layer]));
 
 /* ---------- Approval card ---------- */
 

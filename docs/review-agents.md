@@ -8,8 +8,9 @@ One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
 A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
-The owner turns them on, edits them and adds more in the project chat (`settings_update`) or in
-Project settings > Advanced > Review agents, up to 8 in all. Each has
+The owner turns them on, edits them and adds more in the project chat (`settings_update`), up to 8 in
+all. There is no page for them. Project settings > General lists the ones that differ from a new
+project, with a button to turn each one off or on (`InForce.ts`, `ui/in_force.rs`). Each has
 instructions, optional path patterns, a model, and a switch that says whether open high findings go
 back for a fix.
 
@@ -22,7 +23,7 @@ stops the merge: failed scenarios and open findings of high severity. A press sh
 buttons to check again and to open the reviewer's thread.
 
 While a review runs, a chip over the thread's message box says which agent works on the change. It
-opens the reviewer's thread, and its gear opens the setting.
+opens the reviewer's thread.
 
 The change's card is in the thread's own panel. In a small window and beside another chat, that
 panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
@@ -184,7 +185,7 @@ owner who turns it off after that keeps it off.
    those of the project, then `.claude/skills/verify/SKILL.md` on the default branch.
 2. Its notes from earlier checks. With each result it can give `how_to_run`: what to install, how
    to start, the address, traps. The next check starts from there. The owner reads and changes the
-   notes in Project settings > Advanced > Review agents > Verifier, and what the owner writes is not changed.
+   notes in the project chat (`runNotes` of `settings_update`), and what the owner says is not changed.
 3. The README and the scripts.
 
 A repository with no such skill gets one offer: after a check that found out how to run it, a card

@@ -1,24 +1,18 @@
-//! Review agents (`ReviewAgents.ts`): what they found in the change of the thread on show, and
-//! the project's list of them in its settings.
-
-use rune::TextEdit;
+//! Review agents (`ReviewAgents.ts`): what they found in the change of the thread on show. The
+//! project's own choice of them is in `in_force.rs`.
 
 use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
-    DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
-    ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
-    ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
-    SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
-    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadKind, ThreadState, ThreadSummary,
+    Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Proof, ProofResult,
+    Review, ReviewAgent, ReviewComment, ReviewState, SendMessage, SendReview, SendReviewPayload, SetFinding,
+    SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadKind, ThreadState,
+    ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
 
 /// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
 const LOST_MS: f64 = 3_600_000.0;
-
-/// Times the findings may go back to the thread (`MAX_REVIEW_ROUNDS`).
-pub const MAX_ROUNDS: u32 = 3;
 
 /// The agent that runs the change (`VERIFIER.id`).
 pub const VERIFIER: &str = "verify";
@@ -121,39 +115,12 @@ impl Card {
     }
 }
 
-/// The form of a review agent.
-pub struct Form {
-    pub id: String,
-    pub kind: Option<ReviewAgentKind>,
-    pub is_new: bool,
-    pub name: TextEdit,
-    pub instructions: TextEdit,
-    /// Only for the verifier: how to run each repository, as it was and as it is written now.
-    pub notes: Vec<(RunNotes, TextEdit)>,
-    pub paths: TextEdit,
-    pub model: Option<ModelChoice>,
-    /// With no `model`: one from another vendor than the model that made the change.
-    pub other_vendor: bool,
-    pub enabled: bool,
-    pub fix: bool,
-}
-
-/// The section "Review agents" of the project's settings.
-#[derive(Default)]
-pub struct Agents {
-    pub form: Option<Form>,
-    pub notice: Option<String>,
-    pub busy: bool,
-}
-
 /// What a job brought back.
 pub enum News {
     /// The reviews of the thread on show.
     Listed(Vec<Review>),
     /// A change to a finding ended, or a review started: why it failed, and the reviews now.
     Changed(Result<(), String>, Option<Vec<Review>>),
-    /// The agents were saved, with what is known about running the project when that changed.
-    Saved(Saved),
 }
 
 pub fn is_running(review: &Review, now: f64) -> bool {
@@ -336,10 +303,6 @@ pub fn agents(client: &Client, project_id: &str) -> Vec<ReviewAgent> {
     client.call::<ListReviewAgents>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
 }
 
-pub fn run_notes(client: &Client, project_id: &str) -> Vec<RunNotes> {
-    client.call::<ListRunNotes>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
-}
-
 /// Applies what a job of the screen on show brought back.
 pub fn take(s: &mut State, news: News) {
     match news {
@@ -349,20 +312,6 @@ pub fn take(s: &mut State, news: News) {
             s.reviews.notice = result.err();
             if let Some(now) = now {
                 s.data.reviews = now;
-            }
-        }
-        News::Saved(result) => {
-            s.review_agents.busy = false;
-            match result {
-                Ok((now, notes)) => {
-                    s.data.review_agents = now;
-                    if let Some(notes) = notes {
-                        s.data.run_notes = notes;
-                    }
-                    s.review_agents.form = None;
-                }
-                // What the person wrote stays in its form.
-                Err(reason) => s.review_agents.notice = Some(reason),
             }
         }
     }
@@ -448,114 +397,6 @@ pub fn ask_for_fix(s: &mut State, repository: &str, finding: &Finding) {
             repository: Some(Some(repository)),
         };
         client.call::<SendReview>(&payload).map(drop).map_err(|e| error_text(e, "The finding was not sent. Try again."))
-    });
-}
-
-/// The patterns of the form's field, split at commas and lines.
-fn paths_of(text: &str) -> Vec<String> {
-    text.split(['\n', ',']).map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect()
-}
-
-pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
-    s.review_agents.notice = None;
-    let notes = match agent.and_then(|agent| agent.kind) {
-        Some(ReviewAgentKind::Verify) => {
-            s.data.run_notes.iter().map(|known| (known.clone(), TextEdit::new(known.text.clone()))).collect()
-        }
-        _ => Vec::new(),
-    };
-    s.review_agents.form = Some(match agent {
-        Some(agent) => Form {
-            id: agent.id.clone(),
-            kind: agent.kind,
-            is_new: false,
-            name: TextEdit::new(agent.name.clone()),
-            instructions: TextEdit::new(agent.instructions.clone()),
-            notes,
-            paths: TextEdit::new(agent.paths.join(", ")),
-            model: agent.model.clone(),
-            other_vendor: agent.model.is_none() && agent.other_vendor == Some(true),
-            enabled: agent.enabled,
-            fix: agent.fix,
-        },
-        None => Form {
-            id: format!("agent-{:x}", now_ms() as u64),
-            kind: None,
-            is_new: true,
-            name: TextEdit::default(),
-            instructions: TextEdit::default(),
-            notes,
-            paths: TextEdit::default(),
-            model: None,
-            other_vendor: false,
-            enabled: true,
-            fix: true,
-        },
-    });
-}
-
-type Saved = Result<(Vec<ReviewAgent>, Option<Vec<RunNotes>>), String>;
-
-fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Saved + Send + 'static) {
-    let Route::ReviewAgents(project_id) = s.route.clone() else { return };
-    if s.review_agents.busy {
-        return;
-    }
-    s.review_agents.busy = true;
-    s.review_agents.notice = None;
-    run_jobs(s, move |client, send| {
-        send(Update::Reviews(News::Saved(job(client, &project_id))));
-    });
-}
-
-/// Saves an agent, and how to run the repositories where the person wrote it.
-fn save_agent(s: &mut State, agent: ReviewAgent, notes: Vec<(String, String)>) {
-    save_agents(s, move |client, project_id| {
-        let failed = |e| error_text(e, "Could not save. Try again.");
-        let mut known = None;
-        for (repository, text) in notes {
-            let payload = SaveRunNotesPayload { project_id: project_id.to_owned(), repository, text };
-            known = Some(client.call::<SaveRunNotes>(&payload).map_err(failed)?);
-        }
-        let payload = SaveReviewAgentPayload { project_id: project_id.to_owned(), agent };
-        client.call::<SaveReviewAgent>(&payload).map(|agents| (agents, known)).map_err(failed)
-    });
-}
-
-pub fn save(s: &mut State) {
-    let Some(form) = &s.review_agents.form else { return };
-    // The server says what is wrong with a name or with the instructions.
-    let agent = ReviewAgent {
-        id: form.id.clone(),
-        kind: form.kind,
-        name: form.name.text.trim().to_owned(),
-        instructions: form.instructions.text.clone(),
-        enabled: form.enabled,
-        fix: form.fix,
-        paths: paths_of(&form.paths.text),
-        model: form.model.clone(),
-        other_vendor: Some(form.other_vendor),
-    };
-    let written = form
-        .notes
-        .iter()
-        .filter(|(known, edit)| known.text != edit.text)
-        .map(|(known, edit)| (known.repository.clone(), edit.text.clone()))
-        .collect();
-    save_agent(s, agent, written);
-}
-
-pub fn toggle(s: &mut State, agent: &ReviewAgent) {
-    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() }, Vec::new());
-}
-
-pub fn delete(s: &mut State) {
-    let Some(agent_id) = s.review_agents.form.as_ref().map(|form| form.id.clone()) else { return };
-    save_agents(s, move |client, project_id| {
-        client
-            .call::<DeleteReviewAgent>(&DeleteReviewAgentPayload { project_id: project_id.to_owned(), agent_id })
-            .map(|agents| (agents, None))
-            .map_err(|e| error_text(e, "It was not deleted. Try again."))
     });
 }
 

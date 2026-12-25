@@ -28,21 +28,10 @@ interface Flow {
 const FLOWS = {
   ask: { scene: "home", shows: "Only the folders" },
   attach: { scene: "home", shows: "Here is a screenshot" },
-  automations: { scene: "automations", shows: "Automations" },
-  routine: { scene: "automations", shows: "Not run yet" },
-  // The arguments of a server's event come from the server.
-  "server-event": { scene: "automations", shows: "warning" },
   // The verifier's line opens, then one of its scenarios.
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
-  // From no Cloudflare account to the first live address. The app reads a deploy again after 4
-  // seconds, so one that takes less is live at that first look.
-  deploys: {
-    scene: "deploys",
-    shows: "farstep.example.workers.dev",
-    data: { FARSTEP_DEV_DEPLOY: "3000" },
-  },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
@@ -56,6 +45,8 @@ const FLOWS = {
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   // The note of the project chat shows after a press on the line under the message.
   "forwarded-note": { scene: "thread", shows: "not the usage export", size: "1280x1500" },
+  // A part of the setup goes back to the default on Save.
+  environment: { scene: "environment", shows: '"Saved"' },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
   // One item answered and one dismissed: both are in the history.
@@ -66,13 +57,19 @@ const FLOWS = {
   "inbox-command": { scene: "home", shows: "Allow commands like this", size: "1440x1000" },
   // The thread is open beside the list already, and changed two repositories.
   "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
+  // Each part has one button to end it. The automation that is off has no next run.
+  "in-force": {
+    scene: "general",
+    shows: "Weekdays at 09:00 · America/New York · Last run",
+    data: { FARSTEP_DEV_HOLDS: "1" },
+  },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   // Settings name merging only while changes merge by themselves. One press ends that.
   merging: {
     scene: "general",
-    shows: "You can pick another model",
+    shows: "You can pick another one",
     data: { FARSTEP_DEV_MERGE: "auto" },
   },
   // The card and the row are one question: an answer to either is an answer to both.
@@ -112,7 +109,6 @@ const FLOWS = {
   // Changes open the change that this reviewer read.
   "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
   "second-changes": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
-  "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {
@@ -130,7 +126,7 @@ const FLOWS = {
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
   threads: { scene: "chat", shows: "Merged lately" },
-  // Picks an effort at the foot of the page, and saves from the head that stays in view.
+  // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
   fast: { scene: "models", shows: "Fast decisions" },

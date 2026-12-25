@@ -3,9 +3,9 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, link, spinner, step_link};
+use super::parts::{elevate, icon, label, spinner, step_link};
 use super::thread::set_details;
-use crate::app::{Route, State};
+use crate::app::State;
 use crate::beside::on_side;
 use crate::changes;
 use crate::generated::contract::{CheckState, Review, ThreadState, ThreadSummary};
@@ -182,8 +182,7 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
     let chip = |review: &Review| {
         let watch = row()
             .h_full()
-            .pl(14.0)
-            .pr(6.0)
+            .px(14.0)
             .gap(7.0)
             .items_center()
             .shrink()
@@ -197,14 +196,6 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
             )
             .key(s.at(&format!("review-chip-{}", review.id)))
             .help("Watch the review");
-        let setting = row()
-            .h_full()
-            .pl(7.0)
-            .pr(13.0)
-            .items_center()
-            .child(icon(&icons::GEAR, 15.0, p.ink3.c()))
-            .key(s.at(&format!("review-chip-setting-{}", review.id)))
-            .help("Choose which agents review your changes");
         let chip = row()
             .h(36.0)
             .max_w_full()
@@ -213,8 +204,7 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
             .radius(tokens::RADIUS_PILL)
             .fill(p.raised.c())
             .hover_fill(p.sunken.c())
-            .child(step_link(watch, s, &thread.project_id, &review.reviewer_id))
-            .child(link(setting, Route::ReviewAgents(thread.project_id.clone())));
+            .child(step_link(watch, s, &thread.project_id, &review.reviewer_id));
         elevate(chip, p.lift)
     };
     s.data.reviews.iter().filter(|review| reviews::is_running(review, s.now)).map(chip).collect()

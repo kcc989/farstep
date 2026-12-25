@@ -15,12 +15,19 @@ import {
   TARGET_LABEL,
   Trigger,
 } from "@farstep/contract/Automation";
-import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
+import {
+  type Environment,
+  NetworkAccess,
+  parseEnv,
+  SIZE_LABEL,
+  WorkspaceSize,
+} from "@farstep/contract/Environment";
 import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, grantProblem, type GrantRequest, type Merges } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { type McpEventType, MergeMethod, type Project } from "@farstep/contract/Project";
-import type { ReviewAgent } from "@farstep/contract/ReviewAgent";
+import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
+import type { ModelChoice } from "@farstep/contract/Credential";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -95,8 +102,21 @@ export interface Deps {
   readonly saveReviewAgent: (
     next: ReviewAgent,
   ) => Effect.Effect<ReadonlyArray<ReviewAgent> | null, never, RuntimeContext>;
+  readonly deleteReviewAgent: (agent: ReviewAgent) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** The one model that a name means. A string is why there is none. */
+  readonly modelNamed: (name: string) => Effect.Effect<ModelChoice | string, never, RuntimeContext>;
+  readonly runNotes: Effect.Effect<ReadonlyArray<RunNotes>, never, RuntimeContext>;
+  readonly saveRunNotes: (
+    repository: string,
+    text: string,
+  ) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** Whether the project's memory learns from its threads. */
+  readonly learning: Effect.Effect<boolean, never, RuntimeContext>;
+  readonly setLearning: (on: boolean) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
+  /** The defaults, for a project that has none. `saveEnvironment` gives it to the project. */
+  readonly newEnvironment: () => Environment;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Add hosts to the project's environment. A project with none gets one. */
   readonly allowHosts: (
@@ -338,7 +358,7 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, whether it deploys to the connected Cloudflare account, and its environment (setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, whether it deploys to the connected Cloudflare account, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
@@ -364,14 +384,24 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). For merges and review agents, the owner's clear words in the chat are enough. For the rest, and when the words are not clear, they get a card with your reason. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). These have no form in the settings, so the owner asks you for them. For deploys and the environment the owner gets a card with your reason. For the others, their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
       packageManagers: { type: "boolean", description: "Allow the package registries." },
       addHosts: { type: "array", items: text, description: "Hosts to allow." },
       removeHosts: { type: "array", items: text },
+      webPages: {
+        type: "boolean",
+        description: "Let the web fetch tool read pages of other hosts that were named to it.",
+      },
       setVariables: { type: "object", additionalProperties: text },
+      removeVariables: { type: "array", items: text },
+      workspaceSize: {
+        type: "string",
+        enum: WorkspaceSize.literals,
+        description: `${WorkspaceSize.literals.map((size) => `${size}: ${SIZE_LABEL[size]}`).join("; ")}. A larger one costs more.`,
+      },
       deploys: {
         type: "boolean",
         description:
@@ -429,11 +459,16 @@ export const Args = Schema.Struct({
   packageManagers: Schema.optional(Schema.Boolean),
   addHosts: Schema.optional(Schema.Array(Schema.String)),
   removeHosts: Schema.optional(Schema.Array(Schema.String)),
+  webPages: Schema.optional(Schema.Boolean),
   setVariables: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  removeVariables: Schema.optional(Schema.Array(Schema.String)),
+  workspaceSize: Schema.optional(WorkspaceSize),
   deploys: Schema.optional(Schema.Boolean),
   merge: Schema.optional(ProjectRules.MergeArgs),
   mergeMethod: Schema.optional(MergeMethod),
   reviewAgent: Schema.optional(ProjectRules.ReviewerArgs),
+  runNotes: Schema.optional(ProjectRules.NotesArgs),
+  learnFromThreads: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
@@ -571,7 +606,7 @@ const createAutomation = (deps: Deps, args: Args) =>
       `Created ${automationLine(saved)} (id ${saved.id}).${
         saved.enabled
           ? ""
-          : " It is off, because an automation started your work. Tell the owner to turn it on in Project settings > Advanced > Automations."
+          : " It is off, because an automation started your work. Tell the owner to turn it on in Project settings > General."
       }`,
     );
   });
@@ -642,6 +677,8 @@ const readSettings = (deps: Deps) =>
         rules,
         mergeMethod: project.mergeMethod ?? "auto",
         reviewAgents: yield* deps.reviewAgents,
+        runNotes: yield* deps.runNotes,
+        learning: yield* deps.learning,
       }),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
@@ -655,6 +692,7 @@ const readSettings = (deps: Deps) =>
       [
         ...about,
         `Environment: ${environment.name}`,
+        `Workspace size: ${environment.size} (${SIZE_LABEL[environment.size]})`,
         `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}, web pages of other hosts ${environment.webPages ? "can be read" : "are blocked"}` : ""}`,
         `Variables (names only): ${names.join(", ") || "(none)"}`,
         `Secrets (names and hosts only): ${environment.secrets.map((secret) => `${secret.name} for ${secret.host}`).join(", ") || "(none)"}`,
@@ -685,20 +723,34 @@ const envLine = (name: string, value: string) => {
 
 /** The environment with a call's changes, or why the call is not possible. */
 export const changed = (environment: Environment, args: Args): Environment | string => {
+  const known = parseEnv(environment.envVars).vars;
+  const gone = new Set(args.removeVariables ?? []);
+  const unknown = [...gone].find((name) => !known.some((item) => item.name === name));
+
+  if (unknown !== undefined)
+    return `There is no variable ${unknown}. There are: ${known.map(({ name }) => name).join(", ") || "none"}.`;
+
   const added = args.addHosts ?? [];
   const wrong = added.find((host) => !HOST.test(host));
 
   if (wrong !== undefined) return `${wrong} is not a host name.`;
 
   const variables = Object.entries(args.setVariables ?? {});
-  const lines = variables.map(([name, value]) => envLine(name, value));
+
+  // Without one of them the text is written anew, so its comments go too.
+  const kept =
+    gone.size === 0
+      ? [environment.envVars.trimEnd()]
+      : known.flatMap(({ name, value }) => (gone.has(name) ? [] : [envLine(name, value)]));
+
+  const lines = [
+    ...kept.filter((line) => line !== ""),
+    ...variables.map(([name, value]) => envLine(name, value)),
+  ];
 
   if (lines.includes(null)) return "A variable's value cannot hold both kinds of quotes.";
 
-  const envVars = [
-    ...(environment.envVars.trim() === "" ? [] : [environment.envVars.trimEnd()]),
-    ...lines,
-  ].join("\n");
+  const envVars = lines.join("\n");
 
   const problem = parseEnv(envVars).errors[0];
 
@@ -708,13 +760,15 @@ export const changed = (environment: Environment, args: Args): Environment | str
 
   return {
     ...environment,
+    size: args.workspaceSize ?? environment.size,
     setupScript: args.setupScript ?? environment.setupScript,
     network: args.network ?? environment.network,
     packageManagers: args.packageManagers ?? environment.packageManagers,
     allowedHosts: [...new Set([...environment.allowedHosts, ...added])].filter(
       (host) => !removed.has(host),
     ),
-    envVars: variables.length === 0 ? environment.envVars : envVars,
+    webPages: args.webPages ?? environment.webPages,
+    envVars: variables.length === 0 && gone.size === 0 ? environment.envVars : envVars,
   };
 };
 
@@ -810,10 +864,35 @@ const setMethod = (deps: Deps, method: MergeMethod, reason: string) =>
 
 const newReviewerId = () => `agent-${crypto.randomUUID().slice(0, 8)}`;
 
+/** What a reviewer runs on, by the name that the owner used. A string is why not. */
+const reviewerModel = (deps: Deps, name: string) =>
+  Effect.gen(function* () {
+    const wanted = name.trim().toLowerCase();
+
+    if (wanted === ProjectRules.REVIEWER_MODELS.project) return { model: null, otherVendor: false };
+
+    if (wanted === ProjectRules.REVIEWER_MODELS.otherVendor)
+      return { model: null, otherVendor: true };
+
+    const model = yield* deps.modelNamed(name);
+
+    return Schema.is(Schema.String)(model) ? model : { model, otherVendor: false };
+  });
+
 const setReviewer = (deps: Deps, args: ProjectRules.ReviewerArgs, reason: string) =>
   Effect.gen(function* () {
     const agents = yield* deps.reviewAgents;
-    const asked = ProjectRules.askReviewer(agents, args, reason, newReviewerId);
+
+    if (args.remove === true)
+      return yield* confirmed(deps, ProjectRules.askRemoval(agents, args.name, reason), (gone) =>
+        deps.deleteReviewAgent(gone).pipe(Effect.as(ok(`Deleted ${gone.name}.`))),
+      );
+
+    const model = args.model === undefined ? undefined : yield* reviewerModel(deps, args.model);
+
+    if (Schema.is(Schema.String)(model)) return fail(model);
+
+    const asked = ProjectRules.askReviewer(agents, args, reason, newReviewerId, model);
 
     return yield* confirmed(deps, asked, (next) =>
       deps
@@ -828,6 +907,26 @@ const setReviewer = (deps: Deps, args: ProjectRules.ReviewerArgs, reason: string
     );
   });
 
+const setNotes = (deps: Deps, args: ProjectRules.NotesArgs, reason: string) =>
+  Effect.gen(function* () {
+    const asked = ProjectRules.askNotes(yield* deps.runNotes, args, reason);
+
+    return yield* confirmed(deps, asked, ({ repository, text: notes }) =>
+      deps
+        .saveRunNotes(repository, notes)
+        .pipe(Effect.as(ok("Saved. It holds from the next check."))),
+    );
+  });
+
+const setLearning = (deps: Deps, on: boolean, reason: string) =>
+  Effect.gen(function* () {
+    return yield* confirmed(
+      deps,
+      ProjectRules.askLearning(yield* deps.learning, on, reason),
+      (next) => deps.setLearning(next).pipe(Effect.as(ok("Saved."))),
+    );
+  });
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -836,19 +935,29 @@ const updateSettings = (deps: Deps, args: Args) =>
       packageManagers: args.packageManagers,
       addHosts: args.addHosts,
       removeHosts: args.removeHosts,
+      webPages: args.webPages,
       setVariables: args.setVariables,
+      removeVariables: args.removeVariables,
+      workspaceSize: args.workspaceSize,
     };
 
     const none = Object.values(change).every((value) => value === undefined);
 
-    const alone = [args.deploys, args.merge, args.mergeMethod, args.reviewAgent].filter(
-      (value) => value !== undefined,
-    ).length;
+    const alone = [
+      args.deploys,
+      args.merge,
+      args.mergeMethod,
+      args.reviewAgent,
+      args.runNotes,
+      args.learnFromThreads,
+    ].filter((value) => value !== undefined).length;
 
     if (none && alone === 0) return fail("Give at least one change.");
 
     if (alone > 1 || (!none && alone > 0))
-      return fail("Change merge, mergeMethod, reviewAgent and deploys each in a call of its own.");
+      return fail(
+        "Change merge, mergeMethod, reviewAgent, runNotes, learnFromThreads and deploys each in a call of its own.",
+      );
 
     const reason = reasonOf(args);
 
@@ -862,13 +971,12 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (args.reviewAgent !== undefined) return yield* setReviewer(deps, args.reviewAgent, reason);
 
-    const environment = yield* deps.environment;
+    if (args.runNotes !== undefined) return yield* setNotes(deps, args.runNotes, reason);
 
-    if (environment === null)
-      return fail(
-        "The project has no environment of its own. Ask the owner to choose or create one in the project's settings.",
-      );
+    if (args.learnFromThreads !== undefined)
+      return yield* setLearning(deps, args.learnFromThreads, reason);
 
+    const environment = (yield* deps.environment) ?? deps.newEnvironment();
     const next = changed(environment, args);
 
     if (Schema.is(Schema.String)(next)) return fail(next);
