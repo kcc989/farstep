@@ -201,6 +201,12 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
   dies, the DO starts a new container, restores the workspace from git (snapshot if
   present), and runs the CLI again with `--resume <session-id>`.
+- Claude Code goes on by itself when a command or a helper that it left in the background ends, also
+  between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
+  (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread
+  has it takes the work into its own turn. While something runs in the background, an unused workspace
+  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command, and
+  Claude Code tells the agent so with the next message.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 

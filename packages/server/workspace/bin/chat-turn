@@ -20,6 +20,11 @@
 // starts a new one, which resumes the conversation by its id.
 //
 // A process is reused only for the same command, directory, credential and MCP config.
+//
+// Claude Code goes on by itself when a command or helper that it left in the background ends,
+// also between two turns. That work gets a log of its own, `turn-bg:<uuid>`, and the thread is told
+// of it, so it follows the log as one more turn. When a message comes before the thread took it,
+// the work becomes the start of that message's turn, and `.joined` stands in place of its log.
 "use strict";
 
 const { spawn, execFileSync } = require("node:child_process");
@@ -56,6 +61,8 @@ const claim = (id, word) => {
 const JOIN_WAIT_MS = 3000;
 // The CLI starts a message that it still holds a few milliseconds after a result.
 const HELD_WAIT_MS = 15000;
+const TELL_AGAIN_MS = 60000;
+const BACKGROUND = `${DIR}/background`;
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -66,12 +73,45 @@ const alive = (pid) => {
   }
 };
 
+const parse = (line) => {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+};
+
+/** Ask the thread to follow the work `id`. True or false: its answer. Null: it gave none. */
+const askThread = async (id, session, text) => {
+  try {
+    const url = parse(read(`${ROOT}/mcp.json`)).mcpServers.farstep.url;
+    const params = { name: "background", arguments: { id, session, text } };
+    const answer = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const { taken } = JSON.parse((await answer.json()).result.content[0].text);
+    return typeof taken === "boolean" ? taken : null;
+  } catch {
+    return null;
+  }
+};
+
 const serve = (first, command) => {
   let turn = null;
   let log = null;
   // Joined messages that the CLI has not started on.
   const held = new Set();
   let late = null;
+  // The turn's own message, until the CLI starts on it. `queued`: the CLI said that it has it.
+  let own = null;
+  // The turn is work that the CLI began by itself, and no message has taken it over.
+  let unasked = false;
+  // Between turns: what ended in the background, and the first line of what the CLI then does.
+  let news = [];
+  let opening = [];
   const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
 
   const endTurn = (code) => {
@@ -80,8 +120,10 @@ const serve = (first, command) => {
     turn = null;
     clearTimeout(late);
     // The CLI would work on these with no turn to write to: the next turn gets a new process.
-    const unread = held.size > 0;
+    const unread = held.size > 0 || own?.queued === true;
     held.clear();
+    own = null;
+    unasked = false;
     if (log !== null) fs.closeSync(log);
     log = null;
     // `stop-turn` writes the exit file first when it ends the turn; that code stands.
@@ -92,20 +134,80 @@ const serve = (first, command) => {
     }
   };
 
+  const open = (id) => {
+    turn = id;
+    log = fs.openSync(turnFile(id, "jsonl"), "a");
+    fs.writeFileSync(turnFile(id, "pid"), `${process.pid}\n`);
+  };
+
+  /** Tell the thread of work that it did not ask for, until it answers or a message has the work. */
+  const tell = async (id, session, text) => {
+    for (let wait = 1000; ; wait = Math.min(wait * 2, TELL_AGAIN_MS)) {
+      const taken = await askThread(id, session, text);
+      if (taken === true || fs.existsSync(turnFile(id, "joined"))) return;
+      // The conversation is over for the thread: nobody will read this.
+      if (taken === false) {
+        if (turn === null || turn === id) end(process.pid);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  };
+
+  /** A line with no turn to write to. True when the CLI began to work by itself. */
+  const begins = (line) => {
+    const parsed = parse(line);
+    // A helper in the background says what it does; its result comes to the agent at its end.
+    if (parsed === null || (parsed.parent_tool_use_id ?? null) !== null) return false;
+    if (parsed.subtype === "task_notification") news.push(String(parsed.summary ?? ""));
+    if (parsed.subtype === "init") opening = [line];
+    // Not at `init`: the CLI can also take note of an end and ask the model nothing.
+    if (parsed.type !== "assistant" && parsed.type !== "stream_event") return false;
+
+    open(`bg:${crypto.randomUUID()}`);
+    unasked = true;
+    for (const before of opening) fs.writeSync(log, `${before}\n`);
+    void tell(turn, String(parsed.session_id ?? ""), news.join("\n").slice(0, 2000));
+    news = [];
+    opening = [];
+    return true;
+  };
+
+  /** A message came: what the CLI did by itself so far is the start of the message's turn. */
+  const takeOver = (id) => {
+    const from = turn;
+    fs.closeSync(log);
+    fs.writeFileSync(turnFile(from, "joined"), "");
+    open(id);
+    fs.writeSync(log, read(turnFile(from, "jsonl")));
+    for (const kind of ["jsonl", "pid"]) fs.rmSync(turnFile(from, kind), { force: true });
+    unasked = false;
+  };
+
   const onLine = (line) => {
-    if (turn === null || log === null) return;
+    // How many commands and helpers run in the background: the workspace stays up for them.
+    if (line.includes('"subtype":"background_tasks_changed"')) {
+      const count = parse(line)?.tasks?.length ?? 0;
+      if (count > 0) fs.writeFileSync(BACKGROUND, `${count}\n`);
+      else fs.rmSync(BACKGROUND, { force: true });
+    }
+    if (turn === null && !begins(line)) return;
     clearTimeout(late);
-    let parsed = null;
-    if (line.includes('"type":"result"') || line.includes('"type":"command_lifecycle"'))
-      try {
-        parsed = JSON.parse(line);
-      } catch {}
+    const parsed =
+      line.includes('"type":"result"') || line.includes('"type":"command_lifecycle"')
+        ? parse(line)
+        : null;
     if (parsed?.type === "command_lifecycle") {
       if (parsed.state !== "queued") held.delete(parsed.command_uuid);
+      if (parsed.command_uuid === own?.id) own = parsed.state === "queued" ? { ...own, queued: true } : null;
       return;
     }
+    // The end of work that the CLI began by itself, before it started on the turn's message. An
+    // older CLI does not say that it has a message, but it says what a result belongs to.
+    const other = own !== null && (own.queued || parsed?.origin?.kind === "task-notification");
     // A message that came while the last answer was written: the CLI answers it next, by itself.
-    if (parsed?.type === "result" && parsed.is_error !== true && held.size > 0) {
+    const more = parsed?.is_error !== true && held.size > 0;
+    if (parsed?.type === "result" && (other || more)) {
       fs.writeSync(log, `${JSON.stringify({ ...parsed, farstep_more: true })}\n`);
       late = setTimeout(() => endTurn(0), HELD_WAIT_MS);
       return;
@@ -137,7 +239,8 @@ const serve = (first, command) => {
   const quit = (code) => {
     endTurn(code);
     try {
-      if (read(`${DIR}/pid`).trim() === String(process.pid)) fs.rmSync(`${DIR}/pid`);
+      if (read(`${DIR}/pid`).trim() === String(process.pid))
+        for (const file of [`${DIR}/pid`, BACKGROUND]) fs.rmSync(file, { force: true });
     } catch {}
     process.exit(0);
   };
@@ -166,12 +269,14 @@ const serve = (first, command) => {
       return;
     }
     if (typeof ask?.turn !== "string" || typeof ask?.prompt !== "string") return;
-    // One turn at a time: the caller sends the next message only after the last turn ended.
-    endTurn(1);
-    turn = ask.turn;
-    log = fs.openSync(turnFile(turn, "jsonl"), "a");
-    fs.writeFileSync(turnFile(turn, "pid"), `${process.pid}\n`);
-    say(ask.prompt, crypto.randomUUID());
+    if (unasked) takeOver(ask.turn);
+    else {
+      // One turn at a time: the caller sends the next message only after the last turn ended.
+      endTurn(1);
+      open(ask.turn);
+    }
+    own = { id: crypto.randomUUID(), queued: false };
+    say(ask.prompt, own.id);
   };
 
   // The first turn comes with the start: a line written before the FIFO is open is lost.
@@ -253,7 +358,7 @@ const main = () => {
 
   if (!reuse) {
     end(pid);
-    fs.rmSync(FIFO, { force: true });
+    for (const file of [FIFO, BACKGROUND]) fs.rmSync(file, { force: true });
     execFileSync("mkfifo", [FIFO]);
     // Its own session, so `stop-turn` can end the CLI and everything it started.
     fs.writeFileSync(`${DIR}/first`, ask);

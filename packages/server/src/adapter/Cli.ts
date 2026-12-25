@@ -81,6 +81,16 @@ const END_OPEN = `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && `;
  */
 const turnIdOf = (input: Pick<TurnInput, "requestId">) => input.requestId.replaceAll("/", "%2F");
 
+/**
+ * Shell: says where work that the CLI began by itself is. "here": in its own log, which ended or
+ * is still written. "joined": in the turn of a message. "gone": its workspace stopped.
+ */
+export const findWork = (turnId: string, dir = "/var/farstep") => {
+  const file = `${dir}/turn-${quote(turnId)}`;
+
+  return `if [ -f ${file}.joined ]; then echo joined; elif [ -f ${file}.jsonl ] && { [ -f ${file}.exit ] || kill -0 "$(cat ${file}.pid)"; } 2>/dev/null; then echo here; else echo gone; fi`;
+};
+
 const EXIT_MARK = '\n{"type":"farstep_exit"';
 
 /** The exit code that `read-turn` gives a turn whose log did not change for 30 minutes. */
@@ -178,6 +188,9 @@ const Line = Schema.Struct({
   code: Schema.optional(Schema.Number),
   /** `chat-turn` puts this on a result that is not the turn's last one. */
   farstep_more: Schema.optional(Schema.Boolean),
+  num_turns: Schema.optional(Schema.Number),
+  /** Claude Code result: what it belongs to, when that is not a message. */
+  origin: Schema.optional(Schema.Struct({ kind: Schema.optional(Schema.String) })),
   message: Schema.optional(
     Schema.Struct({
       content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Block)])),
@@ -306,6 +319,12 @@ export const isAuthError = (error: string) => authPattern.test(error) && !usageP
  * when it ends. The CLI is not pinned, so a turn also works with the `result` line alone, which
  * holds the whole answer.
  */
+const NamedUsage = Schema.Struct({
+  input_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
+  cache_read_tokens: Schema.optional(Schema.Number),
+});
+
 const NamedLine = Schema.Struct({
   event: Schema.String,
   conversation_id: Schema.optional(Schema.String),
@@ -327,6 +346,8 @@ const NamedLine = Schema.Struct({
         }),
       ),
       subagent_info: Schema.optional(Schema.JsonObject),
+      /** On the last line of an answer: what this model call used. */
+      usage: Schema.optional(NamedUsage),
     }),
   ),
   result: Schema.optional(
@@ -335,13 +356,9 @@ const NamedLine = Schema.Struct({
       status: Schema.optional(Schema.String),
       response: Schema.optional(Schema.String),
       error: Schema.optional(Schema.String),
-      usage: Schema.optional(
-        Schema.Struct({
-          input_tokens: Schema.optional(Schema.Number),
-          output_tokens: Schema.optional(Schema.Number),
-          cache_read_tokens: Schema.optional(Schema.Number),
-        }),
-      ),
+      /** The messages of the conversation up to now, and what all of them used. */
+      num_turns: Schema.optional(Schema.Number),
+      usage: Schema.optional(NamedUsage),
     }),
   ),
 });
@@ -350,11 +367,23 @@ type NamedLine = typeof NamedLine.Type;
 
 const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
 
+const usageOf = (usage: typeof NamedUsage.Type | undefined) =>
+  AgentEvent.cases.Usage.make({
+    inputTokens: usage?.input_tokens ?? 0,
+    outputTokens: usage?.output_tokens ?? 0,
+    cacheReadTokens: usage?.cache_read_tokens ?? 0,
+    cacheWriteTokens: 0,
+    costUsd: 0,
+  });
+
 const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArray<AgentEvent> => {
   const text = step.text_delta ?? "";
 
   if (step.tool_name === undefined)
-    return text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })];
+    return [
+      ...(text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })]),
+      ...(step.usage === undefined ? [] : [usageOf(step.usage)]),
+    ];
 
   // The number goes on over the turns of a conversation.
   const callId = `${step.conversation_id ?? ""}:${step.step_index ?? ""}`;
@@ -401,13 +430,8 @@ const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
       return [
         ...(id === "" || failed ? [] : [AgentEvent.cases.Session.make({ sessionId: id })]),
         ...(answer === "" ? [] : [AgentEvent.cases.Text.make({ text: answer })]),
-        AgentEvent.cases.Usage.make({
-          inputTokens: result.usage?.input_tokens ?? 0,
-          outputTokens: result.usage?.output_tokens ?? 0,
-          cacheReadTokens: result.usage?.cache_read_tokens ?? 0,
-          cacheWriteTokens: 0,
-          costUsd: 0,
-        }),
+        // From the second message on, this has the earlier ones too.
+        ...((result.num_turns ?? 1) > 1 ? [] : [usageOf(result.usage)]),
         AgentEvent.cases.TurnEnded.make({
           stopReason: failed ? "error" : "end",
           error: failed ? (result.error ?? "The CLI gave no reason.") : null,
@@ -559,8 +583,12 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         );
       }
 
+      // A resumed conversation first takes note of a command that the stop of its workspace cut
+      // off. It asks the model nothing for that, and then starts on the message.
+      const noted = line.origin?.kind === "task-notification" && line.num_turns === 0;
+
       // The CLI goes on with a message that joined the turn while it wrote this answer.
-      if (line.type === "result" && line.farstep_more !== true) {
+      if (line.type === "result" && line.farstep_more !== true && !noted) {
         const failed = line.is_error === true || line.status === "error";
         const error = failed ? (line.result ?? stringOf(line.error)) : null;
 
@@ -593,6 +621,8 @@ const ANSWERED = ['"step_type":"agent_response"', '"state":"DONE"'];
 export const turnReader = (joins: boolean) => {
   let pieces = "";
   let joined = false;
+  /** The answers said what they used, so the total in the last line would count it twice. */
+  let counted = false;
   /** The calls with no result yet. */
   const open = new Set<string>();
 
@@ -622,6 +652,12 @@ export const turnReader = (joins: boolean) => {
       pieces = "";
 
       return [event];
+    }
+
+    if (AgentEvent.guards.Usage(event)) {
+      if (ends && counted) return whole();
+
+      counted = true;
     }
 
     if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
@@ -1192,11 +1228,31 @@ const cliAdapter =
             return given.exitCode === 0;
           }).pipe(Effect.catch(() => Effect.succeed(false)));
 
+        /** Go on from the log of work that the CLI does by itself (lib/BackgroundWork.ts). */
+        const follow = (input: TurnInput) =>
+          Effect.gen(function* () {
+            yield* host.ensureContainer;
+
+            answered = undefined;
+            turnId = turnIdOf(input);
+            lastText = "";
+
+            const { output } = yield* host.sh(findWork(turnId));
+
+            // The turn of a message has this work in it.
+            if (output.trim() === "joined")
+              answered = [AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null })];
+            else if (output.trim() !== "here") yield* launch(input);
+          });
+
         const session: AgentSession = {
           start: host.ensureContainer.pipe(Effect.asVoid),
-          send: launch,
+          send: (input) => (input.follow === true ? follow(input) : launch(input)),
           resume: (input) =>
             Effect.gen(function* () {
+              if (input.follow === true && (yield* host.offset(turnIdOf(input))) <= 1)
+                return yield* follow(input);
+
               const restarted = yield* host.ensureContainer;
 
               answered = undefined;

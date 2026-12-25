@@ -1,8 +1,8 @@
+import type * as Schema from "effect/Schema";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
 import {
@@ -88,6 +88,18 @@ const ended = JSON.stringify({
   result: { conversation_id: "c1", status: "SUCCESS", response: "Let me look.\nDone.\nMore.\n" },
 });
 
+const total = (turns: number) =>
+  JSON.stringify({
+    event: "result",
+    result: { status: "SUCCESS", num_turns: turns, usage: { input_tokens: 110 } },
+  });
+
+const used = (...lines: ReadonlyArray<string>) =>
+  lines
+    .flatMap(turnReader(true).read)
+    .filter(AgentEvent.guards.Usage)
+    .map(({ inputTokens }) => inputTokens);
+
 describe("the steps of the Antigravity CLI", () => {
   const { Session, Text, TextDelta, ToolCall, ToolResult } = AgentEvent.cases;
 
@@ -119,6 +131,16 @@ describe("the steps of the Antigravity CLI", () => {
       Session.make({ sessionId: "c1" }),
     ]);
     expect(seen.slice(-2).map(({ _tag }) => _tag)).toEqual(["Usage", "TurnEnded"]);
+  });
+
+  it("counts what each model call used, not the total of the conversation", () => {
+    const call = step(1, "DONE", { step_type: "agent_response", usage: { input_tokens: 10 } });
+
+    expect(used(call, call, total(2))).toEqual([10, 10]);
+    expect(used(call, total(1))).toEqual([10]);
+    // The model was not reached: nothing of the earlier turns counts again.
+    expect(used(total(2))).toEqual([]);
+    expect(used(total(1))).toEqual([110]);
   });
 
   it("does not let a new reader start in the middle of an answer", () => {
@@ -282,6 +304,19 @@ describe("the place in a conversation of Claude Code", () => {
       AgentEvent.cases.Session.make({ sessionId: "s1", at: "u1" }),
     ]);
     expect(eventsOfLine(answerLine("toolu_1")).filter(AgentEvent.guards.Session)).toEqual([]);
+  });
+});
+
+const ends = (line: Schema.JsonObject) =>
+  eventsOfLine(JSON.stringify({ type: "result", ...line })).some(AgentEvent.guards.TurnEnded);
+
+describe("the end of a turn of Claude Code", () => {
+  it("is not its note of a command that the stop of the workspace cut off", () => {
+    const origin = { kind: "task-notification" };
+
+    expect(ends({ num_turns: 0, origin, result: "" })).toBe(false);
+    expect(ends({ num_turns: 2, origin, result: "Done" })).toBe(true);
+    expect(ends({ num_turns: 0, result: "No goal set" })).toBe(true);
   });
 });
 

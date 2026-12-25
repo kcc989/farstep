@@ -19,18 +19,24 @@ const TIMED_OUT = 124;
 const seconds = (asked: number | undefined) =>
   Math.min(Math.max(1, Math.round(asked ?? COMMAND_SECONDS.usual)), COMMAND_SECONDS.most);
 
+const sessionFile = (id: string) => `/tmp/running-${id}`;
+
+const endedFile = (id: string) => `/tmp/ended-${id}`;
+
 /**
  * Run a command with bash and a time limit. Its output goes to a file: a server that it leaves
  * in the background keeps the file open and not this call, which would wait for it for ever.
  * The command is a file too: as an argument, `pkill -f server.js` would find and end itself.
+ * It has a session of its own, whose number it writes down for `endCommandScript` and only then
+ * looks for the mark of an end, so an end that comes while it starts is not missed.
  */
-export const commandScript = (command: string, asked?: number) =>
+export const commandScript = (id: string, command: string, asked?: number) =>
   [
     `F=$(mktemp /tmp/command-XXXXXX)`,
     `printf %s ${quote(Base64.encode(command))} | base64 -d > "$F.sh"`,
-    `timeout -k 5 ${seconds(asked)} bash "$F.sh" > "$F" 2>&1 < /dev/null`,
+    `setsid -w sh -c 'echo $$ > ${sessionFile(id)}; [ -e ${endedFile(id)} ] || exec timeout -k 5 ${seconds(asked)} bash "$1"' sh "$F.sh" > "$F" 2>&1 < /dev/null`,
     `code=$?`,
-    `rm -f "$F.sh"`,
+    `rm -f "$F.sh" ${sessionFile(id)} ${endedFile(id)}`,
     `size=$(wc -c < "$F")`,
     `if [ "$size" -le ${OUTPUT.first + OUTPUT.last} ]; then cat "$F"; else`,
     `head -c ${OUTPUT.first} "$F"`,
@@ -38,6 +44,25 @@ export const commandScript = (command: string, asked?: number) =>
     `tail -c ${OUTPUT.last} "$F"`,
     `fi`,
     `exit $code`,
+  ].join("\n");
+
+/**
+ * End the command of `commandScript` and what it started: asked first, and killed after two
+ * seconds. Servers that earlier commands left in the background go on.
+ */
+export const endCommandScript = (id: string) =>
+  [
+    `touch ${endedFile(id)}`,
+    `S=$(cat ${sessionFile(id)} 2>/dev/null) || exit 0`,
+    `[ -n "$S" ] || exit 0`,
+    `kill -s TERM -- "-$S" 2>/dev/null`,
+    `for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do`,
+    `pgrep -s "$S" > /dev/null || break`,
+    `sleep 0.1`,
+    `done`,
+    // The session, not only the group: a shell with job control makes groups of its own.
+    `pkill -KILL -s "$S"`,
+    `exit 0`,
   ].join("\n");
 
 const LEFT_OUT =
