@@ -1839,7 +1839,10 @@ const threadMenu = (
                     .class("msg-menu-item")
                     .attr("type", "button")
                     .attr("role", "menuitem")
-                    .attr("title", "Watch the agent's browser, or take it over")
+                    .attr(
+                      "title",
+                      "Watch the agent's browser, comment on your app, or take it over",
+                    )
                     .on("click", ThreadPageMessage.ToggledBrowser())
                     .children(
                       icon(h, "globe", 15),
@@ -1929,7 +1932,7 @@ const threadTools = (h: H, forkable: boolean) => [
         .class("icon-button")
         .attr("type", "button")
         .attr("aria-label", "Browser")
-        .attr("title", "Browser: watch the agent's browser, or take it over")
+        .attr("title", "Browser: watch the agent's browser, comment on your app, or take it over")
         .on("click", ThreadPageMessage.ToggledBrowser())
         .children(icon(h, "globe", 17))
     : null,

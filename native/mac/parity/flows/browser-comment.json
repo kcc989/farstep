@@ -1,0 +1,8 @@
+[
+  { "t": 1.0, "type": "tap", "key": "browser-comments" },
+  { "t": 2.5, "type": "tap", "key": "browser-page" },
+  { "t": 3.8, "type": "type", "text": "Show last week too" },
+  { "t": 5.2, "type": "mark", "name": "wrote" },
+  { "t": 6.8, "type": "tap", "key": "browser-send" },
+  { "t": 9.5, "type": "mark", "name": "end" }
+]
