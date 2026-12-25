@@ -77,6 +77,7 @@ export type BeatName =
   | "board"
   | "ready"
   | "change"
+  | "card"
   | "review"
   | "comment"
   | "commented"
@@ -86,6 +87,7 @@ export type BeatName =
   | "applied"
   | "testing"
   | "verified"
+  | "result"
   | "proof"
   | "merged"
   | "home"
@@ -113,6 +115,7 @@ export interface Beat {
 
 const send = "[data-tour-send]";
 const back = ".crumb, .thread-back";
+const pulls = '.thread-tabs [data-part="pulls"]';
 
 export const COMMENT = "Wait 200 ms.";
 
@@ -174,8 +177,15 @@ export const beats: ReadonlyArray<Beat> = [
     name: "change",
     step: 6,
     view: "search",
-    ms: 2600,
-    press: '.pr-card [data-set="review"]',
+    ms: 2000,
+    press: pulls,
+  },
+  {
+    name: "card",
+    step: 6,
+    view: "search",
+    ms: 2200,
+    press: '.pr-card [data-part="review"]',
   },
   { name: "review", step: 6, view: "search", ms: 2000, press: '[data-line$=":22"]' },
   {
@@ -198,7 +208,8 @@ export const beats: ReadonlyArray<Beat> = [
   },
   { name: "applied", step: 7, view: "search", ms: 1400 },
   { name: "testing", step: 8, view: "search", ms: 2200 },
-  { name: "verified", step: 8, view: "search", ms: 1800, press: "[data-proof] > summary" },
+  { name: "verified", step: 8, view: "search", ms: 1600, press: pulls },
+  { name: "result", step: 8, view: "search", ms: 1600, press: "[data-proof] > summary" },
   {
     name: "proof",
     step: 8,
@@ -223,6 +234,8 @@ const spans: ReadonlyArray<{ flag: string; from: BeatName; until?: BeatName }> =
   { flag: "paged", from: "paged" },
   { flag: "board", from: "board" },
   { flag: "ready", from: "ready" },
+  { flag: "pulls", from: "card", until: "review" },
+  { flag: "pulls", from: "result", until: "home" },
   { flag: "review", from: "review", until: "sent" },
   { flag: "composing", from: "comment", until: "commented" },
   { flag: "commented", from: "commented", until: "sent" },
@@ -255,13 +268,17 @@ export const flagsAt = (index: number) => {
   const shows = ({ from, until }: (typeof spans)[number]) =>
     index >= indexOf(from) && (until === undefined || index < indexOf(until));
 
+  const on = spans.flatMap((span) => (shows(span) ? [span.flag] : []));
+
   return {
-    on: spans.flatMap((span) => (shows(span) ? [span.flag] : [])),
-    // The reader can say no to the rule. In the story the person says yes.
+    on,
+    // The reader can say no to the rule, or open the Verifier's tab. The story does not.
     off: [
       "rule-dismissed",
       "rule-undone",
-      ...spans.flatMap((span) => (shows(span) ? [] : [span.flag])),
+      "verifier",
+      // A part can show at two times.
+      ...spans.flatMap(({ flag }) => (on.includes(flag) ? [] : [flag])),
     ],
   };
 };

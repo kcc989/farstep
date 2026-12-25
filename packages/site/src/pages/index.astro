@@ -6,6 +6,7 @@ import Plugins from "../app/Plugins.astro";
 import ReleaseNotes from "../app/ReleaseNotes.astro";
 import SampleThreads from "../app/SampleThreads.astro";
 import SampleRows from "../app/SampleRows.astro";
+import SearchTabs from "../app/SearchTabs.astro";
 import AgentEdit from "../app/AgentEdit.astro";
 import Dock from "../app/Dock.astro";
 import Panel from "../app/Panel.astro";
@@ -60,6 +61,15 @@ const steps = [
   ["Edited", "src/search/schema.sql"],
   ["Edited", "src/search/SearchBox.ts"],
   ["Ran", "bun test"],
+] as const;
+
+/** The newest commit of the sample change, and its checks. */
+const COMMIT = "b7d3e9f";
+
+const checks = [
+  ["Lint and format", "18s"],
+  ["Type check", "41s"],
+  ["Tests", "126 passed"],
 ] as const;
 
 const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as const;
@@ -711,6 +721,13 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               Merged
             </span>
           </Fragment>
+          <span slot="leaf" class="thread-leaf-path" data-if="verifier" hidden>
+            <span class="thread-leaf-sep">
+              <Icon name="chevronRight" size={13} />
+            </span>
+            <span class="thread-leaf">Verifier</span>
+          </span>
+          <SearchTabs slot="tabs" />
           <div class="block block-user">
             <div class="msg-user-body">
               <div class="bubble">Search takes four seconds to load. Find out why and fix it.</div>
@@ -790,23 +807,29 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               <span>#48</span>
               <span class="pr-chip-status">Merged</span>
             </span>
-            <span class="pr-chip" data-if="testing" hidden>
+            <span class="merge-chip" data-unless="merged">
+              <button class="button button-primary" type="button" data-set="merged">
+                Merge
+              </button>
+            </span>
+            <button class="pr-chip" type="button" data-if="testing" data-part="verifier" hidden>
               <Working />
               <span>Verifier is testing this change</span>
-            </span>
+            </button>
             <button
               class="pr-chip review-result"
               type="button"
+              title="Show what the reviews found"
               data-if="verified"
-              data-tip="The Verifier ran the app and used it like a person. Its results are on the change's card."
+              data-part="pulls"
             >
               <Icon name="ready" size={15} />
               <span>Verifier</span>
               <span class="pr-chip-status">{scenarios.length} passed</span>
             </button>
           </div>
-          <Fragment slot="rail">
-            <aside class="rail" data-unless="review">
+          <div slot="parts" class="thread-main thread-pulls" data-if="pulls" hidden>
+            <div class="pulls-column">
               <section class="pr-card">
                 <div class="pr-card-head">
                   <Icon name="pullRequest" size={15} />
@@ -818,74 +841,54 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   </span>
                 </div>
                 <div class="pr-card-title">Make search faster</div>
-                <div class="pr-card-branch">farstep/make-search-faster</div>
-                <ul class="pr-checks">
-                  {[
-                    ["Lint and format", "18s"],
-                    ["Type check", "41s"],
-                    ["Tests", "126 passed"],
-                  ].map(([name, note]) => (
-                    <li class="pr-check pr-check-success">
-                      <Icon name="check" size={14} />
-                      <span class="pr-check-name">{name}</span>
-                      <span class="pr-check-note">{note}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div class="pr-autofix">
-                  <div class="pr-autofix-text">
-                    <span class="pr-autofix-label">Preview</span>
-                    <span class="pr-autofix-hint">b7d3e9f runs now.</span>
-                  </div>
-                  <div class="preview-open">
-                    <button
-                      class="button button-small"
-                      type="button"
-                      data-tip="Open a live copy of the change, before you merge it."
-                    >
-                      Open
-                      <Icon name="external" size={13} />
-                    </button>
-                  </div>
+                <div class="change-stats">
+                  <span data-unless="revised">1 commit</span>
+                  <span data-if="revised" hidden>
+                    2 commits
+                  </span>
+                  <span>2 files</span>
+                  <span class="change-add">+3</span>
+                  <span class="change-del">−1</span>
                 </div>
-                <div class="pr-autofix">
-                  <div class="pr-autofix-text">
-                    <span class="pr-autofix-label">Auto-fix</span>
-                    <span class="pr-autofix-hint" data-unless="autofix">
-                      Off
-                    </span>
-                    <span class="pr-autofix-hint" data-if="autofix" hidden>
-                      Fixes failed checks and answers comments
-                    </span>
-                  </div>
+                <div class="pr-card-actions">
                   <button
-                    class="switch"
+                    class="button button-primary"
                     type="button"
-                    role="switch"
-                    aria-checked="false"
-                    aria-label="Auto-fix"
-                    data-switch="autofix"
+                    data-set="merged"
+                    data-unless="merged"
                   >
-                    <span class="switch-knob"></span>
+                    Merge
+                  </button>
+                  <button class="button" type="button" data-part="review">
+                    Review changes
                   </button>
                 </div>
-                <div class="pr-autofix">
-                  <div class="pr-autofix-text">
-                    <span class="pr-autofix-label">Explanation</span>
-                  </div>
-                  <button
-                    class="button button-quiet button-small"
-                    type="button"
-                    data-tip="An agent makes a page that shows what the change does and why."
-                  >
-                    Explain this change
-                  </button>
+                <div class="review-agent">
+                  <details class="checks-all">
+                    <summary class="review-agent-head fold-line">
+                      <Icon name="check" size={13} />
+                      <span class="fold-name">Checks</span>
+                      <span class="spacer"></span>
+                      <span class="review-agent-state">{checks.length} passed</span>
+                      <Icon name="chevronRight" size={12} />
+                    </summary>
+                    <ul class="pr-checks">
+                      {checks.map(([name, note]) => (
+                        <li class="pr-check pr-check-success">
+                          <Icon name="check" size={13} />
+                          <span class="pr-check-name">{name}</span>
+                          <span class="pr-check-note">{note}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 </div>
                 <div class="review-agents">
                   <div class="review-agent" data-if="testing" hidden>
                     <div class="review-agent-head">
                       <Working />
                       <span class="fold-name">Verifier</span>
+                      <span class="past-run-commit">{COMMIT}</span>
                       <span class="spacer"></span>
                       <span class="review-agent-state">Running the app</span>
                     </div>
@@ -894,6 +897,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     <summary class="review-agent-head fold-line">
                       <Icon name="check" size={13} />
                       <span class="fold-name">Verifier</span>
+                      <span class="past-run-commit">{COMMIT}</span>
                       <span class="spacer"></span>
                       <span class="review-agent-state">{scenarios.length} passed</span>
                       <Icon name="chevronRight" size={12} />
@@ -906,6 +910,15 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                         </li>
                       ))}
                     </ul>
+                    <div class="review-agents-foot">
+                      <button
+                        class="button button-quiet button-small"
+                        type="button"
+                        data-part="verifier"
+                      >
+                        Open its thread
+                      </button>
+                    </div>
                   </details>
                   <div class="review-agents-foot" data-unless="testing">
                     <button
@@ -926,20 +939,117 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     </button>
                   </div>
                 </div>
-                <div class="pr-card-actions">
+                <div class="explanation">
+                  <div class="review-agent-head">
+                    <Icon name="artifact" size={13} />
+                    <span>Explanation</span>
+                    <span class="spacer"></span>
+                    <button
+                      class="button button-quiet button-small"
+                      type="button"
+                      data-tip="An agent makes a page that shows what the change does and why."
+                    >
+                      Explain this change
+                    </button>
+                  </div>
+                </div>
+                <div class="pr-autofix">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Preview</span>
+                    <span class="pr-autofix-hint">{COMMIT} runs now.</span>
+                  </div>
+                  <div class="preview-open">
+                    <button
+                      class="button button-small"
+                      type="button"
+                      data-tip="Open a live copy of the change, before you merge it."
+                    >
+                      Open
+                      <Icon name="external" size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div class="pr-autofix" data-unless="merged">
+                  <div class="pr-autofix-text">
+                    <span class="pr-autofix-label">Auto-fix</span>
+                    <span class="pr-autofix-hint">CI and comments</span>
+                  </div>
                   <button
-                    class="button button-primary"
+                    class="switch"
                     type="button"
-                    data-set="merged"
-                    data-unless="merged"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Auto-fix"
+                    data-switch="autofix"
                   >
-                    Merge
-                  </button>
-                  <button class="button" type="button" data-set="review">
-                    Review changes
+                    <span class="switch-knob"></span>
                   </button>
                 </div>
               </section>
+            </div>
+          </div>
+          <div slot="parts" class="thread-main" data-if="verifier" hidden>
+            <div class="run-bar">
+              <span class="run-bar-name">
+                Run 1 · #48 · {COMMIT} ·{" "}
+                <span data-if="testing" hidden>
+                  Running the app
+                </span>
+                <span data-if="verified">{scenarios.length} passed</span>
+              </span>
+            </div>
+            <div class="thread-scroll">
+              <div class="transcript">
+                <div class="block block-brief">
+                  <div class="thread-message">
+                    <div class="thread-message-head">Task from Farstep</div>
+                    <div class="brief-title">
+                      Check the change "Make search faster" in storefront.
+                    </div>
+                  </div>
+                </div>
+                <div class="block block-agent" data-if="testing" hidden>
+                  <div class="thinking">
+                    <Working />
+                    Uses the search page
+                  </div>
+                </div>
+                <div class="block block-agent" data-if="verified">
+                  <div class="prose">
+                    <h3>{scenarios.length} passed</h3>
+                    <p>
+                      I started the shop at this commit and used the search page as a customer does.
+                      Results come in 0.3 seconds, and nothing else on the page changed.
+                    </p>
+                    <ul>
+                      {scenarios.map((title) => (
+                        <li>Passed: {title}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="composer-dock">
+              <div class="reviewer-bar">
+                <p class="reviewer-bar-text">This thread is read only.</p>
+                <button
+                  class="button button-quiet"
+                  type="button"
+                  data-if="verified"
+                  data-unless="merged"
+                  data-tip="The Verifier checks the newest commit again."
+                >
+                  Run again
+                </button>
+                <button class="button button-primary button-small" type="button" data-part="chat">
+                  Message the main thread
+                </button>
+              </div>
+            </div>
+          </div>
+          <Fragment slot="rail">
+            <aside class="rail" data-unless="review">
               <section class="rail-section">
                 <h2 class="rail-label">Thread</h2>
                 <div class="rail-fact">
@@ -1583,6 +1693,41 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         }
 
         applyCounts();
+        showPart();
+      };
+
+      /** The parts of the sample thread that stand beside its chat, or in its place. */
+      const PARTS = ["pulls", "review", "verifier"];
+      let partOn = "chat";
+
+      /** The tab of the part on show is on, and in view on a narrow page. A new part starts at its top. */
+      const showPart = () => {
+        const next = PARTS.find((name) => flags.has(name)) ?? "chat";
+
+        if (next === partOn) return;
+
+        partOn = next;
+
+        for (const tab of all(".thread-tabs [data-part]")) {
+          const on = tab.dataset["part"] === partOn;
+          const row = tab.parentElement;
+
+          tab.classList.toggle("rail-tab-on", on);
+          tab.setAttribute("aria-current", on ? "page" : "false");
+
+          if (on && row !== null)
+            row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+
+          for (const box of all(
+            ".thread-body, .thread-pulls",
+            tab.closest("[data-view]") ?? document,
+          ))
+            box.scrollTop = 0;
+        }
+      };
+
+      const openPart = (name: string) => {
+        for (const item of PARTS) setFlag(item, item === name);
       };
 
       const setFlag = (flag: string, on: boolean) => {
@@ -1707,8 +1852,10 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           collapse,
           copy: text,
           copyTurn,
+          details,
           drawer: menu,
           openPage,
+          part: name,
           paletteClose,
           panel,
           search,
@@ -1735,6 +1882,21 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         if (tab !== undefined && view !== null) showTab(view, tab);
 
         if (panel !== undefined && view !== null) setPanel(view, panel);
+
+        if (details !== undefined) {
+          view?.classList.toggle("details-closed", details === "hide");
+          view
+            ?.querySelector<HTMLElement>(`.details-${details === "hide" ? "show" : "hide"}`)
+            ?.focus();
+        }
+
+        if (name !== undefined) {
+          openPart(name);
+
+          // A button of the part that closed is gone, so the focus goes to the tab.
+          if (button.offsetParent === null)
+            view?.querySelector<HTMLElement>(`.thread-tabs [data-part="${name}"]`)?.focus();
+        }
 
         if (openPage !== undefined && view !== null) {
           setPanel(view, "open");
@@ -1895,7 +2057,11 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         if (event instanceof CustomEvent) follow(event.detail);
       });
 
-      addEventListener("hashchange", show);
+      // A link to a thread opens its chat, as in the app.
+      addEventListener("hashchange", () => {
+        openPart("chat");
+        show();
+      });
 
       show();
     </script>

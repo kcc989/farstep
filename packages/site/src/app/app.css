@@ -328,12 +328,38 @@
   width: 44%;
 }
 
+/* On the Verifier's tab the path ends with it, so the thread before it is only a step. */
+.thread-leaf-path {
+  display: contents;
+}
+
+.thread-title-block:has(+ .thread-leaf-path:not([hidden])) .thread-title {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+@media (width > 1180px) {
+  .details-closed .rail {
+    display: none;
+  }
+}
+
 /* With no room at the side, a thread's panel goes under the conversation. */
 @media (width <= 1180px) {
+  .view[data-kind="thread"] .thread-head > :is(.details-hide, .details-show),
+  .thread-title-block:has(+ .thread-leaf-path:not([hidden])) .pill {
+    display: none;
+  }
+
   .view[data-kind="thread"] .thread-body {
     display: flex;
     overflow-y: auto;
     flex-direction: column;
+  }
+
+  /* Under the chat, nobody would see that the changes opened. */
+  .view[data-kind="thread"] .thread-body:has(> .review:not([hidden])) > .thread-main {
+    display: none;
   }
 
   .view[data-kind="thread"] .thread-main {
