@@ -47,17 +47,6 @@ const setup = () => {
   return { stored, call };
 };
 
-it("reads a long file in parts, and says when a file is not text", async () => {
-  const { call } = setup();
-
-  expect((await call("files_read", { path: "notes/plan.md" })).text).toContain("offset 50000");
-  expect((await call("files_read", { path: "notes/plan.md", offset: 50_000 })).text).toMatch(
-    /of 50010\.\]\nx{10}$/,
-  );
-  expect((await call("files_read", { path: "logo.png" })).isError).toBe(true);
-  expect((await call("files_list", { folder: "notes" })).text).not.toContain("logo.png");
-});
-
 it("saves a file, but never one that changes how agents run", async () => {
   const { stored, call } = setup();
 

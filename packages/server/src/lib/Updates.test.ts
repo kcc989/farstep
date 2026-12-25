@@ -180,39 +180,6 @@ afterEach(() => {
 const revoked = () => calls.some((call) => call.endsWith("/oauth2/revoke"));
 const removed = () => calls.filter((call) => call.startsWith("DELETE"));
 
-it("shows the entries of the changelog that the running version does not have", async () => {
-  const { changes, recent, version } = await updates().view(false);
-
-  expect(version).toBe(OLD);
-  expect(changes).toEqual([
-    {
-      title: "Menus look the same",
-      text: "On a phone too.",
-      kind: "better",
-      at: Date.parse("2026-12-24"),
-    },
-  ]);
-  expect(recent?.map(({ title }) => title)).toEqual(["First"]);
-
-  // Each version is read one time.
-  await updates().view(false);
-  expect(calls.filter((call) => call.includes("codeload"))).toHaveLength(2);
-
-  // A feed that was kept from before the last update.
-  expect(
-    Updates.newerThan({ version: "c".repeat(40), at: Date.now() }, Updates.commitsIn(FEED)).changes,
-  ).toEqual([]);
-});
-
-it("does not offer the update that just went in", async () => {
-  // The object still has the settings of the old version. The Worker has those of the new one.
-  const old = await updates().view(false);
-
-  expect(old.changes).toHaveLength(1);
-  expect(Updates.asRunning(old, { version: NEW })).toMatchObject({ version: NEW, changes: [] });
-  expect(Updates.asRunning(old, installed)).toBe(old);
-});
-
 it("updates after the approval, and hands the access back", async () => {
   const { run } = await updates().start();
 

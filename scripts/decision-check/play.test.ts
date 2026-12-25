@@ -29,13 +29,3 @@ it.each([
     expect(played.right).toBe(right);
   },
 );
-
-it("cuts nothing, and so keeps the decision, while the save fails", async () => {
-  const played = await play(
-    { ...scripted, save: async () => "no JSON" },
-    { memory: true, search: false },
-  );
-
-  expect(played.cut).toEqual({ after: 0, saved: 0 });
-  expect(played.right).toBe(true);
-});

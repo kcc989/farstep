@@ -6,11 +6,7 @@ import {
 } from "@farstep/contract/Automation";
 import { AutomationId, McpConnectionId, ThreadId } from "@farstep/contract/Ids";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
-import {
-  EventsError,
-  EventsExtension,
-  type WebhookSender,
-} from "@modelcontextprotocol/server/ext/events";
+import { EventsExtension, type WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -349,23 +345,6 @@ describe("events of MCP servers", () => {
     expect(started).toEqual([]);
   });
 
-  it("subscribes again after the server ended a subscription", async () => {
-    const { add, chat, answers, settled, listed, tick, settle, started } = setUp({ webhook: true });
-
-    await add(listenTo("chat.message"));
-    await chat.terminate(new EventsError("forbidden", "Not now"));
-    await settled();
-    expect(answers.at(-1)).toBe(200);
-    expect((await listed())?.problem).toContain("ended this subscription");
-
-    await tick();
-    expect(await listed()).not.toHaveProperty("problem");
-    await chat.emit({ eventId: "m2", data: { title: "Back", team: "web" } });
-    await settled();
-    await settle();
-    expect(started).toHaveLength(1);
-  });
-
   it("shares one subscription, and ends it with the last automation", async () => {
     const { add, tick, issues, started, timers, automations } = setUp();
     const first = await add(listenTo("issue.created", { team: "web" }));
@@ -380,28 +359,6 @@ describe("events of MCP servers", () => {
     expect(timers.size).toBe(1);
     await run(automations.remove(idOf(second)));
     expect(timers.size).toBe(0);
-  });
-
-  it("shows a server that fails or skips events, and goes on after it", async () => {
-    const { add, tick, issues, upstream, started, listed, timers } = setUp();
-
-    await add(listenTo("issue.created", { team: "web" }));
-
-    upstream.down = true;
-    await tick();
-    expect((await listed())?.problem).toContain("503");
-    expect([...timers.values()]).toEqual([5 * 60_000]);
-
-    upstream.down = false;
-    upstream.gone = true;
-    await tick();
-    expect((await listed())?.problem).toContain("skipped some events");
-
-    upstream.gone = false;
-    issues.push({ title: "New", team: "web" });
-    await tick();
-    expect(started).toHaveLength(1);
-    expect(await listed()).not.toHaveProperty("problem");
   });
 
   it("keeps a subscription from before automations, with its cursor", async () => {

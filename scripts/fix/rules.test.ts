@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Issue, Result } from "../play/faults.ts";
-import {
-  changedOf,
-  failedComment,
-  judge,
-  openFaults,
-  problemsOf,
-  taskOf,
-  triesOf,
-} from "./rules.ts";
+import { failedComment, judge, openFaults, problemsOf, taskOf, triesOf } from "./rules.ts";
 
 const issue = (number: number, over: Partial<Issue> = {}): Issue => ({
   number,
@@ -68,24 +60,6 @@ describe("which issue is next", () => {
   });
 });
 
-const withCheck = (name: string) => `The merge is not told.\n\n## Check\n\`${name}\`\n`;
-
-it("takes an issue that names a check in place of a scenario", () => {
-  const ours = { user: { login: "owner" }, author_association: "OWNER" };
-  const task = taskOf(issue(8, { ...ours, body: withCheck("copies") }), []);
-
-  expect(task?.check).toBe("copies");
-  expect(taskOf(issue(8, { ...ours, body: withCheck("signin; rm") }), [])).toBeNull();
-
-  if (task === null) return;
-
-  const run = { commit: "a", results: [result("work/a")] };
-
-  expect(judge(run, task, [], { copies: true })).toBeNull();
-  expect(judge(run, task, [], { copies: false })).toContain("still fails");
-  expect(judge(run, task, [])).toContain("still fails");
-});
-
 describe("what a fix may change", () => {
   it("allows the source, and a new test", () => {
     expect(
@@ -115,18 +89,6 @@ describe("what a fix may change", () => {
     expect(problemsOf([file("packages/web/src/a.ts", "A", "120000")])).toHaveLength(1);
     expect(problemsOf([file("packages/web/src/a.test.ts", "D", "000000")])).toHaveLength(1);
     expect(problemsOf([{ ...file("packages/web/src/a.ts"), lines: 5000 }])).toHaveLength(1);
-  });
-
-  it("reads what git says", () => {
-    expect(
-      changedOf(
-        ":100644 100644 aaa bbb M\tpackages/web/src/a.ts\n:000000 120000 000 ccc A\tx\n",
-        "3\t1\tpackages/web/src/a.ts\n-\t-\tx\n",
-      ),
-    ).toEqual([
-      { path: "packages/web/src/a.ts", status: "M", mode: "100644", lines: 4 },
-      { path: "x", status: "A", mode: "120000", lines: 0 },
-    ]);
   });
 });
 

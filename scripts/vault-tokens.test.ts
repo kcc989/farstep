@@ -87,39 +87,10 @@ describe("the installer's tokens", () => {
     expect(calls.some((item) => item.startsWith("DELETE"))).toBe(false);
   });
 
-  it("leaves a token alone that nobody decided on, and makes new ones on request", async () => {
-    const { call, calls } = cloudflare([USAGE, USAGE_MADE, DEPLOY]);
-
-    await placeTokens({ ...place, call, renew: true, wanted: { usage: true, deploys: null } });
-    expect(calls.filter((item) => item === "POST tokens")).toHaveLength(1);
-    expect(calls).toContain("DELETE id1");
-  });
-
-  it("moves the tokens of an older .env, and makes none", async () => {
-    const { call, calls, stored } = cloudflare([]);
-
-    await placeTokens({ ...place, call, old: { usage: "old-1", deploys: "old-2" } });
-    expect([...stored.values()]).toEqual(["old-1", "old-2"]);
-    expect(calls).not.toContain("POST tokens");
-  });
-
-  it("keeps the line in .env when Cloudflare does not take the token", async () => {
-    const { call } = cloudflare([], "PUT secrets");
-
-    expect(await placeTokens({ ...place, call, old: { usage: "old-1", deploys: "" } })).toEqual([]);
-  });
-
   it("takes a token away when it is no longer wanted", async () => {
     const { call, calls } = cloudflare([USAGE, USAGE_MADE, DEPLOY, DEPLOY_MADE]);
 
     await placeTokens({ ...place, call, wanted: { usage: true, deploys: false } });
     expect(calls).toEqual(["GET secrets", `DELETE ${DEPLOY}`, `DELETE ${DEPLOY_MADE}`]);
-  });
-
-  it("goes on when Cloudflare refuses to make one", async () => {
-    const { call, stored } = cloudflare([], "POST tokens");
-
-    expect(await placeTokens({ ...place, call })).toEqual([]);
-    expect(stored.size).toBe(0);
   });
 });

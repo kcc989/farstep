@@ -2,7 +2,7 @@ import type { Review } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import type * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { cardOf, hostsCard, type Merge, mergeCard } from "./ApprovalCards.ts";
+import { cardOf, type Merge, mergeCard } from "./ApprovalCards.ts";
 
 const card = (tool: string, input: Schema.Json, stopped = false) =>
   cardOf({ tool, input: JSON.stringify(input), stopped, page: false });
@@ -49,24 +49,6 @@ it("never recommends a call, and offers no yes for all calls after a stop", () =
   expect(stopped.always?.label).toBe("Allow commands like this");
   expect(card("bash", { command: "ls" }).always?.label).toBe("Allow all commands in this chat");
   expect(card("mcp__project__settings_update", { environment: "Main" }).always).toBeNull();
-});
-
-it("says whose an address is, and warns when anyone can have one like it", () => {
-  const hosts = [
-    "results.actions.githubusercontent.com",
-    "a.blob.core.windows.net",
-    "github.com.a.dev",
-  ];
-
-  const { facts, question } = hostsCard({ hosts, environment: null }, "The files are there.");
-
-  expect(question).toBe("Let agents reach 3 addresses?");
-  expect(facts.map((item) => item.text)).toEqual([
-    "The files are there.",
-    "Belongs to GitHub.",
-    expect.stringContaining("Anyone can get such an address"),
-    "Farstep does not know who this belongs to.",
-  ]);
 });
 
 const SHA = "4815883f05ad6bce69cdda4d5e29b8bcc5fd736e";

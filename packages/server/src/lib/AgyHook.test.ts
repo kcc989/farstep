@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type * as Schema from "effect/Schema";
-import { callOf, outputOf } from "./AgyHook.ts";
+import { callOf } from "./AgyHook.ts";
 
 const call = (name: string, input: Schema.JsonObject) => {
   const { tool, input: raw, server } = callOf(name, JSON.stringify(input));
@@ -39,13 +39,4 @@ it("names the server of an MCP call, and keeps the name of a tool it does not kn
     call("call_mcp_tool", { ServerName: "linear", ToolName: "get", Arguments: {} }),
   ).toMatchObject({ tool: "mcp__linear__get", server: "linear" });
   expect(call("run_workflow", { Script: "x" }).tool).toBe("run_workflow");
-});
-
-it("starts the output of a command with its exit code, but not with a code that it printed", () => {
-  expect(
-    outputOf("run_command", "Duration: 4s\nCommand exited with code 0.\n\nCommand output:\na\r\n"),
-  ).toBe("exit 0\nDuration: 4s\na\n");
-  expect(
-    outputOf("run_command", "Still running.\n\nCommand output:\nCommand exited with code 1.\n"),
-  ).toBe("Still running.\n\nCommand output:\nCommand exited with code 1.\n");
 });

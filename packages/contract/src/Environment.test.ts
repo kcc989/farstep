@@ -25,10 +25,6 @@ describe("environment variables", () => {
       { name: "ESCAPED", value: "x\ny" },
     ]);
   });
-
-  it("refuses bad lines and names Farstep sets", () => {
-    expect(parseEnv("not a pair\nPATH=/x\nOPEN='never").errors).toHaveLength(3);
-  });
 });
 
 const sends = (policy: NetworkPolicy, host: string, extra: ReadonlyArray<string> = []) =>

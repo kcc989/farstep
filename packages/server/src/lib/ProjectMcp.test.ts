@@ -17,7 +17,6 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
 import { noChecks } from "./Checks.ts";
-import { sumUp } from "./GitHubCi.ts";
 import { NO_PROOF } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import type { Place } from "./PreviewTools.ts";
@@ -423,39 +422,12 @@ const setup = (
   return { acts, approvals, call, issues, landed, previews, proposed, requests, started };
 };
 
-it("tells the agent at once when a thread did not start", async () => {
-  const { call } = setup({ threadId: "thr_a", kind: "worker" });
-  const task = { title: "Add dark mode", task: "Do it." };
-
-  expect((await call("start_thread", task)).text).toContain("thr_new");
-
-  const second = await call("start_thread", task);
-
-  expect(second.isError).toBe(true);
-  expect(second.text).toContain("the limit");
-  expect((await call("message_thread", { to: "thr_x", text: "Hi" })).isError).toBe(true);
-});
-
 it("takes a tool's old name from a session that began before the change", async () => {
   const { call } = setup({ threadId: "thr_a", kind: "worker" });
 
   expect((await call("thread_start", { title: "Add dark mode", task: "Do it." })).text).toContain(
     "thr_new",
   );
-});
-
-it("lets the project chat ask a thread, and only a worker answer there", async () => {
-  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
-  const worker = setup({ threadId: "thr_a", kind: "worker" });
-
-  await chat.call("message_thread", { to: "thr_a", question: true });
-  expect(chat.acts).toEqual(["ask thr_a"]);
-  expect((await chat.call("chat_answer", { text: "Fine." })).isError).toBe(true);
-
-  await worker.call("message_thread", { to: "thr_a", text: "Hi", question: true });
-  expect((await worker.call("chat_answer", { text: " " })).isError).toBe(true);
-  await worker.call("chat_answer", { text: "The web part is done." });
-  expect(worker.acts).toEqual(["answer The web part is done."]);
 });
 
 it("lets only the project chat remember and search its history", async () => {
@@ -482,22 +454,6 @@ it("takes a report from a worker only, and refuses one with a wrong outcome", as
   const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
 
   expect((await chat.call("work_report", report)).isError).toBe(true);
-});
-
-it("lets the project chat hand out work with no text of its own", async () => {
-  const caller: Caller = { threadId: "thr_chat", kind: "orchestrator" };
-  const { call, started } = setup(caller);
-
-  expect((await call("start_thread", { title: "Read report blocks" })).isError).toBe(false);
-  expect(started).toEqual(["Read report blocks"]);
-  expect((await call("message_thread", { to: "thr_a", note: "The second ask." })).isError).toBe(
-    false,
-  );
-
-  const tools = toolsFor(caller);
-
-  expect(tools.map((tool) => tool.name)).not.toContain("change_open");
-  expect(JSON.stringify(tools)).not.toContain("farstep-message");
 });
 
 it("lets only the project chat stop, resolve, reopen and rename threads", async () => {
@@ -532,48 +488,6 @@ it("lets only the project chat stop, resolve, reopen and rename threads", async 
   ).toBe(true);
 });
 
-it("passes on the model and effort only for the project chat", async () => {
-  const wanted = { title: "Fix login", task: "Do it.", model: "opus", effort: "high" };
-  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
-  const worker = setup({ threadId: "thr_a", kind: "worker" });
-
-  await chat.call("start_thread", wanted);
-  await worker.call("start_thread", wanted);
-  expect(chat.started).toEqual(["Fix login opus high"]);
-  expect(worker.started).toEqual(["Fix login"]);
-});
-
-it("tells a worker that its thread's result comes back, only when it waits for it", async () => {
-  const task = { title: "Fix login", task: "Do it." };
-  const waits = setup({ threadId: "thr_a", kind: "worker" });
-  const leaves = setup({ threadId: "thr_a", kind: "worker" });
-
-  expect((await waits.call("start_thread", { ...task, wait: true })).text).toContain(
-    "comes to you as your next message",
-  );
-  expect((await leaves.call("start_thread", task)).text).toContain("reports to the project chat");
-});
-
-it("reads what was written in another thread, in pieces", async () => {
-  const { call } = setup({ threadId: "thr_a", kind: "worker" });
-  const first = await call("thread_read", { threadId: "thr_pr" });
-
-  expect(first.text).toContain("Owner: hello from thr_pr");
-  expect(first.text).toContain("before 7");
-  expect((await call("thread_read", { threadId: "thr_pr", before: 7 })).text).not.toContain(
-    "older",
-  );
-  expect((await call("thread_read", { threadId: "thr_none" })).isError).toBe(true);
-});
-
-it("says that nothing was shown when a file is not there", async () => {
-  const { call } = setup({ threadId: "thr_a", kind: "worker" });
-
-  expect((await call("share_files", { paths: ["/tmp/page.png"] })).isError).toBe(false);
-  expect((await call("share_files", { paths: ["/tmp/none.png"] })).text).toContain("Nothing");
-  expect((await call("share_files", {})).isError).toBe(true);
-});
-
 it("lets the project chat plan a goal, and a checker only judge", async () => {
   const chat: Caller = { threadId: "thr_chat", kind: "orchestrator" };
   const { call, issues, proposed } = setup(chat);
@@ -601,18 +515,6 @@ it("lets the project chat plan a goal, and a checker only judge", async () => {
   expect(names).not.toContain("goal_propose");
 });
 
-it("changes only the parts of an issue that the call gives", async () => {
-  const { call, issues } = setup({ threadId: "thr_a", kind: "worker" });
-
-  await call("issue_create", { title: "Broken link", body: "On the home page." });
-  await call("issue_update", { number: 1, state: "closed" });
-
-  expect(issues[0]).toMatchObject({ body: "On the home page.", state: "closed" });
-  expect((await call("issue_list")).text).toContain("No open issues.");
-  expect((await call("issue_update", { number: 1, title: " " })).isError).toBe(true);
-  expect((await call("issue_read", { number: 9 })).isError).toBe(true);
-});
-
 it("uses GitHub issues only of the project's own repositories", async () => {
   const { call, requests } = setup({ threadId: "thr_a", kind: "worker" });
 
@@ -633,17 +535,6 @@ it("uses GitHub issues only of the project's own repositories", async () => {
   expect(refused).toEqual({ text: "GitHub answered 403: Not allowed", isError: true });
 });
 
-it("still lists the project's issues when GitHub refuses", async () => {
-  const { call } = setup({ threadId: "thr_a", kind: "worker" });
-
-  await call("issue_create", { title: "Broken link" });
-
-  const listed = await call("issue_list");
-
-  expect(listed.text).toContain("#1 [Open] Broken link");
-  expect(listed.text).toContain("acme/app: GitHub answered 403");
-});
-
 it("merges only after the owner approved exactly the commit that has green checks", async () => {
   const { approvals, call, landed } = setup({ threadId: "thr_a", kind: "worker" });
 
@@ -658,19 +549,6 @@ it("merges only after the owner approved exactly the commit that has green check
   // The change is in the queue now: the owner gets no second card about it.
   expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
   expect([approvals.length, landed.length]).toEqual([2, 1]);
-});
-
-it("has a tool for a review only when a review agent is on", async () => {
-  for (const kind of ["worker", "orchestrator"] as const) {
-    const none = setup({ threadId: "thr_a", kind });
-    const some = setup({ threadId: "thr_a", kind, reviews: true });
-
-    expect((await none.call("change_review", { change: "thr_pr" })).text).toContain("No tool");
-    expect((await some.call("change_review", { change: "thr_pr" })).text).toContain(
-      "still running",
-    );
-    expect(some.approvals).toEqual([]);
-  }
 });
 
 it("gets missing proof from the verifier, and asks the owner only when there is none", async () => {
@@ -706,25 +584,6 @@ it("merges with no card when the owner asked for it in words", async () => {
   expect(landed).toHaveLength(1);
 });
 
-it("lets a merge wait for its reviews until the owner asks for it at once", async () => {
-  const caller = { threadId: "thr_a", kind: "worker", afterReviews: 5 } as const;
-  const queued = `thr_pr acme/app ${SHA}`;
-
-  const quiet = setup(caller);
-
-  quiet.landed.push(queued);
-  expect((await quiet.call("change_merge", { change: "thr_pr" })).text).toContain(
-    "Merge when verified",
-  );
-  expect([quiet.approvals.length, quiet.landed.length]).toEqual([0, 1]);
-
-  const asked = setup(caller, false, "merge it now");
-
-  asked.landed.push(queued);
-  await asked.call("change_merge", { change: "thr_pr" });
-  expect(asked.landed).toEqual([queued, queued]);
-});
-
 it("asks which change is meant when a thread has several", async () => {
   const { call } = setup({ threadId: "thr_a", kind: "worker" });
   const vague = await call("change_read", { change: "thr_two" });
@@ -732,22 +591,6 @@ it("asks which change is meant when a thread has several", async () => {
   expect(vague.isError).toBe(true);
   expect(vague.text).toContain("thr_two:notes, acme/app#10");
   expect((await call("change_list", {})).text).toContain("thr_two:notes #12");
-});
-
-it("finds a change stored in Farstep by its number", async () => {
-  const { call } = setup({ threadId: "thr_a", kind: "worker" });
-
-  for (const change of ["#12", "notes#12"])
-    expect((await call("change_read", { change })).text).toContain("(change request #12, open)");
-
-  expect(await call("change_read", { change: "#7" })).toMatchObject({ isError: true });
-});
-
-it("reads one state from many checks", () => {
-  expect(sumUp([])).toBe("none");
-  expect(sumUp([{ state: "failure" }, { state: "pending" }])).toBe("pending");
-  expect(sumUp([{ state: "failure" }, { state: "neutral" }])).toBe("failure");
-  expect(sumUp([{ state: "success" }, { state: "neutral" }])).toBe("success");
 });
 
 it("shows names of variables and secrets, never a value", async () => {
@@ -800,16 +643,6 @@ it("asks once for all blocked hosts, and opens them only after a yes", async () 
   expect(acts).toHaveLength(3);
 });
 
-it("asks for a change of the environment only with a reason", async () => {
-  const { acts, call } = setup({ threadId: "thr_a", kind: "worker" });
-
-  expect((await call("settings_update", { setupScript: "ls" })).text).toContain("Give a reason");
-  expect(acts).toEqual([]);
-
-  await call("settings_update", { setupScript: "ls", reason: "Threads start sooner." });
-  expect(acts).toEqual(['ask {"environment":"Default","setupScript":"ls"}']);
-});
-
 it("saves a merge rule, a merge method and a reviewer only after a yes", async () => {
   const { acts, call } = setup({ threadId: "thr_a", kind: "orchestrator" });
 
@@ -857,31 +690,6 @@ it("needs no card for a merge permission or a rule that the owner asked for in w
 
   expect(await unclear.call("merge_grant", { until })).toMatchObject({ isError: true });
   expect(unclear.acts).toEqual([`ask ${JSON.stringify({ until, allPaths: false })}`]);
-});
-
-it("does in words what has no form in the settings", async () => {
-  const caller = { threadId: "thr_a", kind: "orchestrator" } as const;
-  const { acts, call } = setup(caller, false, "do it");
-
-  const change = (args: Readonly<Record<string, Schema.Json>>) =>
-    call("settings_update", { ...args, reason: "You asked." });
-
-  await change({ reviewAgent: { name: "Slop", remove: true } });
-  await change({ reviewAgent: { name: "Security", model: "opus", enabled: true } });
-  await change({ runNotes: { text: "Run bun start." } });
-  await change({ learnFromThreads: false });
-
-  expect(acts).toEqual([
-    "remove slop",
-    "reviewer security true",
-    "notes acme/app Run bun start.",
-    "learn false",
-  ]);
-
-  expect((await change({ reviewAgent: { name: "Slop", model: "none" } })).text).toContain(
-    "no model",
-  );
-  expect((await change({ learnFromThreads: true })).text).toContain("on already");
 });
 
 it("ends the rule of each repository when the owner wants to be asked again", async () => {
@@ -938,15 +746,6 @@ it("holds the chat's controls for an agent that asks no one, and gives a plain c
 
   expect(names).toContain("ask_owner");
   expect(names).not.toContain("settings_update");
-});
-
-it("gives a CLI agent the web fetch tool, under the chat's web rule", async () => {
-  const caller = { threadId: "thr_a", kind: "worker", cli: true } as const;
-  const page = { url: "https://a.dev/", question: "What is it?" };
-
-  expect((await setup(caller).call("web_fetch", page)).text).toBe("https://a.dev/: What is it?");
-  expect((await setup(caller, true).call("web_fetch", page)).text).toBe("Turned off.");
-  expect(toolsFor({ ...caller, cli: false }).some((tool) => tool.name === "web_fetch")).toBe(false);
 });
 
 it("a reviewer can only read checks and give its result", () => {

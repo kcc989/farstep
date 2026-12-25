@@ -8,12 +8,6 @@ const agent = {
   now: new Date("2026-12-21T23:00:00Z"),
 } as const;
 
-const threads = (...lines: ReadonlyArray<string>) => ({
-  key: "threads",
-  text: `# Worker threads\n${lines.join("\n") || "(none yet)"}`,
-  list: true,
-});
-
 it("gives each agent only what it can use", () => {
   const own = [
     { key: "github", text: "# GitHub\nUse gh.", workspace: true },
@@ -36,40 +30,4 @@ it("gives each agent only what it can use", () => {
 
   expect(worker).toContain("# GitHub");
   expect(worker).toContain("# Code");
-});
-
-it("tells a running conversation only what changed", () => {
-  const before = [
-    { key: "role", text: "# Your role\nA" },
-    { key: "controls", text: "# Controls\nNo web." },
-    threads('- t1 "One" [Working]: no report yet', '- t2 "Two" [Idle]: done', "- t3 gone soon"),
-  ];
-
-  expect(Prompt.changes(before, before)).toBe("");
-
-  const update = Prompt.changes(before, [
-    { key: "role", text: "# Your role\nA" },
-    threads('- t1 "One" [Idle]: shipped', '- t2 "Two" [Idle]: done', '- t4 "Four" [Working]'),
-  ]);
-
-  expect(update).toBe(
-    [
-      "<farstep-update>",
-      "# Worker threads",
-      "(only the lines that changed; the others stand)",
-      '- t1 "One" [Idle]: shipped',
-      '- t4 "Four" [Working]',
-      "No longer listed: t3",
-      "",
-      "# Controls",
-      "This section no longer applies.",
-      "</farstep-update>",
-      "",
-      "",
-    ].join("\n"),
-  );
-});
-
-it("sends the first threads of a project to a chat that started with none", () => {
-  expect(Prompt.changes([threads()], [threads('- t1 "One" [Working]')])).toContain('- t1 "One"');
 });

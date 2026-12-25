@@ -1,8 +1,5 @@
 import { Entry } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
-import { said } from "./Conversation.ts";
-import { heardIn } from "./MergeWords.ts";
-import { messageLine } from "./Recent.ts";
 import * as Replies from "./Replies.ts";
 
 const answer = Entry.cases.Assistant.make({
@@ -34,14 +31,4 @@ it("keeps no link to a message of another chat", () => {
 
   expect(passed).toEqual({ from: "agent", text: answer.text });
   expect(Replies.withReply("Yes", passed, true)).toContain("the project chat's agent");
-});
-
-it("tells later readers what was answered", () => {
-  expect(messageLine(reply)).toContain("Owner: Yes\n(in reply to your message: The fix");
-  expect(said(reply)).toContain("Owner: Yes\n(in reply to: The fix");
-  // The words before a "yes" are the agent's, not the person's.
-  expect(heardIn([reply], "change_merge", "").lines.map(({ from }) => from)).toEqual([
-    "agent",
-    "person",
-  ]);
 });

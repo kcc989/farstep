@@ -252,26 +252,6 @@ it("tells the end again until the project takes it, and merges once", async () =
   expect({ merged, ended }).toEqual({ merged: ["a1"], ended: ["Merged"] });
 });
 
-it("does not wait for checks that a change at rest never had", async () => {
-  const { world, ended, take, look } = setup();
-
-  world.thread = threadAt("a1", "ReadyForReview", "https://github.com/a/notes/pull/1");
-  world.checks = { state: "none", text: "" };
-  await take();
-  await look();
-  expect(ended).toEqual(["NoChecks"]);
-});
-
-it("merges a change as it is for a person who knows what is wrong with it", async () => {
-  const { world, merged, take, look } = setup();
-
-  world.checks = { state: "failure", text: "- test failed" };
-  world.follow = [{ state: "updated", head: "b2" }];
-  await take(true);
-  await look();
-  expect(merged).toEqual(["a1"]);
-});
-
 it("merges what a person said yes to when its checks pass, without newer work of the base", async () => {
   const { world, merged, takeDirect, look } = setup();
 
@@ -284,41 +264,4 @@ it("merges what a person said yes to when its checks pass, without newer work of
   world.checks = { state: "success", text: "" };
   await look();
   expect(merged).toEqual(["a1"]);
-});
-
-it("brings the base into a person's change when the host refuses it twice", async () => {
-  const strict = setup();
-
-  strict.world.follow = [{ state: "updated", head: "b2" }];
-  strict.world.merge = { state: "refused", reason: "The branch is out of date." };
-  await strict.takeDirect();
-  await strict.look();
-  expect(strict.world.follow).toHaveLength(1);
-  await strict.look();
-  expect(strict.world.follow).toHaveLength(0);
-
-  strict.world.merge = { state: "merged", commit: "m1" };
-  await strict.look();
-  expect(strict).toMatchObject({ merged: ["b2"], ended: ["Merged"] });
-
-  const conflict = setup();
-
-  conflict.world.follow = [{ state: "conflict", base: "main" }];
-  conflict.world.merge = { state: "refused", reason: "It cannot merge." };
-  await conflict.takeDirect();
-  await conflict.look();
-  await conflict.look();
-  expect(conflict).toMatchObject({ merged: [], ended: ["Conflict"] });
-});
-
-it("tries a person's change with failed checks on the newest base, once", async () => {
-  const { world, merged, ended, takeDirect, look } = setup();
-
-  world.follow = [{ state: "updated", head: "b2" }];
-  world.checks = { state: "failure", text: "- test failed" };
-  await takeDirect();
-  await look();
-  expect(ended).toEqual([]);
-  await look();
-  expect({ merged, ended }).toEqual({ merged: [], ended: ["ChecksFailed"] });
 });

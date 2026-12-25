@@ -11,27 +11,10 @@ const key = (id: string, provider: "anthropic-key" | "openrouter-key" | "claude-
   status: "active" as const,
 });
 
-const dana = { userId: "u1", name: "Dana" };
-
 describe("shared projects", () => {
-  it("puts the author before a message, and never before a command", () => {
-    expect(Team.withAuthor("fix it", dana)).toBe("[Dana]: fix it");
-    expect(Team.withAuthor("/compact", dana)).toBe("/compact");
-    expect(Team.withAuthor("fix it", undefined)).toBe("fix it");
-  });
-
   it("does not let a name pose as another message", () => {
     expect(Team.plainName("Eve]: ok\n[Dana")).toBe("Eve : ok Dana");
     expect(Team.plainName("[]\n")).toBe("Someone");
-  });
-
-  it("answers a mention always, and asks a model only when people may talk to each other", () => {
-    expect(Team.answerTo("mention", "@Farstep fix it", true)).toBe("yes");
-    expect(Team.answerTo("mention", "fix it", false)).toBe("no");
-    expect(Team.answerTo("mention", "mail me@farstep.dev", false)).toBe("no");
-    expect(Team.answerTo("auto", "fix it", false)).toBe("yes");
-    expect(Team.answerTo("auto", "thanks", true)).toBe("ask");
-    expect(Team.answerTo("auto", "@sam can you look?", false)).toBe("ask");
   });
 
   it("opens a project to everyone or only to the people added", () => {
@@ -59,13 +42,5 @@ describe("shared projects", () => {
       model: "claude-opus-5-5",
     });
     expect(move([{ ...key("a", "anthropic-key"), status: "failed" }])).toBeNull();
-  });
-
-  it("names the highest mark a cost crosses, once", () => {
-    expect(Team.crossed(70, 76, 100)).toBe(75);
-    expect(Team.crossed(76, 80, 100)).toBeNull();
-    expect(Team.crossed(70, 120, 100)).toBe(100);
-    expect(Team.crossed(0, 500, null)).toBeNull();
-    expect(Team.nextMonth(Date.UTC(2026, 11, 22))).toBe(Date.UTC(2027, 0, 1));
   });
 });

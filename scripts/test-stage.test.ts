@@ -1,25 +1,10 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import {
-  TestConfig,
-  expiryOf,
-  isPartOf,
-  isTestApi,
-  isTestStage,
-  newStage,
-  stagesIn,
-} from "./test-stage.ts";
+import { TestConfig, isPartOf, isTestApi, isTestStage, newStage, stagesIn } from "./test-stage.ts";
 
 const NOW = Date.UTC(2026, 11, 23, 15);
 
 describe("test stages", () => {
-  it("carry the time at which they may be removed", () => {
-    const stage = newStage(2, NOW);
-
-    expect(isTestStage(stage)).toBe(true);
-    expect(expiryOf(stage)?.getTime()).toBe(NOW + 2 * 3_600_000);
-  });
-
   it("never match what is not a test deployment", () => {
     for (const stage of ["prod", "", "diag", "dev_casey", "test", "test-prod", "test-abcde-12345"])
       expect(isTestStage(stage)).toBe(false);

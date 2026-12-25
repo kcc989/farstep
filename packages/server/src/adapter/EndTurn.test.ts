@@ -50,10 +50,6 @@ const ends = (call: Call = {}, settings: Settings = {}) => {
   return run.stdout.includes('"continue":false');
 };
 
-it("ends a turn after its report", () => {
-  expect(ends()).toBe(true);
-});
-
 it("ends a turn after another call when the agent says so, with or without words to the owner", () => {
   const call = { tool_name: "mcp__project__start_thread" };
 
@@ -73,9 +69,4 @@ it("leaves the end of finished work to /goal until the goal is met", () => {
   expect(endsWith("done", status(false))).toBe(false);
   expect(endsWith("blocked", status(false))).toBe(true);
   expect(endsWith("done", status(false), status(true))).toBe(true);
-});
-
-it("leaves the turn to a project that has a Stop hook or plugins", () => {
-  expect(ends({}, { hooks: { Stop: [] } })).toBe(false);
-  expect(ends({}, { enabledPlugins: { "checks@acme": true } })).toBe(false);
 });

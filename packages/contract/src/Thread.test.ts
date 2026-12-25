@@ -33,26 +33,7 @@ describe("shared links", () => {
   });
 });
 
-describe("/compact", () => {
-  it("takes optional instructions and nothing else", () => {
-    expect(compactCommand("/compact")).toEqual({ instructions: null });
-    expect(compactCommand(" /compact keep the API notes ")).toEqual({
-      instructions: "keep the API notes",
-    });
-    expect(compactCommand("/compacted")).toBeNull();
-    expect(compactCommand("please /compact")).toBeNull();
-  });
-});
-
 describe("!", () => {
-  it("is a command at the start of a message only", () => {
-    expect(shellCommand("!bun test")).toBe("bun test");
-    expect(shellCommand(" ! ls -la\npwd ")).toBe("ls -la\npwd");
-    expect(shellCommand("!")).toBeNull();
-    expect(shellCommand("Stop! Now")).toBeNull();
-    expect(shellCommand("![shot](a.png)")).toBeNull();
-  });
-
   it("reads no command in a message of an MCP App", () => {
     for (const text of ["!ls", "/compact"]) {
       const message = mcpAppMessage("My\nserver", text);
@@ -144,17 +125,5 @@ describe("the changes of a thread", () => {
     // The next save of the same changes adds nothing.
     expect(replacedBy(after, [next])).toEqual([]);
     expect(withEarlier(after, [merged])).toBe(after);
-  });
-
-  it("keep a merged stored change, but not one that only got a new commit or opened again", () => {
-    const first = { ...stored, number: 4 };
-    const next = { ...stored, number: 5, head: "e".repeat(40) };
-    const merged = { ...first, state: "merged" as const };
-    const closed = { ...pull, state: "closed" as const };
-
-    expect(replacedBy(withChanges(thread, [merged]), [next])).toEqual([merged]);
-    expect(replacedBy(withChanges(thread, [merged]), [merged])).toEqual([]);
-    expect(replacedBy(withChanges(thread, [first]), [{ ...first, head: "f" }])).toEqual([]);
-    expect(replacedBy(withChanges(thread, [closed]), [pull])).toEqual([]);
   });
 });

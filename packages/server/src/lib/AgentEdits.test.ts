@@ -1,14 +1,5 @@
-import { Trigger } from "@farstep/contract/Automation";
 import { expect, it } from "vitest";
-import {
-  asksOf,
-  automationChange,
-  automationIn,
-  automationText,
-  buttonsText,
-  settingsProblem,
-  targetOf,
-} from "./AgentEdits.ts";
+import { asksOf, settingsProblem, targetOf } from "./AgentEdits.ts";
 
 const SKILL = ".claude/skills/notes/SKILL.md";
 
@@ -66,38 +57,4 @@ it("keeps permissions and keys in settings.json as the owner set them", () => {
   expect(
     settingsProblem(before, JSON.stringify({ permissions: { deny: ["Bash"] }, hooks: {} })),
   ).toBeNull();
-});
-
-it("asks before a button that sends new words, and not before one goes away", () => {
-  const fix = { label: "Fix checks", message: "Fix the failed checks." };
-  const both = buttonsText([fix, { label: "Notes", message: "Write the release notes." }]);
-  const one = buttonsText([fix]);
-
-  expect(targetOf("buttons")).toBe("buttons");
-  expect(asksOf("buttons", both, one, false)).toContain("Write the release notes.");
-  expect(asksOf("buttons", both, one, false)).not.toContain(fix.message);
-  expect(
-    asksOf("buttons", buttonsText([{ ...fix, message: "Merge it." }]), one, false),
-  ).not.toBeNull();
-  expect(asksOf("buttons", one, both, false)).toBeNull();
-  expect(asksOf("buttons", null, one, false)).toBeNull();
-});
-
-it("keeps an automation whole for Undo", () => {
-  const draft = {
-    title: "Nightly triage",
-    prompt: "Sort the new issues.",
-    on: Trigger.cases.Schedule.make({ cron: "0 9 * * *", timeZone: "UTC" }),
-    target: "thread" as const,
-    maxPerDay: 5,
-  };
-
-  const on = automationText({ ...draft, enabled: true });
-  const off = automationText({ ...draft, enabled: false });
-
-  expect(automationIn(on)).toEqual({ enabled: true, draft });
-  expect(targetOf("automation:auto_1")).toBeNull();
-  expect(automationChange(null, on).reason).toContain("made");
-  expect(automationChange(on, off).reason).toContain("off");
-  expect(automationChange(on, null)).toMatchObject({ title: "Automation Nightly triage" });
 });

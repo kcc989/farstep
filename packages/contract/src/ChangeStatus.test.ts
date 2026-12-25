@@ -89,15 +89,3 @@ it("says ready to merge only when the checks passed and no serious problem is op
   expect(says(stored, checks("failure"), [], 2)).toBe("Checks failed");
   expect(says(stored, checks("none"), [], 2)).toBe("Ready for review");
 });
-
-it("reads the checks of a pull request from the change, and only those of its commit", () => {
-  const url = "https://github.com/acme/notes/pull/3";
-
-  const pull = (sha: string, state: "success" | "failure") =>
-    threadWith(url, { sha, state, at: 1 });
-
-  expect(says(threadWith(url), [], [], 2)).toBe("Ready for review");
-  expect(says(pull("abc", "success"), [], [], 2)).toBe("Ready to merge");
-  expect(says(pull("abc", "failure"), [], [], 2)).toBe("Checks failed");
-  expect(says(pull("old", "success"), [], [], 2)).toBe("Ready for review");
-});

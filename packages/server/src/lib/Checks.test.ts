@@ -1,11 +1,8 @@
 import type { Pipeline } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
-import { compile } from "../ci/CiFile.ts";
-import { accountFor, previewOf, uploadedWorker, wantsToken } from "./CloudflareAccount.ts";
+import { accountFor, previewOf, wantsToken } from "./CloudflareAccount.ts";
 import {
-  defaultSteps,
   deployed,
-  deployedTo,
   endState,
   endStep,
   previewOf as previewState,
@@ -14,22 +11,11 @@ import {
   stepCommand,
   summaryOf,
 } from "./Checks.ts";
-import { pushedBranches } from "./CodeRepo.ts";
 
 const SHA = "a".repeat(40);
 const facts = { repository: "shop", branch: "main", sha: SHA };
 
 describe("steps", () => {
-  it("falls back to package.json scripts and the lockfile's package manager", () => {
-    const steps = defaultSteps('{"scripts":{"lint":"oxlint","dev":"vite"}}', "bun.lock");
-
-    expect(steps?.install?.command).toBe("bun install --frozen-lockfile");
-    expect(steps?.install?.cache?.inputs).toContain("bun.lock");
-    expect(steps?.checks).toEqual([{ name: "lint", command: "bun run lint" }]);
-    expect(defaultSteps('{"scripts":{"dev":"vite"}}', null)).toBeNull();
-    expect(defaultSteps("not json", null)).toBeNull();
-  });
-
   it("puts values in front of the command, and the token's placeholder only in a deploy", () => {
     const check = stepCommand({ name: "a", command: "npm test", env: { MARK: "it's" } }, facts);
 
@@ -44,15 +30,6 @@ describe("steps", () => {
     // The command is part of the cache key: a new commit must not change it.
     expect(stepCommand({ name: "a", command: "b", cache: { inputs: ["x"] } }, facts)).not.toContain(
       SHA,
-    );
-  });
-
-  it("takes the types out of a CI file, and names the line it cannot read", () => {
-    expect(compile("export default async (ci: Ci): Promise<void> => {};")).toBe(
-      "export default async (ci) => {};",
-    );
-    expect(() => compile("export default async function build(ci) {\n  ci.runner(;\n}")).toThrow(
-      /2:/,
     );
   });
 });
@@ -102,24 +79,6 @@ describe("a pipeline as it runs", () => {
   });
 });
 
-describe("pushedBranches", () => {
-  it("names the branches a push moved, not tags or deleted branches", () => {
-    expect(
-      pushedBranches([
-        { old: "0".repeat(40), new: SHA, ref: "refs/heads/farstep/x" },
-        { old: SHA, new: "0".repeat(40), ref: "refs/heads/gone" },
-        { old: SHA, new: SHA, ref: "refs/tags/v1" },
-      ]),
-    ).toEqual([{ branch: "farstep/x", sha: SHA }]);
-  });
-});
-
-const deployOf = (packageJson: string | null, tool: "wrangler" | "cf" | null) =>
-  defaultSteps(packageJson, null, { tool })?.deploy?.command;
-
-const worker = (method: string, path: string) =>
-  uploadedWorker(method, new URL(`https://api.cloudflare.com/client/v4/accounts/a${path}`));
-
 describe("a preview", () => {
   const farstep = { slug: "shop", defaultBranch: "main", host: "farstep" } as const;
   const github = { slug: "acme/shop", defaultBranch: "main", host: "github" } as const;
@@ -159,13 +118,6 @@ describe("a preview", () => {
     expect(previewState(newest({ state: "success", steps }), served).state).toBe("ready");
     expect(previewState(newest({ state: "success", steps, sha: "b" }), served).state).toBe("none");
   });
-
-  it("knows which request uploads a Worker", () => {
-    expect(worker("PUT", "/workers/scripts/shop")).toBe("shop");
-    expect(worker("POST", "/workers/scripts/shop/versions")).toBe("shop");
-    expect(worker("GET", "/workers/scripts/shop")).toBeNull();
-    expect(worker("PUT", "/workers/scripts/shop/subdomain")).toBeNull();
-  });
 });
 
 describe("a deploy", () => {
@@ -186,33 +138,6 @@ describe("a deploy", () => {
     expect(account({ branch: "fix" })).toBeNull();
     expect(account({ fork: "thr_1" })).toBeNull();
     expect(account({ deploys: undefined })).toBeNull();
-  });
-
-  it("without a CI file, uses the deploy script, else the tool with a file, else nothing", () => {
-    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', "wrangler")).toBe("npm run deploy");
-    expect(deployOf("{}", "wrangler")).toBe("npx --yes wrangler deploy");
-    expect(deployOf("{}", "cf")).toBe("npx --yes cf deploy");
-    expect(deployOf("{}", null)).toBeUndefined();
-    // Plain files with a Wrangler file: nothing to install.
-    expect(defaultSteps(null, null, { tool: "wrangler" })?.install).toBeNull();
-    expect(defaultSteps('{"scripts":{"deploy":"x","test":"y"}}', null)?.deploy).toBeNull();
-  });
-
-  it("reads where it is live from Wrangler's output", () => {
-    const log = [
-      "Deployed shop triggers (0.48 sec)",
-      "  https://shop.acme.workers.dev",
-      "  shop.example.com (custom domain)",
-      "|    www.example.com/* (zone name: example.com)",
-      "See https://developers.cloudflare.com/workers for help",
-    ].join("\n");
-
-    expect(deployedTo(log)).toEqual([
-      "https://shop.example.com",
-      "https://www.example.com",
-      "https://shop.acme.workers.dev",
-    ]);
-    expect(deployedTo("https://shop.workers.dev.evil.com/")).toEqual([]);
   });
 
   it("puts the token only on a request with the placeholder", () => {

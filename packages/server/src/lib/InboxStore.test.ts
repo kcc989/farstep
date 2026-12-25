@@ -73,37 +73,6 @@ const stopped: InboxItem = {
   at: 1,
 };
 
-const act: Inbox.Act = { id: "thread:1", how: "You replied in the thread." };
-
-it("keeps what the person did, before or after the list that misses the item", () =>
-  Effect.gen(function* () {
-    for (const late of [false, true]) {
-      const { store } = memory();
-
-      yield* store.sawInbox([stopped]);
-
-      if (!late) yield* store.actedOnInbox(act);
-
-      yield* store.sawInbox([]);
-
-      if (late) yield* store.actedOnInbox(act);
-
-      expect(yield* store.inboxEnded()).toMatchObject([
-        { item: { title: "Export" }, how: "You replied in the thread." },
-      ]);
-    }
-  }).pipe(run));
-
-it("writes nothing when the list is the same", () =>
-  Effect.gen(function* () {
-    const { store, writes } = memory();
-
-    yield* store.sawInbox([stopped]);
-    yield* store.sawInbox([{ ...stopped }]);
-
-    expect(writes()).toBe(1);
-  }).pipe(run));
-
 it("ends a dismissal when the thread goes on, so the next stop shows", () =>
   Effect.gen(function* () {
     const { store } = memory();

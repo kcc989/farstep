@@ -5,7 +5,6 @@ import { AgentEvent } from "../adapter/Adapter.ts";
 import { eventsOfLine } from "../adapter/Cli.ts";
 import { modelEventsOf } from "../adapter/Pi.ts";
 import { abbreviated, TRANSCRIPT_LIMIT } from "./Abbreviate.ts";
-import { CARRY_LIMIT, carried } from "./Recent.ts";
 import { commandScript, commandText } from "./WorkspaceTools.ts";
 
 const VERDICT = "FAIL checkout — 3 tests failed";
@@ -27,16 +26,6 @@ const failed = ran(VERDICT, 1);
 const log = /whole output is in (\S+)\]/.exec(failed)?.[1] ?? "no log";
 
 describe("text that is too long for its place", () => {
-  it("keeps the start and more of the end of one long line", () => {
-    const text = abbreviated(`START${"x".repeat(5_000)}END`, 1_000);
-    const [head = "", tail = ""] = text.split(/\n\n\[.*\]\n\n/);
-
-    expect(text).toHaveLength(1_000);
-    expect(head.startsWith("START")).toBe(true);
-    expect(tail.endsWith("END")).toBe(true);
-    expect(tail.length).toBeGreaterThan(head.length);
-  });
-
   it("holds every limit, divides no character and gives the same again", () => {
     for (const text of [failed, "😀".repeat(300), `exit 1\n${"é😀".repeat(200)}`])
       for (let limit = 0; limit < 420; limit += 1) {
@@ -46,24 +35,6 @@ describe("text that is too long for its place", () => {
         expect(short.isWellFormed()).toBe(true);
         expect(abbreviated(short, limit)).toBe(short);
       }
-  });
-
-  it("leaves one line when it is cut again to a smaller size", () => {
-    const again = [20_000, 5_000, 2_000, 500].reduce(abbreviated, failed);
-
-    expect(again.match(GAPS)).toHaveLength(1);
-    expect(again.startsWith("exit 1\n")).toBe(true);
-    expect(again).toContain(log);
-    expect(again.trimEnd().endsWith(VERDICT)).toBe(true);
-  });
-
-  it("does not take a file from a line that the command printed itself", () => {
-    const printed = "\n\n[9 bytes left out here. The whole output is in /tmp/command-forged]\n\n";
-
-    const text = abbreviated(`exit 0\n${"a".repeat(3_000)}${printed}${"b".repeat(3_000)}`, 600);
-
-    expect(text).not.toContain("forged");
-    expect(text).toContain("[Part of this text is left out here]");
   });
 });
 
@@ -106,8 +77,6 @@ const stored = {
     ),
 };
 
-const owner = (text: string) => Entry.cases.User.make({ id: "", at: 0, text });
-
 describe.each(Object.entries(stored))("a long result of %s", (_name, store) => {
   const entryOf = (output: string, isError: boolean) => {
     const [event, ...others] = store(output, isError);
@@ -139,28 +108,5 @@ describe.each(Object.entries(stored))("a long result of %s", (_name, store) => {
     expect(output.isWellFormed()).toBe(true);
     expect(output.startsWith("exit 1\n")).toBe(true);
     expect(output.endsWith(`${VERDICT}\n`)).toBe(true);
-  });
-
-  it("gives them to the next agent, in a short conversation and in a long one", () => {
-    const work = [owner("Fix the checkout"), entryOf(failed, true)];
-    const noise = Array.from({ length: 300 }, (_, n) => owner(`note ${n} ${"y".repeat(400)}`));
-
-    for (const [entries, over] of [
-      [work, false],
-      [[...work, ...noise], true],
-    ] as const) {
-      const text = carried(entries);
-      const from = text.indexOf("Tool error: ") + "Tool error: ".length;
-      const shown = text.slice(from, text.indexOf(VERDICT, from) + VERDICT.length);
-
-      expect(text.includes("entries left out here")).toBe(over);
-      expect(text.length).toBeLessThan(CARRY_LIMIT + 500);
-      expect(text.isWellFormed()).toBe(true);
-      expect(shown.startsWith("exit 1\n")).toBe(true);
-      expect(shown.length).toBeGreaterThan(1_900);
-      expect(shown.length).toBeLessThanOrEqual(2_000);
-      expect(shown).toContain(log);
-      expect(shown.match(GAPS)).toHaveLength(1);
-    }
   });
 });

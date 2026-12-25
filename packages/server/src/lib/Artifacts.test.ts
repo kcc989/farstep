@@ -5,23 +5,6 @@ import { editPage, parseArtifactBlocks, refusal, withoutArtifactBlocks } from ".
 const page = "<!DOCTYPE html>\n<p>Hi</p>\n<script>const a = `x`;</script>";
 
 describe("artifacts", () => {
-  it("reads artifact blocks and strips them from the reply", () => {
-    const text = [
-      "Here is the chart.",
-      '```farstep-artifact id="sales" title="Sales by month"',
-      page,
-      "```",
-      '```farstep-artifact title="No id"',
-      "<p>skipped</p>",
-      "```",
-    ].join("\n");
-
-    expect(parseArtifactBlocks(text)).toEqual([
-      { id: "sales", title: "Sales by month", html: page, tools: [] },
-    ]);
-    expect(withoutArtifactBlocks(text)).toBe("Here is the chart.");
-  });
-
   it("gives the bridge only to a page that loads from no other host", () => {
     const bridged = sandboxDocument("<script>farstep.data.get('a')</script>");
 

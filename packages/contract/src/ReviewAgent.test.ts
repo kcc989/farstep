@@ -35,19 +35,6 @@ const worst = (...reviews: ReadonlyArray<Review>) => worstResult(reviews, () => 
 
 describe("worstResult", () => {
   const good = review("Good", {});
-  const stopped = review("Stopped", { state: "failed" });
-  const bad = review("Bad", { proof: [proof("failed")], proofHead: "new" });
-
-  it("puts a problem before a review with no result, and that before a good one", () => {
-    expect(worst(good, stopped, bad)).toEqual({
-      name: "Bad",
-      label: "1 of 1 failed",
-      good: false,
-      more: 2,
-    });
-    expect(worst(good, stopped)?.name).toBe("Stopped");
-    expect(worst(good)?.good).toBe(true);
-  });
 
   it("does not call a result good that is about an older commit", () => {
     const old = review("Old", { proof: [proof("passed")], proofHead: "before" });

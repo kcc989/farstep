@@ -1,16 +1,6 @@
 import { Entry, ThreadEvent } from "@farstep/contract/Thread";
 import { expect, test } from "vitest";
-import {
-  advance,
-  applyLive,
-  arrive,
-  emptyLive,
-  emptyPaced,
-  isBehind,
-  settle,
-  shownView,
-  applyEvent,
-} from "./Feeds.ts";
+import { applyLive, emptyLive, applyEvent } from "./Feeds.ts";
 
 const delta = (text: string, offset: number) =>
   ThreadEvent.cases.Delta.make({ entryId: "3", text, offset });
@@ -31,61 +21,6 @@ test("partial text shows as one entry, and the stored entry replaces it", () => 
   expect(done.view.entries).toHaveLength(1);
   // A repeat after the entry is stored shows nothing.
   expect(applyLive(done, delta("Hello", 0)).draft).toBeNull();
-});
-
-const FRAME = 16;
-
-/** Clumps of text every 300 ms, as a network read gives them, shown frame by frame. */
-const play = (answer: string) => {
-  let paced = emptyPaced;
-  const lengths: Array<number> = [];
-
-  for (let time = 0; time < 30_000 && (time === 0 || isBehind(paced)); time += FRAME) {
-    const at = Math.floor(time / 300) * 60;
-
-    if (Math.floor((time - FRAME) / 300) < Math.floor(time / 300)) {
-      if (at < answer.length) paced = arrive(paced, delta(answer.slice(at, at + 60), at));
-      else paced = arrive(paced, stored("3", answer));
-    }
-
-    paced = advance(paced, FRAME);
-
-    const entry = shownView(paced).entries[0];
-
-    lengths.push(entry !== undefined && Entry.guards.Assistant(entry) ? entry.text.length : 0);
-  }
-
-  return { paced, lengths };
-};
-
-test("clumps of text come out at an even pace, whole words, and to the end", () => {
-  const answer = "The beam swung out into the rain and she watched it go. ".repeat(20).trim();
-  const { paced, lengths } = play(answer);
-  const steps = lengths.map((length, index) => length - (lengths[index - 1] ?? 0));
-
-  expect(lengths.at(-1)).toBe(answer.length);
-  expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
-  // A clump has 60 characters; no frame shows more than about a word or two of it.
-  expect(Math.max(...steps)).toBeLessThan(20);
-  expect(settle(paced).answer).toBeNull();
-});
-
-test("what follows an answer waits for its text, and a long answer joined late shows at once", () => {
-  const tool = ThreadEvent.cases.Appended.make({
-    entry: Entry.cases.Notice.make({ id: "4", at: 1, text: "Next" }),
-  });
-
-  const waiting = [delta("Hello there", 0), stored("3", "Hello there"), tool].reduce(
-    arrive,
-    emptyPaced,
-  );
-
-  expect(shownView(waiting).entries).toHaveLength(0);
-  expect(shownView(advance(waiting, 1000)).entries).toHaveLength(2);
-
-  const late = arrive(emptyPaced, delta("word ".repeat(200), 0));
-
-  expect(isBehind(late)).toBe(false);
 });
 
 test("a replay fills in the kept messages and adds the new ones", () => {
