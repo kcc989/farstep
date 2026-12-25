@@ -15,6 +15,8 @@ HERE = Path(__file__).parent
 PREPARE = (
     "mkdir -p ~/.local/bin && ln -sf /opt/tb/bin/claude ~/.local/bin/claude && "
     "for f in /opt/tb/lib/*; do ldconfig -p | grep -q \"$(basename $f)\" || cp $f /usr/lib/x86_64-linux-gnu/; done; "
+    # On the PATH of all sides: Harbor installs Node for Claude Code too. The image's own ones stay.
+    "for f in node rg; do command -v $f > /dev/null || ln -s /opt/tb/bin/$f /usr/local/bin/$f; done; "
     "ldconfig; claude=$(~/.local/bin/claude --version) && echo $claude"
 )
 
