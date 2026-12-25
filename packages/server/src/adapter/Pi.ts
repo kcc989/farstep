@@ -80,7 +80,7 @@ import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
-import { endsTurn } from "../lib/EndTurn.ts";
+import { endsTurn, lastCallsIn } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
@@ -959,25 +959,27 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
   );
 
 /** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
-/** The calls of the model's last step, when it also wrote text there. */
-type SpokenCalls = Set<string>;
+/**
+ * The calls of the model's last step, when one of them ends the turn. Pi ends a turn only when each
+ * call of the step asks for it, so a call beside that one, such as a note to memory, asks too.
+ */
+type LastCalls = Set<string>;
 
 const mcpTools = (
   host: PiHost,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
   deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
-  spoken: SpokenCalls,
+  lastCalls: LastCalls,
 ) =>
   defineExtension({
     name: "farstep.mcp",
     hooks: [
       hook(GenerationTask, {
         afterResponse: (message) => {
-          spoken.clear();
+          lastCalls.clear();
 
-          if (message.content.some((part) => part.type === "text" && part.text.trim() !== ""))
-            for (const part of message.content) if (part.type === "toolCall") spoken.add(part.id);
+          for (const id of lastCallsIn(message.content)) lastCalls.add(id);
         },
       }),
     ],
@@ -1023,13 +1025,8 @@ const mcpTools = (
                         !result.startsWith("error: ") &&
                         // A Stop hook of the project runs only when the model ends the turn.
                         !host.hooks.includes("Stop") &&
-                        endsTurn({
-                          server,
-                          tool: tool.name,
-                          last: args["last"] === true,
-                          spoke: spoken.has(api.callId),
-                          asks: args["question"] === true,
-                        }),
+                        (lastCalls.has(api.callId) ||
+                          endsTurn({ server, tool: tool.name, last: args["last"] === true })),
                     },
                   };
                 },

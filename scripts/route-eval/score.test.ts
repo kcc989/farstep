@@ -229,11 +229,14 @@ it("ends a turn where each harness does", () => {
   const caller = { kind: "orchestrator" as const, words: "Build both." };
 
   expect(turnOf(caller, "any").take(step).ended).toBe(true);
-  expect(turnOf(caller, "every").take(step).ended).toBe(false);
-  expect(turnOf(caller, "every").take({ ...step, calls: [last] }).ended).toBe(true);
+  expect(turnOf(caller, "every").take(step).ended).toBe(true);
+  // The threads' rows show what it did, so it needs no words.
+  expect(turnOf(caller, "any").take({ ...step, text: "" }).ended).toBe(true);
 
-  // The owner was told nothing, or the call failed.
-  expect(turnOf(caller, "any").take({ ...step, text: "" }).ended).toBe(false);
+  const failed = { name: "thread_start", args: {} };
+
+  expect(turnOf(caller, "any").take({ ...step, calls: [failed, last] }).ended).toBe(true);
+  expect(turnOf(caller, "every").take({ ...step, calls: [failed, last] }).ended).toBe(false);
 
   expect(
     turnOf(caller, "any").take({ ...step, calls: [{ ...last, args: { last: true } }] }).ended,

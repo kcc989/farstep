@@ -101,9 +101,11 @@ The report ends the turn (`lib/EndTurn.ts`). Its reply, or else its summary, is 
 the agent writes the result one time and there is no model call only to say goodbye. The thread adds
 it to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). In the project chat, the last `thread_start` or `thread_message` of a turn
-can have `last: true`: it ends the turn when the agent told the owner in the same step what it
-does, or when the call passes a question on. A call that fails ends nothing. In Mode A, Pi stops after the tool result. In Claude Code,
-the hook `workspace/bin/end-turn` does it. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
+can have `last: true`, which ends the turn, also when the agent wrote no text: the chat shows a row for
+the thread. Before, it had to write in the same step. When a thread started only at the second try, or
+the step had no text, the model was asked again and wrote "The thread is running and will report
+here". A call that fails ends nothing. In Mode A, Pi stops after the tool result, also when the step
+has other MCP calls and none failed (`lastCallsIn`). In Claude Code, the hook `workspace/bin/end-turn` does it. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).

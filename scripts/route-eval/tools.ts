@@ -1,5 +1,10 @@
 import type * as Schema from "effect/Schema";
-import { goesOn, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
+import {
+  goesOn,
+  ROW_SHOWS_MESSAGE,
+  ROW_SHOWS_START,
+  toolsFor,
+} from "../../packages/server/src/lib/ProjectMcp.ts";
 import {
   forwardedText,
   noteProblem,
@@ -228,7 +233,7 @@ export const answer = (
 
     return take(
       { tool: name, to: null, title, ...task },
-      `Started the thread "${title}" (id thr_new${before.length + 1}). It works on its own and reports to the project chat.`,
+      `Started the thread "${title}" (id thr_new${before.length + 1}). ${caller.kind === "orchestrator" ? ROW_SHOWS_START : "It works on its own and reports to the project chat."}`,
     );
   }
 
@@ -254,7 +259,11 @@ export const answer = (
       (caller.kind === "worker" && to === "project")
       ? take(
           { tool: name, to, title: "", ...message },
-          question ? "Sent. The thread answers in this chat itself." : "Sent.",
+          question
+            ? "Sent. The thread answers in this chat itself."
+            : caller.kind === "orchestrator"
+              ? `Sent. ${ROW_SHOWS_MESSAGE}`
+              : "Sent.",
         )
       : failed(`Not sent: no worker thread has the id ${to}`);
   }
