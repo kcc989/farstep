@@ -63,7 +63,7 @@ Threads can also message each other when one depends on another's work. You see 
 
 ## Choose a model for a thread
 
-A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
+A project has two models, in **Project settings > General > Models**: the one for **Project chat** answers you there, and the one for **Threads** does the work. Each has its own effort. You can choose another model for one thread below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
 
 ## Finish
 

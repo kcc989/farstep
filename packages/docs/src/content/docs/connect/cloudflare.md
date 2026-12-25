@@ -22,7 +22,7 @@ The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can 
 
 ## Turn on deploys for a project
 
-Open **Project settings > Deploys**, in the browser or the Mac app, and press **Use** with the name of your account. The project can now use the account that is connected already: you do not need a new token. If no account is connected, an admin can connect it on the same page. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+Open **Project settings > Advanced > Deploys**, in the browser or the Mac app, and press **Use** with the name of your account. The project can now use the account that is connected already: you do not need a new token. If no account is connected, an admin can connect it on the same page. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
 
 An agent that needs a preview can also ask you to turn deploys on: it sends you a card in the chat. Agents cannot connect an account.
 
@@ -50,7 +50,7 @@ When deploys are on, each open change also runs at an address of its own before 
 - Everyone who has the address can open it. The address is hard to guess, but it has no sign-in.
 - Containers do not work in a preview. A binding that cannot be kept apart, such as Hyperdrive, is left out.
 
-If your app needs a key, add a test key in **Project settings > Deploys > Previews**. Choose **One test key** to give all previews the same key. Choose **OpenRouter, with a limit** to give each preview a key of its own that can spend only a few dollars. For that, paste a management key from OpenRouter.
+If your app needs a key, add a test key in **Project settings > Advanced > Deploys > Previews**. Choose **One test key** to give all previews the same key. Choose **OpenRouter, with a limit** to give each preview a key of its own that can spend only a few dollars. For that, paste a management key from OpenRouter.
 
 To add test data, look for the variable `FARSTEP_PREVIEW`. It is `true` in the deploy command and in the Worker of a preview, and it does not exist in production.
 

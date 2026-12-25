@@ -715,6 +715,12 @@ export const make = (deps: Deps) => {
       return over.length;
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
+  /** Whether a yes on a card waits for this call. The call uses it up, so no words are looked for. */
+  const hasYes = (tool: string, input: string) =>
+    Effect.gen(function* () {
+      return (yield* deps.grants).once.includes(yield* grantFor(tool, input));
+    }).pipe(Effect.orDie);
+
   /** The change that a card asks to merge, or null for a card about something else. */
   const mergeAsked = (approvalId: string) =>
     deps.kv.get(PendingApproval, key(approvalId)).pipe(
@@ -789,6 +795,7 @@ export const make = (deps: Deps) => {
     approve,
     answer,
     saidYes,
+    hasYes,
     mergeAsked,
     merging,
     leftOver,

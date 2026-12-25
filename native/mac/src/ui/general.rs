@@ -50,9 +50,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             || saved_role(project, Role::Thread) != s.project_thread
     });
     let actions = save_actions(s, p, changed, save_project);
-    let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("this project");
-    let head =
-        window_head(p, "General", &format!("Standing context every thread in {name} starts with."), Some(actions));
+    let head = window_head(p, "General", "For anything else, ask in the project chat.", Some(actions));
 
     let look = s.data.project.as_ref().map(|project| {
         let id = project.id.clone();
@@ -73,11 +71,8 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(field_title(p, "Name"))
         .child(row().w_full().gap(8.0).items_center().children(look).child(name_box));
 
-    let instructions = col()
-        .w_full()
-        .gap(12.0)
-        .child(setting_head(p, "Instructions", "Rules every thread follows. Thread messages win where the two differ."))
-        .child(
+    let instructions =
+        col().w_full().gap(12.0).child(setting_head(p, "Instructions", "Rules that every thread follows.")).child(
             field_box(p, 124.0).child(
                 text_input(&s.project_instructions, sans(14.0, 21.7, 400.0))
                     .key("project-instructions")
@@ -119,7 +114,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .items_end()
                 .justify_between()
                 .gap(16.0)
-                .child(setting_head(p, "Repositories", "Each worker thread clones these into its own workspace."))
+                .child(setting_head(p, "Repositories", "Each thread works on a copy of these."))
                 .children(s.repo_picker.is_none().then(|| add_button(p))),
         )
         .children(s.repo_picker.as_ref().map(|picker| repo_picker(p, picker, repos, s.now)))
@@ -129,10 +124,15 @@ pub fn view(s: &State, p: &Palette) -> El {
             list_box(p, repo_rows)
         });
 
-    let mut parts = vec![name_field, instructions, repositories];
-    parts.extend(super::principles::setting(s, p));
-    parts.extend(super::merging::settings(s, p));
-    parts.extend([role_setting(s, p, Role::Orchestrator), role_setting(s, p, Role::Thread)]);
+    let models = col()
+        .w_full()
+        .gap(12.0)
+        .child(setting_head(p, "Models", "You can pick another model in any thread."))
+        .child(role_setting(s, p, Role::Orchestrator))
+        .child(role_setting(s, p, Role::Thread));
+
+    let mut parts = vec![name_field, instructions, repositories, models];
+    parts.extend(super::merging::setting(s, p));
     window_page(head, parts)
 }
 
@@ -158,11 +158,11 @@ fn role_keys(role: Role) -> (&'static str, &'static str) {
     }
 }
 
-/// One role's model and its effort, side by side (`roleSetting`).
+/// One role, its model and its effort on one line (`roleSetting`).
 fn role_setting(s: &State, p: &Palette, role: Role) -> El {
-    let (title, sub) = match role {
-        Role::Orchestrator => ("Orchestrator model", "Answers you in the project chat and starts threads."),
-        Role::Thread => ("Thread model", "Does the work. You can pick another model in any thread."),
+    let title = match role {
+        Role::Orchestrator => "Project chat",
+        Role::Thread => "Threads",
     };
     let (model_key, effort_key) = role_keys(role);
     let RoleModel { model, effort } = role_of(s, role);
@@ -175,14 +175,9 @@ fn role_setting(s: &State, p: &Palette, role: Role) -> El {
         _ => "Choose a model".into(),
     };
     let effort_text = match effort {
-        _ if credential.is_none() => "Choose a model first".to_owned(),
-        _ if efforts.is_empty() => "Not available for this model".to_owned(),
-        Some(effort) => effort_label(*effort).to_owned(),
-        None => default_effort(s),
-    };
-    let hint = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-    let field = |title: &str, control: El| {
-        col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(6.0).child(hint(title)).child(control)
+        _ if credential.is_some() && efforts.is_empty() => "No effort to set".to_owned(),
+        Some(effort) if !efforts.is_empty() => effort_label(*effort).to_owned(),
+        _ => default_effort(s),
     };
 
     let model_box = select_box(p, &model_text).key(model_key);
@@ -205,20 +200,26 @@ fn role_setting(s: &State, p: &Palette, role: Role) -> El {
         None
     };
 
-    col().w_full().gap(12.0).child(setting_head(p, title, sub)).child(
-        row()
-            .w_full()
-            .gap(16.0)
-            .child(field("Model", model_box).children(warning.map(hint)))
-            .child(field("Effort", effort_box)),
-    )
+    let text = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()))
+        .children(warning.map(|text| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())));
+    row()
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(text)
+        .child(row().w(220.0).min_w(0.0).child(model_box))
+        .child(row().w(170.0).min_w(0.0).child(effort_box))
 }
 
 /// What no effort of its own means: the level from Settings, or the model's.
 fn default_effort(s: &State) -> String {
     match s.data.controls.as_ref().and_then(|view| view.general.effort) {
         Some(effort) => format!("Default ({})", effort_label(effort)),
-        None => "Model default".to_owned(),
+        None => "Default effort".to_owned(),
     }
 }
 

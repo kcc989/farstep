@@ -172,6 +172,7 @@ import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Settled from "./lib/Settled.ts";
+import * as SettingWords from "./lib/SettingWords.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
@@ -7479,10 +7480,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ) => approvals.merging(threadId, repository, wake, forGoal),
 
         /**
-         * What was said here about the merge that `input` names. Null: a person wrote something
-         * that no agent read yet.
+         * What was said here about the merge or the setting that `input` names. Null: a person
+         * wrote something that no agent read yet.
          */
-        heardOfMerge: (tool: string, input: string) =>
+        heardOf: (tool: string, input: string) =>
           Effect.gen(function* () {
             const current = yield* meta;
 
@@ -7568,7 +7569,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             if (words !== null)
-              yield* approvals.saidYes(tool, (other) => MergeWords.sameChange(other, input));
+              yield* approvals.saidYes(tool, (other) => MergeWords.sameSubject(other, input));
+
+            return words;
+          }),
+
+        /** The same for a change of a setting. Null too when a yes on its card waits for the call. */
+        settingWords: (
+          tool: string,
+          input: string,
+          wanted: SettingWords.Wanted,
+          lines: ReadonlyArray<MergeWords.Line>,
+          timeZone: string | null,
+        ) =>
+          Effect.gen(function* () {
+            if (Approvals.refusal(controlsOf(yield* meta), tool) !== null) return null;
+
+            if (yield* approvals.hasYes(tool, input)) return null;
+
+            const words = yield* SettingWords.wordsFor(
+              yield* checkModel,
+              lines,
+              wanted,
+              Date.now(),
+              timeZone,
+            );
+
+            if (words !== null)
+              yield* approvals.saidYes(tool, (other) => MergeWords.sameSubject(other, input));
 
             return words;
           }),

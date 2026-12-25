@@ -1,6 +1,7 @@
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { type RunModel, think } from "./AutoMode.ts";
+import { subjectOf } from "./ProjectRules.ts";
 
 /**
  * Whether the owner asked in words for the merge of one change, such as "merge it when it
@@ -45,17 +46,18 @@ export interface Wanted {
 const cut = (text: string) =>
   text.length <= LIMIT ? text : `${text.slice(0, LIMIT / 2)}\n[…]\n${text.slice(-LIMIT / 2)}`;
 
-/** The change that a card's input names, whatever its commit is. */
-const changeIn = (input: string) => /"change":"([^"]*)"/.exec(input)?.[1] ?? input;
+/** The change that a card's input names, whatever its commit is, or the setting. */
+const subjectIn = (input: string) =>
+  subjectOf(input) ?? /"change":"([^"]*)"/.exec(input)?.[1] ?? input;
 
-/** Whether two cards are about the same change. */
-export const sameChange = (a: string, b: string) => changeIn(a) === changeIn(b);
+/** Whether two cards are about the same change, or the same setting. */
+export const sameSubject = (a: string, b: string) => subjectIn(a) === subjectIn(b);
 
 /** What people and the agent said in one chat, oldest first. */
 export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: string): Heard => {
   const cards = new Set(
     entries.flatMap((entry) =>
-      Entry.guards.Approval(entry) && entry.tool === tool && sameChange(entry.input, input)
+      Entry.guards.Approval(entry) && entry.tool === tool && sameSubject(entry.input, input)
         ? [entry.approvalId]
         : [],
     ),

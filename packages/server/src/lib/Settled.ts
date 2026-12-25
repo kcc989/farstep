@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MergeAsked } from "./MergeQueue.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as ProjectRules from "./ProjectRules.ts";
 
 /**
  * Whether a question to the owner is over, because what it asks was decided or done in another
@@ -48,6 +49,7 @@ export interface Now {
   readonly threads: ReadonlyArray<ThreadSummary>;
   readonly environment: Environment | null;
   readonly grant: MergeGrant | null;
+  readonly project: ProjectRules.Now;
   readonly at: number;
 }
 
@@ -116,7 +118,15 @@ const Settings = Schema.fromJsonString(
   Schema.Struct({ ...OwnerTools.Args.fields, environment: Schema.String }),
 );
 
-const ofSettings = (input: string, environment: Now["environment"]): End | null => {
+const SAVED: End = {
+  done: true,
+  how: "The settings have this change already.",
+  tell: "The project's settings have the change that you asked for. Go on with the task.",
+};
+
+const ofSettings = (input: string, { environment, project }: Now): End | null => {
+  if (ProjectRules.isSaved(input, project)) return SAVED;
+
   const asked = Option.getOrNull(Schema.decodeUnknownOption(Settings)(input));
 
   if (asked === null || environment === null || asked.environment !== environment.name) return null;
@@ -132,13 +142,7 @@ const ofSettings = (input: string, environment: Now["environment"]): End | null 
   const same =
     isSet && JSON.stringify(OwnerTools.changed(environment, rest)) === JSON.stringify(environment);
 
-  return same
-    ? {
-        done: true,
-        how: "The settings have this change already.",
-        tell: "The project's settings have the change that you asked for. Go on with the task.",
-      }
-    : null;
+  return same ? SAVED : null;
 };
 
 const Grant = Schema.fromJsonString(GrantRequest);
@@ -183,7 +187,7 @@ const endOf = (open: Open, now: Now): End | null => {
     case `${PROJECT}${OwnerTools.NETWORK_TOOL}`:
       return ofHosts(input, now.environment);
     case `${PROJECT}${OwnerTools.SETTINGS_TOOL}`:
-      return ofSettings(input, now.environment);
+      return ofSettings(input, now);
     case `${PROJECT}${GRANT_TOOL}`:
       return ofGrant(input, now.grant, now.at);
     default:

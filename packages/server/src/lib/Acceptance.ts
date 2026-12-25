@@ -204,7 +204,7 @@ export const MAX_STUCK = 3;
 
 export const STUCK = {
   label: "Paused: it could not run this project",
-  help: `The last ${MAX_STUCK} checks could run nothing. Say how to run the project in Project settings, Review agents, Verifier. Or press "Check that it works" to try once more.`,
+  help: `The last ${MAX_STUCK} checks could run nothing. Say how to run the project in Project settings, Advanced, Review agents, Verifier. Or press "Check that it works" to try once more.`,
 } as const;
 
 /* ---------- The result ---------- */

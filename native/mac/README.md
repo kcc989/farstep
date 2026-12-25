@@ -228,10 +228,11 @@ A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `sr
 `parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
 (`src/thread_window.rs`): `--window thread-<id>` draws that one.
 
-Merging: the merge rule and a grant are in Project settings, and a change has Merge
+Merging: a person sets the rule and a grant in words in a chat. Project settings show the rule only while
+changes merge by themselves, with a button that ends it, and a change has Merge
 (`src/merging.rs`, `src/ui/merging.rs`).
-`parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
-ends the grant. `--scene chat` and `--scene change` render the rest.
+`parity/flows/merging.json` (on `--scene general`, 1280x1000, with `FARSTEP_DEV_MERGE=auto`) is its scripted
+check; it presses that button. `--scene chat` and `--scene change` render the rest.
 
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.

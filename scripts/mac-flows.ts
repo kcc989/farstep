@@ -69,7 +69,12 @@ const FLOWS = {
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
-  merging: { scene: "general", shows: "Merge finished changes" },
+  // Settings name merging only while changes merge by themselves. One press ends that.
+  merging: {
+    scene: "general",
+    shows: "You can pick another model",
+    data: { FARSTEP_DEV_MERGE: "auto" },
+  },
   // The card and the row are one question: an answer to either is an answer to both.
   "merge-card": {
     scene: "home",

@@ -3,10 +3,10 @@
 
 use rune::{El, Icon, col, el, row, text_input};
 
-use super::parts::{elevate, icon, icon_button, label, link};
+use super::parts::{elevate, icon, icon_button, label, link, window_head, window_page};
 use super::{
-    account, app_general, automations, controls, deploys, environment, general, integrations, memory, models, plugins,
-    preferences, reviews, shortcuts, sidebar, team, tools, usage,
+    account, app_general, automations, controls, deploys, environment, flat, general, integrations, memory, models,
+    plugins, preferences, reviews, shortcuts, sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -19,16 +19,41 @@ use crate::window::close;
 /// A section's name, its icon and its route.
 type Section = (&'static str, &'static Icon, fn(String) -> Route);
 
-const SECTIONS: [Section; 8] = [
+/// The list at the left of a project's settings (`PROJECT_TABS`). Keep it short: what a person can
+/// say in the project chat needs no control.
+const SECTIONS: [Section; 5] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
     ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
-    ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
-    ("Review agents", &icons::SEARCH, Route::ReviewAgents),
-    ("Deploys", &icons::ROCKET, Route::Deploys),
-    ("Automations", &icons::BOLT, Route::Automations),
+    ("Advanced", &icons::TUNING, Route::ProjectAdvanced),
 ];
+
+/// The pages that open from Advanced, and what each one is for (`advancedPage`).
+const ADVANCED: [(Section, &str); 4] = [
+    (
+        ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
+        "What agents may do in this project, and when they ask first.",
+    ),
+    (("Review agents", &icons::SEARCH, Route::ReviewAgents), "The agents that check each change before you see it."),
+    (("Deploys", &icons::ROCKET, Route::Deploys), "Where the project goes live, and previews of its changes."),
+    (("Automations", &icons::BOLT, Route::Automations), "Work that starts at a time or when something happens."),
+];
+
+fn is_advanced(route: &Route) -> bool {
+    matches!(route, Route::ProjectControls(_) | Route::ReviewAgents(_) | Route::Deploys(_) | Route::Automations(_))
+}
+
+fn advanced(p: &Palette, id: &str) -> El {
+    let rows = ADVANCED.map(|((name, glyph, route), about)| {
+        let next = icon(&icons::CHEVRON_RIGHT, 16.0, p.ink3.c());
+        let line = flat::line(p, Some(icon(glyph, 18.0, p.ink3.c())), name, about, [next]);
+        link(line, route(id.to_owned())).key(format!("settings-{name}"))
+    });
+    let sub = "Most projects need nothing here. You can also ask for a change in the project chat, such as “turn on the \
+               security review”.";
+    window_page(window_head(p, "Advanced", sub, None), [flat::rows(p, rows)])
+}
 
 /// `.ps-tab`.
 fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, dot: bool) -> El {
@@ -49,8 +74,10 @@ fn project_tab(s: &State, p: &Palette, id: &str, (name, glyph, route): Section) 
         && s.data.project.as_ref().is_some_and(|project| {
             project.mcp.iter().any(|connection| connection.status == McpConnectionStatus::Expired)
         });
-    // Each part of Plugins has a route of its own.
-    let on = if plugins { matches!(s.route, Route::Plugins(..)) } else { s.route == route };
+    // Each part of Plugins has a route of its own, and so has each page of Advanced.
+    let on = s.route == route
+        || (plugins && matches!(s.route, Route::Plugins(..)))
+        || (matches!(route, Route::ProjectAdvanced(_)) && is_advanced(&s.route));
     tab(p, name, glyph, route, on, expired)
 }
 
@@ -323,7 +350,13 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Route::Deploys(_) => deploys::view(s, p),
         Route::Automations(id) => automations::view(s, p, id),
         Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),
+        Route::ProjectAdvanced(id) => advanced(p, id),
         _ => general::view(s, p),
+    };
+    let section = if is_advanced(&s.route) {
+        below(p, "Advanced", Route::ProjectAdvanced(id.to_owned()), section)
+    } else {
+        section
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();
     let tabs = SECTIONS.map(|section| project_tab(s, p, id, section));

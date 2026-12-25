@@ -7,8 +7,8 @@ import { Author } from "./Thread.ts";
  * How finished changes get into the default branch. A project has a merge rule: ask a
  * person each time, or merge by itself when conditions hold. A person can also give a
  * grant, which ends by itself. Changes that may merge go through a queue: what a person said
- * yes to when its checks pass, the others one at a time for each repository. Only a person changes a rule or gives a grant: agents have no
- * tool for it, and a request of an agent for a grant is a question to the person.
+ * yes to when its checks pass, the others one at a time for each repository. Only a person changes a rule or gives a grant: when an
+ * agent asks for one, it is a question to the person, each time.
  */
 
 export const MergeRule = Schema.Struct({
@@ -72,6 +72,30 @@ export const DEFAULT_MERGE_RULES: MergeRules = { project: DEFAULT_MERGE_RULE, re
 
 export const mergeRuleOf = (rules: MergeRules, repository: string): MergeRule =>
   rules.repositories[repository] ?? rules.project;
+
+/** The files in a sentence; the rest of a long list as a number. */
+const filesOf = (paths: ReadonlyArray<string>, most: number) => {
+  const more = paths.length - most;
+
+  return more > 0 ? `${paths.slice(0, most).join(", ")} and ${more} more` : paths.join(", ");
+};
+
+/** What a rule does, in the words that the apps, the cards and the agents show. `most`: files to name. */
+export const mergeRuleText = (rule: MergeRule, most = 3): string => {
+  if (rule.mode === "ask") return "You say yes to each merge.";
+
+  const asks = [
+    ...(rule.needsChecks ? ["has no checks"] : []),
+    ...(rule.needsProof ? ["is not proved to work by the Verifier"] : []),
+    ...(rule.maxLines === null ? [] : [`changes more than ${rule.maxLines} lines`]),
+    ...(rule.askPaths.length === 0 ? [] : [`changes ${filesOf(rule.askPaths, most)}`]),
+  ];
+
+  const does =
+    "A change merges by itself when its thread is done, its checks passed and no review has an open high finding.";
+
+  return asks.length === 0 ? does : `${does} It still asks you when it ${asks.join(", or ")}.`;
+};
 
 /** Until `until`, finished changes merge without a question. */
 export const MergeGrant = Schema.Struct({

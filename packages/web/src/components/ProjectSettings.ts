@@ -9,7 +9,6 @@ import {
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
 import {
-  MergeMethod,
   hueOf,
   iconOf,
   isCodeRepoName,
@@ -45,7 +44,6 @@ import { lookPicker } from "../ui/Look.ts";
 import { AppRoute } from "../routes.ts";
 import { MergeSettings } from "./Merging.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
-import { PrinciplesSetting } from "./Principles.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 
@@ -81,7 +79,6 @@ const Message = UiSchema.TaggedEnum({
   /** `value` is "credentialId|model". */
   PickedModel: { role: Role, value: Schema.String },
   PickedEffort: { role: Role, value: Schema.String },
-  PickedMergeMethod: { value: Schema.String },
   ClickedDiscard: {},
   ClickedSave: {},
   Saved: { ok: Schema.Boolean },
@@ -113,7 +110,6 @@ const Draft = Schema.Struct({
   cloneCopied: Schema.Boolean,
   orchestrator: Runs,
   thread: Runs,
-  mergeMethod: MergeMethod,
   notice: Schema.NullOr(Schema.String),
 });
 
@@ -135,7 +131,6 @@ const draftOf = (project: Project): Draft => ({
     effort: project.orchestratorEffort ?? null,
   },
   thread: { model: project.model, effort: project.threadEffort ?? null },
-  mergeMethod: project.mergeMethod ?? "auto",
   notice: null,
 });
 
@@ -182,22 +177,9 @@ const settingHead = (
         : h.button.class("button").on("click", action.message).children(action.label),
     );
 
-const MERGE_LABELS: Record<MergeMethod, string> = {
-  auto: "Follow the repository",
-  squash: "Squash into one commit",
-  merge: "Merge commit",
-  rebase: "Rebase",
-};
-
-const ROLES: Record<Role, { readonly title: string; readonly sub: string }> = {
-  orchestrator: {
-    title: "Orchestrator model",
-    sub: "Answers you in the project chat and starts threads.",
-  },
-  thread: {
-    title: "Thread model",
-    sub: "Does the work. You can pick another model in any thread.",
-  },
+const ROLES: Record<Role, string> = {
+  orchestrator: "Project chat",
+  thread: "Threads",
 };
 
 const choiceOf = (value: string): ModelChoice | null => {
@@ -224,7 +206,7 @@ const effortsOf = (
   );
 };
 
-/** One role's model and its effort, side by side. */
+/** One role, its model and its effort on one line. */
 const roleSetting = (
   h: H,
   role: Role,
@@ -241,7 +223,7 @@ const roleSetting = (
     readonly defaultEffort: Effort | null;
   },
 ) => {
-  const { title, sub } = ROLES[role];
+  const title = ROLES[role];
   const credential = credentials.find((item) => item.id === model?.credentialId);
   const efforts = effortsOf(model, credentials, modelEfforts);
 
@@ -251,65 +233,62 @@ const roleSetting = (
     credential === undefined ? null : model,
   );
 
+  const warning =
+    credentials.length === 0
+      ? "Add a credential in Settings first."
+      : credential?.status === "failed"
+        ? "This credential needs a new sign-in."
+        : null;
+
   return h.div
     .key(role)
-    .class("setting")
+    .class("model-role")
     .children(
-      settingHead(h, title, sub),
-      h.div.class("field-pair").children(
-        h.label.class("field").children(
-          h.span.class("field-hint").children("Model"),
-          Dropdown(h, {
-            key: `${role}-model`,
-            props: {
-              label: title,
-              options: [
-                ...(credential === undefined ? [{ value: "", label: "Choose a model" }] : []),
-                ...options.map((option) => ({ value: option.value, label: optionName(option) })),
-              ],
-              value: current,
-              disabled: credentials.length === 0,
-            },
-            onEmit: { Picked: ({ value }) => Message.PickedModel({ role, value }) },
-          }),
-          credentials.length === 0
-            ? h.span.class("field-hint").children("Add a credential in Settings first.")
-            : credential?.status === "failed"
-              ? h.span.class("field-hint").children("This credential needs a new sign-in.")
-              : null,
+      h.div
+        .class("model-role-text")
+        .children(
+          h.span.class("setting-row-label").children(title),
+          warning === null ? null : h.span.class("field-hint").children(warning),
         ),
-        h.label.class("field").children(
-          h.span.class("field-hint").children("Effort"),
-          Dropdown(h, {
-            key: `${role}-effort`,
-            props: {
-              label: `${title} effort`,
-              options: [
-                {
-                  value: "",
-                  label:
-                    credential === undefined
-                      ? "Choose a model first"
-                      : efforts.length === 0
-                        ? "Not available for this model"
-                        : defaultEffort === null
-                          ? "Model default"
-                          : `Default (${EFFORT_LABELS[defaultEffort]})`,
-                },
-                // A saved level that this model lacks still shows, so the menu tells what is saved.
-                ...Effort.literals
-                  .filter(
-                    (level) => efforts.includes(level) || (efforts.length > 0 && level === effort),
-                  )
-                  .map((level) => ({ value: level, label: EFFORT_LABELS[level] })),
-              ],
-              value: efforts.length === 0 ? "" : (effort ?? ""),
-              disabled: efforts.length === 0,
+      Dropdown(h, {
+        key: `${role}-model`,
+        props: {
+          label: `${title}: model`,
+          options: [
+            ...(credential === undefined ? [{ value: "", label: "Choose a model" }] : []),
+            ...options.map((option) => ({ value: option.value, label: optionName(option) })),
+          ],
+          value: current,
+          disabled: credentials.length === 0,
+        },
+        onEmit: { Picked: ({ value }) => Message.PickedModel({ role, value }) },
+      }),
+      Dropdown(h, {
+        key: `${role}-effort`,
+        props: {
+          label: `${title}: effort`,
+          options: [
+            {
+              value: "",
+              label:
+                credential !== undefined && efforts.length === 0
+                  ? "No effort to set"
+                  : defaultEffort === null
+                    ? "Default effort"
+                    : `Default (${EFFORT_LABELS[defaultEffort]})`,
             },
-            onEmit: { Picked: ({ value }) => Message.PickedEffort({ role, value }) },
-          }),
-        ),
-      ),
+            // A saved level that this model lacks still shows, so the menu tells what is saved.
+            ...Effort.literals
+              .filter(
+                (level) => efforts.includes(level) || (efforts.length > 0 && level === effort),
+              )
+              .map((level) => ({ value: level, label: EFFORT_LABELS[level] })),
+          ],
+          value: efforts.length === 0 ? "" : (effort ?? ""),
+          disabled: efforts.length === 0,
+        },
+        onEmit: { Picked: ({ value }) => Message.PickedEffort({ role, value }) },
+      }),
     );
 };
 
@@ -422,13 +401,6 @@ const ProjectEditor = Html.component({
           ? $.evolve({ orchestrator: next })
           : $.evolve({ thread: next });
       },
-      PickedMergeMethod: ($, { value }) =>
-        $.evolve({
-          mergeMethod: Option.getOrElse(
-            Schema.decodeUnknownOption(MergeMethod)(value),
-            () => "auto" as const,
-          ),
-        }),
       ClickedDiscard: ($) => $.set(draftOf($.props.project)),
       ClickedSave: ($) =>
         $.evolve({ notice: null }).run(
@@ -441,7 +413,6 @@ const ProjectEditor = Html.component({
             threadEffort: $.model.thread.effort,
             orchestratorModel: $.model.orchestrator.model,
             orchestratorEffort: $.model.orchestrator.effort,
-            mergeMethod: $.model.mergeMethod,
           }).pipe(
             Command.match({
               onSuccess: () => Message.Saved({ ok: true }),
@@ -461,9 +432,7 @@ const ProjectEditor = Html.component({
             .class("page-head-text")
             .children(
               h.h1.class("page-title").children("General"),
-              h.p
-                .class("page-sub")
-                .children(`Standing context every thread in ${h.props.project.name} starts with.`),
+              h.p.class("page-sub").children("For anything else, ask in the project chat."),
             ),
           h.div.class("button-row").children(
             model.notice === null ? null : h.span.class("save-notice").children(model.notice),
@@ -516,11 +485,7 @@ const ProjectEditor = Html.component({
         ),
 
         h.div.class("setting").children(
-          settingHead(
-            h,
-            "Instructions",
-            "Rules every thread follows. Thread messages win where the two differ.",
-          ),
+          settingHead(h, "Instructions", "Rules that every thread follows."),
           h.textarea
             .attr("rows", "5")
             .attr("aria-label", "Instructions")
@@ -529,15 +494,10 @@ const ProjectEditor = Html.component({
         ),
 
         h.div.class("setting").children(
-          settingHead(
-            h,
-            "Repositories",
-            "Each worker thread clones these into its own workspace. A repository can be on GitHub or stored in this Farstep.",
-            {
-              label: "Add repository",
-              message: Message.ClickedAddRepo(),
-            },
-          ),
+          settingHead(h, "Repositories", "Each thread works on a copy of these.", {
+            label: "Add repository",
+            message: Message.ClickedAddRepo(),
+          }),
           model.repoOpen
             ? h.div.class("repo-form").children(
                 h.div
@@ -680,42 +640,18 @@ const ProjectEditor = Html.component({
               h.pre.class("clone-command").children(model.clone.command),
             ),
 
-        h.props.project.repositories.length === 0
-          ? null
-          : PrinciplesSetting(h, {
-              key: "principles",
-              props: { projectId: h.props.project.id },
-            }),
-
         h.div.class("setting").children(
-          settingHead(
-            h,
-            "Merge method",
-            "How a thread's change goes into the default branch. If a GitHub repository does not allow your choice, Farstep uses a method that it allows.",
-          ),
-          Dropdown(h, {
-            key: "merge-method",
-            props: {
-              label: "Merge method",
-              options: MergeMethod.literals.map((method) => ({
-                value: method,
-                label: MERGE_LABELS[method],
-              })),
-              value: model.mergeMethod,
-            },
-            onEmit: { Picked: ({ value }) => Message.PickedMergeMethod({ value }) },
-          }),
+          settingHead(h, "Models", "You can pick another model in any thread."),
+          Role.literals.map((role) => roleSetting(h, role, model[role], h.props)),
         ),
 
         MergeSettings(h, {
           key: "merging",
           props: {
             projectId: h.props.project.id,
-            repositories: h.props.project.repositories.map((repo) => repo.slug),
+            mergeMethod: h.props.project.mergeMethod ?? "auto",
           },
         }),
-
-        Role.literals.map((role) => roleSetting(h, role, model[role], h.props)),
       );
     },
   })

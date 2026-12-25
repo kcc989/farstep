@@ -8,7 +8,8 @@ One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
 A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
-The owner turns them on, edits them and adds more in Project settings, up to 8 in all. Each has
+The owner turns them on, edits them and adds more in the project chat (`settings_update`) or in
+Project settings > Advanced > Review agents, up to 8 in all. Each has
 instructions, optional path patterns, a model, and a switch that says whether open high findings go
 back for a fix.
 
@@ -183,7 +184,7 @@ owner who turns it off after that keeps it off.
    those of the project, then `.claude/skills/verify/SKILL.md` on the default branch.
 2. Its notes from earlier checks. With each result it can give `how_to_run`: what to install, how
    to start, the address, traps. The next check starts from there. The owner reads and changes the
-   notes in Project settings > Review agents > Verifier, and what the owner writes is not changed.
+   notes in Project settings > Advanced > Review agents > Verifier, and what the owner writes is not changed.
 3. The README and the scripts.
 
 A repository with no such skill gets one offer: after a check that found out how to run it, a card
