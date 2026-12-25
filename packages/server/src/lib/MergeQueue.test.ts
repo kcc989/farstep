@@ -279,6 +279,33 @@ it("merges one change of a repository at a time", async () => {
   expect(flow.tickets.map((item) => item.thread)).toEqual(["a", "b"]);
 });
 
+it("lets what a person said yes to wait for no other merge, and the rule's changes wait for it", async () => {
+  const flow = project();
+
+  for (const id of ["a", "b"]) await flow.finish(id, "h1");
+
+  await flow.press("a");
+  await flow.press("b");
+  await run(flow.queue.advance);
+  expect(flow.tickets.map(({ thread, ticket }) => [thread, ticket.direct])).toEqual([
+    ["a", true],
+    ["b", true],
+  ]);
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("c", "h1");
+  expect(flow.tickets).toHaveLength(2);
+
+  for (const id of ["a", "b"]) {
+    const ticket = flow.tickets.find((item) => item.thread === id)?.ticket.id ?? "";
+
+    await run(flow.queue.ended(ThreadId.make(id), "notes", ticket, "h1", merged));
+  }
+
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)).toMatchObject({ thread: "c", ticket: { direct: false } });
+});
+
 it("leaves risky paths to a person, also under a grant that does not name them", async () => {
   const flow = project();
 

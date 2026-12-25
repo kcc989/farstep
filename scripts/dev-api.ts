@@ -3167,7 +3167,7 @@ const sampleMerges = (key: string): Merges => {
         title: "Fix Safari export button",
         repository: "kcc989/farstep",
         state: "merging",
-        note: "Brings it up to date and runs its checks",
+        note: "Merges when its checks pass",
         allowed: MergeAllowed.cases.Rule.make({}),
         at: now - 4 * MINUTE,
       },

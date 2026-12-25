@@ -6,8 +6,8 @@ import { Author } from "./Thread.ts";
 /**
  * How finished changes get into the default branch. A project has a merge rule: ask a
  * person each time, or merge by itself when conditions hold. A person can also give a
- * grant, which ends by itself. Changes that may merge go through a queue, one at a time
- * for each repository. Only a person changes a rule or gives a grant: agents have no
+ * grant, which ends by itself. Changes that may merge go through a queue: what a person said
+ * yes to when its checks pass, the others one at a time for each repository. Only a person changes a rule or gives a grant: agents have no
  * tool for it, and a request of an agent for a grant is a question to the person.
  */
 
