@@ -14,6 +14,7 @@
  *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts background
  *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
+ *   … bun scripts/acceptance.ts threads
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -1022,6 +1023,76 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "threads": {
+      // Four threads at the same time. One gets an error, and one fills its context.
+      const project = yield* standInProject("threads");
+      const chat = project.orchestratorId;
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `threads-${Date.now().toString(36)}`,
+      });
+      yield* client.WriteMemory({
+        projectId: project.id,
+        file: {
+          path: "payments.md",
+          content: "# Payments\n\nThe payments importer tries two times. REMEMBERED-77\n",
+        },
+      });
+      yield* send(chat, "Four parts of the payments importer. HAND four");
+
+      const started = Date.now();
+      const ends = new Map<string, string>();
+      let most = 0;
+      let threads = yield* workers(project.id);
+
+      while (Date.now() - started < 8 * MINUTE && (threads.length < 4 || ends.size < 4)) {
+        yield* Effect.sleep("3 seconds");
+        threads = yield* workers(project.id);
+        most = Math.max(most, threads.filter(({ state }) => state === "Working").length);
+
+        for (const { report, state, title, waitingReason } of threads)
+          if (state !== "Working" && (report !== null || waitingReason !== null)) {
+            const end = `${state}: ${report?.summary ?? waitingReason ?? ""}`;
+
+            if (ends.get(title) !== end) console.log(`threads: ${title}: ${end.slice(0, 300)}`);
+
+            ends.set(title, end);
+          }
+      }
+
+      const full = threads.find(({ title }) => title.includes("FULL"));
+
+      const notices =
+        full === undefined
+          ? []
+          : (yield* transcript(full.id)).filter(Entry.guards.Notice).map(({ text }) => text);
+
+      const ending = (part: string, end: string) => ends.get(`Do ${part}`)?.includes(end) === true;
+
+      const checks = {
+        together: most >= 3,
+        failed: ending("CRASH one", "WaitingOnYou"),
+        others:
+          ending("WAIT two", "ENDED-two memory=true") &&
+          ending("WAIT three", "ENDED-three memory=true"),
+        goesOn: ending("FULL four", "ENDED-four memory=true goal=true old=false"),
+        told: notices.some((text) => text.includes("context was full")),
+      };
+
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) {
+        for (const { id } of threads)
+          for (const entry of yield* transcript(id))
+            console.log(`  ${JSON.stringify(entry).slice(0, 600)}`);
+
+        process.exitCode = 1;
+      }
 
       return;
     }
@@ -3087,7 +3158,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, context, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, context, threads, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

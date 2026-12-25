@@ -22,6 +22,7 @@ export const Submitted = Schema.Struct({
   testsPassed: Schema.optional(Schema.NullOr(Schema.Number)),
   testsFailed: Schema.optional(Schema.NullOr(Schema.Number)),
   failureCause: Schema.optional(Schema.NullOr(Schema.String)),
+  left: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export type Submitted = typeof Submitted.Type;
@@ -102,6 +103,10 @@ export const TOOL = {
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },
       testsFailed: { type: "integer", description: "Omit when you ran no tests." },
       failureCause: { type: "string", description: "Only when blocked or failed: why." },
+      left: {
+        type: "string",
+        description: "Only when Farstep says that your context is full: the work that is left.",
+      },
     },
     required: ["outcome"],
     additionalProperties: false,

@@ -41,7 +41,7 @@ file is silent, the Claude Code Projects design applies.
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.
-- Threads message each other directly with the `thread_message` tool, and read each other's
+- Threads message each other directly with the `message_thread` tool, and read each other's
   messages with `thread_read`. The Project DO checks both threads belong to it, notes the
   message in both transcripts, and queues it as the receiver's next turn. One thread can send
   6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
@@ -160,7 +160,7 @@ comes back to the tab, where the browser lets it.
 
 Context: every chat and thread but the project chat keeps its history, tool results too, and compacts when it is
 long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
-The project chat never compacts (below). Another model on the same Claude subscription goes on with the same CLI
+The project chat never compacts, and a full thread starts a new session (both below). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
 conversation as text. When that text is too long, it has the first and the last request of a person,
 the last answer, the last result, the message that started the thread and then the newest messages
@@ -230,6 +230,23 @@ compacted them already. A rewind to a point before the cut brings those turns ba
 
 `remember` saves one line at once, and `search_history` reads the events below. `bun
 scripts/decision-check.ts` asks a real model for a decision after 500 events, with both off and on.
+
+### A full thread
+
+A worker thread starts with its goal and the notes of project and general memory that fit it: at most three
+files, found by the words of the goal (`relatedTo` in `lib/Memory.ts`). It does not get the project chat's
+conversation. A shared project leaves general memory out.
+
+When its context is 75% full, or has 350,000 tokens, the agent gets a request in the middle of its turn to
+bring its step to a safe point and report (`lib/Handover.ts`). When the report says that work is left
+(`left` in `work_report`), the work is pushed and the thread goes on in a new session. That one gets the goal,
+the related notes, the last report and the checkpoint ([checkpoints.md](checkpoints.md)), and not the
+conversation. A thread that is full when its next message comes starts a new session in the same way. The
+thread shows a line about it.
+
+Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity takes no
+message in the middle of a turn and does not say how full it is, so it compacts by itself. Reviewers and
+chats without a project do not change.
 
 ### Code in the project chat
 

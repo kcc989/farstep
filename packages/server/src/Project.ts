@@ -2598,6 +2598,34 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         );
 
+      const relatedMemory = (goal: string) =>
+        Effect.gen(function* () {
+          const own = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+
+          const general = inTeam()
+            ? null
+            : yield* MemoryRepo.open(
+                memoryRepos,
+                Spaces.generalMemory(spaceName),
+                Effect.suspend(() => owner.legacyMemory()),
+              );
+
+          return Memory.relatedTo(
+            [
+              { scope: "project", files: yield* own.files },
+              ...(general === null
+                ? []
+                : [{ scope: "general" as const, files: yield* general.files }]),
+            ],
+            goal,
+          );
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("project: no related memory", cause).pipe(Effect.as("")),
+          ),
+        );
+
       /** The project chat's `remember`. The answer says what is in memory now, or why nothing is. */
       const remember = (threadId: string, asked: Remembered) =>
         Effect.gen(function* () {
@@ -5025,6 +5053,7 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
 
         keepDecisions,
+        relatedMemory,
 
         remember,
 
