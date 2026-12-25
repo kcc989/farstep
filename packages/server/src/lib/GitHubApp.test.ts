@@ -61,10 +61,6 @@ describe("App auth", () => {
   });
 });
 
-describe("repositories", () => {
-  afterEach(() => vi.unstubAllGlobals());
-});
-
 /** A GitHub whose installation 7 has `acme/app` (id 1), once called `acme/old`. */
 const github = () => {
   const minted: Array<unknown> = [];

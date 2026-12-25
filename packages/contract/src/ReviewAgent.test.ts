@@ -42,7 +42,3 @@ describe("worstResult", () => {
     expect(worst(good, old)).toMatchObject({ label: "1 passed, older commit", good: false });
   });
 });
-
-describe("the runs in a reviewer's chat", () => {
-  // The first run is from before runs were kept, so only its commit tells which change it read.
-});
