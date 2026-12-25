@@ -421,9 +421,17 @@ const GrantMerges = Rpc.make("GrantMerges", {
   error: ApiError,
 });
 
-/** Merge a thread's changes when they are ready (`on`), or take them out of the queue. */
+/**
+ * Merge a thread's changes when they are ready (`on`), or take them out of the queue. With
+ * `afterReviews` the merge also waits for the reviews that run, and a serious problem that they find
+ * stops it. An older deployment would merge at once: see `canWait` of `Merges`.
+ */
 const QueueMerge = Rpc.make("QueueMerge", {
-  payload: { threadId: ThreadId, on: Schema.Boolean },
+  payload: {
+    threadId: ThreadId,
+    on: Schema.Boolean,
+    afterReviews: Schema.optional(Schema.Boolean),
+  },
   success: Merges,
   error: ApiError,
 });
@@ -2204,6 +2212,7 @@ export class Api extends RpcGroup.make(
   SaveMergeRule,
   GrantMerges,
   QueueMerge,
+
   AnswerBrokenMerge,
   CreateCodeRepo,
   GetCodeRepoAccess,

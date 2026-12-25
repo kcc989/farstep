@@ -168,7 +168,14 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RECENT_KEEP,
+  RECENT_OVER,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
@@ -230,6 +237,7 @@ import {
   GITHUB_PLACEHOLDER,
   InterceptProps,
   STEP_HEADER,
+  KEPT,
   UpcallBody,
 } from "./lib/Props.ts";
 import type { MergeAsked } from "./lib/MergeQueue.ts";
@@ -717,6 +725,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
       FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
+      FARSTEP_RECENT_OVER: RECENT_OVER,
+      FARSTEP_RECENT_KEEP: RECENT_KEEP,
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -2490,6 +2500,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          mergeAfterReviews: (id, repository) =>
+            project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
@@ -2692,6 +2704,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            remember: (asked) => project.remember(threadId, asked),
+            history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
             submitPlan: (plan) => stub.takePlan(plan),
             submitPlanResults: (results) => stub.takePlanResults(results),
@@ -3462,7 +3476,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
               "",
           );
 
+        if (UpcallBody.guards.Keep(body))
+          return HttpServerResponse.text(
+            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+          );
+
+        if (UpcallBody.guards.Related(body))
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+
         yield* UpcallBody.match(body, {
+          Keep: () => Effect.void,
+          Related: () => Effect.void,
           ReadPage: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
@@ -5548,7 +5572,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.on) {
                 const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
-                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                const problem = yield* stub.queueMerge(
+                  summary.id,
+                  null,
+                  allowed,
+                  payload.afterReviews === true,
+                );
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 

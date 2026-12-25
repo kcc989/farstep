@@ -5,8 +5,7 @@ import type { SessionContext } from "../adapter/Adapter.ts";
  * When a Mode A conversation compacts (docs/architecture.md). Pi Durable compacts on its
  * own; by default only when the context is a few thousand tokens short of the model's window. On a
  * 1M-token model that means every call near the end sends close to a million tokens. Claude Code
- * compacts such models near 400K instead, and keeps its project coordinator small: it works from
- * recent messages, threads and memory, not its whole history. These numbers do the same here.
+ * compacts such models near 400K instead. The project chat does not compact: see `Turns.ts`.
  */
 
 export type ThreadKind = SessionContext["kind"];
@@ -18,8 +17,8 @@ export const RESERVE_TOKENS = 16_384;
 export const WORKER_CAP = 400_000;
 
 /**
- * The orchestrator compacts sooner: it reads reports, not transcripts, and each prompt brings the
- * thread list, memory index and project context again, so an old turn is rarely worth its cost.
+ * For a chat outside a project, and for a command in a project chat, which goes on in the last
+ * session.
  */
 export const ORCHESTRATOR_CAP = 150_000;
 

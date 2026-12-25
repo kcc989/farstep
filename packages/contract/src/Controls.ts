@@ -134,6 +134,17 @@ const webOn = (rules: EffectiveControls["rules"]) =>
     Object.entries(rules).filter(([key, rule]) => rule !== "deny" || !WEB_KEYS.includes(key)),
   );
 
+/** Tools that got another name: a rule that was saved before still holds. */
+const RENAMED = new Map([
+  ["mcp__project__thread_start", "mcp__project__start_thread"],
+  ["mcp__project__thread_message", "mcp__project__message_thread"],
+]);
+
+const underNewNames = (rules: Controls["rules"]) =>
+  Object.fromEntries(
+    Object.entries(rules ?? {}).map(([key, rule]) => [RENAMED.get(key) ?? key, rule]),
+  );
+
 /** Add the layers up, lowest first. Null layers are skipped. */
 export const resolveControls = (
   ...layers: ReadonlyArray<Controls | null | undefined>
@@ -149,7 +160,10 @@ export const resolveControls = (
             skills: layer.skills ?? acc.skills,
             skill: { ...acc.skill, ...layer.skill },
             servers: { ...acc.servers, ...layer.servers },
-            rules: { ...(layer.webSearch === true ? webOn(acc.rules) : acc.rules), ...layer.rules },
+            rules: {
+              ...(layer.webSearch === true ? webOn(acc.rules) : acc.rules),
+              ...underNewNames(layer.rules),
+            },
           },
     DEFAULT_CONTROLS,
   );

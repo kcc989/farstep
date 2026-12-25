@@ -94,6 +94,14 @@ its model. It needs no key and costs no model use. It shows what happens between
 in the background that ends, a message at that time, and a workspace that stops. It takes about 12
 minutes and runs only when it is named: `{"checks":[{"name":"background"}]}`.
 
+The check `context` uses the same model for a long project chat: the owner decides something, the chat
+grows past its limit, Workers AI saves the decision, and the old turns are cut. Then the decision must
+be in memory and `search_history` must find it. It deletes the accounts of the deployment first, and
+runs only when it is named.
+
+The check `threads` uses it for four threads at the same time: one gets an error from the model, two
+report, and one fills its context and goes on in a new session. It runs only when it is named.
+
 ## The test guard
 
 The guard is a small Worker that holds the Cloudflare token for the tests of branches. A job shows it

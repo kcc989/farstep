@@ -125,6 +125,9 @@ jobs:
           FARSTEP_ACCESS_EMAIL: ${{ vars.FARSTEP_ACCESS_EMAIL }}
           # Sender for sign-in links and invites (Cloudflare Email Service). Unset: no email.
           FARSTEP_EMAIL_FROM: ${{ vars.FARSTEP_EMAIL_FROM }}
+          # How much of the project chat each turn gets (docs/self-host.md).
+          FARSTEP_RECENT_OVER: ${{ vars.FARSTEP_RECENT_OVER }}
+          FARSTEP_RECENT_KEEP: ${{ vars.FARSTEP_RECENT_KEEP }}
           # A fork's first deploy: only someone with this code can claim it (docs/self-host.md).
           FARSTEP_CLAIM_CODE: ${{ secrets.FARSTEP_CLAIM_CODE }}
           # Resource name prefix (packages/server/src/lib/DeployConfig.ts). Unset: Farstep.

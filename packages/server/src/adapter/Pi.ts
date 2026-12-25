@@ -69,6 +69,7 @@ import * as Schedule from "effect/Schedule";
 import * as EffectSchema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Abbreviate from "../lib/Abbreviate.ts";
+import { withoutParts } from "../lib/Recent.ts";
 import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpClient.ts";
@@ -80,7 +81,7 @@ import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
-import { endsTurn } from "../lib/EndTurn.ts";
+import { endsTurn, lastCallsIn } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
@@ -444,7 +445,7 @@ export const modelEventsOf = (
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: Abbreviate.transcriptOf(shownOf(message)),
+          ...Abbreviate.keptOf(shownOf(message)),
           isError: message.isError,
         }),
       ];
@@ -959,25 +960,27 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
   );
 
 /** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
-/** The calls of the model's last step, when it also wrote text there. */
-type SpokenCalls = Set<string>;
+/**
+ * The calls of the model's last step, when one of them ends the turn. Pi ends a turn only when each
+ * call of the step asks for it, so a call beside that one, such as a note to memory, asks too.
+ */
+type LastCalls = Set<string>;
 
 const mcpTools = (
   host: PiHost,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
   deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
-  spoken: SpokenCalls,
+  lastCalls: LastCalls,
 ) =>
   defineExtension({
     name: "farstep.mcp",
     hooks: [
       hook(GenerationTask, {
         afterResponse: (message) => {
-          spoken.clear();
+          lastCalls.clear();
 
-          if (message.content.some((part) => part.type === "text" && part.text.trim() !== ""))
-            for (const part of message.content) if (part.type === "toolCall") spoken.add(part.id);
+          for (const id of lastCallsIn(message.content)) lastCalls.add(id);
         },
       }),
     ],
@@ -1023,13 +1026,8 @@ const mcpTools = (
                         !result.startsWith("error: ") &&
                         // A Stop hook of the project runs only when the model ends the turn.
                         !host.hooks.includes("Stop") &&
-                        endsTurn({
-                          server,
-                          tool: tool.name,
-                          last: args["last"] === true,
-                          spoke: spoken.has(api.callId),
-                          asks: args["question"] === true,
-                        }),
+                        (lastCalls.has(api.callId) ||
+                          endsTurn({ server, tool: tool.name, last: args["last"] === true })),
                     },
                   };
                 },
@@ -1535,16 +1533,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         yield* host.conversations.put(context.generation, conversation.id);
 
       // The chat's effort, as the model's nearest thinking level.
+      const thinkingLevel = thinkingOf(model, context.controls.effort);
+
       // The extensions too: a conversation keeps the list it was made with, and tool search
       // comes and goes with the connected servers. And when it compacts, for this model's window.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
-            {
-              extensions,
-              compaction: ContextBudget.compactionFor(window, context.kind),
-              thinkingLevel: thinkingOf(model, context.controls.effort),
-            },
+            context.fresh === true
+              ? {
+                  extensions,
+                  thinkingLevel,
+                  compaction: { enabled: false },
+                  instructions: context.systemPrompt,
+                }
+              : {
+                  extensions,
+                  thinkingLevel,
+                  compaction: ContextBudget.compactionFor(window, context.kind),
+                },
             ctx,
           ),
         catch: (cause) =>
@@ -1805,7 +1812,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
             // The copy could not be made, so the conversation is empty: the turns come as text.
             const lost = from !== null && lastEntryId === undefined;
             const before = lost ? await host.runPromise(host.earlier(input.text)) : "";
-            const message = `${before}${input.text}`;
+            const message = `${before}${withoutParts(input.text)}`;
 
             const prompt =
               hooked.context === ""

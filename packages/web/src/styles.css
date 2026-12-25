@@ -3219,7 +3219,9 @@ textarea:focus,
 .merge-chip {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   pointer-events: auto;
 }
@@ -3229,6 +3231,57 @@ textarea:focus,
   flex: none;
   border-radius: var(--pill);
   box-shadow: var(--shadow-lift);
+}
+
+/* While a review runs: the merge that waits for it, and a small menu with the one that does not. */
+.merge-split {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--radius-button);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+}
+
+.pr-card-actions .merge-split {
+  flex: 1;
+}
+
+.merge-chip > .merge-split {
+  border-radius: var(--pill);
+  box-shadow: var(--shadow-lift);
+}
+
+.merge-split .button {
+  height: 36px;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.merge-split .button:hover {
+  background: var(--sunken);
+}
+
+.merge-split > .button {
+  padding-right: 10px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.merge-now {
+  display: inline-flex;
+  border-radius: inherit;
+}
+
+.merge-split .merge-now-button {
+  width: 34px;
+  flex: none;
+  padding: 0 4px 0 0;
+  border-left: 1px solid var(--line);
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+  color: var(--ink-2);
 }
 
 .merge-chip > .change-base,

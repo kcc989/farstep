@@ -26,7 +26,13 @@ export const AgentEvent = Schema.TaggedUnion({
     /** The call that started the subagent which made this one. */
     parent: Schema.optionalKey(Schema.String),
   },
-  ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
+  /** `whole`: all of the output, when `output` has only a part of it. */
+  ToolResult: {
+    callId: Schema.String,
+    output: Schema.String,
+    isError: Schema.Boolean,
+    whole: Schema.optionalKey(Schema.String),
+  },
   /** All that runs in the background now. */
   Background: { tasks: Schema.Array(BackgroundTask) },
   /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
@@ -121,6 +127,8 @@ export interface SessionContext {
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
+  /** The project chat: each turn is a new session, so nothing compacts. */
+  readonly fresh?: boolean;
   /** Provider session ID saved from an earlier run. */
   readonly sessionId: string | null;
   /** Rises on each rewind or fork; a new generation has a provider session of its own. */

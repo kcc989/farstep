@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
 import * as Abbreviate from "../lib/Abbreviate.ts";
+import { withoutParts } from "../lib/Recent.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -290,12 +291,12 @@ const decodeBlock = Schema.decodeUnknownOption(
  * A tool's result for the transcript. A long list of blocks gives its text: as JSON, the data of a
  * picture at its end would take the place of the last words.
  */
-const resultTextOf = (value: Schema.Json | undefined) => {
+const keptResultOf = (value: Schema.Json | undefined) => {
   const text = stringOf(value);
 
-  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return text;
+  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return { output: text };
 
-  return Abbreviate.transcriptOf(
+  return Abbreviate.keptOf(
     Option.match(decodeBlocks(value), {
       onNone: () => text,
       onSome: (blocks) =>
@@ -329,11 +330,11 @@ const handBackOf = (result: Schema.Json | undefined) =>
   Option.match(decodeHandBack(result), {
     onNone: () => null,
     onSome: ({ content, status }) => {
-      if (status === "async_launched") return "It works in the background.";
+      if (status === "async_launched") return { output: "It works in the background." };
 
       return content === undefined
         ? null
-        : Abbreviate.transcriptOf(
+        : Abbreviate.keptOf(
             content
               .flatMap((block) => Option.toArray(decodeBlock(block)))
               .flatMap(({ text }) => (text === undefined ? [] : [text]))
@@ -439,7 +440,7 @@ const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArra
   return [
     AgentEvent.cases.ToolResult.make({
       callId,
-      output: resultTextOf(
+      ...keptResultOf(
         info?.error?.message ?? AgyHook.outputOf(step.tool_name, stringOf(info?.output)),
       ),
       isError: step.state === "ERROR",
@@ -588,7 +589,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
           events.push(
             AgentEvent.cases.ToolResult.make({
               callId: block.tool_use_id ?? "",
-              output: handBackOf(line.tool_use_result) ?? resultTextOf(block.content),
+              ...(handBackOf(line.tool_use_result) ?? keptResultOf(block.content)),
               isError: block.is_error ?? false,
             }),
           );
@@ -619,7 +620,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.ToolResult.make({
             callId: line.tool_id ?? "",
-            output: resultTextOf(line.output ?? line.error),
+            ...keptResultOf(line.output ?? line.error),
             isError: line.status === "error",
           }),
         );
@@ -795,7 +796,7 @@ interface CliSpec {
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
   readonly compacts: boolean;
   /** What makes the CLI compact a chat of this kind sooner than it would by itself. */
-  readonly compactsAt: (kind: SessionContext["kind"]) => Readonly<Record<string, string>>;
+  readonly compactsAt: (context: SessionContext) => Readonly<Record<string, string>>;
   /** Build the CLI command for one turn. */
   readonly command: (input: CommandInput) => ReadonlyArray<string>;
   /**
@@ -829,7 +830,8 @@ const END_TURN = JSON.stringify({
   hooks: {
     PostToolUse: [
       {
-        matcher: "mcp__project__(work_report|thread_start|thread_message)",
+        matcher:
+          "mcp__project__(work_report|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",
@@ -885,8 +887,13 @@ const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
   // The same size as in Mode A. A variable and not a flag: an older CLI ignores it.
-  compactsAt: (kind) =>
-    kind === "orchestrator" ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) } : {},
+  compactsAt: ({ fresh, kind }) =>
+    fresh === true
+      ? // `chat-turn` marks the recent turns for the cache with this TTL too.
+        { DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
+      : kind === "orchestrator"
+        ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) }
+        : {},
   joinsPieces: false,
   find: findTalk,
   command: ({ prompt, sessionId, at, ...rest }) => [
@@ -1078,7 +1085,7 @@ const cliAdapter =
                 : "";
 
             const grant = yield* host.grant;
-            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context.kind) };
+            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context) };
 
             const files = yield* fetchAttachments(host, input);
 
@@ -1097,7 +1104,7 @@ const cliAdapter =
             const texts = ShellText.make(`/var/farstep/text-${turnId.replaceAll(/[^\w.-]/g, "_")}`);
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
-              .command({ ...settings, prompt, sessionId, at })
+              .command({ ...settings, prompt: withoutParts(prompt), sessionId, at })
               .map(texts.word)
               .join(" ")}`;
 

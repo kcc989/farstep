@@ -128,10 +128,13 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
   const items: Array<ChatItem> = [];
   const inputs = new Map<string, string>();
 
+  /** Where the items of the present turn start. A thread hangs under a reply of its own turn only. */
+  let turnFrom = 0;
+
   const hang = (link: ThreadLink) => {
     const last = items.at(-1);
 
-    if (last !== undefined && (last.kind === "agent" || last.kind === "threads")) {
+    if (last?.kind === "threads" || (last?.kind === "agent" && items.length > turnFrom)) {
       if (last.threads.some((item) => item.threadId === link.threadId)) return;
 
       items[items.length - 1] = { ...last, threads: [...last.threads, link] };
@@ -187,8 +190,9 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
       Assistant: (item) => {
         const last = items.at(-1);
 
-        // Threads started before the reply hang under it, as the reply that names them.
-        const held = last?.kind === "threads" ? items.pop() : undefined;
+        // Threads started before the reply hang under it, as the reply that names them. A turn can
+        // also start one with no words: its row stays when the next turn speaks of something else.
+        const held = last?.kind === "threads" && items.length > turnFrom ? items.pop() : undefined;
 
         items.push({
           kind: "agent",
@@ -243,7 +247,9 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
               reactions: item.reactions ?? [],
             })
           : hang({ id: item.id, threadId: item.threadId, title: item.title }),
-      StateChanged: () => undefined,
+      StateChanged: (item) => {
+        if (item.state === "Working") turnFrom = items.length;
+      },
       Artifact: (item) => items.push({ kind: "artifact", id: item.id, entry: item }),
       Notice: (item) => {
         const last = items.at(-1);

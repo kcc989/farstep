@@ -1,6 +1,6 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
-import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
+import { checksWord, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
 import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
@@ -174,6 +174,7 @@ import {
   GetProject,
   GetThreadShare,
   LandThread,
+  QueueMerge,
   GetChangeDiff,
   SetAutoFix,
   ListCustomizations,
@@ -313,7 +314,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** The reader comes near the oldest row on the page, or needs them all to search. */
   NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
-  MergedFromReview: {},
+  MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
   PickedEffort: { effort: Schema.NullOr(Effort) },
@@ -2615,7 +2616,8 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
+/** `reviewing`: a review of one of its changes runs. */
+const mergeButton = (h: H, summary: ThreadSummary, reviewing: boolean, place: "rail" | "chip") =>
   MergeButton(h, {
     // The button is on the page more than once, and a key is used once.
     key: `merge-${summary.id}-${place}`,
@@ -2624,6 +2626,7 @@ const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
       threadId: summary.id,
       state: summary.state,
       ...mergeWords(changesOf(summary)),
+      reviewing,
       chip: place === "chip",
     },
   });
@@ -2802,6 +2805,7 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
+  reviewing: boolean,
   at: CardPlace,
 ) => {
   const changes = changesOf(summary);
@@ -2834,7 +2838,7 @@ const changeCard = (
         : null,
       changeStats(h, change),
       h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary, "rail") : null,
+        alone && open ? mergeButton(h, summary, reviewing, "rail") : null,
         at.reviewer === null
           ? h.button
               .class("button")
@@ -2918,10 +2922,11 @@ const changeCards = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  reviewing: boolean,
   at: CardPlace,
 ) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, at));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks, reviewing, at));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2932,7 +2937,7 @@ const changeCards = (
       .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary, "rail")),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, reviewing, "rail")),
       ),
   ];
 };
@@ -3033,7 +3038,7 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, at),
+        changeCards(h, summary, checks, isInReview(summary, reviews, now), at),
         earlier.length === 0
           ? null
           : h.h2
@@ -4487,13 +4492,16 @@ const subjectId = ({
 }) => subjectOf(props.threadId, queries)?.id ?? props.threadId;
 
 /** Send a message. When that fails, its text and files go back in the composer. */
-const land = (threadId: ThreadId) =>
-  LandThread.make({ threadId }).pipe(
-    Command.match({
-      onSuccess: () => ThreadPageMessage.FinishedAction(),
-      onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
-    }),
-  );
+const land = (threadId: ThreadId, now: boolean) => {
+  const ended = {
+    onSuccess: () => ThreadPageMessage.FinishedAction(),
+    onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
+  };
+
+  return now
+    ? LandThread.make({ threadId }).pipe(Command.match(ended))
+    : QueueMerge.make({ threadId, on: true, afterReviews: true }).pipe(Command.match(ended));
+};
 
 const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
@@ -5285,7 +5293,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
-    MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
+    MergedFromReview: ($, { now }) => $.evolve({ review: false }).run(land($.props.threadId, now)),
     ToggledAutoFix: ($, { threadId, on }) =>
       $.run(
         SetAutoFix.make({ threadId, on }).pipe(
@@ -5938,7 +5946,14 @@ export const ThreadPageNoDeps = Html.component({
                                         ),
                                       ),
                                   changeChips(h, summary, storedChecks),
-                                  hasOpenChange(summary) ? mergeButton(h, summary, "chip") : null,
+                                  hasOpenChange(summary)
+                                    ? mergeButton(
+                                        h,
+                                        summary,
+                                        isInReview(summary, reviews, Date.now()),
+                                        "chip",
+                                      )
+                                    : null,
                                   hasOpenChange(summary)
                                     ? ReviewChips(h, {
                                         key: `reviews-${summary.id}`,
@@ -6252,14 +6267,18 @@ export const ThreadPageNoDeps = Html.component({
                             summary !== null &&
                             summary.state === "ReadyForReview" &&
                             hasOpenChange(summary)
-                              ? mergeWords(changesOf(summary))
+                              ? {
+                                  ...mergeWords(changesOf(summary)),
+                                  reviewing: isInReview(summary, reviews, Date.now()),
+                                }
                               : null,
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedPanes(),
-                          Merged: () => ThreadPageMessage.MergedFromReview(),
+                          Merged: ({ now: atOnce }) =>
+                            ThreadPageMessage.MergedFromReview({ now: atOnce }),
                           Picked: (change) => ThreadPageMessage.OpenedReview(change),
                           OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
@@ -6407,6 +6426,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListChecks.layer,
     ListPullRequestChecks.layer,
     GetMerges.layer,
+    QueueMerge.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

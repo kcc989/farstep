@@ -18882,6 +18882,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "canWait": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -19657,6 +19660,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "canWait": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -20455,6 +20461,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "canWait": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -20520,6 +20529,20 @@
             "type": "boolean"
           },
           "required": true
+        },
+        {
+          "name": "afterReviews",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -21185,6 +21208,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "canWait": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -21205,6 +21231,16 @@
           },
           "on": {
             "type": "boolean"
+          },
+          "afterReviews": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -21907,6 +21943,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "canWait": {
+              "type": "boolean"
             }
           },
           "required": [

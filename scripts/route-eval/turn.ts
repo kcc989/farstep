@@ -17,10 +17,13 @@ export interface Reply {
 }
 
 /**
- * How a harness ends a turn after a call. Pi (`every`) does it when each call of the step asks
- * for it. For Claude Code (`any`) one is enough: its hook runs after each call (bin/end-turn).
+ * How a harness ends a turn after a call that asks for it. Pi (`every`) does it when no call of
+ * the step failed. Claude Code (`any`) always does: its hook runs after each call (bin/end-turn).
  */
 export type Ending = "every" | "any";
+
+const ends = ({ args, isError, name }: Call) =>
+  !isError && endsTurn({ server: PROJECT_SERVER, tool: name, last: args["last"] === true });
 
 /**
  * One turn over the eval's tools. `take` answers a step and says whether Farstep ends the turn
@@ -45,18 +48,9 @@ export const turnOf = (caller: Caller, ending: Ending) => {
         calls.push(call);
       }
 
-      const ends = ({ args, isError, name }: Call) =>
-        !isError &&
-        endsTurn({
-          server: PROJECT_SERVER,
-          tool: name,
-          last: args["last"] === true,
-          spoke: step.text.trim() !== "",
-          asks: args["question"] === true,
-        });
-
       const ended =
-        answered.length === 0 || (ending === "every" ? answered.every(ends) : answered.some(ends));
+        answered.length === 0 ||
+        (answered.some(ends) && (ending === "any" || !answered.some(({ isError }) => isError)));
 
       return { answered, ended };
     },
