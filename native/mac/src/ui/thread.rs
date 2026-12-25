@@ -11,7 +11,7 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
-    shared_files, tool_button, user_message, waiting_messages,
+    scrolling_field, shared_files, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -527,8 +527,6 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
     let input = text_input(text, sans(tokens::TYPE_PROSE, 24.025, 400.0))
         .key(s.at("turn-edit"))
         .label("Edit message")
-        .w_full()
-        .max_h(320.0)
         .px(4.0)
         .color(p.ink.c())
         .on_edit(move |s: &mut State| s.side(right).edit_text())
@@ -558,7 +556,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(tokens::RADIUS_COMPOSER).fill(p.raised.c()),
         p.control,
     )
-    .child(input)
+    .child(scrolling_field(s.at("turn-edit-scroll"), 320.0, input).w_full())
     .children(files)
     .child(foot)
 }
