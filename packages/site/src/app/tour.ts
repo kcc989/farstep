@@ -29,7 +29,7 @@ export const steps = [
   },
   {
     title: "Get a page, not only an answer",
-    why: "Agents make trackers, reports and prototypes. This page is now a tab in the project.",
+    why: "Agents make trackers and prototypes, and plans that you can edit. This page is now a tab.",
     still: "board",
   },
   {
@@ -41,6 +41,11 @@ export const steps = [
     title: "It learns how you work",
     why: "Correct the same thing twice, and an agent can suggest a rule. It waits for your yes.",
     still: "learned",
+  },
+  {
+    title: "Another agent tries the change",
+    why: "The Verifier starts your app and uses it like a person. What fails goes back to be fixed.",
+    still: "proof",
   },
   {
     title: "Merge when you are happy",
@@ -79,6 +84,9 @@ export type BeatName =
   | "revised"
   | "learned"
   | "applied"
+  | "testing"
+  | "verified"
+  | "proof"
   | "merged"
   | "home"
   | "end";
@@ -99,6 +107,8 @@ export interface Beat {
   readonly menu?: boolean;
   /** The side panel shows the page that the agent made. */
   readonly page?: boolean;
+  /** The verifier's line on the change's card is open. */
+  readonly proof?: boolean;
 }
 
 const send = "[data-tour-send]";
@@ -186,16 +196,20 @@ export const beats: ReadonlyArray<Beat> = [
     ms: 3800,
     press: '.agent-edit [data-set="rule-applied"]',
   },
+  { name: "applied", step: 7, view: "search", ms: 1400 },
+  { name: "testing", step: 8, view: "search", ms: 2200 },
+  { name: "verified", step: 8, view: "search", ms: 1800, press: "[data-proof] > summary" },
   {
-    name: "applied",
-    step: 7,
+    name: "proof",
+    step: 8,
     view: "search",
-    ms: 2200,
+    ms: 3800,
+    proof: true,
     press: '.pr-card [data-set="merged"]',
   },
-  { name: "merged", step: 8, view: "search", ms: 2800, press: back },
-  { name: "home", step: 8, view: "storefront", ms: 4200, page: true },
-  { name: "end", step: 9, view: "storefront", ms: 1000 },
+  { name: "merged", step: 9, view: "search", ms: 2800, press: back },
+  { name: "home", step: 9, view: "storefront", ms: 4200, page: true },
+  { name: "end", step: 10, view: "storefront", ms: 1000 },
 ];
 
 /** From which moment, and until which, a part of the page shows during the walkthrough. */
@@ -216,6 +230,8 @@ const spans: ReadonlyArray<{ flag: string; from: BeatName; until?: BeatName }> =
   { flag: "revised", from: "revised" },
   { flag: "learned", from: "learned" },
   { flag: "rule-applied", from: "applied" },
+  { flag: "testing", from: "testing", until: "verified" },
+  { flag: "verified", from: "verified" },
   { flag: "merged", from: "merged" },
 ];
 
@@ -229,6 +245,7 @@ export const settled = [
   "paged",
   "board",
   "ready",
+  "verified",
 ] as const;
 
 export const indexOf = (name: BeatName) => beats.findIndex((beat) => beat.name === name);

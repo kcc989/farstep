@@ -31,8 +31,8 @@ export const models = [
 export const topics = [
   { id: "cloudflare", title: "Run it on Cloudflare", note: "Containers, Workers and R2" },
   { id: "models", title: "Use any model", note: "Claude, ChatGPT, Gemini, OpenRouter" },
-  { id: "yours", title: "Make it yours", note: "Skills, tools, rules and machines" },
-  { id: "pages", title: "Get a page, not only an answer", note: "Reports, trackers, dashboards" },
+  { id: "yours", title: "Make it yours", note: "Say it in the chat, bring your skills" },
+  { id: "pages", title: "Get a page, not only an answer", note: "Trackers, dashboards, plans" },
 ] as const;
 
 export const questions = [
@@ -65,6 +65,15 @@ export const diff = [
       ["add", 22, 'input.on("input", debounce(search, 150));'],
     ],
   },
+] as const;
+
+/** What the verifier did with the change in "Make search faster". */
+export const scenarios = [
+  "Find a product by its name",
+  "Type fast: the page asks one time",
+  "Search for a product that is not there",
+  "Clear the field: all products come back",
+  "Open a product and go back to the results",
 ] as const;
 
 export const efforts = ["Default", "Low", "Medium", "High", "Extra high", "Max"] as const;
