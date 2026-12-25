@@ -297,18 +297,25 @@ const BUSY_LOAD = 0.1;
 const USE = [
   "cut -d' ' -f1 /proc/loadavg",
   `{ [ -f ${SAVED_FILE} ] && [ -z "$(find /workspace /var/farstep/turn-* -newer ${SAVED_FILE} -print -quit 2>/dev/null)" ]; } && echo saved || echo changed`,
+  // `chat-turn` keeps the count while Claude Code runs something in the background.
+  `{ [ -s /var/farstep/chat/background ] && kill -0 "$(cat /var/farstep/chat/pid)"; } 2>/dev/null && echo waits || echo rests`,
 ].join("; ");
 
 /** Read the output of `USE`. What cannot be read counts as changed files, and as no work. */
 export const readUse = (output: string) => {
-  const [load = "", files = ""] = output.trim().split("\n");
+  const [load = "", files = "", agent = ""] = output.trim().split("\n");
 
-  return { busy: Number(load) >= BUSY_LOAD, saved: files === "saved" };
+  return {
+    busy: Number(load) >= BUSY_LOAD,
+    saved: files === "saved",
+    /** The agent goes on when something that it left in the background ends. */
+    waits: agent === "waits",
+  };
 };
 
 /**
- * Whether a workspace that no turn uses is still at work, and whether its last save has all its
- * files. The load is of the last minute: that of five minutes would still count the turn.
+ * Whether a workspace that no turn uses is still at work, whether its agent waits for something in
+ * the background, and whether its last save has all its files. The load is of the last minute: that of five minutes would still count the turn.
  */
 export const use = (box: ContainerClient) =>
   Effect.map(run(box, ["sh", "-c", USE]), (out) => readUse(out.stdout));

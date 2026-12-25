@@ -114,6 +114,7 @@ import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as AgyHook from "./lib/AgyHook.ts";
+import * as BackgroundWork from "./lib/BackgroundWork.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as Asks from "./lib/Asks.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
@@ -629,6 +630,12 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 
 /** A command that the agent left running keeps an unused workspace up for this long at most. */
 const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * The same for one that uses no processor, such as a wait for a build elsewhere. It is shorter,
+ * because a server that the agent forgot looks the same.
+ */
+const WAITS_MAX_MS = 30 * 60 * 1000;
 
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
@@ -3643,9 +3650,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           active = session;
 
           const compacting = compactCommand(turn.text) !== null;
+          // The agent does this work already, so it gets no message with the news.
+          const follow = BackgroundWork.isWork(turn.requestId);
 
           // A command must open the message, so its turn leaves the news for the next one.
-          const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
+          const tells = keepsPrompt(provider) && !turn.text.startsWith("/") && !follow;
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
           const fresh = startsFresh(current, provider, turn.text);
           const heard = tells ? (yield* toldAt(promptKey))?.now : undefined;
@@ -3658,6 +3667,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
             newContext: fresh,
+            follow,
           };
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
@@ -3840,13 +3850,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted && !waitsForThread) yield* showFault(Fault.NO_REPLY);
+          if (silent && !reacted && !waitsForThread && !follow) yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
-          if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
+          // The same for work that the turn of a message has in it.
+          if (compacting || (silent && (reacted || follow) && !worked && turn.attempt === 0)) {
             return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
@@ -3862,6 +3873,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           const done = (yield* meta).turn ?? turn;
+
+          // A server of its own that ended says nothing about work that the agent reported as done.
+          if (
+            follow &&
+            current.summary.kind === "worker" &&
+            !failed &&
+            (done.joined ?? []).length === 0 &&
+            current.summary.report?.outcome === "done" &&
+            (yield* reportedIn(done)) === null
+          ) {
+            const { changes, problems } = yield* ship(current, null, null);
+
+            yield* Effect.forEach(problems, noted, { discard: true });
+
+            return yield* settleBack(current.summary.report, changesOf(yield* setChanges(changes)));
+          }
 
           // The owner has the answer in the project chat. The report and state from before stand.
           if (
@@ -3981,12 +4008,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its end starts the idle time again; this is for a turn that ends in no usual way.
           if (needsBox(current)) return yield* touch;
 
-          const { busy, saved } = yield* Box.use(box);
+          const { busy, saved, waits } = yield* Box.use(box);
 
           // So soon after the turn, the load still counts the reviewer's own tests.
-          const works = busy && current.summary.kind !== "reviewer";
+          const works = (busy || waits) && current.summary.kind !== "reviewer";
 
-          if (works && Date.now() - since < BUSY_MAX_MS) {
+          if (works && Date.now() - since < (busy ? BUSY_MAX_MS : WAITS_MAX_MS)) {
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
@@ -4068,8 +4095,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             failures: 0,
           };
 
-          // `/compact` and `!` leave the carry for the next real message.
-          if (compactCommand(next.text) !== null || shellIn(current, next) !== null) {
+          // `/compact`, `!` and work that goes on already leave the carry for the next real message.
+          if (
+            compactCommand(next.text) !== null ||
+            shellIn(current, next) !== null ||
+            BackgroundWork.isWork(next.requestId)
+          ) {
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -4565,6 +4596,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         requestId: string,
         text: string,
         shown: EntryDraft | null,
+        first = false,
       ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -4579,7 +4611,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, source, text }] });
+          const item = { requestId, source, text };
+
+          yield* saveMeta({
+            ...current,
+            queue: first ? [item, ...current.queue] : [...current.queue, item],
+          });
           yield* kick;
         });
 
@@ -6208,6 +6245,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** The owner answered a tool approval. */
         answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
           approvals.answer(approvalId, decision, reason),
+
+        /** The CLI works by itself (lib/BackgroundWork.ts). False: that conversation is over. */
+        followWork: (work: BackgroundWork.Work) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const goesOn =
+              current.summary.state !== "Resolved" &&
+              current.sessionId === work.session &&
+              current.copies !== true &&
+              choice !== null &&
+              current.sessionKey !== null &&
+              sameTalk(
+                "claude-subscription",
+                current.sessionKey,
+                sessionKeyOf(choice, current.generation ?? 0),
+              );
+
+            // Ahead of a message that waits: that one can join it.
+            if (goesOn)
+              yield* enqueue("tool-result", work.id, BackgroundWork.textOf(work), null, true);
+
+            return goesOn;
+          }),
 
         /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
