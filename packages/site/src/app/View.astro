@@ -18,6 +18,9 @@ const { id, title, project, kind } = Astro.props;
 const home = project === "Storefront" ? "storefront" : "overview";
 const hue = project === "Storefront" ? "hue-teal" : "hue-green";
 
+/** A thread with a change has tabs, and some of them stand in the place of its chat. */
+const parts = Astro.slots.has("tabs");
+
 const tabs = [
   { id: "threads", name: "Threads", icon: "threads" },
   { id: "issues", name: "Issues", icon: "report" },
@@ -74,6 +77,7 @@ const tabs = [
         </span>
       )}
     </div>
+    <slot name="leaf" />
     {kind === "project" && (
       <>
         <Tip
@@ -175,11 +179,25 @@ const tabs = [
           tip="Share a read-only link, or export the conversation."
         />
         <Tip icon="more" label="More actions" tip="Rename, export or delete." />
+        {parts &&
+          (["hide", "show"] as const).map((action) => (
+            <button
+              class={`icon-button details-${action}`}
+              type="button"
+              aria-label={action === "hide" ? "Hide details" : "Show details"}
+              title={action === "hide" ? "Hide details" : "Show details"}
+              data-details={action}
+            >
+              <Icon name="panelRight" size={17} />
+            </button>
+          ))}
       </>
     )}
   </header>
+  <slot name="tabs" />
   <div class="thread-body">
-    <div class="thread-main">
+    <slot name="parts" />
+    <div class="thread-main" data-unless={parts ? "pulls verifier" : undefined}>
       <div class="thread-scroll">
         <div class:list={["transcript", kind !== "thread" && "transcript-chat"]}>
           <slot />

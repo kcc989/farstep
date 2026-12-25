@@ -253,7 +253,7 @@ import { steps } from "./tour";
       if (before < beat.ms - 1500 && elapsed >= beat.ms - 1500)
         // The message box covers the end of a narrow page, so "nearest" is not enough.
         seen(beat.press)
-          ?.closest(".transcript *, .rail *, .review *")
+          ?.closest(".transcript *, .thread-pulls *, .review *")
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
 
       if (!moved && elapsed >= beat.ms - 1050) {

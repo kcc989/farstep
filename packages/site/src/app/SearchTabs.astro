@@ -1,0 +1,36 @@
+---
+import Icon from "./Icon.astro";
+import Working from "./Working.astro";
+
+/** The tabs of the sample thread "Make search faster". Each one opens a part of the thread. */
+---
+
+<nav class="thread-tabs" aria-label="Parts of this thread">
+  <button class="rail-tab rail-tab-on" type="button" aria-current="page" data-part="chat">
+    <Icon name="chat" size={15} />
+    <span class="rail-tab-name">Chat</span>
+  </button>
+  <button class="rail-tab" type="button" aria-current="false" data-part="pulls">
+    <Icon name="pullRequest" size={15} />
+    <span class="rail-tab-name">Pull request</span>
+  </button>
+  <button class="rail-tab" type="button" aria-current="false" data-part="review">
+    <Icon name="codeBlock" size={15} />
+    <span class="rail-tab-name">Changes</span>
+  </button>
+  <button
+    class="rail-tab"
+    type="button"
+    aria-current="false"
+    data-part="verifier"
+    data-if="testing verified"
+  >
+    <span class="thread-tab-mark" data-if="testing" hidden>
+      <Working />
+    </span>
+    <span class="thread-tab-mark" data-if="verified">
+      <Icon name="ready" size={15} />
+    </span>
+    <span class="rail-tab-name">Verifier</span>
+  </button>
+</nav>
