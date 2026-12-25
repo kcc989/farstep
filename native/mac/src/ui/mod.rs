@@ -216,7 +216,8 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         })
         .child(sheet);
     // Files dropped anywhere on a chat go to its message box, which says so (`drop_hint`).
-    if s.data.denied || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
+    let takes = !s.data.denied && !crate::reviews::read_only(s);
+    if !takes || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
         return side;
     }
     side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {

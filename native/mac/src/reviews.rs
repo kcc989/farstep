@@ -9,7 +9,7 @@ use crate::generated::contract::{
     ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
     ReviewAgentKind, ReviewComment, ReviewState, RunNotes, SaveReviewAgent, SaveReviewAgentPayload, SaveRunNotes,
     SaveRunNotesPayload, SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload,
-    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadState, ThreadSummary,
+    SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -239,6 +239,35 @@ pub fn running_text(review: &Review) -> String {
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()
+}
+
+/// Whether a person can write in this thread (`takesMessages`): a reviewer works alone.
+pub fn takes_messages(thread: &ThreadSummary) -> bool {
+    thread.kind != ThreadKind::Reviewer
+}
+
+/// Whether the thread on show takes no messages.
+pub fn read_only(s: &State) -> bool {
+    s.data.thread.as_ref().is_some_and(|thread| !takes_messages(thread))
+}
+
+/// The review that the reviewer's thread on show works on, and if it can run again now.
+pub fn of_reviewer(s: &State) -> Option<(&Review, bool)> {
+    let own = s.data.thread.as_ref()?;
+    let review = s.data.reviews.iter().find(|review| review.reviewer_id == own.id)?;
+    let open = s.data.threads.iter().any(|thread| thread.id == review.thread_id && crate::changes::has_open(thread));
+    let on = s.data.review_agents.iter().any(|agent| agent.id == review.agent_id && agent.enabled);
+    let again = open && on && own.state != ThreadState::Working && !is_running(review, s.now);
+    Some((review, again))
+}
+
+/// Runs the review of the reviewer's thread on show again, on the newest commit.
+pub fn run_again(s: &mut State) {
+    let Some((review, _)) = of_reviewer(s) else { return };
+    let payload = StartReviewPayload { thread_id: review.thread_id.clone(), agent_id: Some(review.agent_id.clone()) };
+    change(s, move |client, _| {
+        client.call::<StartReview>(&payload).map(drop).map_err(|e| error_text(e, "It did not start. Try again."))
+    });
 }
 
 /// The reviews of all changes of a project, when the Threads panel could call one of them ready.
