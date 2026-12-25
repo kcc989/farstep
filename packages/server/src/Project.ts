@@ -1906,7 +1906,7 @@ This project is shared, so it has no general memory: use only the project scope,
               attachments: [...shots],
             }),
           ),
-        taskOf: (id) => threads.getByName(id).firstUserText(),
+        askedOf: (id) => threads.getByName(id).requests(),
         filesOf,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(

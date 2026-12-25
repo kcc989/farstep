@@ -73,9 +73,14 @@ The thread shows its task as a card with one line, which opens to the whole text
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
 in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
 
-It gets the diff, the commits, the task and the author's last report in
-`/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
-can hold text that tries to steer the reviewer. So:
+It gets the task in its message, the diff in `/workspace/farstep-review`, and a checkout of the exact
+commit. The task is the thread's first message and all that people asked for after it, in their own
+words (`laterRequests`). Messages that agents and events sent are left out, and a long thread keeps
+the newest requests. Each round has the task as it is then. The reviewer does not get the author's report or the commit messages, because the author's own view
+would steer what it looks for. Only while findings are open does a later round have the author's last
+report, which can say why a finding is wrong. The verifier's first run has no report either.
+
+The code is not trusted: it can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every

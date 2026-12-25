@@ -293,6 +293,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
     const request = ReviewAgents.runRequest(stored, {
       dir: item.app,
       task: item.task,
+      later: null,
       title: item.task.slice(0, 60),
       answer: null,
       previous: null,
