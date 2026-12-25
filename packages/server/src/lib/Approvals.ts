@@ -81,10 +81,8 @@ export type Verdict = { readonly ok: true } | { readonly ok: false; readonly mes
 
 export type Decision = "once" | "always" | "deny";
 
-/** How much of a call's input is kept for the question. A plan is read as a whole. */
-const INPUT_LIMIT = 4000;
-
-const PLAN_LIMIT = 40_000;
+/** How much of a call's input is kept for the question: the person reads what they say yes to. */
+const INPUT_LIMIT = 40_000;
 
 /** Questions of one chat that may wait for the owner before `approve` adds no more. */
 const OPEN_LIMIT = 5;
@@ -250,15 +248,15 @@ const noted = (list: ReadonlyArray<Answered> | undefined, tool: string, input: s
 
 /** What one yes allows: this exact call. A long input goes in as its hash, not cut short. */
 const grantFor = (tool: string, input: string) =>
-  input.length <= PLAN_LIMIT
+  input.length <= INPUT_LIMIT
     ? Effect.succeed(`${tool}|${input}`)
     : sha256Hex(input).pipe(Effect.map((hash) => `${tool}|sha256:${hash}`));
 
 /** The part of an input that the owner sees, which says so when there is more. */
-const shownOf = (input: string, limit: number) =>
-  input.length <= limit
+const shownOf = (input: string) =>
+  input.length <= INPUT_LIMIT
     ? input
-    : `${input.slice(0, limit)}\n… ${input.length - limit} more characters are not shown.`;
+    : `${input.slice(0, INPUT_LIMIT)}\n… ${input.length - INPUT_LIMIT} more characters are not shown.`;
 
 /** What one yes to the page of an MCP App allows. Not good for a call of the agent. */
 const appGrant = (app: string, name: string, input: string) =>
@@ -286,7 +284,6 @@ export const make = (deps: Deps) => {
   const ask = (
     tool: string,
     input: string,
-    limit: number,
     grant: string,
     app: string | null = null,
     reason: string | null = null,
@@ -295,13 +292,13 @@ export const make = (deps: Deps) => {
   ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
-      const shown = shownOf(input, limit);
+      const shown = shownOf(input);
 
       const whole =
         about ??
         ApprovalCards.cardOf({ tool, input, stopped: reason !== null, page: app !== null });
 
-      const card = { ...whole, code: whole.code === null ? null : shownOf(whole.code, limit) };
+      const card = { ...whole, code: whole.code === null ? null : shownOf(whole.code) };
 
       const asked = { approvalId, tool, input: shown, grant, app, card };
       const pending = merge === undefined ? asked : { ...asked, merge };
@@ -345,7 +342,7 @@ export const make = (deps: Deps) => {
         waiting.add(program);
       }
 
-      yield* ask(tool, input, INPUT_LIMIT, grant, null, reason);
+      yield* ask(tool, input, grant, null, reason);
 
       return refuse(`${why} The owner has been asked and can allow it. ${AFTER_STOP}`);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
@@ -366,7 +363,14 @@ export const make = (deps: Deps) => {
       const { alike = [], denied = [] } = yield* deps.grants;
       const opinion = yield* deps.judge(tool, input, { allowed: alike, denied });
 
-      if (opinion.kind === "run") return ALLOW;
+      if (opinion.kind === "run") {
+        // The owner may still have the question about an earlier try of this call.
+        const grant = yield* grantFor(tool, input).pipe(Effect.orDie);
+
+        yield* withdraw((item) => item.grant === grant);
+
+        return ALLOW;
+      }
 
       if (opinion.kind === "long") return refuse(TOO_LONG);
 
@@ -434,7 +438,7 @@ export const make = (deps: Deps) => {
         waiting.add(program);
       }
 
-      return yield* ask(tool, input, INPUT_LIMIT, single);
+      return yield* ask(tool, input, single);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /**
@@ -455,7 +459,7 @@ export const make = (deps: Deps) => {
 
       if (off !== null) return refuse(off);
 
-      if (input.length > PLAN_LIMIT) return refuse("This is too long for the owner to review.");
+      if (input.length > INPUT_LIMIT) return refuse("This is too long for the owner to review.");
 
       const grants = yield* deps.grants;
       const single = yield* grantFor(tool, input);
@@ -480,7 +484,7 @@ export const make = (deps: Deps) => {
           "The owner has several open questions from this chat. End your turn and wait.",
         );
 
-      return yield* ask(tool, input, PLAN_LIMIT, single, null, null, about, merge);
+      return yield* ask(tool, input, single, null, null, about, merge);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /** File the question about a call of a page: one at a time for each App. */
@@ -492,7 +496,7 @@ export const make = (deps: Deps) => {
       const asked = yield* deps.kv.list(PendingApproval, "appr:");
 
       if (!asked.some(([, item]) => item.app === app))
-        yield* ask(name, input, INPUT_LIMIT, yield* appGrant(app, name, input), app, reason);
+        yield* ask(name, input, yield* appGrant(app, name, input), app, reason);
 
       return refuse(
         `${name} needs the owner's approval. The question is in the chat: try again after they allow it.`,
@@ -647,6 +651,33 @@ export const make = (deps: Deps) => {
       }
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
+  /** The open questions about calls that the agent can go on without. */
+  const leftOver = waits.pipe(
+    Effect.map((items) => items.filter(({ tool }) => !ALWAYS_ASKED.includes(tool))),
+    Effect.orDie,
+  );
+
+  /** Take back questions about calls that the agent does not need any more. Nothing runs by it. */
+  const withdraw = (which: (item: typeof PendingApproval.Type) => boolean) =>
+    Effect.gen(function* () {
+      const over = (yield* leftOver).filter(which);
+
+      for (const { approvalId } of over) {
+        yield* deps.kv.remove(key(approvalId));
+        yield* deps.append(
+          Entry.cases.ApprovalDone.make({
+            id: "",
+            at: 0,
+            approvalId,
+            decision: "deny",
+            withdrawn: true,
+          }),
+        );
+      }
+
+      return over.length;
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
   /** The change that a card asks to merge, or null for a card about something else. */
   const mergeAsked = (approvalId: string) =>
     deps.kv.get(PendingApproval, key(approvalId)).pipe(
@@ -684,7 +715,7 @@ export const make = (deps: Deps) => {
   /** The questions that the agent waits for. */
   const open = waits.pipe(Effect.orDie);
 
-  return { gate, gateApp, approve, answer, saidYes, mergeAsked, merging, open };
+  return { gate, gateApp, approve, answer, saidYes, mergeAsked, merging, leftOver, withdraw, open };
 };
 
 /** The person reads the card and the agent's last words one after the other. */
@@ -692,7 +723,11 @@ const NOT_TWICE =
   "Do not say again what is on the card, or that you are waiting: write only what they must know and the card cannot tell, in one or two lines.";
 
 /** What an agent does after auto mode stopped a call. */
-const AFTER_STOP = `Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn: the owner's answer arrives as a message. ${NOT_TWICE}`;
+const AFTER_STOP = `Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn: the owner's answer arrives as a message. If the work needs the call, report it as blocked: a report that it is done takes the question back. ${NOT_TWICE}`;
+
+/** The agent reports its work as done while the owner still has questions about its calls. */
+export const stillAsks = (questions: ReadonlyArray<string>) =>
+  `The report is saved, but the owner still has your question${questions.length === 1 ? "" : "s"} about ${questions.length === 1 ? "a call that was" : "calls that were"} not run: ${questions.map((text) => `"${text}"`).join(", ")}. If you still need a yes to go on, call work_report again with the outcome "blocked". If you do not, report the same once more: that takes ${questions.length === 1 ? "the question" : "the questions"} back.`;
 
 /** Auto mode could not read a call. The agent can make it shorter, and the owner cannot. */
 const TOO_LONG =

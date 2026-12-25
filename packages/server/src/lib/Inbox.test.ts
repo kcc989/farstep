@@ -4,6 +4,7 @@ import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
+import * as Fault from "./Fault.ts";
 import * as Inbox from "./Inbox.ts";
 
 const thread = (id: string, state: string, more: Partial<typeof ThreadSummary.Encoded> = {}) =>
@@ -128,8 +129,35 @@ it("says that a blocked agent waits for an answer, but not when something else s
     items([source("a", [thread("1", "WaitingOnYou", { report, waitingReason })])])[0];
 
   expect(found(report.summary)?.opens).toBe("Reply in the thread");
-  expect(found("The usage limit is reached.")).toMatchObject({ opens: "Open the thread" });
-  expect(found("The usage limit is reached.")?.asks).toBeUndefined();
+  expect(found("The merge was refused.")?.asks).toContain("Tell the agent what to do next.");
+});
+
+const stopped = (more: Partial<typeof ThreadSummary.Encoded>) =>
+  items([source("a", [thread("1", "WaitingOnYou", more)])])[0];
+
+it("says what the person can do about each thread that stopped", () => {
+  const error = stopped({ waitingReason: "The agent stopped on an error.", retry: true });
+
+  expect(error).toMatchObject({ retry: true, opens: "Reply in the thread" });
+  expect(error?.asks).toContain("Try again");
+
+  // The same turn would fail again.
+  const limit = stopped({ waitingReason: Fault.textOf(Fault.limited("limit", null, false)) });
+
+  expect(limit).toMatchObject({ opens: "Choose another model" });
+  expect(limit?.retry).toBeUndefined();
+});
+
+it("has a change when its checks end, or when they take too long", () => {
+  const pending = thread("1", "ReadyForReview", {
+    updatedAt: 1,
+    changes: [{ ...change, checks: { sha: "abc", state: "pending", at: 1 } }],
+  });
+
+  const at = (now: number) => Inbox.itemsOf([source("a", [pending])], NAMES, [], now);
+
+  expect(at(60_000)).toEqual([]);
+  expect(at(2 * 60 * 60_000)[0]?.asks).toContain("more than an hour");
 });
 
 it("does not count what is put away, until it changes or the day is over", () => {

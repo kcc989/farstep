@@ -7,10 +7,10 @@ use super::look::project_icon;
 use super::parts::{button, icon, icon_button, label};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
-use crate::beside::{go, open_changes, open_thread};
+use crate::beside::{go, on_side, open_changes, open_thread};
 use crate::generated::contract::{
-    AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxGroup, InboxItem, InboxKind,
-    Project, ThreadAsk, ThreadAskKind,
+    AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxChangeTone, InboxGroup, InboxItem,
+    InboxKind, Project, ThreadAsk, ThreadAskKind,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -22,11 +22,16 @@ use crate::theme::{mono, sans};
 /// The narrowest list that has the answers beside the question.
 const WIDE: f32 = 560.0;
 
-/// How the list is drawn: `room` for a thread beside it, no more than `WIDE`, and that thread.
+/// The same for two answers.
+const WIDE_FOR_TWO: f32 = 720.0;
+
+/// How the list is drawn: `room` for a thread beside it, no more than `WIDE` or `WIDE_FOR_TWO`, and
+/// that thread.
 #[derive(Clone, Copy)]
 struct Shown<'a> {
     room: bool,
     narrow: bool,
+    tight: bool,
     open: Option<&'a str>,
 }
 
@@ -40,21 +45,25 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem, room: bool) {
         (InboxKind::Signin, _, Some(url)) => {
             let _ = tx.open_url_redacted(url);
         }
-        (_, Some(thread_id), _) => open_thread(s, room, item.project_id.clone(), thread_id.clone()),
+        (_, Some(thread_id), _) => {
+            open_thread(s, room, item.project_id.clone(), thread_id.clone());
+            on_side(s, room, |s| {
+                // It can be open already, farther up or with its diff: what waits is at its end.
+                crate::review::close(s);
+                tx.scroll_to_bottom(s.at("thread-scroll"));
+                if item.kind != InboxKind::Ask {
+                    tx.focus(s.at("composer"), false);
+                }
+            });
+        }
         _ => go(s, Route::Project(item.project_id.clone())),
     }
 }
 
-/// The button that opens an item. Its thread can be open beside the list already, so of a change
-/// the press shows the diff.
+/// The button that opens an item. An older server does not say what it opens.
 fn open_button(p: &Palette, item: &InboxItem, room: bool, words: &str) -> El {
-    let changes = item.change.is_some();
-    // An older server does not say what the button opens.
     let words = item.opens.as_deref().unwrap_or(words);
-    act(p, item, ("open", words, false), move |s, tx, item| match &item.thread_id {
-        Some(thread_id) if changes => open_changes(s, room, item.project_id.clone(), thread_id.clone()),
-        _ => open(s, tx, item, room),
-    })
+    act(p, item, ("open", words, false), move |s, tx, item| open(s, tx, item, room))
 }
 
 /// One button of an item. Its key is the item's with `name`.
@@ -76,10 +85,19 @@ fn is_whole(ask: &ThreadAsk) -> bool {
 }
 
 fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Vec<El> {
-    // A yes is only for what the person can read here.
+    let card = ask.card.as_ref();
+    let (deny, once) = card.map_or(("Deny", "Allow once"), |card| (card.deny.label.as_str(), card.once.label.as_str()));
+    let decide = |name: &str, text: &str, decision: EntryApprovalDoneDecision| {
+        act(p, item, (name, text, false), move |s, _, item| inbox::decide(s, item, decision))
+    };
+    let no = || decide("deny", deny, EntryApprovalDoneDecision::Deny);
+    // A yes is only for what the person can read here. A no is safe at once.
     if !is_whole(ask) {
-        let words = if ask.kind == ThreadAskKind::Approval { "See all of it" } else { "Answer in the thread" };
-        return vec![open_button(p, item, room, words)];
+        return if ask.kind == ThreadAskKind::Approval {
+            vec![no(), open_button(p, item, room, "See all of it")]
+        } else {
+            vec![open_button(p, item, room, "Answer in the thread")]
+        };
     }
     if ask.kind == ThreadAskKind::Question {
         let answer = |(index, text): (usize, &String)| {
@@ -89,12 +107,7 @@ fn ask_actions(p: &Palette, item: &InboxItem, ask: &ThreadAsk, room: bool) -> Ve
         };
         return ask.options.iter().enumerate().map(answer).collect();
     }
-    let card = ask.card.as_ref();
-    let (deny, once) = card.map_or(("Deny", "Allow once"), |card| (card.deny.label.as_str(), card.once.label.as_str()));
-    let decide = |name: &str, text: &str, decision: EntryApprovalDoneDecision| {
-        act(p, item, (name, text, false), move |s, _, item| inbox::decide(s, item, decision))
-    };
-    vec![decide("deny", deny, EntryApprovalDoneDecision::Deny), decide("once", once, EntryApprovalDoneDecision::Once)]
+    vec![no(), decide("once", once, EntryApprovalDoneDecision::Once)]
 }
 
 /// What the person can do here. All other items open.
@@ -105,12 +118,26 @@ fn actions(p: &Palette, item: &InboxItem, room: bool) -> Vec<El> {
         InboxKind::Signin => {
             vec![act(p, item, ("open", "Sign in", true), move |s, tx, item| open(s, tx, item, room))]
         }
-        InboxKind::Stopped => vec![opens("Open the thread")],
+        InboxKind::Stopped => {
+            let again = (item.retry == Some(true))
+                .then(|| act(p, item, ("retry", "Try again", false), |s, _, item| inbox::try_again(s, item)));
+            [opens("Reply in the thread")].into_iter().chain(again).collect()
+        }
         InboxKind::Change => {
             let ready = item.change.as_ref().is_some_and(|change| change.ready);
             let words = item.merges.as_deref().unwrap_or("Merge");
             let merge = ready.then(|| act(p, item, ("merge", words, false), |s, _, item| inbox::merge(s, item)));
-            [opens("See the changes")].into_iter().chain(merge).collect()
+            let see = item.opens.as_deref().unwrap_or("See the changes");
+            let see = act(p, item, ("open", see, false), move |s, tx, item| match &item.thread_id {
+                Some(thread_id) => open_changes(s, room, item.project_id.clone(), thread_id.clone()),
+                None => open(s, tx, item, room),
+            });
+            // Something is wrong with it, and the agent corrects it.
+            let wrong = item.change.as_ref().is_some_and(|change| change.tone == Some(InboxChangeTone::Danger));
+            let reply = wrong.then(|| {
+                act(p, item, ("reply", "Reply in the thread", false), move |s, tx, item| open(s, tx, item, room))
+            });
+            [see].into_iter().chain(reply).chain(merge).collect()
         }
         InboxKind::Reminder => {
             vec![
@@ -241,7 +268,7 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
     let project = s.data.projects.iter().find(|project| project.id == item.project_id);
     let opened = item.thread_id.is_some() && item.thread_id.as_deref() == shown.open;
     let actions = if item.later { Vec::new() } else { actions(p, item, shown.room) };
-    let under = shown.narrow || actions.len() > 2;
+    let under = shown.narrow || actions.len() > if shown.tight { 1 } else { 2 };
     let (of, to) = (item.clone(), !item.later);
     let help = if item.later { "Take back" } else { "Later: for a day, or until it changes" };
     let later = icon_button(p, if item.later { &icons::BACK } else { &icons::CLOCK })
@@ -309,7 +336,7 @@ fn nothing(s: &State, p: &Palette) -> El {
 
 /// `room`: a thread fits beside the list, which is `width` wide. `opened`: the thread that is there.
 pub fn view(s: &State, p: &Palette, room: bool, width: f32, opened: Option<&str>) -> El {
-    let shown = Shown { room, narrow: width <= WIDE, open: opened };
+    let shown = Shown { room, narrow: width <= WIDE, tight: width <= WIDE_FOR_TWO, open: opened };
     let items = inbox::items(s);
     let head = |text: String| label(text, sans(13.0, 19.5, 500.0), p.ink3.c());
     let in_group = |group: InboxGroup| -> Vec<&InboxItem> {

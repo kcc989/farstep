@@ -186,6 +186,29 @@ describe("auto mode", () => {
     expect(judged.at(-1)?.[2].allowed).toEqual([{ tool: "bash", input: DROP }]);
   });
 
+  it("takes back the questions of finished work, but not one that Farstep always asks", async () => {
+    const { answer, approvals, asked, done, turns } = setup({}, STOP);
+
+    await run(approvals.gate("bash", DROP));
+    await run(approvals.approve("mcp__project__change_merge", "{}"));
+
+    expect(await run(approvals.withdraw(() => true))).toBe(1);
+    expect(done).toMatchObject([{ approvalId: asked[0]?.approvalId, withdrawn: true }]);
+    expect((await run(approvals.open)).map(({ tool }) => tool)).toEqual([
+      "mcp__project__change_merge",
+    ]);
+
+    // A late answer to the old card finds nothing, and the call is still stopped.
+    await run(approvals.answer(asked[0]?.approvalId ?? "", "once"));
+
+    expect(turns).toEqual([]);
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+
+    await answer("once");
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+  });
+
   it("sends a call that is too long back to the agent, and asks nobody", async () => {
     const { approvals, asked, page } = setup({}, { kind: "long" });
     const verdict = await run(approvals.gate("bash", DROP));
