@@ -24,7 +24,7 @@ import { steps } from "./tour";
   <div class="tour-row">
     <p class="tour-text" data-tour-text>
       <strong>See how Farstep works</strong>
-      <span>Ten short steps. You can stop at any time and look around.</span>
+      <span>Eleven short steps. You can stop at any time and look around.</span>
     </p>
     <div class="tour-controls">
       <button class="icon-button" type="button" aria-label="Step back" data-tour-move="-1">
@@ -302,7 +302,7 @@ import { steps } from "./tour";
     setState("away");
     tell({
       on: settled.filter((flag) => flag !== "waiting" || !done.includes("answered")),
-      off: ["composing", "commented"],
+      off: ["composing", "commented", "testing"],
     });
 
     for (const item of document.querySelectorAll<HTMLButtonElement>("[data-send-review]"))
