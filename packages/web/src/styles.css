@@ -7856,20 +7856,22 @@ input.search-input:focus {
 }
 
 .msg-forwarded {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  max-width: 480px;
   margin-top: 6px;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  gap: 4px;
+  text-align: right;
+}
+
+.msg-forwarded .steps-summary {
+  min-height: 0;
+  font-size: inherit;
 }
 
 .msg-forwarded-note {
-  max-width: min(480px, 85%);
+  margin-top: 4px;
   color: var(--ink-2);
   overflow-wrap: anywhere;
-  text-align: right;
   white-space: pre-wrap;
 }
 

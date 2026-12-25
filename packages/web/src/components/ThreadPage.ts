@@ -1811,17 +1811,23 @@ const briefCard = (h: H, id: string, text: string) => {
     );
 };
 
-/** Below a message that the project chat passed on: where it is from, and what the chat adds. */
+/** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
 const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
     ? null
     : h.div
         .class("msg-forwarded")
         .children(
-          "Forwarded from project chat",
           forwarded.note === ""
-            ? null
-            : h.span.class("msg-forwarded-note").children(`With a note: ${forwarded.note}`),
+            ? "Forwarded from project chat"
+            : h.details
+                .class("steps")
+                .children(
+                  h.summary
+                    .class("steps-summary")
+                    .children("Forwarded from project chat", icon(h, "chevronRight", 12, 2.4)),
+                  h.div.class("msg-forwarded-note").children(forwarded.note),
+                ),
         );
 
 /** Below a message: copy it, edit it (the person's own), try again (the last reply) or fork. */
