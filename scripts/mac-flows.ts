@@ -47,6 +47,8 @@ const FLOWS = {
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
+  // One item answered and one dismissed: both are in the history.
+  "inbox-history": { scene: "home", shows: "Dismissed, still open · 1" },
   // The button of a finished change opens its diff.
   "inbox-changes": { scene: "home", shows: "Review changes" },
   // The thread is open beside the list already, farther up: the button goes to the question.

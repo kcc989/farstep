@@ -3193,6 +3193,25 @@ const sampleMerges = (key: string): Merges => {
 
 const inboxLater = new Map<string, Inbox.Later>();
 
+let inboxSeen: ReadonlyArray<Inbox.Seen> = [];
+
+let inboxEnded: ReadonlyArray<Inbox.Ended> = [];
+
+/** What the Owner DO does. */
+const acted = (act: Inbox.Act) => {
+  const open = inboxSeen.find((one) => one.item.id === act.id && Inbox.howOf(one.item, act));
+  const last = Inbox.justEnded(inboxEnded, act, Date.now());
+
+  if (open !== undefined)
+    inboxSeen = inboxSeen.map((one) =>
+      one === open ? { ...one, how: Inbox.howOf(one.item, act) } : one,
+    );
+  else if (last !== undefined)
+    inboxEnded = inboxEnded.map((one) =>
+      one === last ? { ...one, how: Inbox.howOf(one.item, act) } : one,
+    );
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = withConnections({ ...project, ...patch });
@@ -4150,22 +4169,52 @@ const handlers = Api.toLayer({
 
       const busy = sources.filter((source) => source.threads.some(Inbox.isWorking));
 
+      const items = Inbox.itemsOf(
+        sources,
+        new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
+        [...inboxLater.values()],
+        Date.now(),
+      );
+
+      ({ seen: inboxSeen, ended: inboxEnded } = Inbox.follow(
+        inboxSeen,
+        inboxEnded,
+        items,
+        Date.now(),
+      ));
+
       return {
-        items: Inbox.itemsOf(
-          sources,
-          new Map([["/settings#credential-cred_codex", "ChatGPT"]]),
-          [...inboxLater.values()],
-          Date.now(),
-        ),
+        items,
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };
     }),
-  SetInboxLater: ({ id: item, version, later }) =>
+  SetInboxLater: ({ dismiss, id: item, version, later }) =>
     Effect.sync(() => {
-      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now()));
+      if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now(), dismiss));
       else inboxLater.delete(item);
     }),
+  ListInboxHistory: (_, { headers }) =>
+    Effect.sync(() => ({
+      items: Inbox.historyOf(
+        inboxEnded,
+        new Map([
+          ["general", []],
+          ...projects.flatMap((project) =>
+            seenBy(project, callerId(headers))
+              ? [
+                  [
+                    String(project.id),
+                    [...threads.values()].flatMap(({ summary: item }) =>
+                      item.projectId === project.id ? [item] : [],
+                    ),
+                  ] as const,
+                ]
+              : [],
+          ),
+        ]),
+      ),
+    })),
   WatchThread: ({ threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
@@ -4309,6 +4358,8 @@ const handlers = Api.toLayer({
       const next = yield* queueMerge(threadId, on);
 
       if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
+
+      if (on) acted({ id: `thread:${threadId}`, how: "You chose to merge it." });
 
       return next;
     }),
@@ -4492,7 +4543,12 @@ const handlers = Api.toLayer({
       }).catch(() => null);
     }),
   ResumeThread: ({ threadId }) =>
-    threadOf(threadId).pipe(Effect.andThen(setState(threadId, "Working")), Effect.asVoid),
+    threadOf(threadId).pipe(
+      Effect.andThen(setState(threadId, "Working")),
+      Effect.map(() =>
+        acted({ id: `thread:${threadId}`, how: "You told the agent to try again." }),
+      ),
+    ),
   ProbeContainer: () =>
     Effect.succeed({
       threadId: ThreadId.make("thr_probe"),
@@ -4648,6 +4704,8 @@ const handlers = Api.toLayer({
     }),
   AnswerApproval: ({ threadId, approvalId, decision, reason }) =>
     Effect.gen(function* () {
+      acted(Inbox.approvalAct(threadId, approvalId, decision));
+
       if (approvalId === MERGE_CARD.approvalId) return yield* answerMergeCard(decision, reason);
 
       const asked = threads
@@ -5130,6 +5188,8 @@ const handlers = Api.toLayer({
         ...found.edit,
         state: EDIT_STATE[action],
       };
+
+      if (action !== "undo") acted(Inbox.editAct(editId, action));
 
       return found.edit;
     }),
@@ -5659,6 +5719,8 @@ const handlers = Api.toLayer({
       devLinear = DEV_LINEAR;
     }),
   AnswerMcpInput: ({ threadId, inputId, answers }) => {
+    acted(Inbox.inputAct(threadId, inputId, answers));
+
     const done = Entry.cases.McpInputDone.make({
       id: id("e"),
       at: Date.now(),

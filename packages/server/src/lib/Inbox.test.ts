@@ -199,3 +199,89 @@ it("leaves out a thread that is set aside, until its reminder is due", () => {
     ["thread:5", "change"],
   ]);
 });
+
+const question = (id: string) =>
+  thread("1", "WaitingOnYou", {
+    ask: {
+      kind: "question",
+      id,
+      text: "Which copy wins?",
+      options: ["The newest", "Keep both"],
+      detail: null,
+      reason: null,
+      whole: true,
+    },
+  });
+
+it("keeps a dismissed question away, still open, until the agent asks another one", () => {
+  const put = [Inbox.laterFrom("thread:1", "q1", 5, true)];
+
+  expect(items([source("a", [question("q1")])], put)[0]).toMatchObject({
+    later: true,
+    dismissed: { at: 5 },
+  });
+
+  expect(items([source("a", [question("q2")])], put)[0]).toMatchObject({ later: false });
+});
+
+const review = (head: string) => thread("1", "ReadyForReview", { changes: [{ ...change, head }] });
+
+it("keeps a dismissed change away when only its checks change", () => {
+  const put = [Inbox.laterFrom("thread:1", "Checks failed abc", 5, true)];
+
+  expect(items([source("a", [review("abc")])], put)[0]?.later).toBe(true);
+  expect(items([source("a", [review("def")])], put)[0]?.later).toBe(false);
+});
+
+const stoppedAt = (updatedAt: number) =>
+  source("a", [thread("1", "WaitingOnYou", { waitingReason: "No report", updatedAt })]);
+
+it("shows a dismissed thread again when it stops again for the same reason", () => {
+  const put = [{ ...Inbox.laterFrom("thread:1", "No report", 5, true), itemAt: 1 }];
+
+  expect(items([stoppedAt(1)], put)[0]?.later).toBe(true);
+  expect(items([stoppedAt(2)], put)[0]?.later).toBe(false);
+});
+
+it("moves what leaves the list to the history, with what the person did", () => {
+  const [asked] = items([source("a", [question("q1")])]);
+  const [next] = items([source("a", [question("q2")])]);
+
+  if (asked === undefined || next === undefined) throw new Error("no item");
+
+  const first = Inbox.follow([], [], [asked], 1);
+
+  const act = Inbox.inputAct("1", "q1", {
+    answer: { action: "accept", content: { answer: "Keep both" } },
+  });
+
+  const how = Inbox.howOf(asked, act);
+
+  expect(how).toBe('You answered "Keep both".');
+  expect(Inbox.howOf(next, act)).toBeNull();
+
+  const second = Inbox.follow([{ item: asked, how }], first.ended, [next], 2);
+
+  expect(second.seen).toEqual([{ item: next, how: null }]);
+  expect(second.ended).toEqual([{ item: asked, how, endedAt: 2 }]);
+
+  // Two lists crossed: the older one still has the question.
+  const crossed = Inbox.follow(second.seen, second.ended, [asked], 3);
+
+  expect(crossed.seen).toEqual([{ item: asked, how }]);
+  expect(crossed.ended).toEqual([{ item: next, how: null, endedAt: 3 }]);
+});
+
+it("shows the history of projects and threads that the person can still open", () => {
+  const [asked] = items([source("a", [question("q1")])]);
+
+  if (asked === undefined) throw new Error("no item");
+
+  const ended = [{ item: asked, how: null, endedAt: 2 }];
+
+  expect(Inbox.historyOf(ended, new Map([["a", [question("q2")]]]))).toMatchObject([
+    { how: "It closed without your answer.", endedAt: 2 },
+  ]);
+  expect(Inbox.historyOf(ended, new Map([["a", []]]))).toEqual([]);
+  expect(Inbox.historyOf(ended, new Map())).toEqual([]);
+});
