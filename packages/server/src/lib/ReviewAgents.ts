@@ -21,13 +21,14 @@ import {
 import { ThreadId } from "@farstep/contract/Ids";
 import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import type { Controls } from "@farstep/contract/Controls";
-import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
 import { waitsWithReport } from "./Report.ts";
+import * as Speaker from "./Speaker.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -532,13 +533,71 @@ const TASK_LIMIT = 12_000;
 const block = (tag: string, text: string) =>
   `<${tag}>\n${text.trim().slice(0, TASK_LIMIT).replaceAll(`</${tag}`, `< /${tag}`)}\n</${tag}>`;
 
+/** What a thread was asked to do. */
+export interface Asked {
+  /** The first message, which can be the project chat's. */
+  readonly task: string | null;
+  /** What people asked for after it, in their own words; null when there is nothing. */
+  readonly later: string | null;
+}
+
+const REQUEST_LIMIT = 4000;
+
+/**
+ * The requests of people in these entries, oldest first, without the first message of the thread.
+ * A long thread keeps the newest ones, because they can change the older ones.
+ */
+export const laterRequests = (
+  entries: ReadonlyArray<Entry>,
+  first: string | undefined,
+): string | null => {
+  const all = entries.flatMap((entry) =>
+    Entry.guards.User(entry) &&
+    entry.id !== first &&
+    entry.text.trim() !== "" &&
+    Speaker.isRequest(entry)
+      ? [`${Speaker.headOf(entry)}${cut(entry.text.trim())}`]
+      : [],
+  );
+
+  const kept: Array<string> = [];
+  // Room for the line about what is left out.
+  let room = TASK_LIMIT - 100;
+
+  for (const text of all.toReversed()) {
+    room -= text.length + 2;
+
+    if (room < 0) break;
+
+    kept.unshift(text);
+  }
+
+  const left = all.length - kept.length;
+
+  if (left > 0) kept.unshift(`(Older requests that are left out here: ${left})`);
+
+  return kept.length === 0 ? null : kept.join("\n\n");
+};
+
+const cut = (text: string) =>
+  text.length <= REQUEST_LIMIT ? text : `${text.slice(0, REQUEST_LIMIT)} [cut here]`;
+
+const askedText = ({ task, later }: Asked) =>
+  [
+    task === null ? "" : `What the author was asked to do:\n${block("task", task)}`,
+    later === null
+      ? ""
+      : `What people asked for in the thread after that, in their own words, oldest first. It is part of the task, and a newer request goes before an older one:\n${block("later-requests", later)}`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+
 const findingLine = (finding: Finding) =>
   `- ${finding.id} (${finding.severity}) ${finding.path}:${finding.line}${finding.side === "old" ? " (removed line)" : ""} ${finding.title}\n  ${finding.explanation.replaceAll("\n", "\n  ")}`;
 
-interface Round {
+interface Round extends Asked {
   /** The folder of the checkout. */
   readonly dir: string;
-  readonly task: string | null;
   readonly title: string;
   /** What the author said at the end of its last turn. */
   readonly answer: string | null;
@@ -556,7 +615,7 @@ export const runRequest = (
       ? `Check the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`
       : `The author worked on the change "${round.title}" after your last run. Check it again.`,
     `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The acceptance checks are in ${REVIEW_DIR}/scenarios.md, and the change itself is in ${REVIEW_DIR}/change.diff.`,
-    round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
+    askedText(round),
     // In the first run the author's own view would only steer the check.
     round.previous === null || round.answer === null
       ? ""
@@ -578,7 +637,7 @@ export const request = (stored: Stored, round: Round) => {
     return [
       `Review the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`,
       place,
-      round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
+      askedText(round),
     ]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -588,6 +647,7 @@ export const request = (stored: Stored, round: Round) => {
   return [
     `The author worked on the change "${round.title}" after your last review. Review it again.`,
     place,
+    askedText(round),
     round.previous === stored.head
       ? "There is no new commit. The author may say below why a finding is wrong."
       : `What is new since your last review is in ${REVIEW_DIR}/since-last.diff (when that file is missing, use the whole change).`,
@@ -597,7 +657,7 @@ export const request = (stored: Stored, round: Round) => {
     open.length === 0 || round.answer === null
       ? ""
       : `The author's answer:\n${block("author-report", round.answer)}`,
-    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only. Do not go over the rest again.`,
+    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only, and for a request since your last review that the change misses. Do not go over the rest again.`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");

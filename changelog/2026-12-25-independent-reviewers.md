@@ -1,4 +1,4 @@
 Better: Review agents make up their own mind about a change
 
-They get your task and the code, but no longer what the author says about its own work. They read the
-author's answer only when it replies to findings that are still open.
+They get the code and all that you asked for in the thread, also later requests. They no longer get
+what the author says about its own work, except its answer to findings that are still open.
