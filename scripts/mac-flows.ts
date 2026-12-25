@@ -36,6 +36,8 @@ const FLOWS = {
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
+  // A file dropped on the project chat stays there, also after a press on the thread beside.
+  drop: { scene: "chat", shows: "dropped.md" },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },
@@ -175,6 +177,8 @@ mkdirSync("/tmp/site", { recursive: true });
 
 // What the flows attach and upload.
 writeFileSync("/tmp/notes.md", "# Notes\n");
+
+writeFileSync("/tmp/dropped.md", "# Dropped\n");
 
 writeFileSync("/tmp/site/index.html", "<p>Hello</p>\n");
 
