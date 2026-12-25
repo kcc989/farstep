@@ -1798,12 +1798,45 @@ pub struct StartPipelinePayload {
     pub action: Option<Option<String>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserPoint {
+    pub x: Num,
+    pub y: Num,
+    pub keep: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetBrowserPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub at: Option<Option<BrowserPoint>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BrowserController {
     #[serde(rename = "agent")]
     Agent,
     #[serde(rename = "human")]
     Human,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserElement {
+    pub id: String,
+    pub url: String,
+    pub label: String,
+    pub selector: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    pub x: Num,
+    pub y: Num,
+    pub width: Num,
+    pub height: Num,
+    #[serde(rename = "pageWidth")]
+    pub page_width: Num,
+    #[serde(rename = "pageHeight")]
+    pub page_height: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1815,6 +1848,8 @@ pub struct BrowserState {
     pub width: Num,
     pub height: Num,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub element: Option<Option<BrowserElement>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2146,6 +2181,12 @@ pub struct ReviewComment {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserComment {
+    pub element: BrowserElement,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendReviewPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -2157,6 +2198,8 @@ pub struct SendReviewPayload {
     pub repository: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub change: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub page: Option<Option<Vec<BrowserComment>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5559,8 +5602,6 @@ impl Rpc for KillContainer {
     type Payload = KillContainerPayload;
     type Success = ();
 }
-
-pub type GetBrowserPayload = WatchThreadPayload;
 
 /// The `GetBrowser` RPC.
 pub struct GetBrowser;

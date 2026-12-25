@@ -189,6 +189,22 @@ pub fn write_reviews(reviews: &BTreeMap<String, crate::review::Waiting>) -> std:
     put(reviews_path(), &serde_json::to_vec_pretty(reviews).map_err(std::io::Error::other)?)
 }
 
+/// `browser-comments.json` in the deployment's folder: the comments on pages that wait, by thread.
+fn browser_comments_path() -> Option<PathBuf> {
+    Some(folder()?.join("browser-comments.json"))
+}
+
+type BrowserComments = BTreeMap<String, Vec<crate::generated::contract::BrowserComment>>;
+
+pub fn read_browser_comments() -> BrowserComments {
+    let bytes = browser_comments_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_browser_comments(comments: &BrowserComments) -> std::io::Result<()> {
+    put(browser_comments_path(), &serde_json::to_vec_pretty(comments).map_err(std::io::Error::other)?)
+}
+
 /// `documents.json` in the deployment's folder: the edits of documents that are not saved yet.
 fn documents_path() -> Option<PathBuf> {
     Some(folder()?.join("documents.json"))

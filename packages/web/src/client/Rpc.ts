@@ -1765,3 +1765,9 @@ export class SendBrowserInput extends UiRpc.CommandService<SendBrowserInput>()(
   "farstep/SendBrowserInput",
   { group: Api, client: ApiClient, tag: "SendBrowserInput", invalidates: () => [] },
 ) {}
+
+/** What is at a point of the page (`GetBrowser` with `at`). */
+export class FindBrowserElement extends UiRpc.CommandService<FindBrowserElement>()(
+  "farstep/FindBrowserElement",
+  { group: Api, client: ApiClient, tag: "GetBrowser", invalidates: () => [] },
+) {}
