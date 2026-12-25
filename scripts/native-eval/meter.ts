@@ -38,12 +38,23 @@ const costOf = (usage: Usage) =>
     (usage.output_tokens ?? 0) * PRICE.output) /
   1_000_000;
 
-let spent = existsSync(log)
-  ? readFileSync(log, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .reduce((sum, line) => sum + Number(JSON.parse(line).usd), 0)
-  : 0;
+/** The most that one run may use, in USD. */
+const runLimit = Number(process.env["EVAL_RUN_LIMIT"] ?? "Infinity");
+
+const spentBy = new Map<string, number>();
+let spent = 0;
+
+const spend = (run: string, usd: number) => {
+  spent += usd;
+  spentBy.set(run, (spentBy.get(run) ?? 0) + usd);
+};
+
+for (const line of existsSync(log) ? readFileSync(log, "utf8").split("\n") : [])
+  if (line !== "") {
+    const { run, usd } = JSON.parse(line);
+
+    spend(run, Number(usd));
+  }
 
 /** The usage in a stream or in a whole answer: the later numbers of a field win. */
 const usageIn = (text: string): Usage => {
@@ -111,7 +122,7 @@ Bun.serve({
         { status: 404 },
       );
 
-    if (spent >= Number(limit))
+    if (spent >= Number(limit) || (spentBy.get(run) ?? 0) >= runLimit)
       return Response.json(
         {
           type: "error",
@@ -162,7 +173,7 @@ Bun.serve({
       const usage = usageIn(text);
       const usd = answer.ok ? costOf(usage) * (small ? SMALL_SHARE : 1) : 0;
 
-      spent += usd;
+      spend(run, usd);
 
       const record = {
         run,

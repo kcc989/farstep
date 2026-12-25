@@ -9,20 +9,41 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { BROWSER_PROMPT } from "@farstep/contract/Browser";
-import { DEFAULT_CONTROLS } from "@farstep/contract/Controls";
+import { DEFAULT_CONTROLS, type EffectiveControls } from "@farstep/contract/Controls";
 import { ThreadId } from "@farstep/contract/Ids";
 import { Entry, type WorkerReport } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AgentEvent, type AgentSession } from "../../packages/server/src/adapter/Adapter.ts";
+import {
+  type Adapter,
+  AgentEvent,
+  type AgentSession,
+} from "../../packages/server/src/adapter/Adapter.ts";
 import type { CliHost, CostSeen } from "../../packages/server/src/adapter/Cli.ts";
+import type { McpTool } from "../../packages/server/src/lib/McpThread.ts";
 import type { Section } from "../../packages/server/src/lib/Prompt.ts";
 import * as Report from "../../packages/server/src/lib/Report.ts";
 
 /** `worker`: the owner writes to the thread. `flow`: to the project chat, which starts threads. */
 export type Side = "worker" | "flow";
+
+/** A workspace that is not this machine: the container of a benchmark's task. */
+export interface Box {
+  /** The command that runs a script there. */
+  readonly argv: (script: string, env: Readonly<Record<string, string>>) => ReadonlyArray<string>;
+  /** This machine's address there. */
+  readonly address: string;
+}
+
+/** What Farstep's own agent gets from the stand-ins. */
+export interface PiDeps {
+  readonly sh: CliHost["sh"];
+  readonly servers: ReadonlyArray<string>;
+  readonly list: (server: string) => Promise<ReadonlyArray<McpTool>>;
+  readonly call: (server: string, name: string, args: Schema.Json) => Promise<string>;
+}
 
 interface Options {
   readonly side: Side;
@@ -31,7 +52,12 @@ interface Options {
   readonly out: string;
   readonly env: Readonly<Record<string, string>>;
   readonly model: string;
-  readonly slug: string;
+  /** Null: a project with no repository. */
+  readonly slug: string | null;
+  readonly box?: Box;
+  readonly controls?: EffectiveControls;
+  /** Farstep's own agent in place of Claude Code. */
+  readonly pi?: ((deps: PiDeps) => Adapter) | undefined;
 }
 
 interface Chat {
@@ -118,7 +144,18 @@ const run = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
 /** The median of a checked call (docs/auto-mode.md). */
 const PERMIT_MS = 250;
 
-export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Options) => {
+export const openFarstep = async ({
+  side,
+  tree,
+  dir,
+  out,
+  env,
+  model,
+  slug,
+  box: away,
+  controls = DEFAULT_CONTROLS,
+  pi,
+}: Options) => {
   const at = (file: string) => import(join(tree, "packages/server/src", file));
 
   // SAFETY: the tree is this repository at another commit. What differs between the two is read
@@ -348,10 +385,13 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           text: `# Your role\n${orchestrator ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE}`,
         },
         ...(orchestrator ? [{ key: "goals", text: Goals.GOAL_GUIDE }] : []),
-        { key: "project", text: `# Project: ${slug.split("/").at(-1)}` },
+        { key: "project", text: `# Project: ${slug?.split("/").at(-1) ?? "Tasks"}` },
         {
           key: "repositories",
-          text: `# Repositories\nThe threads of this project have these checked out under /workspace:\n- ${slug} in ${dir} (default branch main)`,
+          text:
+            slug === null
+              ? ""
+              : `# Repositories\nThe threads of this project have these checked out under /workspace:\n- ${slug} in ${dir} (default branch main)`,
         },
         ...guide,
         { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
@@ -389,7 +429,14 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     const lists = new Map<string, () => Promise<object | null>>([
       [
         "project",
-        () => run(ProjectMcp.handle(none, { kind: chat.kind, cli: true, threadId: chat.id }, LIST)),
+        () =>
+          run(
+            ProjectMcp.handle(
+              none,
+              { kind: chat.kind, cli: pi === undefined, threadId: chat.id },
+              LIST,
+            ),
+          ),
       ],
       ["artifacts", () => run(ArtifactsMcp.handle(kindOnly(chat), LIST))],
       ["memory", () => run(MemoryMcp.handle(none, LIST))],
@@ -456,6 +503,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     }
 
     if (name === "thread_start") {
+      // Its thread would work in the same container at the same time.
+      if (away !== undefined) return "error: no more threads can start this hour";
+
       const id = `thr_${chats.size}`;
 
       newChat(id, "worker", args.title ?? "Thread");
@@ -511,7 +561,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
   };
 
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname: away?.address ?? "127.0.0.1",
     port: 0,
     idleTimeout: 255,
     fetch: async (request) => {
@@ -573,12 +623,21 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     // Not `spawnSync`: the MCP servers of the CLI answer from this process.
     sh: (script: string, extra?: Readonly<Record<string, string>>) =>
       Effect.promise(async () => {
-        const { CLAUDE_CODE_OAUTH_TOKEN: _, ...own } = extra ?? {};
+        const { CLAUDE_CODE_OAUTH_TOKEN: _, ...more } = extra ?? {};
+        const there = `cd "$(cat /var/farstep/cwd)" && ${script}`;
 
-        const child = Bun.spawn(["sh", "-c", `${enter}cd "$(cat /var/farstep/cwd)" && ${script}`], {
-          env: { ...env, PATH: `/opt/farstep/bin:${env["PATH"]}`, ...own },
-          stdio: ["ignore", "pipe", "pipe"],
-        });
+        const child = Bun.spawn(
+          away === undefined
+            ? ["sh", "-c", `${enter}${there}`]
+            : [...away.argv(there, { ...env, ...more })],
+          {
+            env:
+              away === undefined
+                ? { ...env, PATH: `/opt/farstep/bin:${env["PATH"]}`, ...more }
+                : process.env,
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
 
         const [exitCode, stdout, stderr] = await Promise.all([
           child.exited,
@@ -603,6 +662,25 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
 
   const SERVERS = ["memory", "cards", "files", "artifacts", "project"];
 
+  const main = newChat("chat", side === "flow" ? "orchestrator" : "worker", "Farstep eval");
+
+  const adapter =
+    pi?.({
+      sh: host.sh,
+      servers: SERVERS,
+      list: async (name) => {
+        const answer: object = await listOf(name, main);
+
+        // SAFETY: the answer to `tools/list`, from this repository's own servers.
+        const { result } = answer as {
+          readonly result: { readonly tools: ReadonlyArray<McpTool> };
+        };
+
+        return result.tools;
+      },
+      call: (from, name, args) => call(from, main, name, { name, arguments: args }),
+    }) ?? Cli.claudeAdapter(host);
+
   const stamp = () => ({ id: String(entryId++), at: Date.now() });
 
   /** One message to one chat, to the end of its turn: the last text that it wrote. */
@@ -618,7 +696,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     const session =
       chat.session ??
       (await run(
-        Cli.claudeAdapter(host).open({
+        adapter.open({
           threadId: chat.id,
           kind: chat.kind,
           runs: false,
@@ -628,10 +706,12 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           sessionId: null,
           generation: 0,
           from: null,
-          controls: DEFAULT_CONTROLS,
+          controls,
           servers: SERVERS,
         }),
       ));
+
+    if (chat.session === null) await run(session.start);
 
     chat.session = session;
 
@@ -643,7 +723,7 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
             name,
             {
               type: "http",
-              url: `http://127.0.0.1:${server.port}/${chat.id}/${name}`,
+              url: `http://${server.hostname}:${server.port}/${chat.id}/${name}`,
               alwaysLoad: ToolSearch.alwaysLoaded(name, chat.kind) ? true : undefined,
             },
           ]),
@@ -708,8 +788,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     return failed === null ? said : `ERROR ${failed}`;
   };
 
-  const main = newChat("chat", side === "flow" ? "orchestrator" : "worker", "Farstep eval");
-
   return {
     ask: async (message: string) => {
       const before = [...chats.values()].reduce((sum, one) => sum + one.tools.length, 0);
@@ -757,7 +835,9 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
     end: async () => {
       writeFileSync(`${out}/counts.json`, JSON.stringify(counts));
       enterBox(main);
-      spawnSync("/opt/farstep/bin/chat-turn", ["--end"]);
+
+      if (away === undefined) spawnSync("/opt/farstep/bin/chat-turn", ["--end"]);
+      else await run(host.sh("/opt/farstep/bin/chat-turn --end"));
 
       // What the owner has after merging each thread's change. Two changes that touch the same
       // lines are kept apart in `conflicts.txt`, and the later one wins.

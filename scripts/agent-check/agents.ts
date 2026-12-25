@@ -163,7 +163,7 @@ const shell =
     });
 
 /** The storage of a Durable Object, on SQLite in memory. */
-const storageOf = (): PiHost["storage"] => {
+export const storageOf = (): PiHost["storage"] => {
   const db = new Database(":memory:");
 
   return {
