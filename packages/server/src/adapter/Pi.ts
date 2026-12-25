@@ -444,7 +444,7 @@ export const modelEventsOf = (
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: Abbreviate.transcriptOf(shownOf(message)),
+          ...Abbreviate.keptOf(shownOf(message)),
           isError: message.isError,
         }),
       ];
@@ -1535,16 +1535,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         yield* host.conversations.put(context.generation, conversation.id);
 
       // The chat's effort, as the model's nearest thinking level.
+      const thinkingLevel = thinkingOf(model, context.controls.effort);
+
       // The extensions too: a conversation keeps the list it was made with, and tool search
       // comes and goes with the connected servers. And when it compacts, for this model's window.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
-            {
-              extensions,
-              compaction: ContextBudget.compactionFor(window, context.kind),
-              thinkingLevel: thinkingOf(model, context.controls.effort),
-            },
+            context.fresh === true
+              ? {
+                  extensions,
+                  thinkingLevel,
+                  compaction: { enabled: false },
+                  instructions: context.systemPrompt,
+                }
+              : {
+                  extensions,
+                  thinkingLevel,
+                  compaction: ContextBudget.compactionFor(window, context.kind),
+                },
             ctx,
           ),
         catch: (cause) =>

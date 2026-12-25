@@ -96,6 +96,10 @@ const SEARCH = /^Web search results for /;
 export const transcriptOf = (output: string) =>
   SEARCH.test(output) ? output.slice(0, TRANSCRIPT_LIMIT) : abbreviated(output, TRANSCRIPT_LIMIT);
 
+/** A tool result for the transcript, and all of it when that keeps only a part. */
+export const keptOf = (output: string) =>
+  output.length > TRANSCRIPT_LIMIT ? { output: transcriptOf(output), whole: output } : { output };
+
 const END_LOST = "\n[The transcript stops here. The end of this output may be missing.]";
 
 /**

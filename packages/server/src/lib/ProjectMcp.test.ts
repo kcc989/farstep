@@ -245,6 +245,13 @@ const setup = (
   };
 
   const deps: Deps = {
+    remember: ({ text, scope = "project" }) =>
+      Effect.sync(() => {
+        acts.push(`remember ${scope} ${text}`);
+
+        return { ok: text !== "full", text: "Saved in MEMORY.md." };
+      }),
+    history: (query, event, page) => Effect.succeed(`${query} ${event} ${page}`),
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
     report: () => Effect.succeed(null),
@@ -436,6 +443,20 @@ it("lets the project chat ask a thread, and only a worker answer there", async (
   expect((await worker.call("chat_answer", { text: " " })).isError).toBe(true);
   await worker.call("chat_answer", { text: "The web part is done." });
   expect(worker.acts).toEqual(["answer The web part is done."]);
+});
+
+it("lets only the project chat remember and search its history", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await chat.call("remember", { text: "Use Neon." })).isError).toBe(false);
+  expect(chat.acts).toEqual(["remember project Use Neon."]);
+  expect((await chat.call("remember", { text: "full" })).isError).toBe(true);
+  expect((await chat.call("search_history", { query: "neon" })).text).toBe("neon null 1");
+  expect((await chat.call("search_history", { event: 7, page: 2 })).text).toBe(" 7 2");
+  expect((await chat.call("search_history")).isError).toBe(true);
+  expect((await worker.call("remember", { text: "x" })).isError).toBe(true);
+  expect((await worker.call("search_history", { query: "x" })).isError).toBe(true);
 });
 
 it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {

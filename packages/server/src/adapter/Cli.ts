@@ -282,12 +282,12 @@ const decodeBlock = Schema.decodeUnknownOption(
  * A tool's result for the transcript. A long list of blocks gives its text: as JSON, the data of a
  * picture at its end would take the place of the last words.
  */
-const resultTextOf = (value: Schema.Json | undefined) => {
+const keptResultOf = (value: Schema.Json | undefined) => {
   const text = stringOf(value);
 
-  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return text;
+  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return { output: text };
 
-  return Abbreviate.transcriptOf(
+  return Abbreviate.keptOf(
     Option.match(decodeBlocks(value), {
       onNone: () => text,
       onSome: (blocks) =>
@@ -402,7 +402,7 @@ const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArra
   return [
     AgentEvent.cases.ToolResult.make({
       callId,
-      output: resultTextOf(
+      ...keptResultOf(
         info?.error?.message ?? AgyHook.outputOf(step.tool_name, stringOf(info?.output)),
       ),
       isError: step.state === "ERROR",
@@ -534,7 +534,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
           events.push(
             AgentEvent.cases.ToolResult.make({
               callId: block.tool_use_id ?? "",
-              output: resultTextOf(block.content),
+              ...keptResultOf(block.content),
               isError: block.is_error ?? false,
             }),
           );
@@ -565,7 +565,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.ToolResult.make({
             callId: line.tool_id ?? "",
-            output: resultTextOf(line.output ?? line.error),
+            ...keptResultOf(line.output ?? line.error),
             isError: line.status === "error",
           }),
         );
@@ -741,7 +741,7 @@ interface CliSpec {
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
   readonly compacts: boolean;
   /** What makes the CLI compact a chat of this kind sooner than it would by itself. */
-  readonly compactsAt: (kind: SessionContext["kind"]) => Readonly<Record<string, string>>;
+  readonly compactsAt: (context: SessionContext) => Readonly<Record<string, string>>;
   /** Build the CLI command for one turn. */
   readonly command: (input: CommandInput) => ReadonlyArray<string>;
   /**
@@ -831,8 +831,12 @@ const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
   // The same size as in Mode A. A variable and not a flag: an older CLI ignores it.
-  compactsAt: (kind) =>
-    kind === "orchestrator" ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) } : {},
+  compactsAt: ({ fresh, kind }) =>
+    fresh === true
+      ? { DISABLE_AUTO_COMPACT: "1" }
+      : kind === "orchestrator"
+        ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) }
+        : {},
   joinsPieces: false,
   find: findTalk,
   command: ({ prompt, sessionId, at, ...rest }) => [
@@ -1024,7 +1028,7 @@ const cliAdapter =
                 : "";
 
             const grant = yield* host.grant;
-            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context.kind) };
+            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context) };
 
             const files = yield* fetchAttachments(host, input);
 

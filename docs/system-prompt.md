@@ -24,6 +24,8 @@ an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill f
 
 ## Changes in a running conversation
 
+This is for all chats but the project chat, where each turn is a new session with the present prompt.
+
 A provider reads the system prompt once. Claude Code records it with the first request and
 uses that record on `--resume` until a compaction. Pi keeps the instructions its conversation
 was created with. Models with preserved thinking can refuse a conversation whose prompt changed.

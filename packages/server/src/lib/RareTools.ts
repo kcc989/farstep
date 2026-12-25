@@ -79,6 +79,8 @@ const RARE_FOR_WORKER: Lists = new Map([
 /** The project chat hands out work and answers questions. */
 const RARE_FOR_PROJECT_CHAT: Lists = new Map([
   ["project", new Set(["ci_log", "ci_wait", "preview_read", "wake_me"])],
+  // It has `remember`.
+  ["memory", new Set(["memory_append", "memory_create", "memory_str_replace"])],
 ]);
 
 const EXTRA: ReadonlyMap<Kind, Lists> = new Map([

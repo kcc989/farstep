@@ -209,13 +209,11 @@ export const rank = (
 };
 
 /** One index as a prompt section, cut to the budget. */
-export const renderIndex = (heading: string, index: string | null) => {
+export const renderIndex = (heading: string, index: string | null, limit = INDEX_PROMPT_LIMIT) => {
   if (index === null || index.trim() === "") return `# ${heading} index\n(empty)`;
 
   const body =
-    index.length > INDEX_PROMPT_LIMIT
-      ? `${index.slice(0, INDEX_PROMPT_LIMIT)}\n(cut: view MEMORY.md for the rest)`
-      : index;
+    index.length > limit ? `${index.slice(0, limit)}\n(cut: view MEMORY.md for the rest)` : index;
 
   return `# ${heading} index (MEMORY.md)\n${body}`;
 };

@@ -102,6 +102,8 @@ export const vendorHosts = {
 } as const;
 
 /** What a thread sends its project through the Upcall loopback. */
+export const KEPT = "kept";
+
 export const UpcallBody = Schema.TaggedUnion({
   /** Read a web page and answer a question about it; the answer is the text for the agent. */
   ReadPage: { threadId: Schema.String, url: Schema.String, question: Schema.String },
@@ -154,6 +156,8 @@ export const UpcallBody = Schema.TaggedUnion({
     person: Schema.String,
     assistant: Schema.String,
   },
+  /** Save the decisions of these turns to project memory. The answer is `KEPT` when they are there. */
+  Keep: { threadId: Schema.String, turns: Schema.String, person: Schema.Boolean },
   /** A model call or CLI turn reported tokens and cost. */
   Usage: {
     threadId: Schema.String,

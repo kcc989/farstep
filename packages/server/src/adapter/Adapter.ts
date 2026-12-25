@@ -20,7 +20,13 @@ export const AgentEvent = Schema.TaggedUnion({
   Text: { text: Schema.String },
   Thinking: { text: Schema.String },
   ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
-  ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
+  /** `whole`: all of the output, when `output` has only a part of it. */
+  ToolResult: {
+    callId: Schema.String,
+    output: Schema.String,
+    isError: Schema.Boolean,
+    whole: Schema.optionalKey(Schema.String),
+  },
   /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
   Session: { sessionId: Schema.String, at: Schema.optionalKey(Schema.String) },
   /** Tokens and cost of one model call or one CLI turn. */
@@ -113,6 +119,8 @@ export interface SessionContext {
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
+  /** The project chat: each turn is a new session, so nothing compacts. */
+  readonly fresh?: boolean;
   /** Provider session ID saved from an earlier run. */
   readonly sessionId: string | null;
   /** Rises on each rewind or fork; a new generation has a provider session of its own. */

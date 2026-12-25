@@ -150,11 +150,9 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
-Context: every chat and thread keeps its history, tool results too, and compacts when it is
+Context: every chat and thread but the project chat keeps its history, tool results too, and compacts when it is
 long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
-The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot compact, so
-there the project chat starts each turn in a new context with the recent conversation
-(`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
+The project chat never compacts (below). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
 conversation as text. When that text is too long, it has the first and the last request of a person,
 the last answer, the last result, the message that started the thread and then the newest messages
@@ -193,6 +191,32 @@ Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh 
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
 would still be too long; `chat-turn --stdin` takes a prompt of any length.
 
+### Context of the project chat
+
+Each turn of the project chat is a new model session (`startsFresh` in `Thread.ts`). It gets, in this
+order: the project's instructions, memory, the recent turns, the thread list, and the message or
+report. The first two are in the system prompt; the others stand ahead of the message (`contextOf` in
+`lib/Turns.ts`). Two kinds of turn go on in the last session: a message that starts with `/`, and work
+that Claude Code began by itself. `/compact` has nothing to do here and says so.
+
+The recent turns are whole turns with their tool steps. A tool result is cut at 4,000 characters, with
+the number of its event. Above 60,000 tokens the oldest turns are cut until at most 25,000 stay. The
+newest turn always stays. Both numbers are settings ([self-host.md](self-host.md)), and tokens are an
+estimate (`tokensOf`). Antigravity takes the whole prompt as one argument, at most 128 KiB, so there
+the numbers are 20,000 and 10,000.
+
+Before a cut, a small model saves the decisions and reasons of those turns to memory
+(`keepDecisions` in `Project.ts`, `keepPromptOf` in `lib/Learn.ts`), in parts of 20,000 tokens. When it
+fails, or would leave out a line, nothing is cut: the chat says so once, and the next turn tries
+again. This also runs with "Learn from threads" off. A cut runs after a turn when nothing waits, so
+that the next message does not wait for it.
+
+A chat from before this rule first counts all but its newest 150,000 tokens as cut: its session had
+compacted them already. A rewind to a point before the cut brings those turns back.
+
+`remember` saves one line at once, and `search_history` reads the events below. `bun
+scripts/decision-check.ts` asks a real model for a decision after 500 events, with both off and on.
+
 ### Code in the project chat
 
 A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container
@@ -214,6 +238,10 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 
 ## Durability
 
+- `events` in the SQLite of each `Thread` DO has every message, reply, tool result and report, whole
+  (`lib/History.ts`). It is append-only: triggers refuse a change or a removal. A rewind adds a row
+  that hides what it took back. The entries under `e:` are what the clients show; there a rewind
+  removes them and a long result is cut. A thread from before the table copies its entries into it.
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
   SQLite. The DO alarm resumes interrupted work after eviction.
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
@@ -559,7 +587,8 @@ Agents use memory on demand through the built-in `memory` MCP server, served by 
 `mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
 `memory_view`, `memory_search`, `memory_recall`, `memory_create`, `memory_str_replace`,
 `memory_append`, `memory_delete`, `memory_history`. The prompt carries only a memory guide
-and the two `MEMORY.md` indexes.
+and the two `MEMORY.md` indexes. The project chat saves with `remember`, so there the tools that add or
+change a line load on search.
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait
