@@ -645,7 +645,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool, ended: bool) -> 
                             .items_end()
                             .hover_group()
                             .child(user_message(s, p, text, attachments))
-                            .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
+                            .children(forwarded.map(|forwarded| forwarded_line(s, p, id, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .children((!unsent).then(|| {
                                 // In the space below the bubble, out of the flow.
@@ -937,12 +937,17 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .children(parts)
 }
 
-/// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.
-fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
+/// `.msg-forwarded`: under a message that the project chat passed on. It opens to the chat's note.
+fn forwarded_line(s: &State, p: &Palette, id: &str, forwarded: &Forwarded) -> El {
     let from = label("Forwarded from project chat", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-    let note = (!forwarded.note.is_empty()).then(|| {
-        label(format!("With a note: {}", forwarded.note), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
-            .wrap()
+    if forwarded.note.is_empty() {
+        return from.mt(6.0);
+    }
+    let key = format!("forwarded-{id}");
+    let open = s.step_open(&key);
+    let note = open.then(|| {
+        label(forwarded.note.clone(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
+            .wrap_anywhere()
             .align(rune::Align::End)
             .shrink()
             .min_w(0.0)
@@ -952,7 +957,15 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
         .mt(6.0)
         .gap(4.0)
         .items_end()
-        .child(from)
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(from)
+                .child(steps::chevron(p, open))
+                .key(key.clone())
+                .on_press(steps::toggle(key)),
+        )
         .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
 

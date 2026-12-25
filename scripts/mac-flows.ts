@@ -41,6 +41,8 @@ const FLOWS = {
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
   "file-preview": { scene: "thread", shows: "48.2 KB" },
+  // The note of the project chat shows after a press on the line under the message.
+  "forwarded-note": { scene: "thread", shows: "not the usage export" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
   // The button of a finished change opens its diff.
