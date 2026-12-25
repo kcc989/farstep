@@ -447,6 +447,14 @@ export class StarThread extends UiRpc.CommandService<StarThread>()("farstep/Star
   invalidates: () => [ThreadsTag],
 }) {}
 
+/** The person saw the answer that came at `read`. */
+export class ReadThread extends UiRpc.CommandService<ReadThread>()("farstep/ReadThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "WarmThread",
+  invalidates: () => [ThreadsTag, InboxTag],
+}) {}
+
 export class RemindThread extends UiRpc.CommandService<RemindThread>()("farstep/RemindThread", {
   group: Api,
   client: ApiClient,
@@ -1756,4 +1764,10 @@ export class FetchBrowserFrame extends UiRpc.CommandService<FetchBrowserFrame>()
 export class SendBrowserInput extends UiRpc.CommandService<SendBrowserInput>()(
   "farstep/SendBrowserInput",
   { group: Api, client: ApiClient, tag: "SendBrowserInput", invalidates: () => [] },
+) {}
+
+/** What is at a point of the page (`GetBrowser` with `at`). */
+export class FindBrowserElement extends UiRpc.CommandService<FindBrowserElement>()(
+  "farstep/FindBrowserElement",
+  { group: Api, client: ApiClient, tag: "GetBrowser", invalidates: () => [] },
 ) {}

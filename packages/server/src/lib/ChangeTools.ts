@@ -103,6 +103,14 @@ export interface Deps {
     threadId: string,
     repository: string,
   ) => Effect.Effect<boolean, never, RuntimeContext>;
+  /**
+   * When the owner chose "Merge when verified" for this change. Null: its merge waits for no
+   * review.
+   */
+  readonly mergeAfterReviews: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<number | null, never, RuntimeContext>;
   /** Whether the thread works for a goal that asks before each merge. */
   readonly goalAsks: (threadId: string) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Put a thread's change in the merge queue. A string is why not. */
@@ -654,7 +662,7 @@ const comment = (target: Target, text: string) =>
 
     if (target.host === null)
       return fail(
-        `A change request has no comments. Message its thread with thread_message (to ${target.thread.id}).`,
+        `A change request has no comments. Message its thread with message_thread (to ${target.thread.id}).`,
       );
 
     const url = yield* target.host.remark(
@@ -709,13 +717,43 @@ const merge = (deps: Deps, target: Target) =>
     const { thread } = target;
     const repository = target.host === null ? target.change.repository : target.slug;
 
+    // The commit is in what the owner approves. Only a substantial change after it asks again.
+    const input = JSON.stringify({
+      change: refOf(target),
+      title: pull?.title ?? thread?.title ?? "",
+      // The owner can say "merge #12".
+      ...(target.host === null && target.change.number !== undefined
+        ? { number: target.change.number }
+        : undefined),
+      commit: ci.sha,
+    });
+
     // The owner pressed Merge in the app: no second question about it.
-    if (thread !== undefined && (yield* deps.mergeAllowed(thread.id, repository)))
+    if (thread !== undefined && (yield* deps.mergeAllowed(thread.id, repository))) {
+      const since = yield* deps.mergeAfterReviews(thread.id, repository);
+
+      if (since !== null) {
+        // They chose to wait for the reviews. Only newer words ask for the merge at once.
+        if ((yield* deps.asked(thread, repository, input, since)) === null)
+          return ok(
+            'The owner chose "Merge when verified". The change is in the merge queue and merges by itself when its reviews and its checks pass. Do not wait for it. To merge it before that, the owner can press "Merge now" on the change.',
+          );
+
+        const problem = yield* deps.queueMerge(
+          thread.id,
+          repository,
+          MergeAllowed.cases.Approval.make({ head: ci.sha, patch: patchOf(target) }),
+        );
+
+        if (problem !== null) return fail(`Not merged: ${problem}`);
+      }
+
       return ok(
         thread.id === deps.caller
           ? "The owner allowed this merge, and the change is in the merge queue. It merges after this turn: end your turn now, and change nothing more."
           : `The owner allowed this merge, and the change is in the merge queue. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
+    }
 
     const ruled =
       thread === undefined
@@ -737,17 +775,6 @@ const merge = (deps: Deps, target: Target) =>
           )
         : fail(`Not merged: ${problem}`);
     }
-
-    // The commit is in what the owner approves. Only a substantial change after it asks again.
-    const input = JSON.stringify({
-      change: refOf(target),
-      title: pull?.title ?? thread?.title ?? "",
-      // The owner can say "merge #12".
-      ...(target.host === null && target.change.number !== undefined
-        ? { number: target.change.number }
-        : undefined),
-      commit: ci.sha,
-    });
 
     // Only the queue waits for checks, so words are enough only for what goes in it.
     const changed = thread === undefined ? null : yield* deps.changedSince(thread.id, repository);

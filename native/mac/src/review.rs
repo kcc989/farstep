@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::app::{Route, State, Update, now_ms, run_job};
 use crate::generated::contract::{
     BranchDiff, DiffScope, DiffSide, Finding, GetThreadDiff, GetThreadDiffPayload, Num, ReviewComment, SendReview,
-    SendReviewPayload, ThreadDiff, ThreadKind, ThreadSummary,
+    SendReviewPayload, ThreadChange, ThreadDiff, ThreadKind, ThreadSummary,
 };
-use crate::reviews::open_findings;
+use crate::reviews::{is_about, open_findings};
 use crate::rpc::Client;
 
 /// `MAX_REVIEW_COMMENTS` and `MAX_REVIEW_TEXT`.
@@ -111,10 +111,82 @@ pub enum Shown {
     Diff(BranchDiff, Vec<Vec<Row>>),
 }
 
+/// Which change of a thread the pane shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Place {
+    /// Of a thread that changed several repositories: this one. None: its main change.
+    pub repository: Option<String>,
+    /// One that newer work replaced, as `changes::key` names it. None: the newest.
+    pub change: Option<String>,
+}
+
+impl Place {
+    pub fn of(repository: Option<String>) -> Self {
+        Self { repository, change: None }
+    }
+
+    /// What the waiting comments belong to: a thread, or one of its changes (`placeOf`).
+    fn name(&self, thread_id: &str) -> String {
+        [Some(thread_id), self.repository.as_deref(), self.change.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(":")
+    }
+}
+
+/// A row in the list of changes that the pane can show.
+pub struct Choice {
+    pub key: String,
+    pub name: String,
+    pub place: Place,
+}
+
+/// The changes that the pane can show, the newest first: those now, then the earlier ones
+/// (`changesToRead`).
+pub fn choices(thread: &ThreadSummary) -> Vec<Choice> {
+    let now = crate::changes::of(thread);
+    let earlier = crate::changes::earlier_of(thread);
+    let first = now.iter().chain(earlier).next().map(|change| change.repository.as_str()).unwrap_or_default();
+    let alone = now.iter().chain(earlier).all(|change| change.repository.eq_ignore_ascii_case(first));
+    let row = |change: &ThreadChange, old: bool| {
+        let key = crate::changes::key(change);
+        let name = match &change.url {
+            Some(url) => format!("Pull request #{}", crate::changes::number(url)),
+            None => format!("Change {key}"),
+        };
+        let place = if alone { String::new() } else { format!(" · {}", change.repository) };
+        Choice {
+            name: format!("{name}{place} · {}", crate::changes::word(thread, change)),
+            place: Place {
+                repository: (old || now.len() > 1).then(|| change.repository.clone()),
+                change: old.then(|| key.clone()),
+            },
+            key,
+        }
+    };
+    // One with no number has no name to ask for it by.
+    let old = earlier.iter().rev().map(|change| row(change, true)).filter(|choice| !choice.key.is_empty());
+    now.iter().map(|change| row(change, false)).chain(old).collect()
+}
+
+/// The key of the change that `place` names (`pickedChange`).
+pub fn picked(thread: &ThreadSummary, place: &Place) -> String {
+    if let Some(key) = &place.change {
+        return key.clone();
+    }
+    let now = crate::changes::of(thread);
+    let named = place.repository.as_ref().and_then(|name| now.iter().find(|change| change.repository == *name));
+    named
+        .cloned()
+        .or_else(|| crate::changes::main_of(thread))
+        .map(|change| crate::changes::key(&change))
+        .unwrap_or_default()
+}
+
 pub struct Pane {
     pub thread_id: String,
-    /// Which change of a thread with several; none: its only one.
-    pub repository: Option<String>,
+    pub place: Place,
     pub scope: DiffScope,
     pub shown: Shown,
     /// An answer is on its way.
@@ -140,16 +212,11 @@ pub enum News {
     Sent(String, bool),
 }
 
-/// What the waiting comments belong to: a thread, or one of its changes (`placeOf`).
-fn place(thread_id: &str, repository: Option<&str>) -> String {
-    repository.map_or_else(|| thread_id.to_owned(), |repository| format!("{thread_id}:{repository}"))
-}
-
 impl Pane {
-    fn new(thread_id: String, repository: Option<String>, scope: DiffScope, waiting: Waiting) -> Self {
+    fn new(thread_id: String, place: Place, scope: DiffScope, waiting: Waiting) -> Self {
         Self {
             thread_id,
-            repository,
+            place,
             scope,
             shown: Shown::Reading,
             reading: false,
@@ -164,8 +231,8 @@ impl Pane {
         }
     }
 
-    fn place(&self) -> String {
-        place(&self.thread_id, self.repository.as_deref())
+    fn name(&self) -> String {
+        self.place.name(&self.thread_id)
     }
 
     pub fn is_closed(&self, path: &str, rows: usize) -> bool {
@@ -202,7 +269,7 @@ impl Pane {
     fn save(&self) {
         let mut all = crate::config::read_reviews();
         let now = Waiting { comments: self.comments.clone(), note: self.note.text.clone() };
-        let place = self.place();
+        let place = self.name();
         if all.get(&place).cloned().unwrap_or_default() == now {
             return;
         }
@@ -233,31 +300,31 @@ pub fn can_open(thread: &ThreadSummary) -> bool {
 }
 
 /// Puts the pane beside the chat, with its diff still to read.
-fn put(s: &mut State, repository: Option<String>) -> bool {
+fn put(s: &mut State, place: Place) -> bool {
     let Route::Thread(_, thread_id) = &s.route else { return false };
     let Some(thread) = &s.data.thread else { return false };
-    let waiting = crate::config::read_reviews().remove(&place(thread_id, repository.as_deref())).unwrap_or_default();
+    let waiting = crate::config::read_reviews().remove(&place.name(thread_id)).unwrap_or_default();
     // Before there is a change, only the last turn can show something.
     let scope = if has_change(thread) { DiffScope::All } else { DiffScope::Turn };
-    let pane = Pane::new(thread_id.clone(), repository, scope, waiting);
+    let pane = Pane::new(thread_id.clone(), place, scope, waiting);
     close(s);
     s.review = Some(Box::new(pane));
     true
 }
 
-pub fn open(s: &mut State, repository: Option<String>) {
-    if put(s, repository) {
+pub fn open(s: &mut State, place: Place) {
+    if put(s, place) {
         read(s);
     }
 }
 
 /// `open` with the diff read before it returns, for headless scenes.
 pub fn show_now(s: &mut State, client: &Client, scope: DiffScope) {
-    if put(s, None)
+    if put(s, Place::default())
         && let Some(pane) = &mut s.review
     {
         pane.scope = scope;
-        let answer = ask(client, &pane.thread_id, None, scope);
+        let answer = ask(client, &pane.thread_id, Place::default(), scope);
         take(s, News::Read(0, answer));
     }
 }
@@ -270,26 +337,31 @@ pub fn toggle(s: &mut State) {
         // A thread with one change does not name its repository.
         let several = crate::changes::of(thread).len() > 1;
         let first = crate::changes::main_of(thread).filter(|_| several).map(|change| change.repository);
-        open(s, first);
+        open(s, Place::of(first));
     }
 }
 
 /// Opens the pane that the person asked for with the thread, once the thread is here.
 pub fn open_asked(s: &mut State) {
     let Some(thread) = &s.data.thread else { return };
-    let Some((asked, repository)) = s.changes_of.take() else { return };
+    let Some((asked, place)) = s.changes_of.take() else { return };
     if s.review.is_some() || asked != thread.id {
         return;
     }
+    if place.change.is_some() {
+        return open(s, place);
+    }
     // The names of repositories are the same in any case.
-    let is_asked = |name: &String| repository.as_ref().is_some_and(|asked| asked.eq_ignore_ascii_case(name));
+    let is_asked = |name: &String| place.repository.as_ref().is_some_and(|asked| asked.eq_ignore_ascii_case(name));
     match repositories(thread).into_iter().find(is_asked) {
-        Some(name) => open(s, Some(name)),
+        Some(name) => open(s, Place::of(Some(name))),
         None => toggle(s),
     }
 }
 
+/// Closes the pane. The browser gives way with it: both stand in the same place beside the chat.
 pub fn close(s: &mut State) {
+    crate::workspace_browser::close(s);
     if let Some(pane) = s.review.take() {
         pane.save();
     }
@@ -305,13 +377,24 @@ pub fn keep(s: &State) {
     }
 }
 
-fn ask(client: &Client, thread_id: &str, repository: Option<String>, scope: DiffScope) -> Result<ThreadDiff, ()> {
+fn ask(client: &Client, thread_id: &str, place: Place, scope: DiffScope) -> Result<ThreadDiff, ()> {
     let payload = GetThreadDiffPayload {
         thread_id: thread_id.to_owned(),
-        repository: repository.map(Some),
+        repository: place.repository.map(Some),
+        change: place.change.clone().map(Some),
         scope: Some(Some(scope)),
     };
-    client.call::<GetThreadDiff>(&payload).map_err(drop)
+    let answer = client.call::<GetThreadDiff>(&payload).map_err(drop)?;
+    // A deployment from before `change` gives the diff of the newest one.
+    let other = |diff: &BranchDiff| {
+        let asked = place.change.as_deref().filter(|change| change.starts_with("http"));
+        asked.is_some_and(|change| !diff.url.as_deref().is_some_and(|url| url.starts_with(&format!("{change}/"))))
+    };
+    if answer.diff.as_ref().is_some_and(other) {
+        let problem = Some("Update Farstep to read this one here.".into());
+        return Ok(ThreadDiff { diff: None, problem });
+    }
+    Ok(answer)
 }
 
 /// Reads the diff, for the first time or after the agent pushed.
@@ -319,9 +402,8 @@ pub fn read(s: &mut State) {
     let Some(pane) = &mut s.review else { return };
     pane.reading = true;
     pane.asked += 1;
-    let (asked, thread_id, repository, scope) =
-        (pane.asked, pane.thread_id.clone(), pane.repository.clone(), pane.scope);
-    run_job(s, move |client| Update::Review(News::Read(asked, ask(client, &thread_id, repository, scope))));
+    let (asked, thread_id, place, scope) = (pane.asked, pane.thread_id.clone(), pane.place.clone(), pane.scope);
+    run_job(s, move |client| Update::Review(News::Read(asked, ask(client, &thread_id, place, scope))));
 }
 
 /// The screen loads again, so the answers to earlier jobs do not come.
@@ -396,8 +478,12 @@ pub fn comment_on(path: &str, (side, line): (DiffSide, u32), code: &str) -> Revi
 
 /// The open findings on the change in the pane, each with the name of its agent.
 pub fn found<'a>(s: &'a State, pane: &Pane) -> Vec<(&'a str, &'a Finding)> {
-    let of_change = |repository: &String| pane.repository.as_ref().is_none_or(|own| own == repository);
-    let reviews = s.data.reviews.iter().filter(|review| of_change(&review.repository));
+    let key = s.data.thread.as_ref().map(|thread| picked(thread, &pane.place)).unwrap_or_default();
+    let newest = pane.place.change.is_none();
+    let reviews = s.data.reviews.iter().filter(|review| {
+        pane.place.repository.as_ref().is_none_or(|own| *own == review.repository)
+            && is_about(review.change.as_deref(), &key, newest)
+    });
     reviews
         .flat_map(|review| open_findings(review).into_iter().map(|finding| (review.agent_name.as_str(), finding)))
         .collect()
@@ -407,13 +493,15 @@ pub fn send(s: &mut State) {
     let Some(pane) = s.review.as_mut().filter(|pane| pane.is_ready()) else { return };
     pane.sending = true;
     pane.notice = None;
-    let place = pane.place();
+    let place = pane.name();
     let payload = SendReviewPayload {
+        page: None,
         thread_id: pane.thread_id.clone(),
         request_id: pane.request_id(),
         comments: pane.comments.clone(),
         note: pane.note.text.clone(),
-        repository: pane.repository.clone().map(Some),
+        repository: pane.place.repository.clone().map(Some),
+        change: pane.place.change.clone().map(Some),
     };
     run_job(s, move |client| Update::Review(News::Sent(place, client.call::<SendReview>(&payload).is_ok())));
 }
@@ -435,13 +523,13 @@ pub fn take(s: &mut State, news: News) {
             };
         }
         // The review shows in the chat, so the pane gives the room back.
-        News::Sent(place, true) if place == pane.place() => {
+        News::Sent(place, true) if place == pane.name() => {
             pane.comments.clear();
             pane.note = TextEdit::default();
             close(s);
             s.pulls = false;
         }
-        News::Sent(place, false) if place == pane.place() => {
+        News::Sent(place, false) if place == pane.name() => {
             pane.sending = false;
             pane.notice = Some("The review was not sent. Try again.".into());
         }
@@ -473,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_large_file_starts_closed_and_a_press_flips_it() {
-        let pane = Pane::new("t".into(), None, DiffScope::All, Waiting::default());
+        let pane = Pane::new("t".into(), Place::default(), DiffScope::All, Waiting::default());
         let mut s = State { review: Some(Box::new(pane)), ..State::default() };
         let closed = |s: &State, rows| s.review.as_ref().is_some_and(|pane| pane.is_closed("a", rows));
         assert_eq!((closed(&s, 10), closed(&s, 801)), (false, true));

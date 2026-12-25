@@ -13,6 +13,8 @@
  *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts background
+ *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
+ *   … bun scripts/acceptance.ts threads
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -368,6 +370,97 @@ const program = Effect.gen(function* () {
 
     yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
   });
+
+  /**
+   * A new project whose agents run the real Claude Code in a real workspace, with a model that
+   * follows a script (stand-in-model.cjs) and a sign-in that no provider knows.
+   */
+  const standInProject = Effect.fn(function* (name: string) {
+    const signedIn = yield* client
+      .StartAuth({ provider: "claude-subscription", label: "stand-in", method: "token" })
+      .pipe(
+        Stream.tap((step) =>
+          AuthStep.guards.NeedInput(step)
+            ? client.AuthInput({ sessionId: step.sessionId, text: FAKE_CLAUDE_TOKEN })
+            : Effect.void,
+        ),
+        Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+        Stream.runLast,
+        Effect.timeout(4 * MINUTE),
+      );
+
+    if (!Option.exists(signedIn, AuthStep.guards.Done))
+      throw new Error("stand-in: the sign-in was not stored.");
+
+    const credential = (yield* client.ListCredentials()).find(
+      (item) => item.provider === "claude-subscription",
+    );
+
+    if (credential === undefined) throw new Error("stand-in: no Claude account.");
+
+    const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
+
+    const environment = yield* client.SaveEnvironment({
+      id: null,
+      name: "Stand-in model",
+      setupScript: "",
+      envVars: `ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--import=data:text/javascript;base64,${model}`,
+      network: "limited",
+      packageManagers: false,
+      allowedHosts: [],
+      secrets: [],
+      secretValues: {},
+    });
+
+    const project = yield* newProject(`acceptance-${name}-${Date.now()}`);
+
+    yield* client.UpdateProject({
+      projectId: project.id,
+      environmentId: environment.id,
+      model: { credentialId: credential.id, model: DEFAULT_MODEL[credential.provider] },
+    });
+
+    return project;
+  });
+
+  /** Reads what an agent says, and prints each new entry one time. */
+  const listener = () => {
+    let shown = 0;
+
+    /** Wait until the agent has said all of `parts` since entry `from`. False: it did not. */
+    const hears = (threadId: ThreadId, from: number, parts: ReadonlyArray<string>, ms: number) =>
+      Effect.gen(function* () {
+        const started = Date.now();
+
+        for (;;) {
+          const entries = yield* transcript(threadId);
+          const said = spoken(entries.slice(from));
+
+          for (const entry of entries.slice(shown))
+            console.log(`  ${JSON.stringify(entry).slice(0, 400)}`);
+
+          shown = Math.max(shown, entries.length);
+
+          if (parts.every((part) => said.includes(part))) return true;
+
+          if (Date.now() - started > ms) return false;
+
+          yield* Effect.sleep("3 seconds");
+        }
+      });
+
+    return hears;
+  };
+
+  /** Sends a message. Gives the number of entries before it. */
+  const sendFrom = (threadId: ThreadId, text: string) =>
+    Effect.gen(function* () {
+      const from = (yield* transcript(threadId)).length;
+
+      yield* send(threadId, text);
+
+      return from;
+    });
 
   switch (command) {
     case "orchestrator": {
@@ -788,88 +881,14 @@ const program = Effect.gen(function* () {
     }
 
     case "background": {
-      // The real Claude Code in a real workspace, with a model that follows a script
-      // (stand-in-model.cjs) and a sign-in that no provider knows: what it does between two turns.
-      const signedIn = yield* client
-        .StartAuth({ provider: "claude-subscription", label: "stand-in", method: "token" })
-        .pipe(
-          Stream.tap((step) =>
-            AuthStep.guards.NeedInput(step)
-              ? client.AuthInput({ sessionId: step.sessionId, text: FAKE_CLAUDE_TOKEN })
-              : Effect.void,
-          ),
-          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
-          Stream.runLast,
-          Effect.timeout(4 * MINUTE),
-        );
+      // What Claude Code does between two turns.
+      const project = yield* standInProject("background");
+      const hears = listener();
 
-      if (!Option.exists(signedIn, AuthStep.guards.Done))
-        throw new Error("background: the sign-in was not stored.");
-
-      const credential = (yield* client.ListCredentials()).find(
-        (item) => item.provider === "claude-subscription",
-      );
-
-      if (credential === undefined) throw new Error("background: no Claude account.");
-
-      const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
-
-      const environment = yield* client.SaveEnvironment({
-        id: null,
-        name: "Stand-in model",
-        setupScript: `echo ${model} | base64 -d > /root/model.cjs`,
-        envVars: "ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--require=/root/model.cjs",
-        network: "limited",
-        packageManagers: false,
-        allowedHosts: [],
-        secrets: [],
-        secretValues: {},
-      });
-
-      const project = yield* newProject(`acceptance-background-${Date.now()}`);
-
-      yield* client.UpdateProject({
-        projectId: project.id,
-        environmentId: environment.id,
-        model: { credentialId: credential.id, model: DEFAULT_MODEL[credential.provider] },
-      });
       yield* client.CreateCodeRepo({
         projectId: project.id,
         name: `background-${Date.now().toString(36)}`,
       });
-
-      let shown = 0;
-
-      /** Wait until the agent has said all of `parts` since entry `from`. False: it did not. */
-      const hears = (threadId: ThreadId, from: number, parts: ReadonlyArray<string>, ms: number) =>
-        Effect.gen(function* () {
-          const started = Date.now();
-
-          for (;;) {
-            const entries = yield* transcript(threadId);
-            const said = spoken(entries.slice(from));
-
-            for (const entry of entries.slice(shown))
-              console.log(`  ${JSON.stringify(entry).slice(0, 400)}`);
-
-            shown = Math.max(shown, entries.length);
-
-            if (parts.every((part) => said.includes(part))) return true;
-
-            if (Date.now() - started > ms) return false;
-
-            yield* Effect.sleep("3 seconds");
-          }
-        });
-
-      const say = (threadId: ThreadId, text: string) =>
-        Effect.gen(function* () {
-          const from = (yield* transcript(threadId)).length;
-
-          yield* send(threadId, text);
-
-          return from;
-        });
 
       const issue = yield* client.SaveIssue({
         projectId: project.id,
@@ -891,7 +910,7 @@ const program = Effect.gen(function* () {
 
       const afterStop = yield* hears(
         threadId,
-        yield* say(threadId, "SAY one"),
+        yield* sendFrom(threadId, "SAY one"),
         ["ANSWER-one"],
         4 * MINUTE,
       );
@@ -900,14 +919,14 @@ const program = Effect.gen(function* () {
 
       const goesOn = yield* hears(
         threadId,
-        yield* say(threadId, "LEAVE 15"),
+        yield* sendFrom(threadId, "LEAVE 15"),
         ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
         2 * MINUTE,
       );
 
       console.log("background: a message comes while the agent goes on");
 
-      const from = yield* say(threadId, "LEAVE 15");
+      const from = yield* sendFrom(threadId, "LEAVE 15");
       const wentOn = yield* hears(threadId, from, ["LEFT-RUNNING", "WENT-ON"], 2 * MINUTE);
 
       yield* send(threadId, "SAY two");
@@ -918,11 +937,17 @@ const program = Effect.gen(function* () {
         "background: a command that is quiet for longer than an unused workspace stays up",
       );
 
+      const alone = yield* sendFrom(threadId, "LEAVE 540");
+
+      // Nobody asks the thread anything, so its object leaves memory and starts again for each
+      // look at the workspace. A question every few seconds would keep it, and the workspace, up.
+      yield* Effect.sleep(10 * MINUTE);
+
       const quiet = yield* hears(
         threadId,
-        yield* say(threadId, "LEAVE 400"),
+        alone,
         ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
-        9 * MINUTE,
+        2 * MINUTE,
       );
 
       const checks = { normalTurn, afterStop, goesOn, during, quiet };
@@ -930,6 +955,150 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "context": {
+      // A project chat that grows past its limit. The only account has no small model, so the
+      // decisions are saved by Workers AI before the old turns are cut (lib/Turns.ts).
+      if (!isTestApi(apiUrl)) throw new Error(`context: ${apiUrl} is not a test deployment.`);
+
+      for (const { id } of yield* client.ListCredentials())
+        yield* client.DeleteCredential({ credentialId: id });
+
+      const project = yield* standInProject("context");
+      const chat = project.orchestratorId;
+      const hears = listener();
+
+      const says = (text: string, answer: string, ms = 2 * MINUTE) =>
+        Effect.gen(function* () {
+          const started = Date.now();
+          const heard = yield* hears(chat, yield* sendFrom(chat, text), [answer], ms);
+
+          console.log(
+            `context: ${heard ? "answered" : "no answer"} after ${Date.now() - started}ms`,
+          );
+
+          return heard;
+        });
+
+      const decided = yield* says(
+        "Decision: we store all bookings in CockroachDB and not in Postgres, because the legal team needs each row to stay in its own region. SAY noted",
+        "ANSWER-noted",
+        6 * MINUTE,
+      );
+
+      if (!decided) throw new Error("context: the project chat does not answer.");
+
+      const cached = yield* says("LOOK CockroachDB", "turns=true marked=1h");
+
+      const line =
+        "The importer read one more booking from the old system and found no fault in it. ";
+
+      let grew = true;
+
+      for (const part of ["one", "two", "three", "four", "five", "six"])
+        grew =
+          (yield* says(
+            `Log of part ${part}.\n${line.repeat(600)}\nSAY ${part}`,
+            `ANSWER-${part}`,
+          )) && grew;
+
+      const started = Date.now();
+
+      const files = yield* askUntil(
+        client.ListMemory({ projectId: project.id }),
+        (all) => all.some(({ content }) => content.includes("CockroachDB")),
+        4 * MINUTE,
+      );
+
+      console.log(`context: memory after ${Date.now() - started}ms\n${JSON.stringify(files)}`);
+      // The cut comes after the last part is saved.
+      yield* Effect.sleep("30 seconds");
+
+      const checks = {
+        decided,
+        cached,
+        grew,
+        saved: files.some(({ content }) => /CockroachDB[^\n]*(legal|region)/i.test(content)),
+        cut: yield* says("LOOK CockroachDB", "start=true turns=false"),
+        found: yield* says("SEARCH CockroachDB", "legal team"),
+      };
+
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "threads": {
+      // Four threads at the same time. One gets an error, and one fills its context.
+      const project = yield* standInProject("threads");
+      const chat = project.orchestratorId;
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `threads-${Date.now().toString(36)}`,
+      });
+      yield* client.WriteMemory({
+        projectId: project.id,
+        file: {
+          path: "payments.md",
+          content: "# Payments\n\nThe payments importer tries two times. REMEMBERED-77\n",
+        },
+      });
+      yield* send(chat, "Four parts of the payments importer. HAND four");
+
+      const started = Date.now();
+      const ends = new Map<string, string>();
+      let most = 0;
+      let threads = yield* workers(project.id);
+
+      while (Date.now() - started < 8 * MINUTE && (threads.length < 4 || ends.size < 4)) {
+        yield* Effect.sleep("3 seconds");
+        threads = yield* workers(project.id);
+        most = Math.max(most, threads.filter(({ state }) => state === "Working").length);
+
+        for (const { report, state, title, waitingReason } of threads)
+          if (state !== "Working" && (report !== null || waitingReason !== null)) {
+            const end = `${state}: ${report?.summary ?? waitingReason ?? ""}`;
+
+            if (ends.get(title) !== end) console.log(`threads: ${title}: ${end.slice(0, 300)}`);
+
+            ends.set(title, end);
+          }
+      }
+
+      const full = threads.find(({ title }) => title.includes("FULL"));
+
+      const notices =
+        full === undefined
+          ? []
+          : (yield* transcript(full.id)).filter(Entry.guards.Notice).map(({ text }) => text);
+
+      const ending = (part: string, end: string) => ends.get(`Do ${part}`)?.includes(end) === true;
+
+      const checks = {
+        together: most >= 3,
+        failed: ending("CRASH one", "WaitingOnYou"),
+        others:
+          ending("WAIT two", "ENDED-two memory=true") &&
+          ending("WAIT three", "ENDED-three memory=true"),
+        goesOn: ending("FULL four", "ENDED-four memory=true goal=true old=false"),
+        told: notices.some((text) => text.includes("context was full")),
+      };
+
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) {
+        for (const { id } of threads)
+          for (const entry of yield* transcript(id))
+            console.log(`  ${JSON.stringify(entry).slice(0, 600)}`);
+
+        process.exitCode = 1;
+      }
 
       return;
     }
@@ -2995,7 +3164,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, context, threads, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

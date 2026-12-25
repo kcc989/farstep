@@ -225,12 +225,37 @@ const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F
 export const isEmoji = (text: string) =>
   text.length <= 32 && EMOJI.test(text) && [...new Intl.Segmenter().segment(text)].length === 1;
 
+/** The message that a person answers with theirs (Reply), as it was then. */
+export const ReplyTo = Schema.Struct({
+  /** Its entry in the same transcript. Missing when it is in another chat, as for a forwarded message. */
+  id: Schema.optionalKey(Schema.String),
+  from: Schema.Literals(["agent", "person", "thread"]),
+  /** With `from` "thread": which one. */
+  threadId: Schema.optionalKey(ThreadId),
+  /** Its Markdown, cut when it is long. */
+  text: Schema.String,
+});
+
+export type ReplyTo = typeof ReplyTo.Type;
+
+/** The start of a message on one line, without its Markdown marks: how clients show a `ReplyTo`. */
+export const snippetOf = (text: string) =>
+  text
+    .replaceAll(/^\s*(?:```.*|#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, "")
+    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replaceAll(/\*\*|`/g, "")
+    .replaceAll(/(?<!\w)\*([^\s*](?:[^*\n]*[^\s*])?)\*(?!\w)/g, "$1")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+
 /** An owner message that waits for the running turn. It is not in the transcript yet. */
 export const WaitingMessage = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(Attachment),
   author: Schema.optionalKey(Author),
+  replyTo: Schema.optionalKey(ReplyTo),
 });
 
 export type WaitingMessage = typeof WaitingMessage.Type;
@@ -264,6 +289,19 @@ export type ThreadAsk = typeof ThreadAsk.Type;
 export const ThreadReminder = Schema.Struct({ at: Schema.Number, due: Schema.Boolean });
 
 export type ThreadReminder = typeof ThreadReminder.Type;
+
+/** Something that the agent started and that goes on while the agent does other things, or nothing. */
+export const BackgroundTask = Schema.Struct({
+  id: Schema.String,
+  /** The tool call that started it, when that is known. */
+  callId: Schema.optionalKey(Schema.String),
+  kind: Schema.Literals(["command", "subagent", "other"]),
+  /** What it does, in the agent's words. */
+  title: Schema.String,
+  startedAt: Schema.Number,
+});
+
+export type BackgroundTask = typeof BackgroundTask.Type;
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
@@ -306,6 +344,8 @@ export const ThreadSummary = Schema.Struct({
   /** Pinned threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
   reminder: Schema.optionalKey(ThreadReminder),
+  /** When the answer came that no person has read yet. Missing: all is read. */
+  unread: Schema.optionalKey(Schema.Number),
   /** Lists show the thread without its changes and pages. */
   attachmentsHidden: Schema.optionalKey(Schema.Boolean),
   /** Owner messages the agent has not taken yet, in order; missing when there are none. */
@@ -316,6 +356,8 @@ export const ThreadSummary = Schema.Struct({
   retry: Schema.optionalKey(Schema.Boolean),
   /** The task that the agent works on now, from its own task list. */
   doing: Schema.optionalKey(Schema.String),
+  /** What runs in the background now, oldest first; missing when nothing does. */
+  background: Schema.optionalKey(Schema.Array(BackgroundTask)),
 });
 
 /** Longest thread title the owner can set. */
@@ -325,6 +367,13 @@ export type ThreadSummary = typeof ThreadSummary.Type;
 
 /** Set aside by a person: it needs nobody until its reminder is due. */
 export const isAside = (thread: Pick<ThreadSummary, "reminder">) => thread.reminder?.due === false;
+
+/** The thread without the mark of its unread answer, unless a newer one came after `until`. */
+export const asRead = (thread: ThreadSummary, until: number): ThreadSummary => {
+  const { unread, ...read } = thread;
+
+  return unread === undefined || unread > until ? thread : read;
+};
 
 const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
 
@@ -621,6 +670,7 @@ export const Entry = Schema.TaggedUnion({
     /** Not a person's own words: where they came from (a `MessageSource`), such as "schedule". */
     relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
+    replyTo: Schema.optionalKey(ReplyTo),
     reactions,
   },
   Assistant: {
@@ -640,7 +690,10 @@ export const Entry = Schema.TaggedUnion({
     callId: Schema.String,
     name: Schema.String,
     input: Schema.String,
+    /** A subagent made this call: the `callId` of the call that started the subagent. */
+    parent: Schema.optionalKey(Schema.String),
   },
+  /** Work in the background has two: what the call answered at once, and what came of the work. */
   ToolResult: {
     id: Schema.String,
     at: Schema.Number,
@@ -793,6 +846,23 @@ export const Notification = Schema.Struct({
 
 export type Notification = typeof Notification.Type;
 
+/**
+ * Notifications while Farstep is closed. GET answers the key that a browser or phone subscribes
+ * with, POST saves where this one gets them. A route and not a call of the `Api` group: only the web
+ * app uses it, and the group has as many calls as TypeScript can check.
+ */
+export const PUSH_PATH = "/push";
+
+export const PushKeyAnswer = Schema.Struct({ publicKey: Schema.String });
+
+/** What the browser's `PushSubscription` holds, and what this device wants to hear of. */
+export const PushSubscriptionBody = Schema.Struct({
+  endpoint: Schema.String,
+  p256dh: Schema.String,
+  auth: Schema.String,
+  kinds: Schema.Array(Notification.fields.kind),
+});
+
 /** A read-only link to one thread. Anyone with the link sees the thread up to `upTo`. */
 export const ThreadShare = Schema.Struct({
   token: Schema.String,
@@ -833,9 +903,11 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
         value.shell === true
           ? []
           : [SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text })],
-      ToolCall: (value) => [
-        SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
-      ],
+      // The call that started a subagent stands for the subagent's own calls.
+      ToolCall: (value) =>
+        value.parent === undefined
+          ? [SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name })]
+          : [],
       Artifact: (value) => [
         SharedEntry.cases.Artifact.make({ id: value.id, at: value.at, title: value.title }),
       ],

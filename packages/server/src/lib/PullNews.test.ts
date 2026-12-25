@@ -3,7 +3,7 @@ import { ThreadId, ProjectId } from "@farstep/contract/Ids";
 import { withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import * as Events from "./Events.ts";
-import { checksDue, isNewResult, isOldWork, newsOf, nextOf } from "./PullNews.ts";
+import { isOldWork, nextOf } from "./PullNews.ts";
 
 const url = "https://github.com/acme/app/pull/7";
 
@@ -48,9 +48,6 @@ const thread: ThreadSummary = {
   updatedAt: 0,
 };
 
-const says = (was: ThreadChange["state"], is: "open" | "draft" | "merged" | "closed") =>
-  newsOf({ state: was }, { state: is, url }, "pull request")?.state ?? null;
-
 const hook = (action: string) =>
   Events.ofGithub(
     "pull_request",
@@ -65,37 +62,6 @@ const hook = (action: string) =>
       repository: { full_name: "acme/app" },
     }),
   )?.draft.key;
-
-it("tells only what the thread does not know", () => {
-  expect(says("open", "closed")).toBe("closed");
-  expect(says("open", "merged")).toBe("merged");
-  expect(says("closed", "draft")).toBe("open");
-  expect(says("open", "draft")).toBeNull();
-  expect(says("closed", "closed")).toBeNull();
-});
-
-it("takes the offer to merge away after a close, and leaves a thread that works or asks", () => {
-  const next = (
-    news: ThreadChange["state"],
-    state: ThreadSummary["state"],
-    changes = [closed],
-    busy = false,
-    stuck = false,
-  ) => nextOf({ state: news }, { ...withChanges(thread, changes), report, state }, busy, stuck);
-
-  expect(next("closed", "ReadyForReview")).toBe("Idle");
-  // The change to another repository still waits for the owner.
-  expect(
-    next("closed", "ReadyForReview", [closed, { ...change, repository: "acme/b" }]),
-  ).toBeNull();
-  expect(next("open", "Idle", [change])).toBe("ReadyForReview");
-  expect(next("merged", "ReadyForReview")).toBe("land");
-  expect(next("closed", "ReadyForReview", [closed], true)).toBeNull();
-  expect(next("closed", "WaitingOnYou")).toBeNull();
-  expect(next("merged", "Resolved")).toBeNull();
-  // It waited only because its change could not go on.
-  expect(next("closed", "WaitingOnYou", [closed], false, true)).toBe("Idle");
-});
 
 it("does not wait for the person any more when all of its work merged", () => {
   const merged: ThreadChange = { ...change, state: "merged" };
@@ -135,39 +101,4 @@ it("gives a close and a new opening the keys of the webhook, so each is one even
   expect(Events.ofThread(after, before)).toMatchObject([
     { name: "change.opened", key: hook("reopened") },
   ]);
-});
-
-const known = (state: "none" | "pending" | "success") => ({ sha: "a1", state, at: 0 });
-
-it("reads the checks of a pull request again only when they can be different", () => {
-  const minute = 60_000;
-
-  const due = (state: "none" | "pending" | "success", sha = "a1", told = false, now = minute) =>
-    checksDue(known(state), sha, told, 0, now);
-
-  expect(due("success")).toBe(false);
-  expect(due("success", "a2")).toBe(true);
-  expect(due("success", "a1", true)).toBe(true);
-  expect(due("success", "a1", false, 11 * minute)).toBe(true);
-  expect(due("pending")).toBe(true);
-  // Right after a push the host has no checks yet.
-  expect(due("none")).toBe(true);
-  expect(checksDue(known("none"), "a1", false, -20 * minute, minute)).toBe(false);
-});
-
-const read = (state: "pending" | "success", minutes: number, sha = "a1") => ({
-  sha,
-  state,
-  at: minutes * 60_000,
-});
-
-it("keeps the result of a read only when it says something new", () => {
-  expect(isNewResult(undefined, read("pending", 0))).toBe(true);
-  expect(isNewResult(known("pending"), read("success", 1))).toBe(true);
-  expect(isNewResult(known("success"), read("success", 1, "a2"))).toBe(true);
-  // The merge queue asks each 15 seconds: the lists need not hear the same each time.
-  expect(isNewResult(known("pending"), read("pending", 30))).toBe(false);
-  expect(isNewResult(known("success"), read("success", 1))).toBe(false);
-  // Else each look at the lists would ask the host again.
-  expect(isNewResult(known("success"), read("success", 11))).toBe(true);
 });

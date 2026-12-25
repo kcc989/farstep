@@ -13,6 +13,8 @@ Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conv
 
 Choose **Last turn** to see only what changed since your last message. It also shows work in progress, before the thread has a change.
 
+When the thread opened several pull requests, choose one from the list above the diff. The merged and closed ones are there too. Comments on one of those go to the agent as new work.
+
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
 With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
@@ -30,6 +32,8 @@ Your agent starts a missing review itself and does not ask you to. With no revie
 When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, a chip over the message box says how the review ended. Press it to open the tab.
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
+
+The review agents have one tab, with the name of the agent, or **Reviews** when there are several. A list there picks the agent. The tab shows one run at a time, the newest one first. The list of runs names each run with its pull request, its commit and its result. Choose another one there, or press a run on the tab **Pull requests**.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
@@ -71,6 +75,8 @@ It is on for every project and runs on each change. It does not run when a chang
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, ask in the project chat, such as "to run the app, use `bun dev`". What you say there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
+**A trial of shorter checks.** For the first 20 suitable changes of a project, the verifier also tries a short plan before its usual check: what must be true now, and the quickest way to see each point. Only the usual check counts, and these runs take longer. The summary on the change's card says what the plan found and what it missed. After the 20 changes the project chat tells you the result. To see how it stands before that, ask in the project chat.
+
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
@@ -97,13 +103,15 @@ After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is
 
 Press **Merge**, or type `/land`.
 
+While a review runs, the button says **Merge when verified**. The change then merges by itself when the review finds no serious problem and the checks pass. To merge without the review, open the small menu beside the button and pick **Merge now**.
+
 The change merges at once when its checks passed, else as soon as they pass. It does not wait for other changes, and newer work on the default branch does not start its checks again. Only when it cannot merge without that work, Farstep brings the change up to date and runs its checks again. If the default branch fails after a merge, you can press **Revert**. To have each change tested with the newest work first, turn on "Require branches to be up to date before merging" on GitHub.
 
 Changes that merge by a rule or a grant, with no yes from you, go one at a time. Each is brought up to date and checked again first.
 
 If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
-After your yes, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. When the change merges, a Verifier that still runs stops. An agent that reads the change goes on, and if it finds a serious problem, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
+After **Merge now**, `/land` or a yes in a chat, the change does not wait for a review that still runs. If a review finds a serious problem before the merge, the thread fixes that first. When the change merges, a Verifier that still runs stops. An agent that reads the change goes on, and if it finds a serious problem, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 
 If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
 

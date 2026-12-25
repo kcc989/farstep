@@ -145,6 +145,7 @@ mod tests {
                 author: None,
                 unanswered: None,
                 forwarded: None,
+                reply_to: None,
                 reactions: None,
                 relayed: None,
             },
@@ -154,6 +155,7 @@ mod tests {
                 call_id: "c".into(),
                 name: "bash".into(),
                 input: "a ``` b".into(),
+                parent: None,
             },
         ];
         let short = markdown("T", 0.0, &entries, Detail::Messages);

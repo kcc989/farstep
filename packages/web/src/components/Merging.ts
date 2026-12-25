@@ -13,7 +13,9 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Menu } from "effect/ui/kit";
 import { GetMerges, LandThread, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
+import { icon } from "../ui/Icons.ts";
 
 /**
  * Merging: what holds, in Project settings, and the button on a change. The queue is in
@@ -160,8 +162,85 @@ export const MergeSettings = Html.component({
   })
   .pipe(Component.provide([GetMerges.layer, SaveMergeRule.layer]));
 
+const NOW = "now";
+
+const NowMessage = UiSchema.TaggedEnum({ Toggled: { open: Schema.Boolean }, Picked: {} });
+
+const NowEvents = UiSchema.TaggedEnum({ Picked: {} });
+
+/**
+ * The small menu beside the merge button while a review runs: a merge that does not wait for it.
+ * It stands in a `merge-split`, after the button.
+ */
+export const MergeNow = Html.component({
+  name: "MergeNow",
+  props: Schema.Struct({
+    /** "Merge now", or "Merge all now". */
+    label: Schema.String,
+    disabled: Schema.optional(Schema.Boolean),
+  }),
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: NowMessage,
+  events: NowEvents,
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    Toggled: ($, { open }) => $.evolve({ open }),
+    Picked: ($) => $.evolve({ open: false }).emit(NowEvents.Picked()),
+  },
+  view: (h, model) =>
+    Menu(h, {
+      props: {
+        open: model.open,
+        items: [{ value: NOW, label: h.props.label }],
+        disabled: h.props.disabled ?? false,
+        align: "end",
+        sideOffset: 6,
+        collisionPadding: 8,
+      },
+      onEmit: {
+        RequestedOpen: () => NowMessage.Toggled({ open: true }),
+        RequestedClose: () => NowMessage.Toggled({ open: false }),
+        Picked: () => NowMessage.Picked(),
+        Highlighted: () => undefined,
+        RequestedQuery: () => undefined,
+        Settled: () => undefined,
+      },
+      view: (menu) =>
+        h.span.class("merge-now").children(
+          menu
+            .trigger({ element: h.button })
+            .class("button merge-now-button")
+            .attr("aria-label", "More ways to merge")
+            .children(icon(h, "chevronDown", 14, 2)),
+          menu.backdrop(h.div).class("dropdown-scrim"),
+          menu
+            .positioner(h.div)
+            .class("dropdown-layer")
+            .children(
+              menu
+                .popup(h.div)
+                .class("dropdown-panel")
+                .attr("aria-label", "More ways to merge")
+                .children(
+                  menu.mounted
+                    ? menu
+                        .item({ element: h.div, value: NOW })
+                        .class("model-menu-row dropdown-row")
+                        .attr("title", "Does not wait for the review")
+                        .children(h.span.class("model-menu-name").children(h.props.label))
+                    : null,
+                ),
+            ),
+        ),
+    }),
+});
+
+export const AFTER_REVIEW_TITLE =
+  "It merges by itself when the review finds no serious problem and the checks pass";
+
 const MergeMessage = UiSchema.TaggedEnum({
-  Clicked: { on: Schema.Boolean },
+  Clicked: { what: Schema.Literals(["now", "verified", "out"]) },
   Saved: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -174,6 +253,8 @@ export const MergeButton = Html.component({
     state: ThreadState,
     label: Schema.String,
     title: Schema.String,
+    /** A review of the change runs: the merge waits for it, unless the person picks "Merge now". */
+    reviewing: Schema.Boolean,
     /** Over the message box, beside the chip of the change. */
     chip: Schema.optional(Schema.Boolean),
   }),
@@ -189,7 +270,7 @@ export const MergeButton = Html.component({
   .make({
     init: () => ({ error: null }),
     update: {
-      Clicked: ($, { on }) => {
+      Clicked: ($, { what }) => {
         const threadId = ThreadId.make($.props.threadId);
 
         const answered = {
@@ -197,16 +278,25 @@ export const MergeButton = Html.component({
           onFailure: (error: Error) => MergeMessage.Saved({ error: mergeFailure(error) }),
         };
 
-        return $.evolve({ error: null }).run(
-          on
-            ? LandThread.make({ threadId }).pipe(Command.match(answered))
-            : QueueMerge.make({ threadId, on }).pipe(Command.match(answered)),
-        );
+        const next = $.evolve({ error: null });
+
+        switch (what) {
+          case "now":
+            return next.run(LandThread.make({ threadId }).pipe(Command.match(answered)));
+          case "verified":
+            return next.run(
+              QueueMerge.make({ threadId, on: true, afterReviews: true }).pipe(
+                Command.match(answered),
+              ),
+            );
+          case "out":
+            return next.run(QueueMerge.make({ threadId, on: false }).pipe(Command.match(answered)));
+        }
       },
       Saved: ($, { error }) => $.evolve({ error }),
     },
     view: (h, model) => {
-      const { label, state, threadId, title } = h.props;
+      const { label, reviewing, state, threadId, title } = h.props;
       const { held, queue } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
       const item = queue.find((queued) => queued.threadId === threadId);
 
@@ -217,17 +307,38 @@ export const MergeButton = Html.component({
 
       if (item === undefined && !isReady) return h.span.class("merge-none");
 
+      const busy = h.isRunning(QueueMerge) || h.isRunning(LandThread);
+
+      const act = (what: "now" | "verified" | "out", text: string, says: string, primary = false) =>
+        h.button
+          .class("button", primary && "button-primary")
+          .attr("type", "button")
+          .attr("title", says)
+          .disabled(busy)
+          .on("click", MergeMessage.Clicked({ what }))
+          .children(text);
+
+      const main =
+        item !== undefined
+          ? act("out", "Take out of the queue", "It stays open, and you can merge it later")
+          : reviewing
+            ? act("verified", `${label} when verified`, AFTER_REVIEW_TITLE)
+            : act("now", label, title, true);
+
       return h.span.class(h.props.chip === true ? "merge-chip" : "merge-ready").children(
         item === undefined
           ? null
           : h.span.class("change-base").attr("role", "status").children(item.note),
-        h.button
-          .class("button", item === undefined && "button-primary")
-          .attr("type", "button")
-          .attr("title", item === undefined ? title : "It stays open, and you can merge it later")
-          .disabled(h.isRunning(QueueMerge) || h.isRunning(LandThread))
-          .on("click", MergeMessage.Clicked({ on: item === undefined }))
-          .children(item === undefined ? label : "Take out of the queue"),
+        // A change that merges already waits for no review.
+        reviewing && (item === undefined || item.state === "waiting")
+          ? h.span.class("merge-split").children(
+              main,
+              MergeNow(h, {
+                props: { label: `${label} now`, disabled: busy },
+                onEmit: { Picked: () => MergeMessage.Clicked({ what: "now" }) },
+              }),
+            )
+          : main,
         model.error === null
           ? null
           : h.span.class("save-notice bad").attr("role", "alert").children(model.error),

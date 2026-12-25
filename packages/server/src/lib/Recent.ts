@@ -1,5 +1,6 @@
 import { Entry, type Forwarded } from "@farstep/contract/Thread";
 import { abbreviated, resultOf } from "./Abbreviate.ts";
+import * as Replies from "./Replies.ts";
 import * as Speaker from "./Speaker.ts";
 
 /**
@@ -32,7 +33,7 @@ const sayingOf = (entry: Entry): Saying | null => {
       head: Speaker.headOf(entry),
       words: entry.text,
       foreign: Speaker.speakerOf(entry).kind === "update",
-      tail: `${(entry.attachments ?? []).map((file) => `\n(with the file ${file.path})`).join("")}${passedOn(entry.forwarded)}`,
+      tail: `${(entry.attachments ?? []).map((file) => `\n(with the file ${file.path})`).join("")}${Replies.told(entry.replyTo, entry.forwarded !== undefined)}${passedOn(entry.forwarded)}`,
     };
 
   if (Entry.guards.Assistant(entry))
@@ -79,8 +80,17 @@ const labelOf = (result: ToolResult) => (result.isError ? "Tool error: " : "Tool
 const resultLine = (result: ToolResult, limit: number) =>
   `${labelOf(result)}${resultOf(result.output, limit)}`;
 
+/** The most of each step or report, in characters. */
+export interface LineLimits {
+  readonly input: number;
+  readonly result: number;
+  readonly report: number;
+}
+
+const SHORT: LineLimits = { input: 300, result: RESULT_LIMIT, report: 500 };
+
 /** The conversation as text, one item for each entry that says something. */
-export const conversationLines = (entries: ReadonlyArray<Entry>) =>
+export const conversationLines = (entries: ReadonlyArray<Entry>, limits: LineLimits = SHORT) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
     Entry.match(entry, {
       User: saidIn,
@@ -91,11 +101,11 @@ export const conversationLines = (entries: ReadonlyArray<Entry>) =>
         ),
       ],
       Thinking: () => [],
-      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [resultLine(value, RESULT_LIMIT)],
+      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, limits.input)}`],
+      ToolResult: (value) => [resultLine(value, limits.result)],
       Routed: (value) => [`You ${value.action} thread "${value.title}".`],
       Report: (value) => [
-        `Report from a thread: ${Speaker.quoted(value.report.summary.slice(0, 500))}`,
+        `Report from a thread: ${Speaker.quoted(value.report.summary.slice(0, limits.report))}`,
       ],
       Message: saidIn,
       StateChanged: () => [],
@@ -173,10 +183,7 @@ const originOf = (items: ReadonlyArray<Item>) =>
 /** What stays of a message's words, however little room there is. */
 const MIN_WORDS = 40;
 
-/** How much of the recent conversation a fresh turn carries, in characters (about 10K tokens). */
-export const RECENT_LIMIT = 40_000;
-
-/** How many of the newest entries `recentOf` gets: storage reads no more of a long chat. */
+/** How many of the newest entries System One gets: storage reads no more of a long chat. */
 export const RECENT_ENTRIES = 400;
 
 /**
@@ -203,74 +210,53 @@ export const aroundMessage = (entries: ReadonlyArray<Entry>, text: string) => {
 };
 
 const RECENT_HEAD =
-  "This is the recent part of the project chat, oldest first. Older turns are not shown: what lasts is in project memory, the thread list and the threads' reports. Save to memory what a later turn will need.";
+  "These are the recent turns of this chat, oldest first. Older turns are not here: their decisions are in project memory, and `search_history` finds the rest. A long tool result is cut; `search_history` with its event number gives all of it.";
 
-/** The most of one request in `recentOf`, so that the newest entry has room beside two of them. */
-const REQUEST_SHARE = 1 / 3;
+const RECENT: LineLimits = { input: 1_000, result: 4_000, report: 4_000 };
+
+const recentLines = (entries: ReadonlyArray<Entry>) =>
+  entries
+    .flatMap((entry) => {
+      const own = conversationLines([entry], RECENT);
+
+      return Entry.guards.ToolResult(entry) && entry.output.length > RECENT.result
+        ? own.map((line) => `(Event ${entry.id}) ${line}`)
+        : own;
+    })
+    .join("\n\n");
+
+/** The recent turns for a new session of the project chat (lib/Turns.ts), with their steps. */
+export const recentOf = (
+  entries: ReadonlyArray<Entry>,
+  /** Above this many characters, only what matters most of them (`carried`). */
+  limit = Number.POSITIVE_INFINITY,
+) => {
+  const said = recentLines(entries);
+
+  return said === ""
+    ? ""
+    : `<recent-turns>\n${RECENT_HEAD}\n\n${said.length > limit ? carried(entries, limit) : said}\n</recent-turns>\n\n`;
+};
 
 /**
- * The recent conversation for a turn that starts in a new context (`TurnContext.freshTurns`),
- * without tool steps. All of it when it fits in `limit` characters. Else the first and the last
- * request of a person and the newest entry, then whole entries from the newest back.
+ * Stands where one turn ends and the next starts. `bin/chat-turn` sends each part as a block of its
+ * own, so that the next session reads the turns before it from the provider's cache.
  */
-export const recentOf = (entries: ReadonlyArray<Entry>, limit = RECENT_LIMIT) => {
-  const items = itemsOf(entries.filter((entry) => !isStep(entry)));
-  const last = items.length - 1;
-  const newest = items[last];
+export const PART = "\u001E";
 
-  if (newest === undefined) return "";
+export const withoutParts = (text: string) => text.replaceAll(PART, "");
 
-  const kept = new Map<number, string>();
-  let room = limit;
+/** The same text as `recentOf`, in parts. A part never changes when turns come after it. */
+export const recentParts = (turns: ReadonlyArray<ReadonlyArray<Entry>>) => {
+  const said = turns.flatMap((entries) => {
+    const text = withoutParts(recentLines(entries));
 
-  const keep = (at: number, text: string) => {
-    kept.set(at, text);
-    room -= text.length + 2;
-  };
-
-  const whole = items.reduce((size, { text }) => size + text.length + 2, -2) <= limit;
-
-  if (whole) for (const [at, { text }] of items.entries()) keep(at, text);
-  else {
-    // The newest entry always goes, cut to its end if it must be. The agent's own last answer
-    // may take all the room. Anything else leaves room for the requests.
-    if (Entry.guards.Assistant(newest.entry))
-      keep(
-        last,
-        fitted(newest, limit, (words) => ending(words, limit)),
-      );
-
-    for (const at of requestsIn(items)) {
-      const item = items[at];
-
-      if (item === undefined || at === last || kept.has(at)) continue;
-
-      const text = fitted(item, Math.floor(limit * REQUEST_SHARE));
-
-      if (text.length <= room) keep(at, text);
-    }
-
-    if (!kept.has(last)) keep(last, fitted(newest, room, ending));
-
-    for (const [at, { text }] of [...items.entries()].toReversed()) {
-      if (kept.has(at)) continue;
-
-      if (text.length > room) break;
-
-      keep(at, text);
-    }
-  }
-
-  const lines = [...items.keys()].flatMap((at) => {
-    const text = kept.get(at);
-
-    if (text !== undefined) return [text];
-
-    // One line for each gap.
-    return at === 0 || kept.has(at - 1) ? ["(Older turns left out.)"] : [];
+    return text === "" ? [] : [`${text}\n\n${PART}`];
   });
 
-  return `<recent-conversation>\n${RECENT_HEAD}\n\n${lines.join("\n\n")}\n</recent-conversation>\n\n`;
+  return said.length === 0
+    ? ""
+    : `<recent-turns>\n${RECENT_HEAD}\n\n${said.join("")}</recent-turns>\n\n`;
 };
 
 /** How much of an earlier conversation a new session gets, in characters (about 15K tokens). */
@@ -278,8 +264,6 @@ export const CARRY_LIMIT = 60_000;
 
 /** The most of one entry when not all fits, so that one pasted log does not take all the room. */
 const ENTRY_SHARE = 1 / 6;
-
-const ending = (text: string, limit: number) => text.slice(-limit);
 
 const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.ToolResult(entry);
 

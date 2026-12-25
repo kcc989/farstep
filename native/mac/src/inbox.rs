@@ -11,8 +11,9 @@ use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
     EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, InboxItemDismissed,
-    InboxPast, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge, QueueMergePayload,
-    RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload,
+    InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge,
+    QueueMergePayload, RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload, SetInboxLater,
+    SetInboxLaterPayload, WarmThread, WarmThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -136,6 +137,27 @@ pub fn count(s: &State) -> usize {
     items(s).iter().filter(|item| !item.later && item.group != InboxGroup::Suggested).count()
 }
 
+/// The answers that nobody read yet, the newest first. They ask for nothing, so `count` leaves them out.
+pub fn unread(s: &State) -> Vec<&InboxUnread> {
+    let gone = |one: &InboxUnread| {
+        let (id, version) = unread_key(&one.thread_id, one.at);
+        s.inbox.answered.iter().any(|done| done.id == id && done.version == version && s.now - done.at < ANSWER_MS)
+    };
+    s.inbox.now.iter().flat_map(|now| now.unread.iter().flatten()).filter(|one| !gone(one)).collect()
+}
+
+/// What `answered` and `failed` know an unread answer by.
+pub fn unread_key(thread_id: &str, at: Num) -> (String, String) {
+    (format!("unread:{thread_id}"), at.0.to_string())
+}
+
+/// The person saw the answer that came at `until`, in the thread or in this list.
+pub fn read_answer(s: &mut State, thread_id: String, until: Num) {
+    let (id, version) = unread_key(&thread_id, until);
+    let payload = WarmThreadPayload { thread_id, read: Some(until) };
+    leave(s, id, version, move |client| client.call::<WarmThread>(&payload));
+}
+
 const FAILED: &str = "Could not send the answer. Try again.";
 
 /// Runs `call`, then reads the inbox again.
@@ -153,10 +175,19 @@ fn run(s: &mut State, id: String, call: impl FnOnce(&Client) -> Result<(), RpcEr
 
 /// The item leaves the list at once, and comes back if the answer does not arrive.
 fn answer(s: &mut State, item: &InboxItem, call: impl FnOnce(&Client) -> Result<(), RpcError> + Send + 'static) {
+    leave(s, item.id.clone(), item.version.clone(), call);
+}
+
+fn leave(
+    s: &mut State,
+    id: String,
+    version: String,
+    call: impl FnOnce(&Client) -> Result<(), RpcError> + Send + 'static,
+) {
     let at = now_ms();
-    s.inbox.answered.retain(|done| done.id != item.id && at - done.at < ANSWER_MS);
-    s.inbox.answered.push(Answered { id: item.id.clone(), version: item.version.clone(), at });
-    run(s, item.id.clone(), call);
+    s.inbox.answered.retain(|done| done.id != id && at - done.at < ANSWER_MS);
+    s.inbox.answered.push(Answered { id: id.clone(), version, at });
+    run(s, id, call);
 }
 
 /// Picks one of the answers that a question offers.
@@ -177,7 +208,7 @@ pub fn decide(s: &mut State, item: &InboxItem, decision: EntryApprovalDoneDecisi
 
 pub fn merge(s: &mut State, item: &InboxItem) {
     let Some(thread_id) = item.thread_id.clone() else { return };
-    let payload = QueueMergePayload { thread_id, on: true };
+    let payload = QueueMergePayload { thread_id, on: true, after_reviews: None };
     answer(s, item, move |client| client.call::<QueueMerge>(&payload).map(|_| ()));
 }
 

@@ -99,9 +99,27 @@ export const InboxItem = Schema.Struct({
 
 export type InboxItem = typeof InboxItem.Type;
 
+/** An answer that nobody read yet, of a thread that needs nothing else from a person. */
+export const InboxUnread = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+  title: Schema.String,
+  /** What the agent said, in short. */
+  text: Schema.NullOr(Schema.String),
+  /** When it came: the `unread` of the thread. */
+  at: Schema.Number,
+});
+
+export type InboxUnread = typeof InboxUnread.Type;
+
 export const Inbox = Schema.Struct({
   /** In the order to show them: group by group, the newest first. */
   items: Schema.Array(InboxItem),
+  /**
+   * Answers to read, the newest first. They ask for nothing, so they are no items: no number counts
+   * them, and they have no history. Missing on an older deployment.
+   */
+  unread: Schema.optionalKey(Schema.Array(InboxUnread)),
   /** Threads that work now, and in how many projects. */
   working: Schema.Number,
   workingProjects: Schema.Number,
@@ -138,4 +156,15 @@ export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
   thread.state === "ReadyForReview" &&
   !isAside(thread) &&
   changesOf(thread).some((change) => change.state === "open") &&
+  !queue.some((item) => item.threadId === thread.id);
+
+/**
+ * The thread has an answer to read and nothing to do. One that needs the person for another reason
+ * is in the lists with that.
+ */
+export const isUnread = (thread: ThreadSummary, queue: Merges["queue"]) =>
+  thread.unread !== undefined &&
+  (thread.state === "Idle" || thread.state === "ReadyForReview") &&
+  thread.reminder === undefined &&
+  !isForReview(thread, queue) &&
   !queue.some((item) => item.threadId === thread.id);

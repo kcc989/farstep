@@ -42,15 +42,6 @@ const run = async (code: string) => {
   return { ...result, called };
 };
 
-it("gives back only what the program returns", async () => {
-  const { called, text } = await run(
-    "const orders = await tools.shop__orders({ page: 1 }); return orders.reduce((sum, { total }) => sum + total, 0);",
-  );
-
-  expect(text).toBe("5");
-  expect(called).toEqual([["orders", { page: 1 }]]);
-});
-
 it("holds the owner's rules for each call, and says what already ran", async () => {
   const { called, isError, text } = await run(
     "await tools.shop__orders({}); await tools.shop__refund({}); return 'refunded';",

@@ -93,6 +93,8 @@ const navRow = (
     readonly fresh?: boolean;
     /** How many things in it need the person. */
     readonly count?: number;
+    /** How many answers in it nobody has read. */
+    readonly unread?: number;
   },
 ) =>
   h.a
@@ -111,6 +113,12 @@ const navRow = (
             .class("side-count")
             .attr("aria-label", `${options.count} need you`)
             .children(String(options.count)),
+      options.unread === undefined || options.unread === 0
+        ? null
+        : h.span
+            .class("side-count unread")
+            .attr("aria-label", `${options.unread} unread`)
+            .children(String(options.unread)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -510,6 +518,8 @@ export const SidebarNoDeps = Html.component({
     const admin = me?.role === "admin";
     const myName = me?.name ?? "";
 
+    const inbox = AsyncResult.getOrElse(h.queries.inbox, () => null);
+
     const account = h.div.class("side-account").children(
       h.button
         .class("side-account-button", model.userMenu && "open")
@@ -562,7 +572,8 @@ export const SidebarNoDeps = Html.component({
           label: "Inbox",
           glyph: "inbox",
           active: section === "inbox",
-          count: inboxCount(AsyncResult.getOrElse(h.queries.inbox, () => null)?.items ?? []),
+          count: inboxCount(inbox?.items ?? []),
+          unread: inbox?.unread?.length ?? 0,
         }),
         navRow(h, {
           href: AppRoute.Projects.href(),

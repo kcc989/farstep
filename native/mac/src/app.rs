@@ -41,11 +41,14 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
-use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread};
+use crate::generated::contract::{
+    GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread, WarmThreadPayload,
+};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
+use crate::replies::Answering;
 use crate::rpc::{Client, RpcError};
 use std::collections::BTreeMap;
 
@@ -273,6 +276,8 @@ pub struct State {
     pub right: bool,
     /// The pointer is over the right side.
     pub pointer: bool,
+    /// Another window or app has the keys, so nobody reads this one now.
+    pub behind: bool,
     /// Where the page goes after something the right side did.
     pub goes: Option<Route>,
     pub route: Route,
@@ -299,6 +304,8 @@ pub struct State {
     pub send_error: Option<String>,
     /// Files waiting in the composer.
     pub staged: Vec<Staged>,
+    /// The message that the next one answers.
+    pub answering: Option<Answering>,
     /// Files from another app are dragged over the window, and over this side of it.
     pub files_near: bool,
     pub files_over: bool,
@@ -456,12 +463,16 @@ pub struct State {
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
     pub pulls: bool,
+    /// The run that a reviewer's chat shows; `None`: the newest.
+    pub run: Option<crate::reviews::RunAt>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
     pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
     pub tasks_open: bool,
+    /// If the list of what runs in the background is open.
+    pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
     /// How much of the transcript there was when the reader went up.
@@ -488,9 +499,10 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
-    /// The thread whose diff opens as soon as the thread is here, and of which repository when it
-    /// changed several (None: its first open change).
-    pub changes_of: Option<(String, Option<String>)>,
+    /// The browser of the thread's workspace, beside its chat.
+    pub browser: Option<Box<crate::workspace_browser::Pane>>,
+    /// The thread whose diff opens as soon as the thread is here, and which one.
+    pub changes_of: Option<(String, crate::review::Place)>,
     /// What holds in the project, on its General settings.
     pub in_force: crate::in_force::Panel,
     /// The buttons that ask for a page that explains a change.
@@ -623,6 +635,7 @@ impl Default for State {
             beside: None,
             right: false,
             pointer: false,
+            behind: false,
             goes: None,
             under: None,
             page_is_old: false,
@@ -641,6 +654,7 @@ impl Default for State {
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
+            answering: None,
             files_near: false,
             files_over: false,
             images: None,
@@ -696,10 +710,12 @@ impl Default for State {
             panel_full: false,
             details: None,
             pulls: false,
+            run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
+            background_open: false,
             far_up: false,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
@@ -713,6 +729,7 @@ impl Default for State {
             merging: crate::merging::Panel::default(),
             inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
+            browser: None,
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
@@ -788,8 +805,9 @@ pub enum Update {
     Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
     SendFailed(String, String, Vec<Staged>),
-    /// A message did not reach this chat, which may not be on show now: why, its text and files.
-    Unsent(Route, String, String, Vec<Staged>),
+    /// A message did not reach this chat, which may not be on show now: why, its text and files,
+    /// and what it answers.
+    Unsent(Route, String, String, Vec<Staged>, Option<Answering>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
     /// A small picture for a list: its key, size and RGBA pixels.
@@ -825,6 +843,7 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
+    Browser(crate::workspace_browser::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -851,8 +870,8 @@ pub enum Update {
     Models(Vec<Credential>, Option<ModelSettings>),
     /// A chat was deleted.
     ChatDeleted(String),
-    /// The text of a waiting message that was taken back to edit.
-    TakenBack(String),
+    /// The text of a waiting message that was taken back to edit, and what it answers.
+    TakenBack(String, Option<Answering>),
     /// `.claude/settings.json` was read for its editor.
     SettingsText(Result<String, String>),
     /// Settings > Models saved (reload), or why not.
@@ -945,6 +964,7 @@ impl Default for Live {
 /// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
 pub fn setup(s: &mut State, waker: Waker) {
     crate::update::watch(s.update.clone(), waker.clone());
+    crate::notices::follow();
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
@@ -1027,8 +1047,10 @@ pub fn navigate(s: &mut State, route: Route) {
         s.editing = None;
         s.own_answer = None;
         s.tasks_open = false;
+        s.background_open = false;
         s.details = None;
         s.pulls = false;
+        s.run = None;
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
@@ -1104,6 +1126,7 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     if !opened {
         crate::review::read_again(s);
+        crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
         crate::cost::read(s);
@@ -1301,12 +1324,17 @@ pub fn send(s: &mut State) {
     }
     s.set_draft(String::new());
     let files = std::mem::take(&mut s.staged);
-    send_text(s, text, files);
+    let answering = s.answering.take();
+    send_answer(s, text, files, answering);
 }
 
 /// Sends `text` and `files` to the chat on show, or starts one from Home. The composer keeps
 /// what is typed in it.
 pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
+    send_answer(s, text, files, None);
+}
+
+fn send_answer(s: &mut State, text: String, files: Vec<Staged>, answering: Option<Answering>) {
     s.send_error = None;
     if s.route == Route::Home {
         crate::first::start(s, text, files);
@@ -1323,8 +1351,8 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     crate::config::spawn(move || {
-        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files) else { return };
-        let update = Update::Unsent(route, reason, text, files);
+        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files, answering.as_ref()) else { return };
+        let update = Update::Unsent(route, reason, text, files, answering);
         if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
@@ -1334,7 +1362,8 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.
-pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
+pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>, answering: Option<Answering>) {
+    s.answering = s.answering.take().or(answering);
     s.send_error = Some(reason);
     s.staged.splice(0..0, files);
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
@@ -1561,10 +1590,14 @@ pub fn deliver(
     thread_id: String,
     text: &str,
     files: &[Staged],
+    answering: Option<&Answering>,
 ) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
     client
-        .call::<SendMessage>(&message(thread_id, text.to_owned(), attachments))
+        .call::<SendMessage>(&SendMessagePayload {
+            reply_to: answering.map(|answering| answering.id.clone()),
+            ..message(thread_id, text.to_owned(), attachments)
+        })
         .map_err(|_| "The message could not be sent.".to_owned())
 }
 
@@ -1575,7 +1608,7 @@ pub fn request_id() -> String {
 
 /// A message with a request id of its own.
 pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
-    SendMessagePayload { thread_id, text, request_id: request_id(), attachments }
+    SendMessagePayload { thread_id, text, request_id: request_id(), attachments, reply_to: None }
 }
 
 /// Sends a message that the person agreed to. Blocking: runs off the UI thread.
@@ -1755,7 +1788,40 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
-    poll_sides(s, clock, tx) || under || signed_in || version
+    let sides = poll_sides(s, clock, tx);
+    note_read(s) || sides || under || signed_in || version
+}
+
+/// `App::on_focus`. The next `poll` marks what is on show as read.
+pub fn focused(s: &mut State, focused: bool, tx: &mut rune::Tx) {
+    s.behind = !focused;
+    crate::notices::focused(focused);
+    tx.wake_after(Duration::ZERO);
+}
+
+/// The unread answer of a thread that is on show in the front window: the person has seen it.
+fn note_read(s: &mut State) -> bool {
+    if s.behind {
+        return false;
+    }
+    let mut changed = false;
+    for right in [false, true] {
+        let side = s.side(right);
+        // What is on show can come from the cache, without the answer.
+        let thread = side.data.thread.as_ref().filter(|_| side.read && matches!(side.route, Route::Thread(..)));
+        let Some((thread_id, until)) = thread.and_then(|thread| Some((thread.id.clone(), thread.unread?))) else {
+            continue;
+        };
+        for right in [false, true] {
+            let side = s.side(right);
+            let known = side.data.threads.iter_mut().chain(&mut side.data.thread);
+            known.filter(|thread| thread.id == thread_id).for_each(|thread| thread.unread = None);
+        }
+        // The sidebar and the inbox are of the page.
+        on_side(s, false, |s| crate::inbox::read_answer(s, thread_id, until));
+        changed = true;
+    }
+    changed
 }
 
 /// Both sides, then where the right side sends the page.
@@ -1895,12 +1961,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             continue;
         }
         // Nor does a message that was not sent: it goes back to its own chat.
-        if let Update::Unsent(route, reason, text, files) = update {
+        if let Update::Unsent(route, reason, text, files, answering) = update {
             changed = true;
             if route == s.route {
-                put_back(s, reason, text, files);
+                put_back(s, reason, text, files, answering);
             } else {
-                crate::drafts::keep(s, &route, text, files);
+                crate::drafts::keep(s, &route, text, files, answering);
             }
             continue;
         }
@@ -1960,6 +2026,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
+            Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
@@ -2050,7 +2117,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.linear_notice = Some(reason),
                 }
             }
-            Update::TakenBack(text) => {
+            Update::TakenBack(text, answering) => {
+                s.answering = s.answering.take().or(answering);
                 let typed = s.draft.text.trim();
                 s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
@@ -2110,7 +2178,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_editor = SkillsEditor::Settings;
                 s.skills_notice = None;
             }
-            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files, None),
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
             Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
@@ -2149,7 +2217,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = (working && thread_on_show(s).is_some()) || crate::first::waits(s);
+    // The times in the list of what runs in the background count up, also when the agent rests.
+    let ticks = ((working || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;
@@ -2850,7 +2919,7 @@ pub fn warm_thread(s: &mut State) {
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
     crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
-        let _ = client().call::<WarmThread>(&WatchThreadPayload { thread_id });
+        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None });
     });
 }
 
@@ -2873,7 +2942,7 @@ pub fn send_now(s: &mut State, request_id: String) {
 }
 
 /// Takes a waiting message back; with `edit`, its text goes in the composer (`ClickedTakeBack`).
-pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
+pub fn take_back(s: &mut State, request_id: String, text: String, answering: Option<Answering>, edit: bool) {
     let Some(thread_id) = thread_on_show(s) else { return };
     report(s, "Could not take the message back. Try again.", move |client| {
         let done = client.call::<RemoveWaiting>(&RemoveWaitingPayload { thread_id, request_id }).map_err(|_| ())?;
@@ -2881,7 +2950,7 @@ pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
             (false, _) => {
                 Some(Update::SendFailed("The agent already has this message.".into(), String::new(), Vec::new()))
             }
-            (true, true) => Some(Update::TakenBack(text)),
+            (true, true) => Some(Update::TakenBack(text, answering)),
             (true, false) => None,
         })
     });
@@ -3221,7 +3290,7 @@ fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
             Ok(_) => match client.call::<SendMessage>(&message(thread_id, text, files.flatten())) {
                 Ok(()) => return,
                 // The old message is gone, so its text must not be.
-                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new()),
+                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new(), None),
             },
         };
         if sender.send((generation, update)).is_ok()

@@ -1,0 +1,6 @@
+[
+  { "t": 0.4, "type": "tap", "key": "thread-tab-changes", "wait_s": 5 },
+  { "t": 2.4, "type": "tap", "key": "review-change", "wait_s": 5 },
+  { "t": 3.0, "type": "tap", "key": "select-row-1", "wait_s": 5 },
+  { "t": 5.0, "type": "mark", "name": "end" }
+]

@@ -188,7 +188,7 @@ button {
 .expand-sidebar {
   position: absolute;
   z-index: 5;
-  top: 10px;
+  top: 4px;
   left: 10px;
 }
 
@@ -349,6 +349,12 @@ button.side-row {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   place-items: center;
+}
+
+/* It counts what is there to read, and asks for nothing. */
+.side-count.unread {
+  background: var(--sunken);
+  color: var(--ink-2);
 }
 
 .side-meta {
@@ -668,11 +674,11 @@ button.side-row {
 
 .thread-head {
   display: flex;
-  height: 56px;
+  height: var(--bar-height);
   flex: none;
   align-items: center;
-  padding: 0 16px 0 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 12px 0 24px;
+  border-bottom: 1px solid var(--bar-line);
   gap: 10px;
 }
 
@@ -700,7 +706,7 @@ button.side-row {
   flex: none;
   align-items: flex-start;
   padding: 0 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--bar-line);
   gap: 2px;
   scrollbar-width: none;
 }
@@ -760,10 +766,15 @@ button.side-row {
 .past-run {
   display: flex;
   min-width: 0;
+  text-decoration: none;
   align-items: center;
   color: var(--ink-2);
   font-size: var(--text-meta);
   gap: 8px;
+}
+
+.past-run:hover .past-run-label {
+  text-decoration: underline;
 }
 
 .past-run > .icon {
@@ -793,7 +804,56 @@ button.side-row {
   color: var(--ink-3);
 }
 
+/* Which run of a reviewer its chat shows. */
+.run-bar {
+  display: flex;
+  min-height: 54px;
+  flex: none;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+
+.run-bar > .dropdown {
+  width: auto;
+  flex: 0 1 auto;
+}
+
+/* The review agent keeps its name: the run beside it gives way. */
+.run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
+  max-width: 100%;
+  flex: none;
+}
+
+@media (width <= 760px) {
+  .run-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
+.run-bar-name {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-bar-time {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.run-bar > .button {
+  flex: none;
+  margin-left: auto;
+}
+
 /* It counts, and asks for nothing. */
+.rail-tab-count.unread,
 .thread-tabs .rail-tab-count {
   background: var(--sunken);
   color: var(--ink-2);
@@ -812,15 +872,15 @@ button.side-row {
   min-width: 0;
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 /* On the tab of a reviewer, the thread is a step of the path, and the reviewer is where you are. */
 .thread-up {
-  color: var(--ink-2);
-  font-weight: 500;
+  color: var(--ink-3);
+  font-weight: 400;
   text-decoration: none;
 }
 
@@ -838,7 +898,7 @@ button.side-row {
   max-width: 33%;
   flex: none;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3159,7 +3219,9 @@ textarea:focus,
 .merge-chip {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   pointer-events: auto;
 }
@@ -3169,6 +3231,57 @@ textarea:focus,
   flex: none;
   border-radius: var(--pill);
   box-shadow: var(--shadow-lift);
+}
+
+/* While a review runs: the merge that waits for it, and a small menu with the one that does not. */
+.merge-split {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--radius-button);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+}
+
+.pr-card-actions .merge-split {
+  flex: 1;
+}
+
+.merge-chip > .merge-split {
+  border-radius: var(--pill);
+  box-shadow: var(--shadow-lift);
+}
+
+.merge-split .button {
+  height: 36px;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.merge-split .button:hover {
+  background: var(--sunken);
+}
+
+.merge-split > .button {
+  padding-right: 10px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.merge-now {
+  display: inline-flex;
+  border-radius: inherit;
+}
+
+.merge-split .merge-now-button {
+  width: 34px;
+  flex: none;
+  padding: 0 4px 0 0;
+  border-left: 1px solid var(--line);
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+  color: var(--ink-2);
 }
 
 .merge-chip > .change-base,
@@ -4867,8 +4980,8 @@ input.search-input:focus {
   flex: none;
   align-items: center;
   padding: 0 10px 0 12px;
-  border-left: 1px solid var(--line);
-  margin-right: -16px;
+  border-left: 1px solid var(--bar-line);
+  margin-right: -12px;
   container: panel-head / inline-size;
 }
 
@@ -4889,6 +5002,10 @@ input.search-input:focus {
   height: 7px;
   border-radius: var(--pill);
   background: var(--signal);
+}
+
+.panel-toggle-dot.unread {
+  background: var(--ink-3);
 }
 
 @media (width <= 1180px) {
@@ -4935,7 +5052,7 @@ input.search-input:focus {
 }
 
 /* Pages with a tab make the row long: on a narrow panel only the tab on show keeps its name. */
-@container panel-head (width < 580px) {
+@container panel-head (width < 480px) {
   .rail-tabs-more .rail-tab:not(.rail-tab-on) .rail-tab-name {
     display: none;
   }
@@ -4947,23 +5064,24 @@ input.search-input:focus {
   flex: none;
   align-items: center;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--ink-3);
+  color: var(--ink);
   font-size: var(--text-control);
-  font-weight: 500;
+  font-weight: 400;
   gap: 7px;
   transition: background-color var(--duration) var(--easing);
 }
 
 .rail-tab:hover {
-  color: var(--ink);
+  background: var(--sunken);
 }
 
-.rail-tab-on {
+.rail-tab-on,
+.rail-tab-on:hover {
+  border-color: var(--bar-line);
   background: var(--bubble);
-  color: var(--ink);
 }
 
 .rail-context,
@@ -6668,6 +6786,52 @@ input.search-input:focus {
   cursor: pointer;
 }
 
+.browser-screen-pick {
+  cursor: crosshair;
+}
+
+/* The outline of an element is placed in parts of the picture's size. */
+.browser-page {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+}
+
+.browser-outline {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  box-shadow: 0 0 0 2px var(--signal);
+  pointer-events: none;
+}
+
+.browser-outline-picked {
+  background: none;
+}
+
+.browser-comments {
+  display: flex;
+  overflow: auto;
+  max-height: 45%;
+  flex: none;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+
+.browser-comments .review-input {
+  padding: 4px 6px;
+}
+
+.browser-element {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .browser-image {
   display: block;
   width: 100%;
@@ -7710,6 +7874,81 @@ input.search-input:focus {
   flex: none;
   color: var(--ink-3);
   font-size: var(--text-meta);
+}
+
+/* The message that another one answers: one line over the bubble, and in the message box. */
+.msg-answered,
+.composer-answering {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  color: var(--ink-3);
+  gap: 8px;
+}
+
+.msg-answered {
+  max-width: min(480px, 85%);
+  align-self: flex-end;
+  padding: 0;
+  border: 0;
+  margin-bottom: 6px;
+  background: none;
+  font: var(--text-meta)/1.5 var(--font-sans);
+  gap: 6px;
+}
+
+.msg-user-body .msg-answered {
+  margin-bottom: 0;
+}
+
+button.msg-answered {
+  cursor: pointer;
+}
+
+button.msg-answered:hover {
+  color: var(--ink-2);
+}
+
+.composer-answering {
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  font-size: 14px;
+}
+
+.msg-answered svg,
+.composer-answering svg {
+  flex: none;
+}
+
+.msg-answered span,
+.composer-answering span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-answering span {
+  flex: 1;
+}
+
+.composer-answering-remove {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  place-items: center;
+}
+
+.composer-answering-remove:hover {
+  color: var(--ink);
 }
 
 .attach-staged {
@@ -9288,9 +9527,20 @@ input.search-input:focus {
 }
 
 .review-scope {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   padding: 10px 16px;
+  gap: 8px 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.review-scope > .dropdown {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 .review-title-block {
@@ -11043,6 +11293,7 @@ button.ask-choice:hover {
 }
 
 .pr-chips {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
@@ -11108,6 +11359,83 @@ button.ask-choice:hover {
   gap: 7px;
   pointer-events: auto;
   text-decoration: none;
+}
+
+/* What runs in the background: a chip, and over it the list. */
+.background > summary {
+  list-style: none;
+}
+
+.background > summary::-webkit-details-marker {
+  display: none;
+}
+
+.background .icon-chevronUp {
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.background[open] .icon-chevronUp {
+  transform: rotate(180deg);
+}
+
+/* In the middle over the chips. Beside a task list they stand at the right edge. */
+.background-list {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  overflow: auto;
+  width: min(400px, calc(100vw - 32px));
+  max-height: 40vh;
+  margin: 0;
+  padding: 6px 0;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+  list-style: none;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+.dock-status:has(> .tasks) .background-list {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.background-task {
+  display: flex;
+  align-items: flex-start;
+  padding: 7px 14px;
+  font-size: var(--text-ui);
+  gap: 10px;
+}
+
+.background-task > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-3);
+}
+
+.background-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.background-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-task > .working-time {
+  color: var(--ink-3);
+}
+
+.background-about {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
 }
 
 .pr-chip:hover {
@@ -11345,7 +11673,9 @@ button.ask-choice:hover {
 /* The open thread stands where the panel was; its state shows in the thread itself. */
 .sheet-split .rail,
 .sheet-split .panel-head,
-.sheet-split .panel-toggle,
+.sheet-split .panel-head ~ .panel-toggle-open,
+.beside .thread-leaf,
+.beside .thread-leaf-sep,
 .beside .thread-title-block .pill,
 .beside .thread-back,
 .beside .crumb,
@@ -11364,18 +11694,102 @@ button.ask-choice:hover {
 
 .beside {
   position: relative;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--bar-line);
+  container: beside / inline-size;
+}
+
+/* The thread's one bar: Back, the title, the tabs and the menu. The title stands back. */
+.beside .thread-head {
+  padding-right: 10px;
+  padding-left: 44px;
+  gap: 6px;
+}
+
+.beside .thread-title-block {
+  flex: 1;
+}
+
+.beside .thread-head > .spacer {
+  display: none;
+}
+
+.beside .thread-title {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.beside .thread-tabs {
+  height: 28px;
+  flex: 0 1 auto;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.beside .thread-tabs .rail-tab {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.beside .thread-head .icon-button,
+.beside-close {
+  width: 30px;
+  height: 30px;
 }
 
 .beside-close {
   position: absolute;
   z-index: 4;
-  top: 12px;
-  left: 14px;
+  top: 7px;
+  left: 8px;
 }
 
-.beside .thread-head {
-  padding-left: 54px;
+/* The names need room: on a narrow thread only the tab on show keeps its own. */
+@container beside (width < 760px) {
+  .thread-tabs .rail-tab:not(.rail-tab-on) .rail-tab-name {
+    display: none;
+  }
+}
+
+/* A phone's bar has two lines of text. */
+@media (width <= 760px) {
+  .thread-head {
+    height: 56px;
+  }
+}
+
+/*
+ * Beside the project chat, the side panel's bar stays over the thread that has the panel's place. It
+ * is a part of the chat's bar, so one line goes across both. The thread's own bar is under it, slimmer.
+ */
+@media (min-width: 1100px) and (hover: hover) {
+  /* The bar is placed in the sheet, over the other side. */
+  .sheet-split > .thread:has(.panel-head) {
+    position: static;
+  }
+
+  .sheet-split .panel-head {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    right: 0;
+    display: flex;
+    width: max(360px, min(var(--beside-size, 50%), 100% - 360px));
+    height: var(--bar-height);
+    border-bottom: 1px solid var(--bar-line);
+    margin: 0;
+  }
+
+  .sheet-split:has(.panel-head) .beside {
+    padding-top: var(--bar-height);
+  }
+
+  .sheet-split:has(.panel-head) .beside .thread-head {
+    height: 38px;
+  }
+
+  .sheet-split:has(.panel-head) .beside-close {
+    top: calc(var(--bar-height) + 4px);
+  }
 }
 
 /*

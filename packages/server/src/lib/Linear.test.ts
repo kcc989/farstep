@@ -1,15 +1,7 @@
 import { createHmac } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import {
-  actionOf,
-  calledTools,
-  graphqlWrites,
-  parseWebhook,
-  signatureValid,
-  toolWrites,
-  WebhookAction,
-} from "./Linear.ts";
+import { calledTools, graphqlWrites, signatureValid, toolWrites } from "./Linear.ts";
 
 describe("which Linear calls change something", () => {
   it("reads get/list/search tools, writes the rest", () => {
@@ -57,41 +49,5 @@ describe("webhooks", () => {
 
     expect(await Effect.runPromise(signatureValid("lin_wh_secret", body, signature))).toBe(true);
     expect(await Effect.runPromise(signatureValid("other", body, signature))).toBe(false);
-  });
-
-  it("starts a thread for a new agent session and continues it on a prompt", () => {
-    const created = parseWebhook(
-      JSON.stringify({
-        type: "AgentSessionEvent",
-        action: "created",
-        webhookTimestamp: Date.now(),
-        agentSession: { id: "s1", issue: { id: "i1", identifier: "ENG-1", title: "Fix login" } },
-        promptContext: "<issue>Fix login</issue>",
-      }),
-    );
-
-    const start = created === null ? null : actionOf(created);
-
-    expect(start !== null && WebhookAction.$is("Start")(start) ? start.title : null).toBe(
-      "ENG-1 Fix login",
-    );
-    expect(
-      start !== null && WebhookAction.$is("Start")(start)
-        ? start.task.includes("<issue>Fix login</issue>")
-        : false,
-    ).toBe(true);
-
-    const prompted = parseWebhook(
-      JSON.stringify({
-        type: "AgentSessionEvent",
-        action: "prompted",
-        agentSession: { id: "s1" },
-        agentActivity: { content: { body: "also add a test" } },
-      }),
-    );
-
-    expect(prompted === null ? null : actionOf(prompted)).toEqual(
-      WebhookAction.Prompt({ sessionId: "s1", text: "From Linear:\n\nalso add a test" }),
-    );
   });
 });

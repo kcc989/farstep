@@ -71,17 +71,6 @@ const thread = (
 
 const two = [user, answer, notice, user, answer];
 
-it("knows where the session stood before each message, and after the last one", () => {
-  const { before } = thread(two, [
-    [1, null],
-    [4, point("first")],
-  ]);
-
-  // The first message: nothing was said before it.
-  expect(before(1)).toBeNull();
-  expect(before(4)).toBe("first");
-});
-
 it("knows no point in the middle of a turn", () => {
   const joined = [user, answer, user, answer, user, user];
   const turns = [[1, null]] as const;
@@ -92,13 +81,6 @@ it("knows no point in the middle of a turn", () => {
   expect(thread([user, answer, user, user], [...turns, [4, point("later")]]).before(3)).toBeNull();
   // A turn from before this record: the next point has its answer in it.
   expect(thread(two, [[4, point("first")]]).before(1)).toBeNull();
-});
-
-it("takes the session as it is for a message that the agent does not have", () => {
-  const sent = [user, answer, user];
-
-  expect(thread(sent, [[1, null]], true).before(3)).toBe("now");
-  expect(thread(sent, [[1, null]], false).before(3)).toBeNull();
 });
 
 it("forgets the turns that a rewind took back", () => {

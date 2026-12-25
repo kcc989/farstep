@@ -27,3 +27,51 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).catch(() => caches.match("/")));
   }
 });
+
+/* A notification while Farstep is closed. The server sends it (server/src/lib/WebPush.ts). */
+
+const windows = () => self.clients.matchAll({ type: "window", includeUncontrolled: true });
+
+// Safari ends the subscription of a site that gets a push and shows nothing.
+const mustShow = /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent);
+
+const show = async ({ id, title, body, path }) => {
+  const open = await windows();
+
+  // The person is in Farstep now and sees the thread there.
+  if (!mustShow && open.some((page) => page.focused)) return;
+
+  await self.registration.showNotification(title, {
+    body,
+    tag: id,
+    icon: "/apple-touch-icon.png",
+    data: { path },
+  });
+};
+
+const visit = async (path) => {
+  const url = new URL(path, self.location.origin).href;
+  const open = await windows();
+  const page = open.find((item) => item.url === url) ?? open[0];
+
+  if (page === undefined) {
+    await self.clients.openWindow(url);
+
+    return;
+  }
+
+  // A click may bring a page to the front only at once, so first this.
+  await page.focus();
+
+  // A page that this worker does not serve yet cannot be sent elsewhere.
+  if (page.url !== url) await page.navigate(url).catch(() => self.clients.openWindow(url));
+};
+
+self.addEventListener("push", (event) => {
+  if (event.data !== null) event.waitUntil(show(event.data.json()));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(visit(event.notification.data?.path ?? "/"));
+});

@@ -5,7 +5,7 @@ Both parts are on. Each person can turn each part off.
 
 | Part        | What the small model decides                                       | Model              | Without it                                                        |
 | ----------- | ------------------------------------------------------------------ | ------------------ | ----------------------------------------------------------------- |
-| **routes**  | Where a message in a project chat goes: a new thread or an old one | Clef 2             | The project chat takes a turn and calls `thread_start` or similar |
+| **routes**  | Where a message in a project chat goes: a new thread or an old one | Clef 2             | The project chat takes a turn and calls `start_thread` or similar |
 | **results** | How a turn with no report ended, and its test counts               | Clef 2 and Clairic | The thread waits for the person                                   |
 
 The switch is **Settings > Models > Fast decisions**, in the web app and the Mac app. Code:
@@ -29,6 +29,10 @@ with its next turn. The thread gets it as if the project chat had sent it, with 
 
 **results.** `work_report` stays the way an agent reports. Only when a turn has no report does the
 small model read the last message. A notice in the thread says so.
+
+**The verifier's check plan.** While the plan is on trial, Clef 2 also says for each claim if its check
+would show it false (`shows`). It is asked when one of the two parts is on. The answer is only kept for
+the comparison and decides nothing ([review-agents.md](review-agents.md#the-check-plan)).
 
 ## Numbers
 

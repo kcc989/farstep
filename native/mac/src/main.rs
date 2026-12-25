@@ -44,11 +44,13 @@ mod memory;
 mod merging;
 mod model_menu;
 mod models;
+mod notices;
 mod page;
 mod plugins;
 mod preview;
 mod principles;
 mod projects;
+mod replies;
 mod repos;
 mod reveal;
 mod review;
@@ -68,6 +70,7 @@ mod version;
 mod web;
 mod web_view;
 mod window;
+mod workspace_browser;
 
 use app::{Route, State};
 use generated::contract::DiffScope;
@@ -160,6 +163,11 @@ const SCENES: &[Scene] = &[
     ("review-turn", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         review::show_now(s, &app::client(), DiffScope::Turn);
+    }),
+    // The browser of a thread's workspace, with the sample page.
+    ("browser", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        workspace_browser::show_now(s, &app::client());
     }),
     ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
@@ -264,6 +272,12 @@ const SCENES: &[Scene] = &[
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
+    // Two subagents, with their steps open, and the list of what runs in the background.
+    ("subagents", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_subagents".into()));
+        s.open_steps.extend(["h2", "step-h2", "step-h6"].map(str::to_owned));
+        s.background_open = true;
+    }),
     // A thread that restarted and then failed, with the technical text open.
     ("fault", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
@@ -349,10 +363,11 @@ fn with_look(spec: AppSpec<State>) -> App<State> {
         ..spec
     })
     // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
-    .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    .chrome(rune::Chrome { traffic_lights: Some((18.0, 15.0)), ..rune::Chrome::DEFAULT })
     // The weight the web app draws: macOS smoothing makes light text on dark look bold.
     .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
+    .on_focus(app::focused)
     .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
 }
 
@@ -402,6 +417,9 @@ fn main() -> std::process::ExitCode {
         transcripts::keep_all(s);
         update::on_quit(s);
     });
+    // While its windows are closed the app stays in the Dock, so that it can still notify.
+    let app = app.keep_running();
+    notices::listen(app.handle());
     match update::first_place() {
         Some(place) => app.window_placement(place),
         None => app,

@@ -18,6 +18,7 @@ import {
   patchOf,
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import * as Replies from "../packages/server/src/lib/Replies.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
@@ -60,6 +61,7 @@ import {
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { entryOf } from "../packages/server/src/lib/Changelog.ts";
+import { newPushKey } from "../packages/server/src/lib/WebPush.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -111,7 +113,12 @@ import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
-import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
+import {
+  type BrowserElement,
+  type BrowserFrame,
+  browserMessage,
+  type BrowserState,
+} from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   STORAGE_QUOTA_BYTES,
@@ -151,6 +158,7 @@ import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
+  asRead,
   type Attachment,
   Entry,
   RESUMED_NOTICE,
@@ -165,6 +173,7 @@ import {
   withChanges,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2067,6 +2076,88 @@ addThread(
   ],
 );
 
+const helperStep = (
+  callId: string,
+  parent: string | null,
+  name: string,
+  input: Schema.JsonObject,
+) =>
+  Entry.cases.ToolCall.make({
+    id: callId,
+    at: now - 3 * MINUTE,
+    callId,
+    name,
+    input: JSON.stringify(input),
+    ...(parent !== null && { parent }),
+  });
+
+const helperEnd = (callId: string, output: string) =>
+  Entry.cases.ToolResult.make({
+    id: `${callId}-done`,
+    at: now - 2 * MINUTE,
+    callId,
+    output,
+    isError: false,
+  });
+
+// Two subagents, one of them at work in the background beside a command.
+addThread(
+  summary("thr_subagents", "Find out why the export is slow", "Working", 2, {
+    background: [
+      {
+        id: "b1",
+        callId: "h6",
+        kind: "subagent",
+        title: "Measure the database queries",
+        startedAt: now - 3 * MINUTE,
+      },
+      {
+        id: "b2",
+        callId: "h9",
+        kind: "command",
+        title: "Run the export with 50,000 rows",
+        startedAt: now - 2 * MINUTE,
+      },
+    ],
+  }),
+  [
+    Entry.cases.User.make({
+      id: "h1",
+      at: now - 4 * MINUTE,
+      text: "The CSV export takes a minute. Find out why.",
+    }),
+    helperStep("h2", null, "Agent", {
+      description: "Read the export code",
+      prompt: "Read how the CSV export makes its rows. Say what it does once for each row.",
+    }),
+    helperStep("h3", "h2", "Grep", { pattern: "toCsv" }),
+    helperEnd("h3", "src/export/csv.ts"),
+    helperStep("h4", "h2", "Read", { file_path: "src/export/csv.ts" }),
+    helperEnd("h4", "export const toCsv = ..."),
+    helperStep("h5", "h2", "Read", { file_path: "src/export/rows.ts" }),
+    helperEnd("h5", "export const rowsOf = ..."),
+    helperEnd("h2", "The export asks the database for the owner of each row, one row at a time."),
+    helperStep("h6", null, "Agent", {
+      description: "Measure the database queries",
+      prompt: "Count the queries of one export and measure how long they take.",
+    }),
+    helperEnd("h6", "It works in the background."),
+    helperStep("h7", "h6", "Read", { file_path: "src/db/queries.ts" }),
+    helperEnd("h7", "export const ownerOf = ..."),
+    helperStep("h8", "h6", "Bash", { command: "bun scripts/count-queries.ts" }),
+    helperStep("h9", null, "Bash", {
+      command: "bun scripts/export.ts --rows 50000",
+      run_in_background: true,
+    }),
+    helperEnd("h9", "Command running in background with ID: b2."),
+    Entry.cases.Assistant.make({
+      id: "h10",
+      at: now - 1 * MINUTE,
+      text: "The export asks the database once for each row. I measure now how much of the minute that is.",
+    }),
+  ],
+);
+
 const cardChat = (
   chatId: string,
   title: string,
@@ -2443,6 +2534,9 @@ new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui
 
 const notifications: Array<Notification> = [];
 
+/** A browser can subscribe with it, but the sample data sends nothing. */
+const pushKey = newPushKey();
+
 /* ---------- Live events ---------- */
 
 const hub = Effect.runSync(PubSub.unbounded<{ threadId: string; event: ThreadEvent }>());
@@ -2802,6 +2896,44 @@ addThread(
   ],
 );
 
+/** Two that ended with an answer and no change: nobody has read them. */
+const unreadThread = (threadId: string, title: string, minutesAgo: number, text: string) => {
+  const at = now - minutesAgo * MINUTE;
+
+  addThread(
+    summary(threadId, title, "Idle", minutesAgo, {
+      unread: at,
+      report: {
+        outcome: "done",
+        summary: text,
+        branch: null,
+        prUrl: null,
+        testsPassed: null,
+        testsFailed: null,
+        failureCause: null,
+      },
+    }),
+    [
+      Entry.cases.User.make({ id: `${threadId}_1`, at: at - 9 * MINUTE, text: `${title}.` }),
+      Entry.cases.Assistant.make({ id: `${threadId}_2`, at, text }),
+    ],
+  );
+};
+
+unreadThread(
+  "thr_slow",
+  "Find out why the build got slower",
+  14,
+  "The build takes 40 seconds more since Monday, because the icons are now made on each build. A cache for them brings it back to 2 minutes.",
+);
+
+unreadThread(
+  "thr_fonts",
+  "Compare two ways to load fonts",
+  52,
+  "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -2817,6 +2949,10 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
       reauthUrl: null,
       updatedAt: Date.now(),
     };
+
+    if (before.kind === "worker" && before.state === "Working" && state === "Idle")
+      thread.summary = { ...thread.summary, unread: Date.now() };
+
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
@@ -3011,6 +3147,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         text: message.text,
         attachments: [...message.attachments],
         ...(message.author && { author: message.author }),
+        ...Replies.kept(message.replyTo),
         ...(!answers && { unanswered: true }),
       }),
     );
@@ -3166,7 +3303,9 @@ const devPageProject = (key: string) => {
 /** Merging per project, made at the first read. */
 const merges = new Map<string, Merges>();
 
-const keepMerges = (key: string, next: Merges) => {
+const keepMerges = (key: string, given: Merges) => {
+  const next: Merges = { ...given, canWait: true };
+
   merges.set(key, next);
 
   return next;
@@ -3470,8 +3609,37 @@ const authSettings = (): AuthSettings => ({
 
 const DEV_BROWSER = process.env["FARSTEP_DEV_BROWSER"] ?? "http://127.0.0.1:9230";
 
+/** FARSTEP_DEV_BROWSER=sample: a still page with one element, with no Chromium. */
+const SAMPLE_BROWSER = DEV_BROWSER === "sample";
+
+const SAMPLE_PAGE = { url: "http://localhost:3000/", title: "Orders" };
+
+const SAMPLE_ELEMENT: BrowserElement = {
+  id: "",
+  url: SAMPLE_PAGE.url,
+  label: 'button "Export orders"',
+  selector: "button.save",
+  source: "SaveButton in src/SaveButton.tsx",
+  x: 200,
+  y: 120,
+  width: 180,
+  height: 60,
+  pageWidth: 660,
+  pageHeight: 400,
+};
+
 const devBrowserState = () =>
   Effect.promise(async (): Promise<BrowserState> => {
+    if (SAMPLE_BROWSER)
+      return {
+        running: true,
+        controller: "agent",
+        ...SAMPLE_PAGE,
+        width: SAMPLE_ELEMENT.pageWidth,
+        height: SAMPLE_ELEMENT.pageHeight,
+        reason: "",
+      };
+
     const response = await fetch(`${DEV_BROWSER}/state`).catch(() => null);
 
     // SAFETY: the local browser server answers /state with the BrowserState fields but `reason`.
@@ -3907,12 +4075,33 @@ addThread(
     branch: null,
   },
   [
+    // The runs of `devRuns`, each with its task and what the verifier said.
+    ...(
+      [
+        ["91c0de7a0b3e", 180, "### 4 passed\n\nThe first version exports each list."],
+        ["c03fa1190b3e", 45, "### 1 of 2 failed\n\nIn Safari the file is empty."],
+        ["e8812bd40b3e", 25, "I start the app again."],
+      ] as const
+    ).flatMap(([commit, minutes, says], index) => [
+      Entry.cases.User.make({
+        id: `vf0${index}`,
+        at: now - minutes * MINUTE,
+        relayed: "review",
+        text: `Check the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.\n\nThe commit ${commit} is checked out in /workspace/farstep.`,
+      }),
+      Entry.cases.Assistant.make({
+        id: `vf0${index}s`,
+        at: now - (minutes - 2) * MINUTE,
+        text: says,
+      }),
+    ]),
     Entry.cases.User.make({
       id: "vf1",
       at: now - 9 * MINUTE,
       relayed: "review",
       text: [
         'Check that the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep works.',
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep.",
         "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n</task>",
       ].join("\n\n"),
     }),
@@ -4084,6 +4273,7 @@ let devReviews: ReadonlyArray<Review> = [
     ],
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     id: "thr_csv:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
@@ -4126,10 +4316,12 @@ let devReviews: ReadonlyArray<Review> = [
     ],
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     reviewerId: ThreadId.make("thr_csv_review"),
     summary: "The import keeps every row, and the tests cover empty lines.",
   }),
   devReview("thr_csv", {
+    repository: "field-notes",
     id: "thr_csv:slop",
     agentId: "slop",
     agentName: "Slop",
@@ -4180,9 +4372,11 @@ const sendMessage = (
     text,
     requestId,
     attachments,
-  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    replyTo,
+  }: Omit<WaitingMessage, "attachments" | "author" | "replyTo"> & {
     readonly threadId: ThreadId;
     readonly attachments?: ReadonlyArray<Attachment> | undefined;
+    readonly replyTo?: string | undefined;
   },
   headers: Readonly<Record<string, string | undefined>>,
 ) =>
@@ -4194,7 +4388,14 @@ const sendMessage = (
 
     const { sharing } = yield* projectOf(thread.summary.projectId);
     const by = me(callerId(headers));
-    const base = { requestId, text, attachments: attachments ?? [] };
+    const answered = thread.entries.find((entry) => entry.id === replyTo);
+
+    const base = {
+      requestId,
+      text,
+      attachments: attachments ?? [],
+      ...Replies.kept(answered && Replies.of(answered)),
+    };
 
     const message: WaitingMessage =
       sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
@@ -4204,7 +4405,7 @@ const sendMessage = (
     else yield* take(threadId, message);
   });
 
-const queueMerge = (threadId: ThreadId, on: boolean) =>
+const queueMerge = (threadId: ThreadId, on: boolean, note = "Waits for its place") =>
   Effect.gen(function* () {
     const { summary: thread } = yield* threadOf(threadId);
     const all = mergesOf(thread.projectId);
@@ -4223,7 +4424,7 @@ const queueMerge = (threadId: ThreadId, on: boolean) =>
               title: thread.title,
               repository,
               state: "waiting",
-              note: "Waits for its place",
+              note,
               allowed: MergeAllowed.cases.Person.make({ by: null }),
               at: Date.now(),
             },
@@ -4410,6 +4611,7 @@ const handlers = Api.toLayer({
 
       return {
         items,
+        unread: Inbox.unreadOf(sources),
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };
@@ -4478,7 +4680,15 @@ const handlers = Api.toLayer({
       return interrupt(threadId);
     }),
   // The dev server has no workspaces to start.
-  WarmThread: () => Effect.void,
+  WarmThread: ({ read, threadId }) =>
+    Effect.gen(function* () {
+      const thread = threads.get(threadId);
+
+      if (thread === undefined || read === undefined) return;
+
+      thread.summary = asRead(thread.summary, read);
+      yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
+    }),
   SendNow: ({ threadId, requestId }) =>
     Effect.gen(function* () {
       const waiting = waitingOf(threadId);
@@ -4587,9 +4797,13 @@ const handlers = Api.toLayer({
         grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
       }),
     ),
-  QueueMerge: ({ threadId, on }) =>
+  QueueMerge: ({ afterReviews, threadId, on }) =>
     Effect.gen(function* () {
-      const next = yield* queueMerge(threadId, on);
+      const next = yield* queueMerge(
+        threadId,
+        on,
+        afterReviews === true ? "Merges when its review passes" : undefined,
+      );
 
       if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
 
@@ -4597,6 +4811,7 @@ const handlers = Api.toLayer({
 
       return next;
     }),
+
   AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
     Effect.sync(() => {
       const all = mergesOf(key);
@@ -4766,13 +4981,47 @@ const handlers = Api.toLayer({
     }),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
-  GetBrowser: () => devBrowserState(),
+  GetBrowser: ({ at }) =>
+    Effect.gen(function* () {
+      const state = yield* devBrowserState();
+
+      if (at === undefined) return state;
+
+      if (SAMPLE_BROWSER)
+        return { ...state, element: { ...SAMPLE_ELEMENT, id: at.keep ? "sample1" : "" } };
+
+      const element = yield* Effect.promise(async () => {
+        const response = await fetch(`${DEV_BROWSER}/element`, {
+          method: "POST",
+          body: JSON.stringify(at),
+        }).catch(() => null);
+
+        // SAFETY: the local browser server answers /element with a BrowserElement or null.
+        return response === null || !response.ok
+          ? null
+          : ((await response.json()) as BrowserElement | null);
+      });
+
+      return { ...state, element };
+    }),
   StartBrowser: () =>
     Effect.promise(() => fetch(`${DEV_BROWSER}/start`, { method: "POST" }).catch(() => null)).pipe(
       Effect.andThen(devBrowserState()),
     ),
   GetBrowserFrame: ({ after }) =>
     Effect.promise(async (): Promise<BrowserFrame | null> => {
+      if (SAMPLE_BROWSER)
+        return {
+          seq: 1,
+          jpeg: Buffer.from(
+            await Bun.file(
+              `${import.meta.dir}/../native/mac/assets/dmg/background.png`,
+            ).arrayBuffer(),
+          ).toString("base64"),
+          ...SAMPLE_PAGE,
+          controller: "agent",
+        };
+
       const response = await fetch(`${DEV_BROWSER}/frame?after=${after}`).catch(() => null);
 
       if (response === null || response.status !== 200) return null;
@@ -4846,34 +5095,53 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ threadId, scope }) =>
+  GetThreadDiff: ({ change, threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
-        : {
-            diff: {
-              repository: "kcc989/farstep",
-              base: "main",
-              head: thread.summary.branch,
-              headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-              files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
-              truncated: false,
-              url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
+        : change !== undefined
+          ? {
+              diff: {
+                repository: "kcc989/farstep",
+                base: "main",
+                head: "farstep/fix-safari-export",
+                headSha: "91c0de7a0b3e5d6c7f8091a2b3c4d5e6f7081920",
+                files: SAMPLE_DIFF.slice(1),
+                truncated: false,
+                url: `${change}/files`,
+              },
+              problem: null,
+            }
+          : {
+              diff: {
+                repository: "kcc989/farstep",
+                base: "main",
+                head: thread.summary.branch,
+                headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+                files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
+                truncated: false,
+                url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
+              },
+              problem: null,
             },
-            problem: null,
-          },
     ),
-  SendReview: ({ threadId, comments, note }) =>
+  SendReview: ({ threadId, comments, note, page }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
 
-      const text = reviewMessage(
-        comments,
-        note,
-        thread.summary.branch === null
-          ? null
-          : { head: thread.summary.branch, headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192" },
-      );
+      const text =
+        page !== undefined
+          ? browserMessage(page)
+          : reviewMessage(
+              comments,
+              note,
+              thread.summary.branch === null
+                ? null
+                : {
+                    head: thread.summary.branch,
+                    headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+                  },
+            );
 
       yield* append(
         threadId,
@@ -6347,6 +6615,13 @@ Bun.serve({
     // Carry the sign-in to another address (here: any).
     if (url.pathname === "/sign-in-code" && request.method === "POST")
       return withCors(Response.json({ code: "dev" }));
+
+    if (url.pathname === PUSH_PATH)
+      return withCors(
+        request.method === "POST"
+          ? new Response(null, { status: 204 })
+          : Response.json({ publicKey: (await pushKey).publicKey }),
+      );
 
     const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
 

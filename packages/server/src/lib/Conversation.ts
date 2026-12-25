@@ -9,6 +9,9 @@ import * as Speaker from "./Speaker.ts";
 /** One message is cut here: a long paste must not hide the messages around it. */
 const MESSAGE_LIMIT = 3000;
 
+/** And the message that it answers here. */
+const REPLY_LIMIT = 300;
+
 /** One read gives about this many characters. */
 const READ_LIMIT = 14_000;
 
@@ -31,10 +34,15 @@ const answered = (text: string | undefined) => (text === undefined ? "" : `Owner
 const foreign = (text: string, marked: boolean) => (marked ? Speaker.quoted(text) : text);
 
 /** The entry as one message. Empty for a step, which only its own thread needs. */
-const said = (entry: Entry) =>
+export const said = (entry: Entry) =>
   Entry.match(entry, {
     User: (value) =>
       `${Speaker.headOf(value)}${foreign(cut(value.text), Speaker.speakerOf(value).kind === "update")}${
+        // Another thread reads this: "your message" would be wrong there.
+        value.replyTo === undefined
+          ? ""
+          : `\n(in reply to: ${Speaker.quoted(value.replyTo.text.slice(0, REPLY_LIMIT))})`
+      }${
         (value.forwarded?.note ?? "") === ""
           ? ""
           : `\n(project chat adds: ${Speaker.quoted(value.forwarded?.note ?? "")})`

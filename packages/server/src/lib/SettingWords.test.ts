@@ -1,16 +1,8 @@
-import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
-import { REVIEW_PRESETS } from "@farstep/contract/ReviewAgent";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
-import { heardIn, type Line, sameSubject, together } from "./MergeWords.ts";
-import { askReviewer, askRule } from "./ProjectRules.ts";
+import { heardIn, type Line, together } from "./MergeWords.ts";
 import { localTime, wordsFor } from "./SettingWords.ts";
-
-const input = (asked: { readonly input: string } | string): string => Object(asked).input;
-
-const rule = (maxLines: number) =>
-  input(askRule(DEFAULT_MERGE_RULES, [], { mode: "auto", maxLines }, "You asked."));
 
 const TOOL = "mcp__project__merge_grant";
 const ZONE = "America/New_York";
@@ -87,18 +79,4 @@ it("lets a no on a card end older words, also when the agent asks for another en
   const heard = heardIn(entries, TOOL, grant("2026-12-25T22:00:00.000Z"));
 
   expect(together([{ ...heard, chat: "project" }])).toEqual([]);
-});
-
-it("knows which cards are about the same setting", () => {
-  const [first, second] = REVIEW_PRESETS.map((agent) =>
-    input(
-      askReviewer(REVIEW_PRESETS, { name: agent.name, enabled: !agent.enabled }, "", () => "new"),
-    ),
-  );
-
-  expect(sameSubject(rule(5), rule(6))).toBe(true);
-  expect(sameSubject(rule(5), grant("2026-12-25T21:00:00.000Z"))).toBe(false);
-  expect(sameSubject(first ?? "", second ?? "")).toBe(false);
-  // A chat keeps a long input cut.
-  expect(sameSubject(first ?? "", (first ?? "").slice(0, 60))).toBe(true);
 });

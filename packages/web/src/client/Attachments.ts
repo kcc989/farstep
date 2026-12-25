@@ -12,7 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Command, Query } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
-import { keepDraft, readDraft } from "./Drafts.ts";
+import { Answering, keepAnswering, keepDraft, readDraft } from "./Drafts.ts";
 import { SendResult } from "./Feeds.ts";
 import { readFile } from "./Files.ts";
 import { FilesTag, ThreadsTag } from "./Rpc.ts";
@@ -200,6 +200,8 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
     threadId: ThreadId,
     text: Schema.String,
     files: Schema.Array(StagedFile),
+    /** The message that it answers. */
+    answering: Schema.optional(Schema.NullOr(Answering)),
     /** The server takes a message with the same id once. Missing: a new one. */
     requestId: Schema.optional(Schema.String),
   },
@@ -210,7 +212,7 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
-      return ({ projectId, threadId, text, files, requestId }) =>
+      return ({ projectId, threadId, text, files, answering = null, requestId }) =>
         Effect.gen(function* () {
           const attachments: ReadonlyArray<Attachment> = yield* upload(projectId, threadId, files);
 
@@ -220,6 +222,7 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
               text,
               requestId: requestId ?? crypto.randomUUID(),
               attachments: [...attachments],
+              ...(answering !== null && { replyTo: answering.id }),
             })
             .pipe(
               Effect.retry({ times: 2, schedule: Schedule.exponential("300 millis") }),
@@ -231,7 +234,9 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
           // The person may have opened another chat meanwhile: the text waits in this one.
           Effect.tapCause(() =>
             Effect.suspend(() =>
-              readDraft(threadId) === "" ? keepDraft(threadId, text) : Effect.void,
+              readDraft(threadId) === ""
+                ? Effect.andThen(keepDraft(threadId, text), keepAnswering(threadId, answering))
+                : Effect.void,
             ),
           ),
           // A crash on the way (a bad answer from the Api, say) is a failed send, not a dead page.

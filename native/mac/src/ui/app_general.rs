@@ -3,10 +3,12 @@
 use rune::{Color, El, col, el, row};
 
 use super::controls::switch;
-use super::flat::{line, page, primary, rows, section, segments, soft_button};
+use super::flat::{SUB, line, page, primary, rows, section, segments, soft_button};
 use super::parts::{elevate, label};
 use crate::app::{Appearance, State, flip_detail, flip_suggests};
+use crate::generated::contract::NotificationKind;
 use crate::generated::tokens::{self, Palette};
+use crate::notices;
 use crate::theme::sans;
 
 /// Sidebar, sheet, line and text of the drawings. They show what each theme looks like, so they
@@ -86,6 +88,28 @@ fn connect_card(s: &State, p: &Palette) -> Option<El> {
     Some(elevate(card, p.group).key("connect-card").child(ask))
 }
 
+/// What the Mac tells the person about while they are elsewhere.
+fn notifications(p: &Palette) -> El {
+    if notices::blocked() {
+        let settings = soft_button(p, "Open System Settings").key("notices-settings").on_press(|_: &mut State| {
+            let _shown = rune_notify::open_settings();
+        });
+        let how = "Allow notifications for Farstep in System Settings, then come back.";
+        return section(p, "Notifications", None, [line(p, None, "macOS blocks them", how, [settings])]);
+    }
+    let kinds = [
+        (NotificationKind::WaitingOnYou, "A thread waits on you", "notice-waiting"),
+        (NotificationKind::ReadyForReview, "Work is ready for review", "notice-review"),
+    ];
+    let lines = kinds.map(|(kind, name, key)| {
+        let on =
+            switch(p, notices::wants(kind)).key(key).label(name).on_press(move |_: &mut State| notices::flip(kind));
+        line(p, None, name, "", [on])
+    });
+    let about = label("They also come while the window is closed, until you quit Farstep.", SUB, p.ink3.c()).wrap();
+    section(p, "Notifications", None, [about, rows(p, lines)])
+}
+
 pub fn view(s: &State, p: &Palette) -> El {
     let themes = [(Appearance::System, "System"), (Appearance::Light, "Light"), (Appearance::Dark, "Dark")];
     let appearance = section(
@@ -119,5 +143,5 @@ pub fn view(s: &State, p: &Palette) -> El {
         )],
     );
     let updates = super::version::view(s, p);
-    page("general-page", connect_card(s, p).into_iter().chain([updates, appearance, chats]))
+    page("general-page", connect_card(s, p).into_iter().chain([updates, appearance, chats, notifications(p)]))
 }

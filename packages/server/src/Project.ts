@@ -83,6 +83,7 @@ import {
   type Attachment,
   type Forwarded,
   type Notification,
+  type ReplyTo,
   changesOf,
   sameRepo,
 } from "@farstep/contract/Thread";
@@ -106,6 +107,7 @@ import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
 import * as Inbox from "./lib/Inbox.ts";
+import { isUnread } from "@farstep/contract/Inbox";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -115,7 +117,7 @@ import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
-import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { PROJECT_SERVER, type Remembered } from "./lib/ProjectMcp.ts";
 import { subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
@@ -141,6 +143,7 @@ import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -304,6 +307,10 @@ const skillsPrompt = (custom: ProjectCustomization) => {
 const PinnedText = Schema.Struct({ text: Schema.String });
 
 /** Where a thread's turns wait to be learned from. */
+/** All of it: what the project chat decided long ago is only here. */
+const ownIndex = (index: string | null) =>
+  Memory.renderIndex("Project memory", index, Memory.MEMORY_FILE_LIMIT);
+
 const lessonsKey = (threadId: string) => `lessons:${threadId}`;
 
 const PINNED_PROMPT_LIMIT = 48_000;
@@ -1020,7 +1027,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               text: `${Memory.MEMORY_GUIDE}
 This project is shared, so it has no general memory: use only the project scope, also for facts about people.`,
             },
-            { key: "memory-project", text: Memory.renderIndex("Project memory", index) },
+            { key: "memory-project", text: ownIndex(index) },
           ];
 
           return only;
@@ -1054,7 +1061,7 @@ This project is shared, so it has no general memory: use only the project scope,
         const sections: ReadonlyArray<Prompt.Section> = [
           { key: "memory", text: Memory.MEMORY_GUIDE },
           { key: "memory-general", text: Memory.renderIndex("General memory", general.index) },
-          { key: "memory-project", text: Memory.renderIndex("Project memory", own.index) },
+          { key: "memory-project", text: ownIndex(own.index) },
         ];
 
         return sections;
@@ -1538,8 +1545,6 @@ This project is shared, so it has no general memory: use only the project scope,
             ...environmentContext,
             claude,
             controls: layers,
-            // Like the Claude Code Projects coordinator: each turn starts from the recent
-            // conversation, the thread list and memory, never from its whole history.
             freshTurns: kind === "orchestrator",
           };
 
@@ -1794,6 +1799,7 @@ This project is shared, so it has no general memory: use only the project scope,
         setup?: ThreadSetup.Setup,
         /** The automations that led to it. */
         chain: ReadonlyArray<string> = [],
+        replyTo?: ReplyTo,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1827,6 +1833,8 @@ This project is shared, so it has no general memory: use only the project scope,
             author,
             source,
             forwarded,
+            false,
+            replyTo,
           );
           yield* emit(Events.threadStarted(summary));
 
@@ -1882,7 +1890,8 @@ This project is shared, so it has no general memory: use only the project scope,
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
-            fast: null,
+            // System One judges the checks of a plan. A reviewer has no other use for it.
+            fast: target.plan === true ? (own?.fast ?? null) : null,
             space: spaceName,
             cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
@@ -1997,6 +2006,14 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
             ),
           ),
+        trialOver: (text) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("thread", "check-plan-trial", text, null, yield* contextFor("orchestrator"));
+          }),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
@@ -2486,6 +2503,170 @@ This project is shared, so it has no general memory: use only the project scope,
         .get(Schema.Boolean, "learning")
         .pipe(Effect.map(Option.getOrElse(() => true)));
 
+      /** Commits what a pass found. `full`: files that took no more. */
+      const saveFound = Effect.fn(function* (
+        repo: MemoryRepo.Repo,
+        thread: ThreadSummary,
+        changes: ReadonlyArray<Learn.Change>,
+      ) {
+        const author = MemoryRepo.threadAuthor(thread.title, thread.id);
+        const stamp = Learn.stampOf(Date.now(), thread.id);
+        const saved: Array<string> = [];
+        const full: Array<string> = [];
+
+        for (const change of changes) {
+          let lessons: ReadonlyArray<string> = [];
+
+          const commit = yield* repo.change(
+            [change.path],
+            (current) =>
+              Effect.map(repo.list, (all): ReadonlyArray<GitFileChange> => {
+                const next = Learn.applyTo(current.get(change.path) ?? null, change, stamp);
+
+                lessons = next?.lessons ?? [];
+
+                if (next === null) return [];
+
+                if (Memory.refusal(all, { ...next, path: change.path }) !== null) {
+                  full.push(change.path);
+
+                  return [];
+                }
+
+                return [{ path: change.path, content: next.content }];
+              }),
+            `learn ${change.path}`,
+            author,
+          );
+
+          if (commit === null) continue;
+
+          saved.push(...lessons);
+
+          yield* repo.change(
+            [Memory.MEMORY_INDEX],
+            (current) => {
+              const content = Learn.indexWith(current.get(Memory.MEMORY_INDEX) ?? null, change);
+
+              return Effect.succeed(
+                content === null ? [] : [{ path: Memory.MEMORY_INDEX, content }],
+              );
+            },
+            `edit ${Memory.MEMORY_INDEX}`,
+            author,
+          );
+        }
+
+        return { lessons: saved, full };
+      });
+
+      /** Saves the decisions of turns that leave the project chat's context. False: some are not saved. */
+      const keepDecisions = (threadId: string, turns: string, person: boolean) =>
+        Effect.gen(function* () {
+          const thread = (yield* summaries).find(({ id }) => id === threadId);
+
+          if (thread === undefined) return false;
+
+          const repo = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+          const ids = yield* owner.credentialIds();
+          let full: ReadonlyArray<string> = [];
+
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const prompt = Learn.keepPromptOf(yield* repo.files, turns, full);
+
+            const found =
+              (yield* SmallModel.ask(credentials, ids, null, prompt, Learn.parseKept)) ??
+              (yield* SmallModel.askWorkersAi(ai, prompt, Learn.parseKept));
+
+            if (found === null) return false;
+
+            const saved = yield* saveFound(
+              repo,
+              thread,
+              Learn.placed(found.changes, [{ asked: "", person: person ? "yes" : "", answer: "" }]),
+            );
+
+            full = saved.full;
+
+            if (full.length === 0) break;
+          }
+
+          return full.length === 0;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("project: decisions not saved", cause).pipe(Effect.as(false)),
+          ),
+        );
+
+      const relatedMemory = (goal: string) =>
+        Effect.gen(function* () {
+          const own = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+
+          const general = inTeam()
+            ? null
+            : yield* MemoryRepo.open(
+                memoryRepos,
+                Spaces.generalMemory(spaceName),
+                Effect.suspend(() => owner.legacyMemory()),
+              );
+
+          return Memory.relatedTo(
+            [
+              { scope: "project", files: yield* own.files },
+              ...(general === null
+                ? []
+                : [{ scope: "general" as const, files: yield* general.files }]),
+            ],
+            goal,
+          );
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("project: no related memory", cause).pipe(Effect.as("")),
+          ),
+        );
+
+      /** The project chat's `remember`. The answer says what is in memory now, or why nothing is. */
+      const remember = (threadId: string, asked: Remembered) =>
+        Effect.gen(function* () {
+          const thread = (yield* summaries).find(({ id }) => id === threadId);
+          const change = Learn.rememberedOf(asked);
+
+          if (thread === undefined) return { ok: false, text: "This thread has no memory." };
+
+          if (!("path" in change)) return { ok: false, text: change.refused };
+
+          const general = asked.scope === "general";
+
+          if (general && inTeam())
+            return { ok: false, text: "A shared project has no general memory." };
+
+          const repo = yield* general
+            ? MemoryRepo.open(
+                memoryRepos,
+                Spaces.generalMemory(spaceName),
+                Effect.suspend(() => owner.legacyMemory()),
+              )
+            : MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+
+          const { full, lessons } = yield* saveFound(repo, thread, [change]);
+
+          if (full.length > 0)
+            return { ok: false, text: `${change.path} is full. Name another file.` };
+
+          return {
+            ok: true,
+            text:
+              lessons.length > 0 ? `Saved in ${change.path}.` : `${change.path} says it already.`,
+          };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("project: remember failed", cause).pipe(
+              Effect.as({ ok: false, text: "Not saved: memory cannot be reached now. Try again." }),
+            ),
+          ),
+        );
+
       /**
        * One pass over a thread's new turns for one memory (lib/Learn.ts): a small model names
        * the lines worth keeping, and each file is one commit in the thread's name. Gives the
@@ -2524,48 +2705,9 @@ This project is shared, so it has no general memory: use only the project scope,
           ? Learn.repeatsIn(known, found.again, thread.id)
           : [];
 
-        const author = MemoryRepo.threadAuthor(thread.title, thread.id);
-        const stamp = Learn.stampOf(Date.now(), thread.id);
-        const saved: Array<string> = [];
+        const { lessons } = yield* saveFound(repo, thread, Learn.placed(found.changes, exchanges));
 
-        for (const change of Learn.placed(found.changes, exchanges)) {
-          let lessons: ReadonlyArray<string> = [];
-
-          const commit = yield* repo.change(
-            [change.path],
-            (current) =>
-              Effect.map(repo.list, (all): ReadonlyArray<GitFileChange> => {
-                const next = Learn.applyTo(current.get(change.path) ?? null, change, stamp);
-
-                lessons = next?.lessons ?? [];
-
-                return next === null || Memory.refusal(all, { ...next, path: change.path }) !== null
-                  ? []
-                  : [{ path: change.path, content: next.content }];
-              }),
-            `learn ${change.path}`,
-            author,
-          );
-
-          if (commit === null) continue;
-
-          saved.push(...lessons);
-
-          yield* repo.change(
-            [Memory.MEMORY_INDEX],
-            (current) => {
-              const content = Learn.indexWith(current.get(Memory.MEMORY_INDEX) ?? null, change);
-
-              return Effect.succeed(
-                content === null ? [] : [{ path: Memory.MEMORY_INDEX, content }],
-              );
-            },
-            `edit ${Memory.MEMORY_INDEX}`,
-            author,
-          );
-        }
-
-        return { lessons: saved, repeats };
+        return { lessons, repeats };
       });
 
       /** Keep an edit, and show its card in the thread and in the project chat. */
@@ -2812,6 +2954,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const task = passesOn ? asked.words : note;
           const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
+          const replyTo = passesOn ? Replies.passedOn(asked.replyTo) : undefined;
 
           const target =
             decision.threadId === null
@@ -2867,6 +3010,8 @@ This project is shared, so it has no general memory: use only the project scope,
                 asked.author,
                 "route",
                 forwarded,
+                false,
+                replyTo,
               );
           }
 
@@ -2882,6 +3027,7 @@ This project is shared, so it has no general memory: use only the project scope,
               forwarded,
               chosen.setup,
               yield* automations.chainOf(asked.requestId),
+              replyTo,
             ));
 
           yield* chat.note(
@@ -3382,6 +3528,7 @@ This project is shared, so it has no general memory: use only the project scope,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
+                  isUnread(thread, queue) ||
                   thread.state === "WaitingOnYou" ||
                   thread.reminder?.due === true,
               ),
@@ -3746,9 +3893,14 @@ This project is shared, so it has no general memory: use only the project scope,
                 .pipe(Effect.map(Option.getOrElse(() => 0)));
         },
 
-        queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
+        queueMerge: (
+          threadId: ThreadId,
+          repository: string | null,
+          allowed: MergeAllowed,
+          afterReviews = false,
+        ) =>
           Effect.gen(function* () {
-            const problem = yield* merges.queue(threadId, repository, allowed);
+            const problem = yield* merges.queue(threadId, repository, allowed, afterReviews);
 
             // A rule can still leave the change to the person.
             if (problem === null && !MergeAllowed.guards.Rule(allowed))
@@ -3782,6 +3934,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         mergeAllowed: (threadId: ThreadId, repository: string) =>
           merges.allowed(threadId, repository),
+
+        mergeAfterReviews: (threadId: ThreadId, repository: string) =>
+          merges.afterReviewsSince(threadId, repository),
 
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
@@ -3872,6 +4027,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         runNotes: () => reviews.runNotes,
 
+        /** How the trial of the Verifier's check plan stands; empty before its first change. */
+        checkPlanTrial: () => reviews.trial,
+
         saveRunNotes: (repository: string, text: string) =>
           Effect.andThen(steered(SUBJECTS.runNotes), reviews.saveRunNotes(repository, text)),
 
@@ -3946,6 +4104,7 @@ This project is shared, so it has no general memory: use only the project scope,
           /** In a shared project: who writes, and the space their notifications go to. */
           sender?: { readonly author: Author; readonly space: string },
           source: MessageSource = "person",
+          replyTo?: ReplyTo,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -3975,6 +4134,9 @@ This project is shared, so it has no general memory: use only the project scope,
                 attachments,
                 sender?.author,
                 source,
+                undefined,
+                false,
+                replyTo,
               );
           }),
 
@@ -4889,6 +5051,11 @@ This project is shared, so it has no general memory: use only the project scope,
             .pipe(
               Effect.map((rows) => rows.map(([, row]) => row).filter((row) => row.day >= since)),
             ),
+
+        keepDecisions,
+        relatedMemory,
+
+        remember,
 
         /** Returns at once: the turn waits for the thread to go quiet (lib/Learn.ts). */
         learnTurn: (threadId: string, exchange: Learn.Exchange) =>

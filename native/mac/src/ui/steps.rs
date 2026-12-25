@@ -8,12 +8,13 @@ use rune::{El, Tx, col, el, row};
 
 use super::parts::{icon, label};
 use crate::app::{State, ask_favicons};
+use crate::generated::contract::{BackgroundTask, Entry};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 use crate::web::{
     Source, StepKind, group_steps, host_of, is_diff, is_search_tool, result_of, sources_of, step_group_label,
-    steps_summary, target_of, url_of, verb_of,
+    step_kind_of, steps_summary, target_of, url_of, verb_of,
 };
 
 /// One tool call of a block.
@@ -30,6 +31,44 @@ pub type Results<'a> = HashMap<&'a str, (&'a str, bool)>;
 
 /// The most text of one output a row draws: the web app scrolls the rest.
 const OUTPUT_LIMIT: usize = 4000;
+
+/// What the steps of a thread have beside their calls (`StepFacts`).
+pub struct Facts<'a> {
+    /// A call has none while it runs, also in the background.
+    pub results: Results<'a>,
+    /// The calls of each subagent, by the call that started it.
+    pub inside: HashMap<&'a str, Vec<Call<'a>>>,
+}
+
+/// The calls of subagents, by the call that started each one (`apart`). A call whose start is not
+/// here is not in it: it stays with the other steps, so that it does not go missing.
+pub fn inside_of(entries: &[Entry]) -> HashMap<&str, Vec<Call<'_>>> {
+    let known: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolCall { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut inside: HashMap<&str, Vec<Call<'_>>> = HashMap::new();
+    for entry in entries {
+        let Entry::ToolCall { id, call_id, name, input, parent: Some(parent), .. } = entry else { continue };
+        if parent != call_id && known.contains(parent.as_str()) {
+            inside.entry(parent.as_str()).or_default().push(Call { id, call_id, name, input });
+        }
+    }
+    inside
+}
+
+impl<'a> Facts<'a> {
+    pub fn new(entries: &'a [Entry], mut results: Results<'a>, background: Option<&[BackgroundTask]>) -> Self {
+        // Their calls answered at once, but the work goes on.
+        for call_id in background.unwrap_or_default().iter().filter_map(|task| task.call_id.as_deref()) {
+            results.remove(call_id);
+        }
+        Facts { results, inside: inside_of(entries) }
+    }
+}
 
 /// How a step's key in `State::open_steps` is spelled.
 pub fn step_key(id: &str) -> String {
@@ -53,17 +92,27 @@ pub fn block_sources(calls: &[Call<'_>], results: &Results<'_>) -> Vec<Source> {
 }
 
 /// The hosts whose icons the block shows now: the summary's four, and those of opened rows.
-pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], results: &Results<'_>) -> Vec<String> {
+pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], facts: &Facts<'_>) -> Vec<String> {
+    let results = &facts.results;
     let mut hosts: Vec<String> =
         block_sources(calls, results).iter().take(4).map(|source| host_of(&source.url)).collect();
     if s.step_open(block_id) {
-        for call in calls.iter().filter(|call| s.step_open(&step_key(call.id))) {
-            if is_search_tool(call.name) {
-                let found = results.get(call.call_id).filter(|(_, failed)| !failed);
-                hosts.extend(found.iter().flat_map(|(output, _)| sources_of(output)).map(|s| host_of(&s.url)));
-            } else {
-                hosts.push(host_of(&url_of(call.input)));
-            }
+        hosts.extend(row_hosts(s, calls, facts));
+    }
+    hosts
+}
+
+/// The hosts of the opened rows, also of those in an opened subagent.
+fn row_hosts(s: &State, calls: &[Call<'_>], facts: &Facts<'_>) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for call in calls.iter().filter(|call| s.step_open(&step_key(call.id))) {
+        if step_kind_of(call.name) == StepKind::Subagent {
+            hosts.extend(facts.inside.get(call.call_id).into_iter().flat_map(|own| row_hosts(s, own, facts)));
+        } else if is_search_tool(call.name) {
+            let found = facts.results.get(call.call_id).filter(|(_, failed)| !failed);
+            hosts.extend(found.iter().flat_map(|(output, _)| sources_of(output)).map(|s| host_of(&s.url)));
+        } else {
+            hosts.push(host_of(&url_of(call.input)));
         }
     }
     hosts
@@ -347,8 +396,69 @@ fn group(s: &State, p: &Palette, kind: StepKind, steps: &[Call<'_>], results: &R
     step
 }
 
+#[derive(Default, serde::Deserialize)]
+struct Asked {
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    prompt: Option<String>,
+}
+
+/// A subagent: what it was asked, its own steps, and what it gave back (`subagentRow`).
+fn subagent(s: &State, p: &Palette, call: &Call<'_>, facts: &Facts<'_>) -> El {
+    let result = facts.results.get(call.call_id);
+    let own = facts.inside.get(call.call_id).map(Vec::as_slice).unwrap_or_default();
+    let asked: Asked = serde_json::from_str(call.input).unwrap_or_default();
+    let failed = result.is_some_and(|(_, failed)| *failed);
+    let word = match result {
+        None => Some("running".to_owned()),
+        Some(_) => failed.then(|| "failed".to_owned()),
+    };
+    let count =
+        (!own.is_empty()).then(|| if own.len() == 1 { "1 step".into() } else { format!("{} steps", own.len()) });
+    let says: Vec<String> = word.into_iter().chain(count).collect();
+    let status = (!says.is_empty()).then(|| (says.join(", "), failed));
+    let key = step_key(call.id);
+    let open = s.step_open(&key);
+    let target = asked.description.as_deref().map(|text| label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()));
+    let head = step_row(p, "Subagent".into(), target, status, open, false).key(key.clone()).on_press(toggle(key));
+    let step = col().w_full().child(head);
+    if !open {
+        return step;
+    }
+    let steps = (!own.is_empty()).then(|| {
+        under(
+            col()
+                .w_full()
+                .radius(tokens::RADIUS_CONTROL)
+                .clip_rounded(tokens::RADIUS_CONTROL)
+                .border(1.0, p.line.c())
+                .border_layout()
+                .children(separated(p, rows(s, p, own, facts))),
+        )
+    });
+    step.child(under(code(p, asked.prompt.as_deref().unwrap_or(call.input))))
+        .children(steps)
+        .children(result.map(|(output, _)| under(code(p, output))))
+}
+
+/// One row for each step, or for several of one kind (`stepRows`).
+fn rows(s: &State, p: &Palette, calls: &[Call<'_>], facts: &Facts<'_>) -> Vec<El> {
+    let results = &facts.results;
+    group_steps(calls, |call| call.name.to_owned())
+        .into_iter()
+        .map(|(kind, steps)| match kind {
+            StepKind::Search | StepKind::Page => web_step(s, p, &steps[0], results),
+            StepKind::Subagent => subagent(s, p, &steps[0], facts),
+            // One step reads as its kind ("Ran a command"); its text shows when it is opened.
+            _ if steps.len() == 1 => plain_step(s, p, &steps[0], results, true),
+            _ => group(s, p, kind, &steps, results),
+        })
+        .collect()
+}
+
 /// `.steps`: the summary line, and under it the list of steps when it is open.
-pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results: &Results<'_>) -> El {
+pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], facts: &Facts<'_>) -> El {
     let open = s.step_open(block_id);
     let text = steps_summary(calls.iter().map(|call| call.name));
     let summary = row()
@@ -356,22 +466,12 @@ pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results:
         .gap(6.0)
         .items_center()
         .child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()))
-        .children(source_strip(s, p, &block_sources(calls, results)))
+        .children(source_strip(s, p, &block_sources(calls, &facts.results)))
         .child(chevron(p, open))
         .key(format!("steps-{block_id}"))
         .on_press(toggle(block_id.to_owned()));
     let mut block = col().w_full().child(row().child(summary));
     if open {
-        let rows = group_steps(calls, |call| call.name.to_owned()).into_iter().map(|(kind, steps)| {
-            if matches!(kind, StepKind::Search | StepKind::Page) {
-                web_step(s, p, &steps[0], results)
-            } else if steps.len() == 1 {
-                // One step reads as its kind ("Ran a command"); its text shows when it is opened.
-                plain_step(s, p, &steps[0], results, true)
-            } else {
-                group(s, p, kind, &steps, results)
-            }
-        });
         block = block.child(
             col()
                 .w_full()
@@ -380,7 +480,7 @@ pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results:
                 .clip_rounded(tokens::RADIUS_CARD)
                 .border(1.0, p.line.c())
                 .border_layout()
-                .children(separated(p, rows)),
+                .children(separated(p, rows(s, p, calls, facts))),
         );
     }
     block

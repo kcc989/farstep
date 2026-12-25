@@ -38,7 +38,7 @@ In a shared project the turn runs for the person whose work the thread does.
 
 ## A worker that waits for a thread
 
-A worker that needs the result of a thread it starts says so with `wait` in `thread_start`. Its turn
+A worker that needs the result of a thread it starts says so with `wait` in `start_thread`. Its turn
 then ends with no report, and its state stays Working. When the other thread ends,
 `Project.handBack` gives the worker a turn with the result (`lib/HandBack.ts`), which its chat shows
 as a message from that thread.

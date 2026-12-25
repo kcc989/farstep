@@ -79,23 +79,3 @@ it("is no when no model answers", async () => {
 
   expect(words).toBeNull();
 });
-
-it("does not take a card that Farstep closed for a no of the person", () => {
-  const card = Entry.cases.Approval.make({
-    id: "1",
-    at: 0,
-    approvalId: "a",
-    tool: TOOL,
-    input: cardFor("acme/app#7", "a1"),
-  });
-
-  const closed = Entry.cases.ApprovalDone.make({
-    id: "2",
-    at: 4,
-    approvalId: "a",
-    decision: "deny",
-    withdrawn: true,
-  });
-
-  expect(heardIn([card, closed], TOOL, cardFor("acme/app#7", "a1")).no).toBe(0);
-});

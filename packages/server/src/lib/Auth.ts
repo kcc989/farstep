@@ -211,6 +211,13 @@ export const members = (sql: SqlLike) =>
       return found === null ? [] : [found];
     });
 
+/** The space of this person, or null when nobody here has this id. */
+export const spaceOf = (sql: SqlLike, userId: string) => {
+  const row = sql.exec(`select "space" from "member" where "userId" = ?`, userId).toArray()[0];
+
+  return row === undefined ? null : text(row, "space");
+};
+
 /** The space of the person with this email address, or null when nobody here has it. */
 export const spaceOfEmail = (sql: SqlLike, email: string) => {
   const row = sql

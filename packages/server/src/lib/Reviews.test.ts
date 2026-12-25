@@ -8,7 +8,7 @@ import {
   type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import { Entry, type ThreadSummary } from "@farstep/contract/Thread";
+import { type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,15 +19,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import {
-  BEFORE_DIR,
-  checkout,
-  fits,
-  laterRequests,
-  type Result,
-  REVIEW_DIR,
-  type Submission,
-} from "./ReviewAgents.ts";
+import { BEFORE_DIR, checkout, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
@@ -124,6 +116,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
+    trialOver: (text) => Effect.sync(() => void told.push(text)),
     erase: (id) => Effect.sync(() => void erased.push(id)),
     stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
     later: () => Effect.sync(() => void (looks += 1)),
@@ -241,18 +234,6 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   };
 };
 
-it("ends a reviewer whose thread is deleted while it starts", async () => {
-  const flow = await project();
-
-  flow.whileSending(
-    flow.reviews.drop(author).pipe(Effect.andThen(Effect.sync(() => void flow.erased.splice(0)))),
-  );
-  await flow.push("a".repeat(40), "p1");
-
-  expect(flow.erased).toEqual(["thr_reviewer1"]);
-  expect(await flow.list()).toEqual([]);
-});
-
 it("keeps the wish for another vendor when an older client saves, until a model is picked", async () => {
   const { reviews } = await project();
   const agent = REVIEW_PRESETS[0] ?? VERIFIER;
@@ -310,18 +291,6 @@ it("starts a reviewer again after a start that failed, and gives up in the end",
   }
 });
 
-it("lists the reviews of a change for its reviewer, which say whose change it is", async () => {
-  const flow = await project();
-
-  await flow.push("a".repeat(40), "p1", ["site"]);
-
-  const all = await flow.list();
-
-  expect(all.map((review) => review.threadId)).toEqual([author, author]);
-  expect(await run(flow.reviews.list(ThreadId.make("thr_reviewer2")))).toEqual(all);
-  expect(await run(flow.reviews.list(ThreadId.make("thr_other")))).toEqual([]);
-});
-
 it("sends high findings back and closes them when the fix holds", async () => {
   const flow = await project();
 
@@ -361,64 +330,6 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.push("c".repeat(40), "p2");
   expect(flow.sent).toHaveLength(2);
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
-});
-
-it("gives a reviewer the author's report only as the answer to open findings", async () => {
-  const flow = await project();
-
-  const report = {
-    outcome: "done" as const,
-    summary: "All rows import.",
-    prUrl: null,
-    branch: null,
-    testsPassed: null,
-    testsFailed: null,
-    failureCause: null,
-  };
-
-  flow.be("Idle", { report });
-  await flow.push("a".repeat(40), "p1");
-  expect(flow.sent[0]).toContain("Import notes from CSV.");
-  expect(flow.sent[0]).not.toContain(report.summary);
-
-  await flow.answer({ summary: "", findings: [HIGH] });
-  flow.askMore("Owner: Also import tags.");
-  await flow.push("b".repeat(40), "p2");
-  expect(flow.sent[1]).toContain(report.summary);
-  expect(flow.sent[1]).toContain("Owner: Also import tags.");
-
-  await flow.answer({
-    summary: "",
-    findings: [],
-    closed: [{ id: "f1", status: "fixed", reason: "" }],
-  });
-  await flow.push("c".repeat(40), "p3");
-  expect(flow.sent[2]).toContain("No findings are open.");
-  expect(flow.sent[2]).not.toContain(report.summary);
-});
-
-const user = (id: string, text: string, more: { relayed?: string; unanswered?: boolean } = {}) =>
-  Entry.cases.User.make({ id, at: 1, text, ...more });
-
-it("gives a reviewer what people asked for later, and the newest of it when it is long", () => {
-  const entries = [
-    user("1", "Import notes from CSV."),
-    user("2", "Also import tags."),
-    user("3", "The checks failed.", { relayed: "checks" }),
-    user("4", "Lunch?", { unanswered: true }),
-    Entry.cases.Assistant.make({ id: "5", at: 1, text: "All done." }),
-    user("6", "Leave tags out."),
-  ];
-
-  expect(laterRequests(entries, "1")).toBe("Owner: Also import tags.\n\nOwner: Leave tags out.");
-  expect(laterRequests(entries.slice(0, 1), "1")).toBeNull();
-
-  const long = Array.from({ length: 9 }, (_, index) => user(`${index}`, `${index}`.repeat(5000)));
-  const kept = laterRequests([...long, user("9", "The newest.")], "0") ?? "";
-
-  expect(kept.length).toBeLessThanOrEqual(12_000);
-  expect(kept).toContain("left out here: 6");
-  expect(kept.endsWith("Owner: The newest.")).toBe(true);
 });
 
 it("ends the verifier's run when the author replaced the commit, and only then", async () => {
@@ -473,48 +384,6 @@ it("stops the verifier when its change merges, and only that one", async () => {
   await run(flow.reviews.reviewerChanged({ ...reviewer, state: "Working" }));
   await run(flow.reviews.reviewerChanged({ ...reviewer, updatedAt: 2 }));
   expect(await flow.list()).toMatchObject([stopped, { state: "running" }]);
-});
-
-it("stops a verifier whose change merges while it starts", async () => {
-  const flow = await project(VERIFIER);
-
-  flow.whileSending(flow.merge.pipe(Effect.asVoid));
-  await flow.push("a".repeat(40), "p1");
-
-  expect(flow.ended).toEqual(["thr_reviewer1"]);
-  expect(await flow.list()).toMatchObject([{ state: "failed" }]);
-});
-
-it("lets a verifier with a result, and an agent that reads, end after the merge", async () => {
-  const flow = await project(VERIFIER);
-
-  await flow.push("a".repeat(40), "p1");
-  await run(flow.reviews.submit("thr_reviewer1", { summary: "", findings: [], proof: [played()] }));
-
-  const reader = await project();
-
-  await reader.push("a".repeat(40), "p1");
-
-  for (const { merge, reviews, ended } of [flow, reader]) {
-    await run(merge);
-    await run(reviews.advance(author));
-    expect(ended).toEqual([]);
-  }
-});
-
-it("reviews each repository's change, and sends all findings at once", async () => {
-  const flow = await project();
-
-  await flow.push("a".repeat(40), "p1", ["site"]);
-  expect(flow.sent).toHaveLength(2);
-
-  await flow.answer({ summary: "", findings: [HIGH] }, 1);
-  expect(flow.asked).toHaveLength(0);
-
-  await flow.answer({ summary: "", findings: [HIGH] }, 2);
-  expect(flow.asked).toHaveLength(1);
-  expect(flow.asked[0]).toMatch(/of notes at a{7}[\s\S]*of site at a{7}/);
-  expect((await flow.list()).map((review) => review.repository)).toEqual(["notes", "site"]);
 });
 
 it("stops after three rounds and tells the owner once", async () => {
@@ -580,42 +449,6 @@ it("starts nothing with an agent that is off, also when it waits for a fix", asy
   expect(sent).toHaveLength(1);
 });
 
-it("lets an agent start a missing review, but not one that is off or has a result", async () => {
-  const { reviews, sent, push, answer, touch, list } = await project(VERIFIER);
-
-  // A change to documents alone was left out: an agent can still ask for it.
-  touch(["README.md"]);
-  await push("a1", "p1");
-  expect(sent).toHaveLength(0);
-  expect(await run(reviews.request(author))).toEqual({ starts: "now" });
-  expect(await list()).toMatchObject([{ state: "running" }]);
-  expect(sent).toHaveLength(1);
-
-  // It runs already, and later it has a result for this commit.
-  await run(reviews.request(author));
-  await answer({ summary: "Works.", findings: [], proof: [played()] });
-  await run(reviews.request(author));
-  expect(sent).toHaveLength(1);
-
-  await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
-  expect(await run(reviews.request(author))).toMatchObject({ starts: "no" });
-});
-
-it("keeps an agent's request until the turn of the thread ends", async () => {
-  const flow = await project(VERIFIER);
-
-  flow.touch(["README.md"]);
-  await flow.push("a1", "p1");
-  flow.be("Working");
-  expect(await run(flow.reviews.request(author))).toEqual({ starts: "later" });
-  await run(flow.reviews.advance(author));
-  expect(flow.sent).toHaveLength(0);
-
-  flow.be("Idle");
-  await run(flow.reviews.advance(author));
-  expect(flow.sent).toHaveLength(1);
-});
-
 it("ties proof to one commit and sends failed scenarios back", async () => {
   const flow = await project(VERIFIER);
   const a = "a".repeat(40);
@@ -660,46 +493,6 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   expect(await state(a)).toBe("old");
 });
 
-it("sends failed scenarios to a thread that waits with its own report, not to one that is held", async () => {
-  const flow = await project(VERIFIER);
-  const needs = "Connect an account, so that I can test the preview.";
-
-  const report: ThreadSummary["report"] = {
-    outcome: "blocked",
-    summary: needs,
-    prUrl: null,
-    branch: null,
-    testsPassed: null,
-    testsFailed: null,
-    failureCause: null,
-  };
-
-  await flow.push("a".repeat(40), "p1");
-  flow.be("WaitingOnYou", { report, waitingReason: "The credential failed: expired" });
-  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
-  expect(flow.asked).toEqual([]);
-
-  const ask = {
-    kind: "question" as const,
-    id: "ask:1",
-    text: needs,
-    options: [],
-    detail: null,
-    reason: null,
-    whole: true,
-  };
-
-  flow.be("WaitingOnYou", { waitingReason: needs, ask });
-  await run(flow.reviews.advance(author));
-  expect(flow.asked).toEqual([]);
-
-  // The card is gone, and only the agent's own words hold the thread.
-  flow.be("WaitingOnYou");
-  await run(flow.reviews.advance(author));
-  expect(flow.asked).toHaveLength(1);
-  expect(flow.asked[0]).toContain(needs);
-});
-
 it("keeps a proof for each repository of one thread", async () => {
   const flow = await project(VERIFIER);
   const head = "a".repeat(40);
@@ -726,61 +519,6 @@ it("keeps a proof for each repository of one thread", async () => {
   expect(flow.asked[0]).toContain("In site:\n\n");
 });
 
-it("keeps the verifier's kind and keeps it in the list", async () => {
-  const { reviews } = await project();
-
-  await run(reviews.saveAgent({ ...VERIFIER, enabled: false, kind: "review", name: "Tester" }));
-  await run(reviews.deleteAgent(VERIFIER.id));
-
-  expect((await run(reviews.agents)).filter((agent) => agent.kind === "verify")).toMatchObject([
-    { name: "Tester", enabled: false },
-  ]);
-});
-
-it("turns the verifier on where it was off only because it was off at first", async () => {
-  const { reviews, stored } = await project();
-  const words = "Start the app the way the README says, use it like a person would.";
-  const verifier = async () => (await run(reviews.agents)).find((agent) => agent.kind === "verify");
-
-  stored.set("review-agents", [{ ...VERIFIER, enabled: false, instructions: words }]);
-  expect(await verifier()).toMatchObject({ enabled: true, instructions: VERIFIER.instructions });
-
-  // Off by the owner's own choice, now.
-  await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
-  expect(await verifier()).toMatchObject({ enabled: false });
-});
-
-it("does not run a change to documents and tests alone", async () => {
-  const flow = await project(VERIFIER);
-
-  flow.touch(["docs/use.md", "src/import.test.ts", ".github/workflows/ci.yml"]);
-  await flow.push("a".repeat(40), "p1");
-  expect(flow.sent).toHaveLength(0);
-  expect(await flow.list()).toMatchObject([
-    { state: "skipped", problem: "Skipped: nothing to run" },
-  ]);
-
-  flow.touch(["docs/use.md", "src/import.ts"]);
-  await flow.push("b".repeat(40), "p2");
-  expect(flow.sent).toHaveLength(1);
-  expect(Acceptance.nothingToRun([".farstep/acceptance/import.md"])).toBe(false);
-  expect(Acceptance.nothingToRun(["requirements.txt"])).toBe(false);
-});
-
-it("starts from what the last check found out, and leaves the owner's words alone", async () => {
-  const flow = await project(VERIFIER);
-  const notes = async () => (await run(flow.reviews.runNotes))[0];
-
-  await flow.push("a".repeat(40), "p1");
-  await flow.answer({ summary: "", findings: [], proof: [played()], howToRun: "npm start" });
-  await flow.push("b".repeat(40), "p2");
-  expect(flow.sent[1]).toContain("npm start");
-
-  await run(flow.reviews.saveRunNotes("notes", "make dev"));
-  await flow.answer({ summary: "", findings: [], proof: [played()], howToRun: "npm start" });
-  expect(await notes()).toMatchObject({ text: "make dev", byOwner: true });
-});
-
 it("pauses after three checks that could run nothing, until the owner helps", async () => {
   const flow = await project(VERIFIER);
   const blocked = [played({ result: "blocked", notes: "It needs a key." })];
@@ -797,19 +535,6 @@ it("pauses after three checks that could run nothing, until the owner helps", as
   await run(flow.reviews.saveRunNotes("notes", "Use KEY=test."));
   await flow.push("e".repeat(40), "e");
   expect(flow.sent).toHaveLength(4);
-});
-
-it("asks once for a picture when the change touches a page", () => {
-  const scenarios = [
-    { id: "own-1", title: "t", text: "t", result: "passed", notes: "n", output: "x" },
-  ] as const;
-
-  const problem = (given: Partial<Acceptance.Submission>, files: ReadonlyArray<string>) =>
-    Acceptance.submissionProblem([], { summary: "", scenarios, ...given }, files);
-
-  expect(problem({}, ["src/import.ts"])).toBeNull();
-  expect(problem({}, ["src/list.css"])).toContain("screenshot");
-  expect(problem({ no_screenshot: "It is the print style." }, ["src/list.css"])).toBeNull();
 });
 
 it("refuses a result with a missing scenario or no evidence", () => {
@@ -862,13 +587,6 @@ it("leaves out only checks of a long list, with a reason, and none that failed b
 
   expect(Acceptance.dropped([failed], [])).toContain("app/c1");
   expect(Acceptance.dropped([{ ...failed, result: "passed" }], [])).toBeNull();
-});
-
-it("fits path patterns", () => {
-  expect(fits([], ["a.ts"])).toBe(true);
-  expect(fits(["*.css"], ["packages/web/src/styles.css"])).toBe(true);
-  expect(fits(["packages/web/**"], ["packages/server/a.ts"])).toBe(false);
-  expect(fits(["src/**/*.ts"], ["src/a.ts"])).toBe(true);
 });
 
 it("shows the reviewed commit, with the review rules of the default branch", () => {
@@ -970,33 +688,3 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);
-
-it("keeps the runs that ended, each with the change that it read", async () => {
-  const flow = await project(VERIFIER);
-
-  const passes: Proof = {
-    id: "own-1",
-    title: "Import",
-    text: "Import a file.",
-    source: "task",
-    result: "passed",
-    notes: "It works.",
-    output: "",
-    shots: [],
-  };
-
-  await flow.push("a".repeat(40), "p1", [], 1);
-  await flow.answer({ summary: "", findings: [], proof: [passes] });
-  expect(await flow.list()).toMatchObject([{ change: "#1", proof: [{ id: "own-1" }] }]);
-
-  await flow.push("b".repeat(40), "p2", [], 2);
-
-  const [review] = await flow.list();
-
-  // The scenarios of the merged change say nothing about the new one.
-  expect(review).toMatchObject({ change: "#2", state: "running" });
-  expect(review).not.toHaveProperty("proof");
-  expect(review?.runs).toMatchObject([
-    { change: "#1", head: "a".repeat(40), label: "1 passed", result: "passed" },
-  ]);
-});

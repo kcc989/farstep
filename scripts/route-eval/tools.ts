@@ -1,5 +1,10 @@
 import type * as Schema from "effect/Schema";
-import { goesOn, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
+import {
+  goesOn,
+  ROW_SHOWS_MESSAGE,
+  ROW_SHOWS_START,
+  toolsFor,
+} from "../../packages/server/src/lib/ProjectMcp.ts";
 import {
   forwardedText,
   noteProblem,
@@ -16,7 +21,7 @@ import { ThreadId } from "@farstep/contract/Ids";
 
 /** A call that started or continued a thread. */
 export interface Handoff {
-  readonly tool: "thread_start" | "thread_message";
+  readonly tool: "start_thread" | "message_thread";
   readonly to: string | null;
   readonly title: string;
   /** The owner's message, which each thread gets whole. Empty when no person wrote it. */
@@ -217,7 +222,7 @@ export const answer = (
       : said(reply, handoff);
   };
 
-  if (name === "thread_start") {
+  if (name === "start_thread") {
     const title = text("title");
 
     if (title === "") return failed("Give a title.");
@@ -228,11 +233,11 @@ export const answer = (
 
     return take(
       { tool: name, to: null, title, ...task },
-      `Started the thread "${title}" (id thr_new${before.length + 1}). It works on its own and reports to the project chat.`,
+      `Started the thread "${title}" (id thr_new${before.length + 1}). ${caller.kind === "orchestrator" ? ROW_SHOWS_START : "It works on its own and reports to the project chat."}`,
     );
   }
 
-  if (name === "thread_message") {
+  if (name === "message_thread") {
     const to = text("to");
 
     if (to === "") return failed("Give to.");
@@ -254,7 +259,11 @@ export const answer = (
       (caller.kind === "worker" && to === "project")
       ? take(
           { tool: name, to, title: "", ...message },
-          question ? "Sent. The thread answers in this chat itself." : "Sent.",
+          question
+            ? "Sent. The thread answers in this chat itself."
+            : caller.kind === "orchestrator"
+              ? `Sent. ${ROW_SHOWS_MESSAGE}`
+              : "Sent.",
         )
       : failed(`Not sent: no worker thread has the id ${to}`);
   }

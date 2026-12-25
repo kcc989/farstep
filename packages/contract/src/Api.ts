@@ -45,7 +45,15 @@ import {
   WorkspaceSize,
 } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
-import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
+import {
+  BrowserComment,
+  BrowserController,
+  BrowserFrame,
+  BrowserInput,
+  BrowserPoint,
+  BrowserState,
+  MAX_BROWSER_COMMENTS,
+} from "./Browser.ts";
 import { GitHostInfo, GitHostRepositories } from "./GitHosts.ts";
 import { GitHubLookup, GitHubRepositories, GitHubRepository, GitHubStatus } from "./GitHub.ts";
 import {
@@ -283,6 +291,8 @@ const SendMessage = Rpc.make("SendMessage", {
     text: Schema.String,
     requestId: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The id of the entry in this thread that the message answers. */
+    replyTo: Schema.optionalKey(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,
@@ -301,7 +311,11 @@ const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
  * thread that needs no workspace, and an unused workspace stops after its idle time.
  */
 const WarmThread = Rpc.make("WarmThread", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** The person saw the answer that came at this time (`unread`). Then no workspace starts. */
+    read: Schema.optionalKey(Schema.Number),
+  },
   success: Schema.Void,
   error: ApiError,
 });
@@ -415,9 +429,17 @@ const GrantMerges = Rpc.make("GrantMerges", {
   error: ApiError,
 });
 
-/** Merge a thread's changes when they are ready (`on`), or take them out of the queue. */
+/**
+ * Merge a thread's changes when they are ready (`on`), or take them out of the queue. With
+ * `afterReviews` the merge also waits for the reviews that run, and a serious problem that they find
+ * stops it. An older deployment would merge at once: see `canWait` of `Merges`.
+ */
 const QueueMerge = Rpc.make("QueueMerge", {
-  payload: { threadId: ThreadId, on: Schema.Boolean },
+  payload: {
+    threadId: ThreadId,
+    on: Schema.Boolean,
+    afterReviews: Schema.optional(Schema.Boolean),
+  },
   success: Merges,
   error: ApiError,
 });
@@ -719,6 +741,8 @@ const GetThreadDiff = Rpc.make("GetThreadDiff", {
     threadId: ThreadId,
     /** Which of the thread's changes; missing: the first that is open. */
     repository: Schema.optional(Schema.String),
+    /** One change of all that the thread made, also one that ended, as `changeKey` names it. */
+    change: Schema.optional(Schema.String),
     /** `turn`: only what changed since the last message, also while the agent works. */
     scope: Schema.optional(DiffScope),
   },
@@ -738,6 +762,12 @@ const SendReview = Rpc.make("SendReview", {
     note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
     /** The repository that the comments are on; missing: the thread's first open change. */
     repository: Schema.optional(Schema.String),
+    /** The change that they are on, when it is not the newest one there (`GetThreadDiff`). */
+    change: Schema.optional(Schema.String),
+    /** Comments on parts of the running app. They are a message of their own, without the rest. */
+    page: Schema.optional(
+      Schema.Array(BrowserComment).check(Schema.isMaxLength(MAX_BROWSER_COMMENTS)),
+    ),
   },
   success: Schema.Void,
   error: ApiError,
@@ -897,9 +927,9 @@ const ResumeThread = Rpc.make("ResumeThread", {
   error: ApiError,
 });
 
-/** The thread's workspace browser: where it is and who drives it. */
+/** The thread's workspace browser: where it is, who drives it, and what is at a point of its page. */
 const GetBrowser = Rpc.make("GetBrowser", {
-  payload: { threadId: ThreadId },
+  payload: { threadId: ThreadId, at: Schema.optional(BrowserPoint) },
   success: BrowserState,
   error: ApiError,
 });
@@ -2194,6 +2224,7 @@ export class Api extends RpcGroup.make(
   SaveMergeRule,
   GrantMerges,
   QueueMerge,
+
   AnswerBrokenMerge,
   CreateCodeRepo,
   GetCodeRepoAccess,

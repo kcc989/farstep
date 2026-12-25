@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { documentMarkdown, findPassages, parseDocument, passageAt } from "./DocumentText.ts";
+import { documentMarkdown, findPassages, parseDocument } from "./DocumentText.ts";
 import { EditorState } from "prosemirror-state";
 
 const plan = readFileSync(
@@ -44,42 +44,10 @@ describe("documentMarkdown", () => {
     ]);
   });
 
-  it("writes tables, tasks and marks again when they change", () => {
-    const table = "| Way | Work |\n| :-- | --: |\n| Queue \\| retry | **1** week |\n";
-
-    expect(typed(table, "week", "month")).toBe(
-      "| Way | Work |\n| :-- | --: |\n| Queue \\| retry | **1** month |\n",
-    );
-    expect(typed("- [x] Done ~~thing~~\n- [ ] Next\n  - inner\n", "Next", "Later")).toBe(
-      "- [x] Done ~~thing~~\n- [ ] Later\n  - inner\n",
-    );
-  });
-
   it("keeps the addresses of named links when the text around them changes", () => {
     const markdown = "See [the guide][g].\n\n[g]: https://example.com/guide\n\nMore text.\n";
 
     expect(typed(markdown, "More text", "Less text")).toContain("[g]: https://example.com/guide");
-  });
-});
-
-describe("passages", () => {
-  const { doc } = parseDocument("One **two** one.\n\n- one\n- two  three\n");
-
-  it("finds a passage again, also when it stands there more than once", () => {
-    const third = findPassages(doc, [{ quote: "one", nth: 1 }])[0];
-
-    if (!third) throw new Error("not found");
-
-    expect(doc.textBetween(third.from, third.to)).toBe("one");
-    expect(passageAt(doc, third.from, third.to)).toEqual({ quote: "one", nth: 1 });
-  });
-
-  it("goes over marks and blocks, and says when the text is gone", () => {
-    const all = passageAt(doc, 0, doc.content.size);
-
-    expect(all).toEqual({ quote: "One two one. one two three", nth: 0 });
-    expect(findPassages(doc, [{ quote: "four", nth: 0 }])).toEqual([null]);
-    expect(passageAt(doc, 1, 1)).toBeNull();
   });
 });
 

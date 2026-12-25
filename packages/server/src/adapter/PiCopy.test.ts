@@ -38,6 +38,7 @@ const open = async () => {
   const models = createModels();
   const registry = createRegistry();
   const seen: Array<string> = [];
+  const whole: Array<string> = [];
 
   models.setProvider(faux.provider);
   registry.install(files);
@@ -58,6 +59,7 @@ const open = async () => {
     faux.setResponses(
       answers.map((answer) => (context: TranscriptContext) => {
         seen.push(JSON.stringify(context.messages));
+        whole.push(JSON.stringify(context));
 
         return answer;
       }),
@@ -72,7 +74,7 @@ const open = async () => {
     return { sessionId: String(talk.id), at: String(newest?.id) };
   };
 
-  return { harness, agent, ask, last: () => seen.at(-1) ?? "" };
+  return { harness, agent, ask, last: () => seen.at(-1) ?? "", whole };
 };
 
 const talked = async () => {
@@ -105,9 +107,18 @@ it("goes on after a rewind with what a tool gave, and without the messages taken
   expect(last()).not.toContain("Wrong way.");
 });
 
-it("says that a conversation is gone", async () => {
-  const { harness, agent } = await open();
-  const gone = { sessionId: "999", at: "1" };
+it("starts a turn of the project chat with the new prompt and nothing of the last one", async () => {
+  const { harness, agent, ask, whole } = await open();
+  const root = await harness.root(ctx, { agent });
 
-  expect(await copyAt(harness, gone, agent, ctx)).toBeUndefined();
+  await ask(root, "First.", fauxAssistantMessage("Heard."));
+  await root.configure({ instructions: "Newer.", compaction: { enabled: false } }, ctx);
+  await root.reset(undefined, ctx);
+  await ask(root, "Second.", fauxAssistantMessage("Yes."));
+
+  const text = whole.at(-1) ?? "";
+
+  for (const part of ["Newer.", "Second."]) expect(text).toContain(part);
+
+  for (const part of ["Synthetic.", "First.", "Heard."]) expect(text).not.toContain(part);
 });

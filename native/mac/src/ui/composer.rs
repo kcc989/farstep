@@ -5,7 +5,8 @@
 use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
 use super::parts::{
-    button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner, staged_files,
+    answering_card, button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner,
+    staged_files,
 };
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
@@ -49,6 +50,12 @@ fn share_of(context: &ContextUsage) -> Option<f64> {
 
 fn context_of(s: &State) -> Option<&ContextUsage> {
     s.data.thread.as_ref()?.context.as_ref()
+}
+
+/// A project chat has nothing to compact: each message starts a new session.
+fn compacts(s: &State) -> bool {
+    let orchestrator = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Orchestrator);
+    !orchestrator || crate::app::conversation_on_show(s).is_some()
 }
 
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
@@ -209,7 +216,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .children(windows)
         .children(balance)
         .children(credits)
-        .child(compact);
+        .children(compacts(s).then_some(compact));
     Some(
         elevate(panel, p.group)
             .anchored(s.at("usage-ring"), Side::Top, Align::End, 6.0)
@@ -220,7 +227,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
 fn almost_full(s: &State, p: &Palette) -> Option<El> {
-    context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
+    context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN && compacts(s))?;
     let style = sans(tokens::TYPE_META, 18.75, 400.0);
     Some(
         row()
@@ -425,6 +432,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
             .children(super::slash::view(s, p))
+            .children(s.answering.as_ref().map(|answering| answering_card(p, answering)))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
             .child(line.key("composer-line"))

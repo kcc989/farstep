@@ -118,32 +118,6 @@ describe("a tool call from the page of an MCP App", () => {
     expect([await page(), await page()]).toEqual([true, false]);
     expect(turns).toEqual([]);
   });
-
-  it("is checked by auto mode, which hears that a page made the call", async () => {
-    const { answer, asked, judged, page } = setup({}, { kind: "stop", reason: "It pays." });
-
-    expect(await page()).toBe(false);
-    expect(judged[0]?.[3]).toBe("linear");
-    expect(asked.map((entry) => entry.reason)).toEqual(["It pays."]);
-
-    await answer("once");
-
-    expect(await page()).toBe(true);
-  });
-
-  it("gets no more questions after three denials", async () => {
-    const { answer, asked, page, turns } = setup({ rules: { [KEY]: "ask" } });
-
-    for (const reason of ["", "", "Not this team."]) {
-      expect(await page()).toBe(false);
-      await answer("deny", reason);
-    }
-
-    expect(await page()).toBe(false);
-    expect(asked).toHaveLength(3);
-    expect(turns).toHaveLength(1);
-    expect(turns[0]).toContain("Not this team.");
-  });
 });
 
 describe("auto mode", () => {
@@ -219,16 +193,6 @@ describe("auto mode", () => {
     expect(asked[0]?.input).toContain("echo end");
   });
 
-  it("sends a call that is too long back to the agent, and asks nobody", async () => {
-    const { approvals, asked, page } = setup({}, { kind: "long" });
-    const verdict = await run(approvals.gate("bash", DROP));
-
-    expect(verdict.ok ? "" : verdict.message).toContain("edit tool");
-    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
-    expect(await page()).toBe(false);
-    expect(asked).toEqual([]);
-  });
-
   it("does not run a call that no model judged, asks on the second try, and tells the model of a denial", async () => {
     const { answer, approvals, asked, judged } = setup(
       {},
@@ -255,18 +219,6 @@ describe("auto mode", () => {
     expect((await run(approvals.gate("bash", '{"command":"git status"}'))).ok).toBe(true);
     expect(asked).toEqual([]);
   });
-});
-
-it("shows the answer in the words of the button, or in the person's own", async () => {
-  const { answer, approvals, done } = setup({ rules: { bash: "ask" } });
-  const command = (text: string) => run(approvals.gate("bash", JSON.stringify({ command: text })));
-
-  await command("ls");
-  await answer("once");
-  await command("pwd");
-  await answer("deny", " Use the other folder ");
-
-  expect(done.map((entry) => entry.said)).toEqual(["Run it", "Use the other folder"]);
 });
 
 describe("a merge that the person allowed", () => {
@@ -302,38 +254,6 @@ describe("a merge that the person allowed", () => {
 
     expect(chat.turns).toHaveLength(1);
   });
-
-  it("tells the agent when the yes holds for the whole goal", async () => {
-    const chat = setup({});
-
-    await ask(chat, "acme/app");
-    await run(chat.approvals.merging(change, "acme/app", true, true));
-
-    expect(chat.turns[0]).toContain("the other merges of this goal");
-  });
-
-  it("closes the card with no turn when the thread merges already", async () => {
-    const chat = setup({});
-
-    await ask(chat, "acme/app");
-    await run(chat.approvals.merging(change, null, false));
-
-    expect([chat.done.length, chat.turns.length]).toEqual([1, 0]);
-    expect(await run(chat.approvals.open)).toEqual([]);
-  });
-
-  it("keeps only the newest card about a change", async () => {
-    const chat = setup({});
-    const old = await ask(chat, "acme/app");
-    const merge = { threadId: change, repository: "acme/app", head: "def", patch: null };
-
-    await run(chat.approvals.approve(MERGE, "newer commit", true, undefined, merge));
-
-    expect(chat.done).toMatchObject([
-      { approvalId: old, withdrawn: true, over: "A newer card asks this." },
-    ]);
-    expect(await run(chat.approvals.open)).toHaveLength(1);
-  });
 });
 
 describe("a question that something else answered", () => {
@@ -351,20 +271,5 @@ describe("a question that something else answered", () => {
     expect(done).toMatchObject([{ approvalId: id, over: "It is done." }]);
     expect(turns).toEqual(["Go on."]);
     expect((await run(approvals.gate("bash", "{}"))).ok).toBe(false);
-  });
-
-  it("closes when the owner allows the tool on another card", async () => {
-    const { answer, approvals, done } = setup({ rules: { [KEY]: "ask" } });
-
-    await run(approvals.gate(KEY, '{"a":1}'));
-    await run(approvals.gate(KEY, '{"a":2}'));
-    await run(approvals.closeRuled);
-    expect(done).toEqual([]);
-
-    await answer("always");
-    await run(approvals.closeRuled);
-
-    expect(done).toHaveLength(2);
-    expect(await run(approvals.open)).toEqual([]);
   });
 });

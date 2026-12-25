@@ -463,7 +463,7 @@ export const openFarstep = async ({
     Recent.conversationLines(chat.entries).join("\n\n").slice(-20_000);
 
   const call = async (server: string, chat: Chat, name: string, params: Params) => {
-    if (name === "thread_start" || name === "thread_message")
+    if (name === "start_thread" || name === "message_thread")
       handedOff = (Date.now() - askedAt) / 1000;
 
     const args = Schema.decodeUnknownSync(Args)(params.arguments ?? {});
@@ -502,7 +502,7 @@ export const openFarstep = async ({
       return "Reported.";
     }
 
-    if (name === "thread_start") {
+    if (name === "start_thread") {
       // Its thread would work in the same container at the same time.
       if (away !== undefined) return "error: no more threads can start this hour";
 
@@ -517,7 +517,7 @@ export const openFarstep = async ({
       return `Thread ${id} "${args.title}" started.`;
     }
 
-    if (name === "thread_message") {
+    if (name === "message_thread") {
       const to = args.threadId ?? args.to ?? "";
 
       if (!chats.has(to)) return `error: no thread ${to}`;

@@ -28,6 +28,12 @@ interface Flow {
 const FLOWS = {
   ask: { scene: "home", shows: "Only the folders" },
   attach: { scene: "home", shows: "Here is a screenshot" },
+  // An element of the running app gets a comment, which goes to the agent.
+  "browser-comment": {
+    scene: "browser",
+    shows: "The agent has your comments.",
+    data: { FARSTEP_DEV_BROWSER: "sample" },
+  },
   // The verifier's line opens, then one of its scenarios.
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
@@ -35,7 +41,7 @@ const FLOWS = {
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
-  "document-beside": { scene: "chat", shows: "Third way", size: "1440x1300" },
+  "document-beside": { scene: "chat", shows: "Third way", size: "1440x1500" },
   // A chat with no project has no side panel, but opens a document. Only the open one has this.
   "document-chat": { scene: "conversation", shows: "Comment on the whole document" },
   // A file dropped on the project chat stays there, also after a press on the thread beside.
@@ -56,7 +62,7 @@ const FLOWS = {
   // The thread is open beside the list already, farther up: the button goes to the question.
   "inbox-command": { scene: "home", shows: "Allow commands like this", size: "1440x1000" },
   // The thread is open beside the list already, and changed two repositories.
-  "inbox-several": { scene: "home", shows: "Review changes to kcc989/farstep" },
+  "inbox-several": { scene: "home", shows: "Pull request #18 · kcc989/farstep" },
   // Each part has one button to end it. The automation that is off has no next run.
   "in-force": {
     scene: "general",
@@ -83,8 +89,10 @@ const FLOWS = {
     shows: "said-appr_merge",
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
-  // A change stored in Farstep merges from the thread beside the chat.
-  "merge-beside": { scene: "chat", shows: "Take out of the queue", size: "1440x1000" },
+  // A change stored in Farstep merges from the thread beside the chat, when its review passes.
+  "merge-beside": { scene: "chat", shows: "Merges when its review passes", size: "1440x1000" },
+  // The menu beside that button has the merge that does not wait for the review.
+  "merge-now": { scene: "chat", shows: "Waits for its place", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
@@ -95,6 +103,8 @@ const FLOWS = {
   // A project's plugins stay in the window of its settings.
   plugins: { scene: "chat", shows: "settings-close" },
   reply: { scene: "home", shows: "Hello from the Mac app" },
+  // The sent message has a line that leads to the message that it answers.
+  "reply-to": { scene: "home", shows: "answered-e9" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
   // In place of the message box: to the author, back by the change's card, and run again.
@@ -115,8 +125,8 @@ const FLOWS = {
   },
   // A thread with two changes, on the tab of the second one's reviewer: its card on the
   // tab Pull requests and the tab Changes open the change that this reviewer read.
-  "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
-  "second-changes": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
+  "second-card": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
+  "second-changes": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {
@@ -127,9 +137,15 @@ const FLOWS = {
   // The tab Chat leads back to the thread, whose chip with the result shows again beside the chat.
   // From one reviewer to the next, and to the diff: the bar and its tabs stay.
   "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
+  // The bar of the side panel stays over a thread: a press on a tab gives the panel its place back.
+  "panel-over": { scene: "chat", shows: "New issue", size: "1440x1000" },
   "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   // The tab with the pull requests: the open one with its runs, and the one that was merged before.
   "pull-requests": { scene: "thread", shows: "Earlier pull request", size: "1440x1400" },
+  // The diff of the pull request that was merged before this one.
+  "changes-earlier": { scene: "verifier", shows: "This one has ended" },
+  // From a line of an earlier run to that run in the chat of the verifier, and on to another one.
+  "verifier-runs": { scene: "verifier", shows: "The first version exports each list." },
   // On a reviewer's page the same tab shows them, and the reviewer's own tab goes back to its chat.
   "pull-requests-chat": { scene: "verifier", shows: "This thread is read only.", size: "1440x900" },
   // The chip with the result opens the tab with the change's card.
@@ -138,6 +154,9 @@ const FLOWS = {
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
   threads: { scene: "chat", shows: "Merged lately" },
+  // One of the two unread answers is marked in the inbox, or read beside the chat.
+  unread: { scene: "home", shows: "Unread messages · 1" },
+  "unread-open": { scene: "chat", shows: "Unread messages · 1", size: "1440x1000" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },

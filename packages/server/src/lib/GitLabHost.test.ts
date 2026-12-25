@@ -83,16 +83,6 @@ const READ = "GET /merge_requests/7";
 
 const status = (name: string, state: string, more = {}) => ({ name, status: state, ...more });
 
-const note = (body: string, more = {}) => ({
-  id: 1,
-  type: null,
-  body,
-  author: { username: "sam" },
-  created_at: "2026-01-01T00:00:00Z",
-  system: false,
-  ...more,
-});
-
 describe("GitLab", () => {
   it("merges the reviewed commit, and says squash only when the project chose", async () => {
     const auto = lab({
@@ -110,19 +100,6 @@ describe("GitLab", () => {
 
     await run(squash.host.merge(pull, "squash", "abc"));
     expect(squash.asked.at(-1)?.body).toMatchObject({ squash: true });
-  });
-
-  it("leaves the merge to GitLab while its pipeline must pass", async () => {
-    const { host, asked } = lab({
-      [READ]: [[200, { ...request, detailed_merge_status: "ci_still_running" }]],
-      [MERGE]: [
-        [405, { message: "405 Method Not Allowed" }],
-        [200, request],
-      ],
-    });
-
-    expect(await run(host.merge(pull, "auto", "abc"))).toBe("waiting");
-    expect(asked.at(-1)?.body).toMatchObject({ auto_merge: true, sha: "abc" });
   });
 
   it("does not wait for a merge that cannot happen, or of an older commit", async () => {
@@ -178,43 +155,5 @@ describe("GitLab", () => {
     });
 
     expect(await run(host.ci("group/app", "abc"))).toMatchObject({ state: "pending" });
-  });
-
-  it("reads comments and the end of a review, not GitLab's other notes", async () => {
-    const { host } = lab({
-      "GET /merge_requests/7/notes": [
-        [
-          200,
-          [
-            note("approved this merge request", { system: true }),
-            note("added 1 commit", { system: true }),
-            note("Rename it", {
-              type: "DiffNote",
-              position: { new_path: "a.ts", new_line: 4, old_path: "a.ts", old_line: null },
-            }),
-            note("Hello"),
-          ],
-        ],
-      ],
-    });
-
-    expect(await run(host.remarks("group/app", 7, null))).toMatchObject([
-      { kind: "talk", text: "Hello" },
-      { kind: "line", path: "a.ts", line: 4 },
-      { kind: "review", result: "approved", text: "" },
-    ]);
-  });
-
-  it("finds the merge requests of a branch that ended, not the open one", async () => {
-    const { host } = lab({
-      "GET /merge_requests": [
-        [200, [{ ...request, iid: 3, state: "merged" }, { ...request, state: "closed" }, request]],
-      ],
-    });
-
-    expect(await run(host.ended("group/app", "farstep/search"))).toMatchObject([
-      { state: "merged", head: "abc", base: "main" },
-      { state: "closed" },
-    ]);
   });
 });

@@ -1,7 +1,7 @@
 import type { DiffFile } from "@farstep/contract/Review";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
-import { type Compared, differences, parse, seenFiles, substantial } from "./MergeSeen.ts";
+import { type Compared, differences, seenFiles, substantial } from "./MergeSeen.ts";
 
 const file = (path: string, patch: string | null): DiffFile => ({
   path,
@@ -29,12 +29,6 @@ it("sees only the lines of the change, not the ones around it", async () => {
     { path: "c.ts", lines: { now: "+c", before: "" } },
     { path: "b.ts", lines: { now: "", before: "+gone" } },
   ]);
-});
-
-it("reads one line of an answer", () => {
-  expect(parse("SAME")).toEqual({ reason: null });
-  expect(parse("ASK: It adds a page.")).toEqual({ reason: "It adds a page." });
-  expect(parse("It is the same, I think")).toBeNull();
 });
 
 const down = (compared: Compared) =>

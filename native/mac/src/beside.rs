@@ -8,6 +8,8 @@
 use std::sync::atomic::Ordering;
 
 use crate::app::{Route, State, navigate};
+use crate::review::Place;
+use crate::reviews::RunAt;
 
 /// The narrowest window with room for two.
 pub const ROOM: f32 = 1100.0;
@@ -28,7 +30,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.select, &mut other.select);
     std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
     std::mem::swap(&mut s.alone, &mut other.alone);
-    (s.appearance, s.pointer) = (other.appearance, other.pointer);
+    (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
 }
@@ -125,14 +127,25 @@ pub fn step(s: &mut State, right: bool, project_id: String, thread_id: String) {
     }
 }
 
-/// `step`, with the thread's changes open beside its chat: those to `repository`, when it changed
-/// several.
-pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id: String, repository: Option<String>) {
+/// `step`, with one of the thread's changes open beside its chat.
+pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id: String, place: Place) {
     step(s, right, project_id, thread_id.clone());
     let right = right && s.beside.is_some();
     on_side(s, right, |s| {
-        s.changes_of = Some((thread_id, repository));
+        s.changes_of = Some((thread_id, place));
         crate::review::open_asked(s);
+    });
+}
+
+/// `step` to the chat of a reviewer, at one of its runs.
+pub fn step_to_run(s: &mut State, right: bool, project_id: String, thread_id: String, run: RunAt) {
+    step(s, right, project_id, thread_id);
+    let right = right && s.beside.is_some();
+    on_side(s, right, |s| {
+        crate::review::close(s);
+        crate::page::close(s);
+        s.pulls = false;
+        s.run = Some(run);
     });
 }
 
@@ -149,7 +162,7 @@ pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: Str
 pub fn open_changes(s: &mut State, room: bool, project_id: String, thread_id: String) {
     open_thread(s, room, project_id, thread_id.clone());
     on_side(s, room, |s| {
-        s.changes_of = Some((thread_id, None));
+        s.changes_of = Some((thread_id, Place::default()));
         crate::review::open_asked(s);
     });
 }

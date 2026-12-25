@@ -29,6 +29,7 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   ["mcptask:", "tool-result"],
   // lib/BackgroundWork.ts
   ["bg:", "tool-result"],
+  ["cut:", "tool-result"],
 ];
 
 const fromId = (requestId: string) =>

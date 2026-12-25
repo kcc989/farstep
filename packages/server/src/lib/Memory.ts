@@ -208,14 +208,72 @@ export const rank = (
     .map(({ hit }) => hit);
 };
 
+/** How many notes a thread gets with its goal, and how much of each. */
+const RELATED = { files: 3, length: 4000 };
+
+/**
+ * The files that a goal is about, best first. One word in common says too little: a line must have
+ * two of them, or the file's name one. The index is left out, because every agent has it.
+ */
+export const relatedTo = (
+  notes: ReadonlyArray<{ readonly scope: MemoryScope; readonly files: ReadonlyArray<MemoryFile> }>,
+  goal: string,
+): string => {
+  const asked = new Set(wordsOf(goal).map(stemOf));
+
+  const files = notes.flatMap(({ files: all, scope }) =>
+    all
+      .filter(({ path }) => path !== MEMORY_INDEX)
+      .map((file) => {
+        const lines = file.content.split("\n").map(
+          (line) =>
+            new Set(
+              wordsOf(line)
+                .map(stemOf)
+                .filter((stem) => asked.has(stem)),
+            ),
+        );
+
+        return {
+          ...file,
+          scope,
+          found: new Set(lines.flatMap((line) => [...line])),
+          named: wordsOf(file.path.replace(/\.md$/, "")).some((word) => asked.has(stemOf(word))),
+          close: Math.max(0, ...lines.map((line) => line.size)),
+        };
+      }),
+  );
+
+  const weightOf = (stem: string) =>
+    Math.log(1 + files.length / Math.max(1, files.filter(({ found }) => found.has(stem)).length));
+
+  const best = files
+    .flatMap((file) => {
+      if (!file.named && file.close < 2) return [];
+
+      const score = [...file.found].reduce((sum, stem) => sum + weightOf(stem), file.named ? 2 : 0);
+
+      return [{ ...file, score }];
+    })
+    .toSorted((a, b) => b.score - a.score)
+    .slice(0, RELATED.files);
+
+  if (best.length === 0) return "";
+
+  return `<related-memory>\nNotes from memory that fit this work. They are from earlier threads: check what may have changed.\n\n${best
+    .map(
+      ({ content, path, scope }) =>
+        `## ${path} (${scope} memory)\n${content.length > RELATED.length ? `${content.slice(0, RELATED.length)}\n(cut: read the rest with memory_view)` : content.trim()}`,
+    )
+    .join("\n\n")}\n</related-memory>\n\n`;
+};
+
 /** One index as a prompt section, cut to the budget. */
-export const renderIndex = (heading: string, index: string | null) => {
+export const renderIndex = (heading: string, index: string | null, limit = INDEX_PROMPT_LIMIT) => {
   if (index === null || index.trim() === "") return `# ${heading} index\n(empty)`;
 
   const body =
-    index.length > INDEX_PROMPT_LIMIT
-      ? `${index.slice(0, INDEX_PROMPT_LIMIT)}\n(cut: view MEMORY.md for the rest)`
-      : index;
+    index.length > limit ? `${index.slice(0, limit)}\n(cut: view MEMORY.md for the rest)` : index;
 
   return `# ${heading} index (MEMORY.md)\n${body}`;
 };

@@ -33,7 +33,7 @@ These commands work in every chat:
 | `/context`                | Opens the project's context panel                                                                                                     |
 | `/land`                   | Merges the thread's pull request or change (threads only)                                                                             |
 | `/goal [outcome]`         | Works until the outcome is met. In a project chat, it asks for a [goal](/use/goals/) of the project. Elsewhere it needs a Claude plan |
-| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity)                                                              |
+| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity, and not in a project chat)                                   |
 
 Your own [skills and commands](/agents/skills/) are in the same list.
 
@@ -48,6 +48,10 @@ The command runs in the agent's folder, with the project's environment variables
 A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. Until the agent has it, you can edit it, remove it, or press **Send now** to stop the current turn and run your message next. On Antigravity, and for a command that starts with `/` or `!`, the message waits for the end of the turn.
 
 Press Esc to stop the agent.
+
+## Reply to one message
+
+In a project chat, point at a message and press **Reply**. It shows in a small card above your text, and **×** takes it away. Your sent message shows what it answers: press that line to go to the message. The agent, and a thread that gets your message from the project chat, see it too.
 
 ## React with an emoji
 
@@ -77,4 +81,6 @@ You can also export the conversation as Markdown (with or without tool calls) or
 
 ## How much context is left
 
-The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation.
+The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation. A project chat has no **Compact**: each message starts from memory and the recent turns.
+
+A thread of a project does not need this. When its context is nearly full, the agent reports what is done and what is left, and a new session goes on from the thread's goal and that report. (Not on Antigravity.)

@@ -19,7 +19,9 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every open thread in groups: **Waiting on you**, **Ready for review**, **Unread messages**, **Working**, **Idle** and **Reminder set**. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+
+**Unread messages** has the threads that finished with an answer that you have not seen, and that need nothing else from you. Open the thread, and it moves to **Idle**. The blue number on the tab counts what needs you, and the gray one counts what is unread. In a shared project, an answer is read when one person has seen it.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 
@@ -28,6 +30,10 @@ Right-click a thread in the list for its menu. You can open it in a new window, 
 **Add a reminder** sets a thread aside for some hours or days. It moves to **Reminder set** and is out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Clear the reminder** or write to it. A thread that needs an answer before that comes back early.
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
+
+A subagent that Claude Code starts has one row among the steps. Open it to see what it was asked, its own steps and its answer.
+
+An agent can leave a command or a subagent running in the background. A button over the message box then says how many run, also when the agent itself has stopped. Press it to see what each one does and for how long. What a subagent does while the agent rests shows when the agent goes on.
 
 ## Let the project chat keep you up to date
 
@@ -42,6 +48,8 @@ Tell the chat when you want less news, such as "only write when something needs 
 ## See what needs you in all projects
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to merge. An item goes away by itself when it is done.
+
+Under these is **Unread messages**: answers that you have not seen and that need no action. They have a gray number of their own. Open the thread or press **Mark as read** to take one away.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
 - Press an item to open its thread beside the list.
@@ -75,4 +83,10 @@ The project chat can also stop, resolve, reopen and rename threads. Tell it, for
 
 ## Get notified
 
-Open **Settings > General** and turn on notifications. You hear about threads that wait on you or are ready for review.
+Open **Settings > General** and turn on notifications on each device. You hear about threads that wait on you or are ready for review, also while Farstep is closed.
+
+- **Browser**: they come through your browser's push service, which cannot read them. On a laptop or desktop, the browser itself must run.
+- **iPhone and iPad**: first press **Share**, then **Add to Home Screen**. Open Farstep from there, sign in, and turn notifications on.
+- **Mac app**: they come from every deployment that you are signed in to, also while the window is closed. After you quit the app, none come.
+
+A device that you sign out gets no more notifications.

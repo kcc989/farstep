@@ -13,6 +13,7 @@ import {
   suggests,
 } from "../client/Reading.ts";
 import { AskNotifications } from "../client/Feeds.ts";
+import { SyncPush } from "../client/Push.ts";
 import * as Session from "../client/Session.ts";
 import { connectLink } from "../client/MacApp.ts";
 import { Push, pushPermission, SetTheme, Theme, theme } from "../client/Theme.ts";
@@ -24,6 +25,7 @@ const Message = UiSchema.TaggedEnum({
   PickedDetail: { detail: Detail },
   ToggledSuggests: {},
   ToggledNotice: { kind: NoticeKind },
+  SavedNotices: {},
   AskedPush: {},
 });
 
@@ -46,6 +48,8 @@ const blocked: Record<Push, string | null> = {
   default: null,
   denied: "Your browser blocks them. Allow notifications for this site in its settings.",
   unsupported: "This browser cannot show notifications.",
+  install:
+    "On an iPhone or iPad, add Farstep to your Home Screen first: press Share, then Add to Home Screen. Open it from there, sign in, and turn notifications on here.",
 };
 
 /** A small drawing of the app in one theme. System shows both halves. */
@@ -99,13 +103,18 @@ export const GeneralPage = Html.component({
             : [...notices, kind];
 
       const saved = $.evolve({ notices: next });
-      const save = SaveNotifies.make({ kinds: next }).pipe(Command.asNoop);
+
+      const save = SaveNotifies.make({ kinds: next }).pipe(
+        Command.map(() => Message.SavedNotices()),
+      );
 
       return push === "default"
         ? saved.run(save, AskNotifications.make().pipe(Command.map(() => Message.AskedPush())))
         : saved.run(save);
     },
-    AskedPush: ($) => $.evolve({ push: pushPermission() }),
+    SavedNotices: ($) => $.run(SyncPush.make().pipe(Command.asNoop)),
+    AskedPush: ($) =>
+      $.evolve({ push: pushPermission() }).run(SyncPush.make().pipe(Command.asNoop)),
   },
   view: (h, model) =>
     h.div.class("st-page").children(

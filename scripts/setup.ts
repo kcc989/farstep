@@ -652,6 +652,8 @@ const deploy = Bun.spawn(["bun", "alchemy", "deploy", "--stage", stage, "--yes"]
     FARSTEP_DOMAIN: domain,
     FARSTEP_API_DOMAIN: apiDomain,
     FARSTEP_ACCOUNT_NAME: accountName,
+    FARSTEP_RECENT_OVER: known("FARSTEP_RECENT_OVER"),
+    FARSTEP_RECENT_KEEP: known("FARSTEP_RECENT_KEEP"),
     FARSTEP_VERSION: versionHere(),
     FARSTEP_SETUP: installedFrom({
       FARSTEP_NAME: STACK_NAME,
@@ -662,6 +664,8 @@ const deploy = Bun.spawn(["bun", "alchemy", "deploy", "--stage", stage, "--yes"]
       FARSTEP_COST: cost,
       FARSTEP_DEPLOYS: deploys,
       FARSTEP_EMAIL_FROM: known("FARSTEP_EMAIL_FROM"),
+      FARSTEP_RECENT_OVER: known("FARSTEP_RECENT_OVER"),
+      FARSTEP_RECENT_KEEP: known("FARSTEP_RECENT_KEEP"),
       VITE_FARSTEP_LEGACY_NAME: known("VITE_FARSTEP_LEGACY_NAME"),
     }),
     FARSTEP_WORKSPACE_IMAGE: images.workspace,

@@ -320,6 +320,13 @@ then need a service token (Zero Trust > Access > Service credentials), pasted
 under Settings > Account > Connection details. See
 [trust-boundaries.md](trust-boundaries.md).
 
+### How much of the project chat each turn gets
+
+Each turn of a project chat starts with the newest turns of that chat. Above `FARSTEP_RECENT_OVER`
+tokens (60,000), Farstep saves the decisions of the oldest turns to memory and cuts those turns until
+at most `FARSTEP_RECENT_KEEP` (25,000) stay. Set both and deploy. The second must be the smaller one,
+else the defaults apply. See [architecture.md](architecture.md), "Context of the project chat".
+
 ### Email sign-in
 
 Set `FARSTEP_EMAIL_FROM` (such as `Farstep <signin@example.com>`) to send

@@ -89,6 +89,7 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
+import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import {
@@ -110,6 +111,7 @@ import type { ScheduledTask } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
+  type ReplyTo,
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
@@ -121,12 +123,16 @@ import {
   sharedEntriesOf,
   type SharedThread,
   THREAD_TITLE_LIMIT,
+  changeKey,
   changesOf,
+  earlierOf,
   mainChangeOf,
   sameRepo,
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
+  PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -165,7 +171,14 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RECENT_KEEP,
+  RECENT_OVER,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
@@ -227,6 +240,7 @@ import {
   GITHUB_PLACEHOLDER,
   InterceptProps,
   STEP_HEADER,
+  KEPT,
   UpcallBody,
 } from "./lib/Props.ts";
 import type { MergeAsked } from "./lib/MergeQueue.ts";
@@ -251,6 +265,7 @@ import * as Auth from "./lib/Auth.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
+import * as Replies from "./lib/Replies.ts";
 import * as Team from "./lib/Team.ts";
 import * as Guard from "./lib/Guard.ts";
 import type { RuntimeContext } from "alchemy";
@@ -713,6 +728,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
       FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
+      FARSTEP_RECENT_OVER: RECENT_OVER,
+      FARSTEP_RECENT_KEEP: RECENT_KEEP,
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -2486,6 +2503,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          mergeAfterReviews: (id, repository) =>
+            project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
@@ -2595,6 +2614,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
           modelNamed: (name) => project.modelNamed(name),
           runNotes: project.runNotes(),
+          checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
           learning: project.learning(),
           setLearning: (on) => project.setLearning(on),
@@ -2687,7 +2707,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            remember: (asked) => project.remember(threadId, asked),
+            history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
+            submitPlan: (plan) => stub.takePlan(plan),
+            submitPlanResults: (results) => stub.takePlanResults(results),
             submitProof: (given) =>
               Effect.gen(function* () {
                 const wanted = yield* stub.proofFor(given);
@@ -2715,6 +2739,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",
+                  plan: wanted.plan,
                 });
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")
@@ -3454,7 +3479,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
               "",
           );
 
+        if (UpcallBody.guards.Keep(body))
+          return HttpServerResponse.text(
+            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+          );
+
+        if (UpcallBody.guards.Related(body))
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+
         yield* UpcallBody.match(body, {
+          Keep: () => Effect.void,
+          Related: () => Effect.void,
           ReadPage: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
@@ -4666,6 +4701,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       sharing: ProjectSharing,
       text: string,
       author: Author,
+      replyTo: ReplyTo | undefined,
     ) =>
       Effect.gen(function* () {
         if (summary.kind !== "orchestrator") return true;
@@ -4679,7 +4715,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           summary.model?.credentialId ?? null,
           {
             system: Team.JUDGE_SYSTEM,
-            user: Team.judgePrompt(lines, Team.withAuthor(text, author)),
+            user: Team.judgePrompt(
+              lines,
+              Replies.withReply(Team.withAuthor(text, author), replyTo),
+            ),
             maxTokens: 64,
           },
           Team.judged,
@@ -4698,17 +4737,26 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly source: "person" | "app";
         /** The person pressed a button that is for the agent, so nobody has to judge the text. */
         readonly forAgent?: true;
+        /** The entry of this thread that it answers. */
+        readonly replyTo?: string | undefined;
       },
     ) =>
       Effect.gen(function* () {
         yield* refuseReadOnly(summary);
 
         const { attachments, requestId, source, text } = message;
+
+        // An entry that is gone, as after a rewind, does not hold the message back.
+        const replyTo =
+          message.replyTo === undefined
+            ? undefined
+            : ((yield* stub.replyTo(message.replyTo)) ?? undefined);
+
         const project = projects.getByName(summary.projectId);
         const sharing = yield* project.sharing();
 
         if (sharing === null)
-          yield* project.send(summary.id, text, requestId, attachments, undefined, source);
+          yield* project.send(summary.id, text, requestId, attachments, undefined, source, replyTo);
         else {
           // These ids are for messages that Farstep makes, which carry no name.
           if (isReserved(requestId))
@@ -4717,7 +4765,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const who = yield* currentCaller;
           const author = { userId: who.userId, name: who.name };
 
-          if (message.forAgent === true || (yield* isForFarstep(summary, sharing, text, author)))
+          if (
+            message.forAgent === true ||
+            (yield* isForFarstep(summary, sharing, text, author, replyTo))
+          )
             yield* project.send(
               summary.id,
               text,
@@ -4725,8 +4776,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               attachments,
               { author, space: who.space },
               source,
+              replyTo,
             );
-          else yield* stub.hear(text, requestId, attachments, author);
+          else yield* stub.hear(text, requestId, attachments, author, replyTo);
         }
 
         // The reply does not wait for the title.
@@ -4926,6 +4978,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       return {
         items,
+        unread: Inbox.unreadOf(sources),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
       };
@@ -5306,7 +5359,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               yield* deliver(
                 { stub, summary },
-                { text: payload.text, requestId: payload.requestId, attachments, source: "person" },
+                {
+                  text: payload.text,
+                  requestId: payload.requestId,
+                  attachments,
+                  source: "person",
+                  replyTo: payload.replyTo,
+                },
               );
 
               yield* exec.waitUntil(
@@ -5344,6 +5403,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           WarmThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (payload.read !== undefined) return yield* stub.markRead(payload.read);
 
               // A reviewer's workspace starts with its review.
               if (summary.kind === "reviewer") return;
@@ -5514,7 +5575,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.on) {
                 const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
-                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                const problem = yield* stub.queueMerge(
+                  summary.id,
+                  null,
+                  allowed,
+                  payload.afterReviews === true,
+                );
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
@@ -5871,7 +5938,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           GetBrowser: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserState(payload.at)),
+              asApiError,
+            ),
 
           StartBrowser: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
@@ -5958,7 +6028,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetThreadDiff: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.diff(payload.repository, payload.scope)),
+              Effect.flatMap(({ stub }) =>
+                stub.diff(payload.repository, payload.scope, payload.change),
+              ),
             ),
 
           SendReview: (payload) =>
@@ -5966,6 +6038,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { stub, summary } = yield* threadOf(payload.threadId);
 
               yield* refuseReadOnly(summary);
+
+              const page = (payload.page ?? []).filter((comment) => comment.text.trim() !== "");
+
+              if (page.length > 0) {
+                if (page.some((comment) => comment.text.length > MAX_BROWSER_COMMENT))
+                  return yield* new Invalid({ message: "A comment is too long." });
+
+                if (page.some((comment) => !isElementId(comment.element.id)))
+                  return yield* new Invalid({ message: "A comment has no element." });
+
+                return yield* projects
+                  .getByName(summary.projectId)
+                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+              }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
@@ -5976,12 +6062,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A comment is too long." });
 
               // The branch and commit the owner looked at, when the code host still has them.
-              const { diff } = yield* stub.diff(payload.repository);
+              const { diff } = yield* stub.diff(payload.repository, "all", payload.change);
+
+              const ended = earlierOf(summary).find((item) => changeKey(item) === payload.change);
 
               const place =
-                diff === null || changesOf(summary).length < 2
-                  ? diff
-                  : { ...diff, head: `${diff.head} of ${diff.repository}` };
+                diff === null
+                  ? null
+                  : ended !== undefined
+                    ? { ...diff, head: `${changeKey(ended)}, which is ${ended.state},` }
+                    : changesOf(summary).length < 2
+                      ? diff
+                      : { ...diff, head: `${diff.head} of ${diff.repository}` };
 
               yield* projects
                 .getByName(summary.projectId)
@@ -7717,7 +7809,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RevokeDevice: (payload) =>
             Effect.flatMap(currentCaller, (who) =>
               people().revokeDevice(who.userId, payload.deviceId),
-            ).pipe(Effect.asVoid),
+            ).pipe(Effect.andThen(owner().forgetPush(payload.deviceId)), Effect.asVoid),
 
           NewDeviceToken: (payload) =>
             Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
@@ -7791,9 +7883,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const left = yield* people().spaceOf(payload.memberId);
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
@@ -8147,6 +8242,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : (yield* HttpServerResponse.json({ code })).pipe(
                   HttpServerResponse.setHeader("cache-control", "no-store"),
                 ),
+          );
+        }
+
+        // Where this browser or phone gets notifications while Farstep is closed (WebPush.ts).
+        if (url.pathname === PUSH_PATH && request.method === "GET")
+          return withCors(yield* HttpServerResponse.json({ publicKey: yield* owner().pushKey() }));
+
+        if (url.pathname === PUSH_PATH && request.method === "POST") {
+          const { deviceId } = yield* currentCaller;
+
+          const body = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(PushSubscriptionBody))),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const saved =
+            body !== null && (yield* owner().savePush({ ...body, deviceId, at: Date.now() }));
+
+          return withCors(
+            saved
+              ? HttpServerResponse.empty({ status: 204 })
+              : HttpServerResponse.text("Farstep does not know this push service.\n", {
+                  status: 400,
+                }),
           );
         }
 

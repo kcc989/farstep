@@ -649,15 +649,15 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
 
 /// Project settings, Memory: what the project's threads know.
 pub fn project_view(s: &State, p: &Palette) -> El {
-    let sub = "What threads of this project know. They look it up when a task needs it and save what they learn. \
-               Facts about you go in your own memory, in Settings.";
+    let sub = "What threads of this project know. They start with the notes that fit their work, look up more \
+               when they need it, and save what they learn. The project chat saves your decisions here. Facts about you go in your own memory, in Settings.";
     window_page(window_head(p, "Memory", sub, None), [browser(s, p)])
 }
 
 /// Settings, Preferences, Memory: the owner's general memory.
 pub fn view(s: &State, p: &Palette) -> El {
-    let sub = "What agents know about you, in every project and chat. They look it up when a task needs it and save \
-               what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory \
+    let sub = "What agents know about you, in every project and chat. They start with the notes that fit their \
+               work, look up more when they need it, and save what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory \
                in its settings.";
     let review = (!s.data.pending.is_empty()).then(|| review(s, p));
     window_page(window_head(p, "Memory", sub, None), review.into_iter().chain([browser(s, p)]))

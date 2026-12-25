@@ -1,11 +1,8 @@
 [
   { "t": 0.4, "type": "tap", "key": "panel-thr_two", "wait_s": 5 },
-  {
-    "t": 2.0,
-    "type": "tap",
-    "key": "thread-tab-thr_two:code-review:field-notes-right",
-    "wait_s": 5
-  },
-  { "t": 4.0, "type": "tap", "key": "thread-tab-changes-right", "wait_s": 5 },
-  { "t": 6.0, "type": "mark", "name": "end" }
+  { "t": 2.0, "type": "tap", "key": "thread-tab-reviews-right", "wait_s": 5 },
+  { "t": 3.0, "type": "tap", "key": "reviewer-pick-right", "wait_s": 5 },
+  { "t": 3.6, "type": "tap", "key": "select-row-1", "wait_s": 5 },
+  { "t": 5.0, "type": "tap", "key": "thread-tab-changes-right", "wait_s": 5 },
+  { "t": 7.0, "type": "mark", "name": "end" }
 ]

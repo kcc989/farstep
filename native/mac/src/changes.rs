@@ -140,6 +140,29 @@ pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
     thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
 }
 
+/// The thread has an answer to read and nothing to do (`isUnread`).
+pub fn is_unread(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
+    let queued = merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
+    thread.unread.is_some()
+        && matches!(thread.state, ThreadState::Idle | ThreadState::ReadyForReview)
+        && thread.reminder.is_none()
+        && !is_for_review(thread, merges)
+        && !queued
+}
+
+/// The reviews of a thread's open changes.
+fn reviews_of<'a>(thread: &'a ThreadSummary, reviews: &'a [Review]) -> impl Iterator<Item = &'a Review> {
+    reviews.iter().filter(move |review| {
+        let is_its = |change: &ThreadChange| is_open(change) && change.repository == review.repository;
+        review.thread_id == thread.id && of(thread).iter().any(is_its)
+    })
+}
+
+/// A review of an open change runs: a merge is best left until it ends (`isInReview`).
+pub fn in_review(thread: &ThreadSummary, reviews: &[Review], now: f64) -> bool {
+    reviews_of(thread, reviews).any(|review| crate::reviews::is_running(review, now))
+}
+
 /// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has
 /// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
 /// request come with the change itself, as last read from its Git host.
@@ -167,16 +190,12 @@ fn status_of(
         ThreadState::ReadyForReview => {}
         _ => return None,
     }
-    let is_own = |review: &&Review| {
-        review.thread_id == thread.id && open.iter().any(|change| change.repository == review.repository)
-    };
-    let own: Vec<_> = reviews.iter().filter(is_own).collect();
-    match own.iter().map(|review| crate::reviews::open_problems(review)).sum::<usize>() {
+    match reviews_of(thread, reviews).map(crate::reviews::open_problems).sum::<usize>() {
         0 => {}
         1 => return Some(("1 open problem".into(), Some(InboxChangeTone::Danger))),
         count => return Some((format!("{count} open problems"), Some(InboxChangeTone::Danger))),
     }
-    if own.iter().any(|review| crate::reviews::is_running(review, now)) {
+    if in_review(thread, reviews, now) {
         return Some(("In review".into(), None));
     }
     let passed = states.iter().all(|state| *state == Some(Checks::Success));
