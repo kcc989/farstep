@@ -54,12 +54,16 @@ export interface CostSeen {
   readonly totalUsd: number;
 }
 
+/** In place of the id of a copy that the CLI makes now: its count goes on from the first one's. */
+export const COPY = "copy";
+
 /**
  * The cost of one turn, from a CLI that reports the running total of its conversation.
  * A total below the last one seen is a conversation whose count started again.
  */
 export const turnCost = (seen: CostSeen | undefined, sessionId: string, totalUsd: number) => {
-  const before = seen?.sessionId === sessionId ? seen.totalUsd : 0;
+  const before =
+    seen?.sessionId === sessionId || seen?.sessionId === COPY ? (seen?.totalUsd ?? 0) : 0;
 
   return totalUsd >= before ? totalUsd - before : totalUsd;
 };
@@ -67,6 +71,9 @@ export const turnCost = (seen: CostSeen | undefined, sessionId: string, totalUsd
 const { quote } = ShellText;
 
 const CHAT_TURN = "/opt/farstep/bin/chat-turn";
+
+/** Shell: end the process that stays open between turns, if there is one. */
+const END_OPEN = `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && `;
 
 /**
  * The scripts in the container name a turn's files after its id. The id of one of Farstep's own
@@ -164,6 +171,7 @@ const Block = Schema.Struct({
 const Line = Schema.Struct({
   type: Schema.String,
   subtype: Schema.optional(Schema.String),
+  uuid: Schema.optional(Schema.String),
   session_id: Schema.optional(Schema.String),
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
@@ -360,6 +368,15 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
       }
 
+      // Where the conversation stands: a rewind can go on from here (`SessionPoints`).
+      if (
+        (line.type === "assistant" || line.type === "user") &&
+        line.session_id !== undefined &&
+        line.uuid !== undefined &&
+        (line.parent_tool_use_id ?? null) === null
+      )
+        events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id, at: line.uuid }));
+
       // Text as the model writes it. A subagent's text is not part of the answer.
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
@@ -517,6 +534,8 @@ interface CommandInput {
   readonly model: string;
   readonly systemPrompt: string;
   readonly sessionId: string | null;
+  /** Go on in a copy of the session that ends at this message. */
+  readonly at: string | null;
   readonly controls: EffectiveControls;
   readonly servers: ReadonlyArray<string>;
   /** A `reviewer` reads code that another agent wrote, and takes nothing from it. */
@@ -551,8 +570,13 @@ interface CliSpec {
    * the conversation to resume (`chat-turn` adds that). Null when the CLI has no such mode.
    */
   readonly chat:
-    | ((input: Omit<CommandInput, "prompt" | "sessionId">) => ReadonlyArray<string>)
+    | ((input: Omit<CommandInput, "prompt" | "sessionId" | "at">) => ReadonlyArray<string>)
     | null;
+  /**
+   * Shell: fails when the workspace does not have the conversation, up to `at` if that is given.
+   * It prints what the conversation cost so far, when the CLI keeps that.
+   */
+  readonly find: (sessionId: string, at: string | null) => string;
   /** The cost in a result is the conversation's running total, not the turn's. */
   readonly runningCost: boolean;
   /** The CLI writes its answer in pieces with no whole text after them. */
@@ -596,7 +620,7 @@ const claudeFlags = ({
   servers,
   kind,
   runs,
-}: Omit<CommandInput, "prompt" | "sessionId">) => [
+}: Omit<CommandInput, "prompt" | "sessionId" | "at">) => [
   ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", END_TURN]),
   "--output-format",
   "stream-json",
@@ -612,6 +636,18 @@ const claudeFlags = ({
   "/var/farstep/mcp.json",
 ];
 
+/** Where Claude Code keeps its conversations: a folder for each directory it ran in. */
+const CLAUDE_TALKS = "/root/.claude/projects";
+
+/** See `CliSpec.find`. */
+export const findTalk = (sessionId: string, at: string | null, root = CLAUDE_TALKS) =>
+  [
+    `set -- ${root}/*/${quote(sessionId)}.jsonl`,
+    `[ -f "$1" ] || exit 1`,
+    ...(at === null ? [] : [`grep -qF ${quote(`"uuid":"${at}"`)} "$1" || exit 1`]),
+    `grep -F '"type":"cost-state"' "$1" | tail -n 1 | grep -oE '"totalCostUSD":[0-9.e+-]+' | cut -d: -f2 || true`,
+  ].join("\n");
+
 const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
@@ -619,12 +655,14 @@ const claude: CliSpec = {
   compactsAt: (kind) =>
     kind === "orchestrator" ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) } : {},
   joinsPieces: false,
-  command: ({ prompt, sessionId, ...rest }) => [
+  find: findTalk,
+  command: ({ prompt, sessionId, at, ...rest }) => [
     "claude",
     "-p",
     prompt,
     ...claudeFlags(rest),
     ...(sessionId === null ? [] : ["--resume", sessionId]),
+    ...(at === null ? [] : ["--fork-session", "--resume-session-at", at]),
   ],
   chat: (input) => ["claude", "-p", "--input-format", "stream-json", ...claudeFlags(input)],
   // Since Claude Code 2.1.277 a resumed conversation reports its whole spend.
@@ -657,6 +695,8 @@ const antigravity: CliSpec = {
   joinsPieces: true,
   chat: null,
   runningCost: false,
+  // Nobody checked where it keeps them. A workspace from the image has no turn at all.
+  find: () => "ls /var/farstep/turn-*.jsonl >/dev/null 2>&1",
   // It has no flag for tool rules: its hook asks the thread before each call (lib/AgyHook.ts).
   command: ({ prompt, model, systemPrompt, sessionId }) => [
     "agy",
@@ -738,6 +778,8 @@ const cliAdapter =
     open: (context: SessionContext) =>
       Effect.sync(() => {
         let sessionId = context.sessionId;
+        /** The conversation to copy, until the CLI says the id of the copy. */
+        let copyOf = context.from === null ? null : { at: context.from, sessionId };
         let turnId = "";
         let lastText = "";
         /** A turn answered here without the CLI, such as `/compact` where it has none. */
@@ -763,14 +805,31 @@ const cliAdapter =
 
             yield* host.ensureContainer;
 
+            const copy = copyOf !== null && copyOf.sessionId === sessionId ? copyOf : null;
+
             // The CLI keeps its conversations on the workspace disk. A workspace that
             // started from the image (no snapshot, or a new image) has none, and a resume
             // of a missing conversation fails. The CLI gets the conversation as text then.
-            const lost =
-              sessionId !== null &&
-              (yield* host.sh("ls /var/farstep/turn-*.jsonl >/dev/null 2>&1")).exitCode !== 0;
+            const found =
+              sessionId === null
+                ? null
+                : yield* (
+                    host
+                      // The open process writes what the conversation cost when it ends.
+                      .sh(
+                        `${copy === null ? "" : END_OPEN}${spec.find(sessionId, copy?.at ?? null)}`,
+                      )
+                      .pipe(Effect.map((out) => (out.exitCode === 0 ? out.output.trim() : null)))
+                  );
+
+            const lost = sessionId !== null && found === null;
 
             if (lost) sessionId = null;
+
+            const at = lost ? null : (copy?.at ?? null);
+
+            if (at !== null)
+              yield* host.saveCostSeen({ sessionId: COPY, totalUsd: Number(found) || 0 });
 
             // A new conversation for this turn: the prompt carries what the model needs.
             const restart = input.newContext === true;
@@ -802,17 +861,15 @@ const cliAdapter =
             const texts = ShellText.make(`/var/farstep/text-${turnId.replaceAll(/[^\w.-]/g, "_")}`);
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
-              .command({ ...settings, prompt, sessionId })
+              .command({ ...settings, prompt, sessionId, at })
               .map(texts.word)
               .join(" ")}`;
 
             // A command (`/compact`, a skill) runs in a process of its own: the open process
             // ends first, so two processes never write one conversation. `/goal` can work for
             // hours, so it runs in the open process, where it can still take a message (`join`).
-            const endOpen = `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && `;
-
-            // A new conversation ends the open process too: it would go on with the old one. The
-            // new process stays open, so that this turn can still take a message (`join`).
+            // A new conversation ends the open process too: it would go on with the old one. (For a
+            // copy it has ended already.) The new process stays open, so that this turn can still take a message (`join`).
             const chatTurn = (word: string, long: boolean, rest: string) =>
               long
                 ? // Too long for an argument. A container from an older image cannot take it.
@@ -823,11 +880,16 @@ const cliAdapter =
               spec.chat === null
                 ? once
                 : prompt.startsWith("/") && !/^\/goal\b/.test(prompt)
-                  ? `${endOpen}${once}`
-                  : `${restart ? endOpen : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
+                  ? `${END_OPEN}${once}`
+                  : `${restart ? END_OPEN : ""}if [ -x ${CHAT_TURN} ]; then ${chatTurn(
                       texts.word(prompt),
                       ShellText.bytesOf(prompt) > ShellText.ARGUMENT_LIMIT,
-                      [sessionId ?? "", ...spec.chat(settings)].map(texts.word).join(" "),
+                      [
+                        at === null ? (sessionId ?? "") : `${sessionId}@${at}`,
+                        ...spec.chat(settings),
+                      ]
+                        .map(texts.word)
+                        .join(" "),
                     )}; else ${once}; fi`;
 
             const { before: writes, open } = texts.setup();
@@ -1024,7 +1086,10 @@ const cliAdapter =
               const began = (yield* host.offset(turnId)) > 1;
 
               yield* host.saveOffset(turnId, 1);
-              yield* launch(began ? { ...input, text: textAfterRestart(input, sessionId) } : input);
+              // A copy that was not made yet has not read the message either.
+              const talk = copyOf !== null && copyOf.sessionId === sessionId ? null : sessionId;
+
+              yield* launch(began ? { ...input, text: textAfterRestart(input, talk) } : input);
             }),
           stream,
           // `stop-turn` ends the CLI and what it started, and marks the turn as over. A

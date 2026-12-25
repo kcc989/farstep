@@ -6,13 +6,13 @@ use rune::{El, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::flat;
 use super::general::{field_box, select_box};
-use super::parts::{button, icon, label, segmented, setting_head};
+use super::parts::{button, elevate, icon, label, segmented, setting_head};
 use crate::app::State;
 use crate::generated::contract::{
     MergeAllowed, MergeGrant, MergeRule, MergeRuleMode, Merges, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::merging;
 use crate::select::Options;
 use crate::theme::{mono, sans};
@@ -232,8 +232,9 @@ pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El
     ))
 }
 
-/// "Merge" on the change of a thread at rest, or the way out of the queue (`MergeButton`).
-pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+/// "Merge" on the change of a thread at rest, or how its merge goes and the way out of the queue
+/// (`MergeButton`).
+fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> Option<(Option<String>, El)> {
     let merges = s.data.merges.as_ref()?;
     let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
     if waiting.is_none() && !can_merge(merges, thread) {
@@ -241,20 +242,46 @@ pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El
     }
     let (id, on) = (thread.id.clone(), waiting.is_none());
     let text = if on { merge_label(thread) } else { "Take out of the queue" };
-    let act = waits(s, button(p, text, on, 36.0)).key("merge-change").on_press(move |s: &mut State| {
+    let act = waits(s, button(p, text, on, 36.0)).key(key).on_press(move |s: &mut State| {
         if on {
             merging::merge(s, id.clone());
         } else {
             merging::queue(s, id.clone(), false);
         }
     });
+    Some((waiting.map(|entry| entry.note.clone()), act))
+}
+
+/// Merge on the card of a change.
+pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned())?;
     Some(
         col()
             .w_full()
             .gap(6.0)
-            .children(waiting.map(|entry| flat::note(p, entry.note.clone())))
+            .children(note.map(|note| flat::note(p, note)))
             .child(row().child(act))
             .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text))),
+    )
+}
+
+/// `.merge-chip`: Merge over the message box, for a thread beside a chat.
+pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, s.at("merge-chip"))?;
+    let says = |text: &str, ink: rune::Color| {
+        let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), ink).shrink().min_w(0.0).truncate();
+        let pill = row().h(36.0).px(14.0).min_w(0.0).shrink().items_center().radius(tokens::RADIUS_PILL);
+        elevate(pill.fill(p.raised.c()).child(words), p.lift)
+    };
+    Some(
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .items_center()
+            .children(note.map(|note| says(&note, p.ink2.c())))
+            .child(elevate(act.radius(tokens::RADIUS_PILL), p.lift))
+            .children(s.merging.notice.as_ref().map(|text| says(text, p.danger.c()))),
     )
 }
 

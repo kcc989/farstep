@@ -7,7 +7,9 @@ import { prNumber } from "./View.ts";
 export const changeLine = <Msg>(h: Html.H<Msg>, change: InboxChange) =>
   h.div.class("change-line").children(
     change.url === null
-      ? h.span.children(change.count === 1 ? "Change request" : `${change.count} changes`)
+      ? change.number === undefined
+        ? h.span.children(change.count === 1 ? "Change request" : `${change.count} changes`)
+        : h.span.class("change-pull").children(icon(h, "pullRequest", 14, 2), `#${change.number}`)
       : h.a
           .class("change-pull")
           .attr("href", change.url)

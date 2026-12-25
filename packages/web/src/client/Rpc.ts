@@ -1045,31 +1045,29 @@ export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
   },
 ) {}
 
-export const TrialsTag = Query.Tag("trials");
+export const FastDecisionsTag = Query.Tag("fast-decisions");
 
-export class ListTrials extends UiRpc.QueryService<ListTrials>()("farstep/ListTrials", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListTrials",
-  tags: [TrialsTag],
-  staleTime: "10 seconds",
-}) {}
+export class GetFastDecisions extends UiRpc.QueryService<GetFastDecisions>()(
+  "farstep/GetFastDecisions",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetFastDecisions",
+    tags: [FastDecisionsTag],
+    staleTime: "10 seconds",
+  },
+) {}
 
-export class SetTrial extends UiRpc.CommandService<SetTrial>()("farstep/SetTrial", {
-  group: Api,
-  client: ApiClient,
-  tag: "SetTrial",
-  mode: "queue",
-  invalidates: () => [TrialsTag],
-}) {}
-
-export class JudgeTrial extends UiRpc.CommandService<JudgeTrial>()("farstep/JudgeTrial", {
-  group: Api,
-  client: ApiClient,
-  tag: "JudgeTrial",
-  mode: "queue",
-  invalidates: () => [TrialsTag],
-}) {}
+export class SetFastDecision extends UiRpc.CommandService<SetFastDecision>()(
+  "farstep/SetFastDecision",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetFastDecision",
+    mode: "queue",
+    invalidates: () => [FastDecisionsTag],
+  },
+) {}
 
 export const ProviderModelsTag = Query.Tag("provider-models");
 
@@ -1680,27 +1678,6 @@ export class ExplainChange extends UiRpc.CommandService<ExplainChange>()("farste
   tag: "ExplainChange",
   invalidates: () => [ReviewsTag, ArtifactsTag],
 }) {}
-
-export class GetExplainSettings extends UiRpc.QueryService<GetExplainSettings>()(
-  "farstep/GetExplainSettings",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "GetExplainSettings",
-    tags: [ReviewsTag],
-    staleTime: "10 seconds",
-  },
-) {}
-
-export class SaveExplainSettings extends UiRpc.CommandService<SaveExplainSettings>()(
-  "farstep/SaveExplainSettings",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "SaveExplainSettings",
-    invalidates: () => [ReviewsTag],
-  },
-) {}
 
 /* ---------- people ---------- */
 

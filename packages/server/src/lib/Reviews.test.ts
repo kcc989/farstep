@@ -7,7 +7,7 @@ import {
   REVIEW_PRESETS,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,10 +15,17 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import { checkout, fits, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
+import {
+  checkout,
+  fits,
+  laterRequests,
+  type Result,
+  REVIEW_DIR,
+  type Submission,
+} from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
@@ -65,9 +72,14 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const sent: Array<string> = [];
   const asked: Array<string> = [];
   const waits: Array<string> = [];
+  const told: Array<string> = [];
+  const retries: Array<number> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
+  const erased: Array<string> = [];
+  let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
+  let later: string | null = null;
 
   const kv: Deps["kv"] = {
     get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
@@ -90,14 +102,21 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
-    send: (_id, _agent, _target, text) => Effect.sync(() => void sent.push(text)),
+    send: (_id, _agent, _target, text) =>
+      Effect.suspend(() => {
+        sent.push(text);
+
+        return sending;
+      }),
     ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
-    taskOf: () => Effect.succeed("Import notes from CSV."),
+    tell: (_id, text) => Effect.sync(() => void told.push(text)),
+    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
     filesOf: () => Effect.sync(() => files),
     finished: () => Effect.void,
-    erase: () => Effect.void,
+    erase: (id) => Effect.sync(() => void erased.push(id)),
     later: () => Effect.void,
+    retry: (_review, afterMs) => Effect.sync(() => void retries.push(afterMs)),
   });
 
   /** The author ends a turn with this commit at its tip. */
@@ -146,12 +165,89 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     files = paths;
   };
 
-  const be = (state: ThreadSummary["state"]) => {
-    thread = { ...thread, state };
+  const be = (state: ThreadSummary["state"], more: Partial<ThreadSummary> = {}) => {
+    const { ask: _ask, ...rest } = thread;
+
+    thread = { ...rest, state, ...more };
   };
 
-  return { reviews, stored, push, answer, list, sent, asked, waits, touch, be };
+  const askMore = (text: string) => {
+    later = text;
+  };
+
+  const whileSending = (effect: typeof sending) => {
+    sending = effect;
+  };
+
+  return {
+    reviews,
+    stored,
+    push,
+    answer,
+    list,
+    sent,
+    asked,
+    waits,
+    told,
+    retries,
+    touch,
+    be,
+    erased,
+    whileSending,
+    askMore,
+  };
 };
+
+it("ends a reviewer whose thread is deleted while it starts", async () => {
+  const flow = await project();
+
+  flow.whileSending(
+    flow.reviews.drop(author).pipe(Effect.andThen(Effect.sync(() => void flow.erased.splice(0)))),
+  );
+  await flow.push("a".repeat(40), "p1");
+
+  expect(flow.erased).toEqual(["thr_reviewer1"]);
+  expect(await flow.list()).toEqual([]);
+});
+
+it("starts a reviewer again after a start that failed, and gives up in the end", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const flow = await project();
+    const advance = () => run(flow.reviews.advance(author));
+
+    flow.whileSending(Effect.die(new Error('Method "trial" not found on Durable Object')));
+    await flow.push("a".repeat(40), "p1");
+    expect(await flow.list()).toMatchObject([{ state: "running" }]);
+
+    // Too soon: another step of the thread does not start it early.
+    await advance();
+    expect(flow.sent).toHaveLength(1);
+
+    flow.whileSending(Effect.void);
+    vi.advanceTimersByTime(flow.retries[0] ?? 0);
+    await advance();
+    expect(flow.sent).toHaveLength(2);
+    await flow.answer({ summary: "", findings: [] });
+    expect(await flow.list()).toMatchObject([{ state: "done" }]);
+
+    flow.whileSending(Effect.die(new Error("down")));
+    await flow.push("b".repeat(40), "p2");
+
+    for (let index = 0; index < 6; index += 1) {
+      vi.advanceTimersByTime(flow.retries.at(-1) ?? 0);
+      await advance();
+    }
+
+    expect(flow.sent).toHaveLength(7);
+    expect(await flow.list()).toMatchObject([
+      { state: "failed", problem: "The reviewer could not start." },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("sends high findings back and closes them when the fix holds", async () => {
   const flow = await project();
@@ -163,6 +259,9 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.answer({ summary: "One fault.", findings: [HIGH] });
   expect(flow.asked).toHaveLength(1);
   expect(flow.asked[0]).toContain("src/import.ts line 3");
+  expect(flow.told).toEqual([
+    "### 1 open finding\n\nOne fault.\n\n- **High: Loses the last row**\n\n  `src/import.ts:3`\n\n  A file with no newline at its end loses a row.",
+  ]);
   expect(mergeProblem(await flow.list())).toContain("Loses the last row");
 
   await flow.push("b".repeat(40), "p2");
@@ -181,12 +280,72 @@ it("sends high findings back and closes them when the fix holds", async () => {
     closed: [{ id: "f1", status: "fixed", reason: "The row stays." }],
   });
   expect(await flow.list()).toMatchObject([{ state: "done", findings: [{ status: "fixed" }] }]);
+  // The result that was refused is not shown.
+  expect(flow.told.slice(1)).toEqual(["### Passed\n\nFixed.\n\n- Fixed: Loses the last row"]);
   expect(mergeProblem(await flow.list())).toBeNull();
 
   // A new commit with the same change (newer work of the base) keeps the result.
   await flow.push("c".repeat(40), "p2");
   expect(flow.sent).toHaveLength(2);
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
+});
+
+it("gives a reviewer the author's report only as the answer to open findings", async () => {
+  const flow = await project();
+
+  const report = {
+    outcome: "done" as const,
+    summary: "All rows import.",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  flow.be("Idle", { report });
+  await flow.push("a".repeat(40), "p1");
+  expect(flow.sent[0]).toContain("Import notes from CSV.");
+  expect(flow.sent[0]).not.toContain(report.summary);
+
+  await flow.answer({ summary: "", findings: [HIGH] });
+  flow.askMore("Owner: Also import tags.");
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[1]).toContain(report.summary);
+  expect(flow.sent[1]).toContain("Owner: Also import tags.");
+
+  await flow.answer({
+    summary: "",
+    findings: [],
+    closed: [{ id: "f1", status: "fixed", reason: "" }],
+  });
+  await flow.push("c".repeat(40), "p3");
+  expect(flow.sent[2]).toContain("No findings are open.");
+  expect(flow.sent[2]).not.toContain(report.summary);
+});
+
+const user = (id: string, text: string, more: { relayed?: string; unanswered?: boolean } = {}) =>
+  Entry.cases.User.make({ id, at: 1, text, ...more });
+
+it("gives a reviewer what people asked for later, and the newest of it when it is long", () => {
+  const entries = [
+    user("1", "Import notes from CSV."),
+    user("2", "Also import tags."),
+    user("3", "The checks failed.", { relayed: "checks" }),
+    user("4", "Lunch?", { unanswered: true }),
+    Entry.cases.Assistant.make({ id: "5", at: 1, text: "All done." }),
+    user("6", "Leave tags out."),
+  ];
+
+  expect(laterRequests(entries, "1")).toBe("Owner: Also import tags.\n\nOwner: Leave tags out.");
+  expect(laterRequests(entries.slice(0, 1), "1")).toBeNull();
+
+  const long = Array.from({ length: 9 }, (_, index) => user(`${index}`, `${index}`.repeat(5000)));
+  const kept = laterRequests([...long, user("9", "The newest.")], "0") ?? "";
+
+  expect(kept.length).toBeLessThanOrEqual(12_000);
+  expect(kept).toContain("left out here: 6");
+  expect(kept.endsWith("Owner: The newest.")).toBe(true);
 });
 
 it("reviews each repository's change, and sends all findings at once", async () => {
@@ -301,6 +460,8 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
     findings: [],
     proof: [played({ result: "failed", notes: "The last row is missing." })],
   });
+  expect(flow.told[0]).toContain("### 1 of 1 failed");
+  expect(flow.told[0]).toContain("\n\n  The last row is missing.");
   expect(await state(a)).toBe("failed");
   expect(flow.asked[0]).toContain("The last row is missing.");
   expect(mergeProblem(await flow.list())).toContain("Import a file");
@@ -324,6 +485,46 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   await flow.answer({ summary: "", findings: [], proof: [played()] });
   expect(await state(c)).toBe("passed");
   expect(await state(a)).toBe("old");
+});
+
+it("sends failed scenarios to a thread that waits with its own report, not to one that is held", async () => {
+  const flow = await project(VERIFIER);
+  const needs = "Connect an account, so that I can test the preview.";
+
+  const report: ThreadSummary["report"] = {
+    outcome: "blocked",
+    summary: needs,
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  };
+
+  await flow.push("a".repeat(40), "p1");
+  flow.be("WaitingOnYou", { report, waitingReason: "The credential failed: expired" });
+  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
+  expect(flow.asked).toEqual([]);
+
+  const ask = {
+    kind: "question" as const,
+    id: "ask:1",
+    text: needs,
+    options: [],
+    detail: null,
+    reason: null,
+    whole: true,
+  };
+
+  flow.be("WaitingOnYou", { waitingReason: needs, ask });
+  await run(flow.reviews.advance(author));
+  expect(flow.asked).toEqual([]);
+
+  // The card is gone, and only the agent's own words hold the thread.
+  flow.be("WaitingOnYou");
+  await run(flow.reviews.advance(author));
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toContain(needs);
 });
 
 it("keeps a proof for each repository of one thread", async () => {

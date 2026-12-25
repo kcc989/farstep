@@ -1470,6 +1470,32 @@ button.side-row {
   font-size: var(--text-prose);
 }
 
+/* The task of a reviewer, from Farstep. */
+.block-brief {
+  align-items: stretch;
+}
+
+.brief-title {
+  color: var(--ink);
+  font-size: var(--text-prose);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.brief-parts {
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+  gap: 18px;
+}
+
+.brief-heading {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: var(--text-prose);
+  font-weight: 600;
+}
+
 /* ---------- Composer ---------- */
 
 .composer-dock {
@@ -2970,6 +2996,34 @@ textarea:focus,
 
 .merge-ready {
   display: contents;
+}
+
+/* Merge over the message box. How the merge goes stands in the same pill as its way out. */
+.merge-chip {
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.merge-chip > .button {
+  height: 36px;
+  flex: none;
+  border-radius: var(--pill);
+  box-shadow: var(--shadow-lift);
+}
+
+.merge-chip > .change-base,
+.merge-chip > .save-notice {
+  overflow: hidden;
+  padding: 0 14px;
+  border-radius: var(--pill);
+  margin: 0;
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+  font: 500 var(--text-control) / 36px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .merge-none {
@@ -5972,10 +6026,6 @@ input.search-input:focus {
 /* ---------- Narrow screens: rails go, then the sidebar becomes a drawer ---------- */
 
 /* Wide screens show the PR card in the rail; narrow ones at the end of the transcript. */
-.pr-card-inline {
-  display: none;
-}
-
 /* ---------- Artifacts ---------- */
 
 .artifact-card {
@@ -6857,8 +6907,9 @@ input.search-input:focus {
     display: none;
   }
 
-  /* A tab the person picked opens its panel over the chat. */
-  .rail.rail-picked {
+  /* A tab the person picked, or a thread's own panel, opens over the chat. */
+  .rail.rail-picked,
+  .details-open .rail-details {
     position: absolute;
     z-index: 10;
     top: 0;
@@ -6868,11 +6919,6 @@ input.search-input:focus {
     max-width: calc(100% - 24px);
     background: var(--sheet);
     box-shadow: var(--shadow-group);
-  }
-
-  .pr-card-inline {
-    display: flex;
-    margin-top: 8px;
   }
 }
 
@@ -11229,8 +11275,18 @@ button.ask-choice:hover {
   transition: transform var(--duration) var(--ease-out);
 }
 
+/* Chips on two lines fill the width, so they leave the room that the arrow then stands in. */
+.dock-status:not(:has(> .tasks)) > .pr-chips {
+  max-width: calc(100% - 44px);
+}
+
 .dock-status:has(> .pr-chips):not(:has(> .tasks)) > .jump-latest:not([data-fresh]) {
   margin-right: -44px;
+}
+
+/* Hidden, it waits where it will stand: past the edge it would make the page wider. */
+.dock-status:has(> .pr-chips):not(:has(> .tasks)) > .jump-latest:not([data-shown], [data-fresh]) {
+  transform: translate(-22px, 6px);
 }
 
 .dock-status:has(> .pr-chips):not(:has(> .tasks)):has(
@@ -11262,9 +11318,24 @@ button.ask-choice:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
 }
 
+.review-result {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.review-result > span:not(.review-result-more) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pr-chip svg,
 .pr-chip-status {
   color: var(--ink-3);
+}
+
+.pr-chip > .pr-chip-failed {
+  color: var(--danger);
 }
 
 .pr-chip-open svg {
@@ -11515,6 +11586,80 @@ button.ask-choice:hover {
 
 .beside .thread-head {
   padding-left: 54px;
+}
+
+/*
+ * A thread's own panel: its change, the reviews and the facts. It stands beside the chat where both
+ * fit. On a narrow page and beside another chat it waits, and opens over the chat. While it is not
+ * on show, a button in the bar and a chip with the result of the reviews lead to it, and Merge is a chip.
+ */
+.details-show,
+.merge-chip,
+.review-result {
+  display: none;
+}
+
+.details-closed .rail-details,
+.details-closed .details-hide,
+.sheet-split .thread:not(.details-open) .details-hide {
+  display: none;
+}
+
+.details-closed .details-show,
+.sheet-split .thread:not(.details-open) .details-show {
+  display: grid;
+}
+
+.details-closed .merge-chip,
+.sheet-split .thread:not(.details-open) .merge-chip,
+.details-closed .review-result,
+.sheet-split .thread:not(.details-open) .review-result {
+  display: flex;
+}
+
+.sheet-split .details-open .rail-details {
+  position: absolute;
+  z-index: 10;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  max-width: calc(100% - 24px);
+  background: var(--sheet);
+  box-shadow: var(--shadow-group);
+}
+
+@media (width <= 1180px) {
+  .thread:not(.details-open) .details-hide {
+    display: none;
+  }
+
+  .thread:not(.details-open) .details-show {
+    display: grid;
+  }
+
+  .thread:not(.details-open) .merge-chip,
+  .thread:not(.details-open) .review-result {
+    display: flex;
+  }
+}
+
+/* The title keeps its room beside one more button. */
+@media (width <= 900px) {
+  .thread-head:has(> .details-show) > .crumb,
+  .thread-head:has(> .details-show) > .crumb-sep {
+    display: none;
+  }
+}
+
+@media (width <= 760px) {
+  .thread-head:has(> .details-show) > .project-icon {
+    display: none;
+  }
+
+  .thread-mobile-sub {
+    white-space: nowrap;
+  }
 }
 
 /* On a touch screen, and on a narrow page, there is room for one. */
@@ -12906,29 +13051,17 @@ button.ask-choice:hover {
   padding: 0 16px 10px;
 }
 
-.explain-setting {
-  display: flex;
-  flex-direction: column;
-  margin-top: 28px;
-  gap: 12px;
+.explanation-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
 }
 
-.explain-setting .switch {
-  flex: none;
-}
-
-.explain-model {
-  display: flex;
-  align-items: center;
-  color: var(--ink-2);
-  font-size: 13px;
-  gap: 10px;
-}
-
-.explain-model .dropdown {
-  min-width: 0;
-  max-width: 340px;
-  flex: 1;
+.explanation-open:hover {
+  text-decoration: underline;
 }
 
 .review-agent {
@@ -13445,41 +13578,6 @@ button.ask-choice:hover {
 
 .st-note.bad {
   color: var(--danger);
-}
-
-/* ---------- A case of a trial that the person judges ---------- */
-
-.trial-case {
-  display: flex;
-  flex-direction: column;
-  padding: 14px 16px;
-  border-radius: var(--radius-button);
-  margin-bottom: 12px;
-  background: var(--sunken);
-  gap: 10px;
-}
-
-.trial-text {
-  overflow: auto;
-  max-height: 180px;
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.trial-answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.trial-answers .button {
-  max-width: 100%;
-  height: auto;
-  min-height: 36px;
-  padding-block: 7px;
-  text-align: left;
-  white-space: normal;
 }
 
 /* ---------- An update of the deployment ---------- */

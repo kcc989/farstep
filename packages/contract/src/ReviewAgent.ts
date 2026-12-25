@@ -272,12 +272,110 @@ export const reviewLabel = (review: Review, now: number) => {
   return open === 0 ? "Passed" : `${open} open ${open === 1 ? "finding" : "findings"}`;
 };
 
+/** The verifier's result is about another commit than the newest one, `head`. */
+export const isOldProof = (review: Pick<Review, "proof" | "proofHead">, head: string | null) =>
+  (review.proof ?? []).length > 0 && head !== null && review.proofHead !== head;
+
+/**
+ * The result that a person must know of first, for the chip that stands in for the change's card:
+ * a problem, then a review with no full result, then what is good. `more` counts the other
+ * results. Null: no review ended.
+ */
+export const worstResult = (
+  reviews: ReadonlyArray<Review>,
+  headOf: (repository: string) => string | null,
+  now: number,
+) => {
+  const ended = reviews
+    .values()
+    .filter((review) => !isRunning(review, now) && review.state !== "skipped")
+    .map((review) => {
+      const old = isOldProof(review, headOf(review.repository));
+
+      const partial =
+        old ||
+        review.state !== "done" ||
+        openFindings(review).length > 0 ||
+        (review.proof ?? []).some((item) => item.result === "blocked");
+
+      return {
+        name: review.agentName,
+        label: `${reviewLabel(review, now)}${old ? ", older commit" : ""}`,
+        rank: openProblems(review) > 0 ? 0 : partial ? 1 : 2,
+      };
+    })
+    .toArray()
+    .toSorted((a, b) => a.rank - b.rank);
+
+  const [first] = ended;
+
+  return first === undefined
+    ? null
+    : {
+        name: first.name,
+        label: first.label,
+        good: first.rank === 2,
+        more: ended.length - 1,
+      };
+};
+
 /**
  * A review that runs, for a person who may not know that the project has review agents: what
  * works on the change now, and what it does.
  */
 export const runningText = (review: Pick<Review, "agentId" | "agentName">) =>
   `${review.agentName} is ${review.agentId === VERIFIER.id ? "testing" : "reading"} this change`;
+
+/** The task that Farstep gives a reviewer, as people read it. */
+export interface Brief {
+  /** What the reviewer does, in one line. */
+  readonly title: string;
+  /** Markdown, each part on its own: a code block that one leaves open does not reach the next. */
+  readonly parts: ReadonlyArray<{ readonly heading: string | null; readonly text: string }>;
+}
+
+const OPENS = /^<([a-z][a-z-]*)>$/;
+
+/**
+ * Takes the message that starts a reviewer apart. The agent needs its tags, which Markdown would
+ * hide with the text after them: a line "Name:" with a tag under it becomes a heading here.
+ */
+export const briefOf = (message: string): Brief => {
+  const [first = "", ...rest] = message.trim().split("\n\n");
+  const parts: Array<{ heading: string | null; text: string }> = [];
+  let lines: Array<string> = [];
+  let heading: string | null = null;
+  let tag: string | null = null;
+
+  const end = () => {
+    const text = lines.join("\n").trim();
+
+    if (text !== "") parts.push({ heading, text });
+
+    lines = [];
+    heading = null;
+  };
+
+  for (const line of rest.join("\n\n").split("\n")) {
+    const opened: string | undefined = tag === null ? OPENS.exec(line)?.[1] : undefined;
+    const name = lines.at(-1);
+
+    if (opened !== undefined && name?.endsWith(":") === true) {
+      lines.pop();
+      end();
+      heading = name.slice(0, -1);
+      tag = opened;
+    } else if (tag !== null && line === `</${tag}>`) {
+      end();
+      tag = null;
+    } else lines.push(line);
+  }
+
+  end();
+
+  // The id says nothing to a person.
+  return { title: first.replace(/ of the thread thr_\w+/, ""), parts };
+};
 
 /** Findings as line comments, to show in the review pane or to send to an agent. */
 export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray<ReviewComment> =>

@@ -152,7 +152,7 @@ export interface Deps {
 const change = {
   type: "string",
   description:
-    "Which change: a thread id, or owner/name#12 for a pull request (merge request on GitLab). Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
+    "Which change: a thread id, or owner/name#12 for a pull request (merge request on GitLab), or #12 for a change request stored in Farstep. Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
 };
 
 /** The JSON Schema of a tool's arguments, by name. */
@@ -313,6 +313,9 @@ const nameOf = (thread: ThreadSummary, item: ThreadChange, hosts: ReadonlyArray<
   return changesOf(thread).length > 1 ? `${thread.id}:${item.repository}` : thread.id;
 };
 
+/** The number of a change stored in Farstep, also with its repository before it. */
+const NUMBER_REF = /^[\w.-]*#(\d+)$/;
+
 const PR_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 
 const refused = (message: string) => new HostRefused({ message });
@@ -346,6 +349,24 @@ export const targetOf = (deps: Deps, name: string) =>
       };
 
       return target;
+    }
+
+    const counted = NUMBER_REF.exec(wanted)?.[1];
+
+    if (counted !== undefined) {
+      for (const thread of threads) {
+        const made = changesOf(thread).find((item) => item.number === Number(counted));
+
+        if (made !== undefined) {
+          const target: Target = { host: null, change: made, thread };
+
+          return target;
+        }
+      }
+
+      return yield* refused(
+        `No change stored in Farstep has the number ${counted}. A pull request is owner/name#${counted}, and issues share these numbers.`,
+      );
     }
 
     const [, holder = wanted, repository = null] = STORED_REF.exec(wanted) ?? [];
@@ -476,7 +497,7 @@ const list = (deps: Deps) =>
         .filter((item) => item.url === null && item.state === "open")
         .map(
           (item) =>
-            `- ${nameOf(thread, item, [])} ${thread.title} (${item.repository}, ${item.files} files, +${item.insertions} -${item.deletions})`,
+            `- ${nameOf(thread, item, [])}${item.number === undefined ? "" : ` #${item.number}`} ${thread.title} (${item.repository}, ${item.files} files, +${item.insertions} -${item.deletions})`,
         ),
     );
 
@@ -554,7 +575,7 @@ const read = (deps: Deps, target: Target) =>
 
       return ok(
         [
-          `${thread.title} (change request, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
+          `${thread.title} (change request${item.number === undefined ? "" : ` #${item.number}`}, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
           thread.report?.summary ?? "No report yet.",
           describeCi(target, yield* ciOf(deps, target)),
           ...agents,
@@ -706,6 +727,10 @@ const merge = (deps: Deps, target: Target) =>
     const input = JSON.stringify({
       change: refOf(target),
       title: pull?.title ?? thread?.title ?? "",
+      // The owner can say "merge #12".
+      ...(target.host === null && target.change.number !== undefined
+        ? { number: target.change.number }
+        : undefined),
       commit: ci.sha,
     });
 

@@ -1,4 +1,4 @@
-import { Entry, type WorkerReport } from "@farstep/contract/Thread";
+import { Entry, type ThreadSummary, type WorkerReport } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -173,6 +173,19 @@ export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
     .some((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
 };
 
+/** The approvals that the agent asked for before its last report. */
+export const askedBefore = (entries: ReadonlyArray<Entry>): ReadonlySet<string> => {
+  const at = entries.findLastIndex(
+    (entry) => Entry.guards.ToolCall(entry) && entry.name.endsWith(REPORT_TOOL),
+  );
+
+  return new Set(
+    entries
+      .slice(0, Math.max(0, at))
+      .flatMap((entry) => (Entry.guards.Approval(entry) ? [entry.approvalId] : [])),
+  );
+};
+
 /** The last text of the agent after the newest message to it, or null. */
 export const lastWordsIn = (entries: ReadonlyArray<Entry>) => {
   const asked = entries.findLastIndex(
@@ -198,3 +211,14 @@ export const waitingReasonOf = (report: WorkerReport) => {
 
   return null;
 };
+
+/**
+ * Whether the agent's own report holds the thread: it ended its turn and said what it needs from the
+ * owner. Else a card, an error or a sign-in holds it.
+ */
+export const waitsWithReport = ({
+  report,
+  state,
+  waitingReason,
+}: Pick<ThreadSummary, "report" | "state" | "waitingReason">) =>
+  state === "WaitingOnYou" && report !== null && waitingReasonOf(report) === waitingReason;

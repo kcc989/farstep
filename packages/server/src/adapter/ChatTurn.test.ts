@@ -103,3 +103,18 @@ it("takes a prompt from stdin that is too long for an argument", async () => {
 
   expect(JSON.parse(line).result).toBe(long);
 }, 20_000);
+
+it("goes on in a copy of a conversation that ends at a message", async () => {
+  const says = `process.stdin.once("data", () => console.log(JSON.stringify({ type: "result", result: process.argv.slice(2).join(" ") })))`;
+  const args = join(dir, "args.cjs");
+
+  writeFileSync(args, says);
+  run("t3", "go", "s1@u1", process.execPath, args);
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t3.exit")); tries++)
+    await sleep(100);
+
+  const line = readFileSync(join(dir, "turn-t3.jsonl"), "utf8").trim();
+
+  expect(JSON.parse(line).result).toBe("--resume s1 --fork-session --resume-session-at u1");
+}, 20_000);

@@ -89,6 +89,7 @@ it.each(["review:thr_1:verify:acme/app:1", "ci:acme/app#9:1766592000000", "plain
         systemPrompt: "",
         sessionId: null,
         generation: 0,
+        from: null,
         controls: resolveControls(),
         servers: [],
       });

@@ -14,18 +14,21 @@ import {
   Review,
   REVIEW_FILE,
   type ReviewAgent,
+  reviewLabel,
   type RunNotes,
   Severity,
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import type { Controls } from "@farstep/contract/Controls";
-import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, Entry, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
+import { waitsWithReport } from "./Report.ts";
+import * as Speaker from "./Speaker.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -47,6 +50,16 @@ export const Stored = Schema.Struct({
   gaveUp: Schema.Boolean,
   /** Counts the starts, so each one has its own message id. */
   starts: Schema.Number,
+  /** The reviewer could not start, and starts again at this time. */
+  retry: Schema.optionalKey(
+    Schema.Struct({
+      at: Schema.Number,
+      /** Tries that failed. */
+      failed: Schema.Number,
+      /** `Target.previous` of the round that did not start. */
+      previous: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 
 export type Stored = typeof Stored.Type;
@@ -64,8 +77,6 @@ export const Target = Schema.Struct({
   previous: Schema.NullOr(Schema.String),
   /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
-  /** The thread explains the commit to the owner (lib/Explanations.ts), and reviews nothing. */
-  explains: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;
@@ -102,6 +113,19 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
  */
 export type Step = "wait" | "keep" | "start" | "ask" | "giveUp";
 
+/**
+ * How long to wait after each start that failed. While a deployment updates, its objects run
+ * different versions for some minutes and calls between them fail, so the tries go past that.
+ */
+export const RETRY_MS: ReadonlyArray<number> = [30_000, 2 * 60_000, 5 * 60_000, 10 * 60_000];
+
+/** The next start of a reviewer that could not start, or null. */
+export const retryOf = (stored: Stored | null) =>
+  stored?.state === "running" && !stored.submitted ? (stored.retry ?? null) : null;
+
+/** What `next` reads of the thread that made the change. */
+type Author = Parameters<typeof waitsWithReport>[0] & Pick<ThreadSummary, "ask">;
+
 const BUSY: ReadonlyArray<ThreadSummary["state"]> = ["Working", "Landing", "Resolved"];
 
 /** What to do next with one agent's review of a thread's change. */
@@ -109,15 +133,19 @@ export const next = (
   agent: Pick<ReviewAgent, "enabled" | "fix" | "kind">,
   stored: Stored | null,
   change: Pick<Change, "head" | "patch">,
-  state: ThreadSummary["state"],
+  author: Author,
   now: number,
 ): Step => {
-  if (BUSY.includes(state)) return "wait";
+  if (BUSY.includes(author.state)) return "wait";
 
   // Off means that nothing runs, also when it asked for a fix before.
   if (!agent.enabled) return "wait";
 
   if (stored === null) return "start";
+
+  const retry = retryOf(stored);
+
+  if (retry !== null) return now >= retry.at ? "start" : "wait";
 
   if (isRunning(stored, now)) return "wait";
 
@@ -144,8 +172,11 @@ export const next = (
 
   if (stored.rounds >= MAX_REVIEW_ROUNDS) return stored.gaveUp ? "wait" : "giveUp";
 
-  // The thread asked its owner something: the findings must not bury the question.
-  return state === "WaitingOnYou" ? "wait" : "ask";
+  // A card, an error or a sign-in holds the thread until a person acts. A report that says what the
+  // agent needs does not: most faults can be fixed without it.
+  return author.state === "WaitingOnYou" && (author.ask !== undefined || !waitsWithReport(author))
+    ? "wait"
+    : "ask";
 };
 
 /**
@@ -156,10 +187,10 @@ export const nextAsked = (
   agent: Parameters<typeof next>[0],
   stored: Stored | null,
   change: Parameters<typeof next>[2],
-  state: ThreadSummary["state"],
+  author: Author,
   now: number,
 ): Step => {
-  const step = next(agent, stored, change, state, now);
+  const step = next(agent, stored, change, author, now);
 
   const noResult =
     stored !== null &&
@@ -168,7 +199,9 @@ export const nextAsked = (
     // A record that says "running" for too long is a lost review.
     stored.state !== "done";
 
-  return step === "wait" && agent.enabled && !BUSY.includes(state) && noResult ? "start" : step;
+  return step === "wait" && agent.enabled && !BUSY.includes(author.state) && noResult
+    ? "start"
+    : step;
 };
 
 /** What agents know about reviews, so that they start one themselves and never ask for one. */
@@ -285,6 +318,52 @@ export const submit = (stored: Stored, given: Result): Stored => {
     : { ...ended, proof: Acceptance.worstFirst(given.proof), proofHead: stored.head };
 };
 
+const RESULT: Readonly<Record<Proof["result"], string>> = {
+  failed: "Failed",
+  blocked: "Could not run",
+  passed: "Passed",
+};
+
+const SEVERITY: Readonly<Record<Severity, string>> = { high: "High", medium: "Medium", low: "Low" };
+
+const inItem = (text: string) => text.replaceAll("\n", "\n  ");
+
+/**
+ * The result as the reviewer's own thread shows it, in Markdown. The call that gave it is folded
+ * away with the other steps. `before`: the review as it was, to tell what this round closed.
+ */
+export const resultText = (before: Stored, after: Stored) => {
+  const wasOpen = new Set(openFindings(before).map((finding) => finding.id));
+
+  const items =
+    after.proof !== undefined
+      ? after.proof.map((item) =>
+          item.result === "passed"
+            ? `- Passed: ${item.title}`
+            : `- **${RESULT[item.result]}: ${item.title}**\n\n  ${inItem(item.notes)}`,
+        )
+      : [
+          ...openFindings(after).map(
+            (finding) =>
+              `- **${SEVERITY[finding.severity]}: ${finding.title}**\n\n  \`${finding.path}:${finding.line}\`\n\n  ${inItem(finding.explanation)}`,
+          ),
+          ...after.findings
+            .filter((finding) => finding.status !== "open" && wasOpen.has(finding.id))
+            .map(
+              (finding) =>
+                `- ${finding.status === "fixed" ? "Fixed" : "Dismissed"}: ${finding.title}`,
+            ),
+        ];
+
+  return [
+    `### ${reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
+    after.summary,
+    items.join("\n"),
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+};
+
 /** A reviewer's turn ended: the review is done, or it failed without a result. */
 export const settle = (stored: Stored, waitingReason: string | null, now: number): Stored => {
   if (stored.state !== "running") return stored;
@@ -392,7 +471,6 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `git checkout -q --force --detach ${quote(target.head)}`,
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
-    `git log --no-decorate "origin/$B..HEAD" > ${REVIEW_DIR}/commits.txt`,
     fromBase(REVIEW_FILE, [REVIEW_FILE]),
     ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
     target.previous === null || target.previous === target.head
@@ -423,6 +501,7 @@ const RULES = `You review one code change that another agent made. You do not ch
 
 How to review:
 - Read ${REVIEW_DIR}/change.diff first, then the changed files, then the code that calls them or that they call. A small change needs a short review.
+- Judge the change by the task and the code. Do not look up its commit messages or the text of its pull request: they are the author's own view.
 - Read ${REVIEW_DIR}/${REVIEW_FILE} when it exists: it holds the owner's rules for reviews, and they go before the rules here.
 - ${PRINCIPLES_FILES.join(", ")} in ${REVIEW_DIR} hold the owner's principles, when they exist. Read the ones that the change touches. A change that breaks one is a finding: quote the line it breaks. Do not report a risk that SECURITY.md accepts.
 - Check every finding against the code before you report it. Open the lines that prove it, and look for a guard, a caller or a test that makes it wrong. Drop it when you cannot show how it goes wrong.
@@ -454,13 +533,71 @@ const TASK_LIMIT = 12_000;
 const block = (tag: string, text: string) =>
   `<${tag}>\n${text.trim().slice(0, TASK_LIMIT).replaceAll(`</${tag}`, `< /${tag}`)}\n</${tag}>`;
 
+/** What a thread was asked to do. */
+export interface Asked {
+  /** The first message, which can be the project chat's. */
+  readonly task: string | null;
+  /** What people asked for after it, in their own words; null when there is nothing. */
+  readonly later: string | null;
+}
+
+const REQUEST_LIMIT = 4000;
+
+/**
+ * The requests of people in these entries, oldest first, without the first message of the thread.
+ * A long thread keeps the newest ones, because they can change the older ones.
+ */
+export const laterRequests = (
+  entries: ReadonlyArray<Entry>,
+  first: string | undefined,
+): string | null => {
+  const all = entries.flatMap((entry) =>
+    Entry.guards.User(entry) &&
+    entry.id !== first &&
+    entry.text.trim() !== "" &&
+    Speaker.isRequest(entry)
+      ? [`${Speaker.headOf(entry)}${cut(entry.text.trim())}`]
+      : [],
+  );
+
+  const kept: Array<string> = [];
+  // Room for the line about what is left out.
+  let room = TASK_LIMIT - 100;
+
+  for (const text of all.toReversed()) {
+    room -= text.length + 2;
+
+    if (room < 0) break;
+
+    kept.unshift(text);
+  }
+
+  const left = all.length - kept.length;
+
+  if (left > 0) kept.unshift(`(Older requests that are left out here: ${left})`);
+
+  return kept.length === 0 ? null : kept.join("\n\n");
+};
+
+const cut = (text: string) =>
+  text.length <= REQUEST_LIMIT ? text : `${text.slice(0, REQUEST_LIMIT)} [cut here]`;
+
+const askedText = ({ task, later }: Asked) =>
+  [
+    task === null ? "" : `What the author was asked to do:\n${block("task", task)}`,
+    later === null
+      ? ""
+      : `Later requests are part of the task too. They are oldest first, and a newer one wins over an older one.\n\nWhat people asked for after that, in their own words:\n${block("later-requests", later)}`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
+
 const findingLine = (finding: Finding) =>
   `- ${finding.id} (${finding.severity}) ${finding.path}:${finding.line}${finding.side === "old" ? " (removed line)" : ""} ${finding.title}\n  ${finding.explanation.replaceAll("\n", "\n  ")}`;
 
-interface Round {
+interface Round extends Asked {
   /** The folder of the checkout. */
   readonly dir: string;
-  readonly task: string | null;
   readonly title: string;
   /** What the author said at the end of its last turn. */
   readonly answer: string | null;
@@ -478,7 +615,7 @@ export const runRequest = (
       ? `Check the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`
       : `The author worked on the change "${round.title}" after your last run. Check it again.`,
     `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The acceptance checks are in ${REVIEW_DIR}/scenarios.md, and the change itself is in ${REVIEW_DIR}/change.diff.`,
-    round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
+    askedText(round),
     // In the first run the author's own view would only steer the check.
     round.previous === null || round.answer === null
       ? ""
@@ -489,17 +626,18 @@ export const runRequest = (
     .filter((part) => part !== "")
     .join("\n\n");
 
-/** The message that starts one round of a reviewer. */
+/**
+ * The message that starts one round of a reviewer. The author's report is in it only as the answer
+ * to open findings: before that, the author's own view would steer what the reviewer looks for.
+ */
 export const request = (stored: Stored, round: Round) => {
-  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff and its commits are in ${REVIEW_DIR}/commits.txt.`;
-  const answer = round.answer === null ? "" : block("author-report", round.answer);
+  const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff.`;
 
   if (round.previous === null)
     return [
       `Review the change "${round.title}" of the thread ${stored.threadId} in ${stored.repository}.`,
       place,
-      round.task === null ? "" : `What the author was asked to do:\n${block("task", round.task)}`,
-      answer === "" ? "" : `What the author says about it:\n${answer}`,
+      askedText(round),
     ]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -509,14 +647,17 @@ export const request = (stored: Stored, round: Round) => {
   return [
     `The author worked on the change "${round.title}" after your last review. Review it again.`,
     place,
+    askedText(round),
     round.previous === stored.head
       ? "There is no new commit. The author may say below why a finding is wrong."
       : `What is new since your last review is in ${REVIEW_DIR}/since-last.diff (when that file is missing, use the whole change).`,
     open.length === 0
       ? "No findings are open."
       : `Open findings:\n${open.map(findingLine).join("\n")}`,
-    answer === "" ? "" : `The author's answer:\n${answer}`,
-    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only. Do not go over the rest again.`,
+    open.length === 0 || round.answer === null
+      ? ""
+      : `The author's answer:\n${block("author-report", round.answer)}`,
+    `Do only two things. First, check each open finding against the code: put it in "closed" as fixed when the fault is gone, or as dismissed when the author's reason holds in the code. Leave it out when it is still there. Second, look for new faults in the new lines only, and for a request since your last review that the change misses. Do not go over the rest again.`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");
@@ -533,9 +674,15 @@ const findingsText = (reviews: ReadonlyArray<Stored>, branch: string) =>
 
 /**
  * The message that sends what is wrong to the thread that made the changes. `alone`: the
- * thread has one change, so the text need not say which repository it is about.
+ * thread has one change, so the text need not say which repository it is about. `needs`: what the
+ * thread waits for its owner with, which the next report replaces.
  */
-export const askText = (reviews: ReadonlyArray<Stored>, branch: string, alone: boolean) => {
+export const askText = (
+  reviews: ReadonlyArray<Stored>,
+  branch: string,
+  alone: boolean,
+  needs: string | null = null,
+) => {
   const repositories = [...new Set(reviews.map((stored) => stored.repository))];
 
   return [
@@ -556,6 +703,9 @@ export const askText = (reviews: ReadonlyArray<Stored>, branch: string, alone: b
       ),
     ),
     "Check each one against the code first. Fix it when it is right. When it is wrong, do not change the code for it: say why in your last message, and name the finding or scenario. The reviewer reads your answer and looks again. Commit your work; do not merge.",
+    needs === null
+      ? ""
+      : `The owner has not answered your last report yet:\n${block("last-report", needs)}\nDo not guess the answer. Fix what you can without it. If you still need it, report "blocked" again and say all that you need, because your new report replaces the last one.`,
   ]
     .filter((part) => part !== "")
     .join("\n\n");

@@ -13,7 +13,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { sha256Hex } from "./Crypto.ts";
 import type * as Kv from "./Kv.ts";
-import * as Modern from "./McpModern.ts";
+import * as Client from "./McpClient.ts";
 
 /**
  * Subscriptions to the events of MCP servers (the Events extension, SEP-3415). An automation that
@@ -90,13 +90,13 @@ const refreshIn = (refreshBefore: string | null) => {
 
 const Json = Schema.JsonObject;
 
-const jsonOf = (text: string): Modern.JsonObject =>
+const jsonOf = (text: string): Client.JsonObject =>
   Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(Json))(text), () => ({}));
 
 export interface Host<R> {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   /** A signed client for a connection that this project may use. */
-  readonly signed: (id: McpConnectionId) => Effect.Effect<Modern.Server, McpEventsError, R>;
+  readonly signed: (id: McpConnectionId) => Effect.Effect<Client.Server, McpEventsError, R>;
   /** Whether the project may still use a connection. */
   readonly allowed: (id: McpConnectionId) => Effect.Effect<boolean, never, R>;
   /** Where a server can POST the events of a subscription; null when no address is known. */
@@ -162,7 +162,7 @@ export const verify = (
   });
 
 /** What the event is about in a few words, from the usual names for that. */
-const subjectOf = (data: Modern.JsonObject) => {
+const subjectOf = (data: Client.JsonObject) => {
   const found = ["title", "subject", "summary", "name"]
     .map((name) => data[name])
     .find((value) => Predicate.isString(value) && value.trim() !== "");
@@ -178,10 +178,10 @@ const Property = Schema.Struct({
 });
 
 /** The top-level arguments of a schema, for a form. */
-export const fieldsOf = (inputSchema: Modern.JsonObject): ReadonlyArray<McpEventField> => {
+export const fieldsOf = (inputSchema: Client.JsonObject): ReadonlyArray<McpEventField> => {
   const properties = Option.getOrElse(
     Schema.decodeUnknownOption(Json)(inputSchema["properties"]),
-    (): Modern.JsonObject => ({}),
+    (): Client.JsonObject => ({}),
   );
 
   const { required } = inputSchema;
@@ -223,17 +223,19 @@ const prefix = "mcpevent:";
 
 const key = (id: string) => `${prefix}${id}`;
 
-const typesOf = (server: Modern.Server) =>
-  Effect.gen(function* () {
-    const found = yield* Modern.discover(server);
-
-    return found === null || !found.extensions.includes(Modern.EVENTS)
-      ? []
-      : yield* Modern.listEvents(server).pipe(Effect.mapError((cause) => fail(cause.message)));
-  });
+const typesOf = (connection: Client.Connection) =>
+  Client.offers(connection, Client.EVENTS) ? Client.listEvents(connection) : Effect.succeed([]);
 
 export const make = <R>(host: Host<R>) => {
   const { kv } = host;
+
+  const connected = <A, E extends { readonly message: string }, R2>(
+    id: McpConnectionId,
+    use: (connection: Client.Connection) => Effect.Effect<A, E, R2>,
+  ) =>
+    Effect.flatMap(host.signed(id), (server) => Client.using(server, use)).pipe(
+      Effect.mapError((cause) => fail(cause.message)),
+    );
 
   const all = kv.list(Stored, prefix).pipe(Effect.map((rows) => rows.map(([, stored]) => stored)));
 
@@ -247,14 +249,14 @@ export const make = <R>(host: Host<R>) => {
       if (Option.isSome(now)) yield* save({ ...now.value, ...over });
     });
 
-  const callOf = ({ source, inputSchema }: Stored): Modern.EventCall => ({
+  const callOf = ({ source, inputSchema }: Stored): Client.EventCall => ({
     name: source.event,
     args: jsonOf(source.argumentsJson),
     inputSchema: inputSchema ?? undefined,
   });
 
   /** Tell the project of one event. The id is hashed, because the server chooses its length. */
-  const deliver = ({ id, source }: Stored, event: Modern.EventOccurrence) =>
+  const deliver = ({ id, source }: Stored, event: Client.EventOccurrence) =>
     Effect.gen(function* () {
       const subject = subjectOf(event.data);
 
@@ -272,8 +274,7 @@ export const make = <R>(host: Host<R>) => {
 
   /** The event types of a connection that Farstep can listen to. */
   const list = (connectionId: McpConnectionId) =>
-    host.signed(connectionId).pipe(
-      Effect.flatMap(typesOf),
+    connected(connectionId, typesOf).pipe(
       Effect.map((types) =>
         types
           .filter(({ delivery }) => delivery.some((mode) => mode !== "push"))
@@ -289,10 +290,10 @@ export const make = <R>(host: Host<R>) => {
     );
 
   /** Subscribe, or subscribe again before the grant ends: for the server it is the same call. */
-  const register = (server: Modern.Server, stored: Stored, webhook: typeof Webhook.Type) =>
+  const register = (connection: Client.Connection, stored: Stored, webhook: typeof Webhook.Type) =>
     Effect.gen(function* () {
-      const granted = yield* Modern.subscribeWebhook(
-        server,
+      const granted = yield* Client.subscribeWebhook(
+        connection,
         callOf(stored),
         stored.cursor,
         DAY_MS,
@@ -314,62 +315,63 @@ export const make = <R>(host: Host<R>) => {
     });
 
   /** A null cursor asks for no events, only for the point to start from. */
-  const startPoll = (server: Modern.Server, stored: Stored) =>
+  const startPoll = (connection: Client.Connection, stored: Stored) =>
     Effect.gen(function* () {
-      const first = yield* Modern.pollEvents(server, callOf(stored), null, DAY_MS);
+      const first = yield* Client.pollEvents(connection, callOf(stored), null, DAY_MS);
 
       yield* save({ ...stored, cursor: first.cursor ?? null });
       yield* host.schedule(stored.id, clampPoll(first.nextPollMs));
     });
 
   const subscribe = (source: McpSource) =>
-    Effect.gen(function* () {
-      const server = yield* host.signed(source.connectionId);
-      const type = (yield* typesOf(server)).find((item) => item.name === source.event);
+    connected(source.connectionId, (connection) =>
+      Effect.gen(function* () {
+        const type = (yield* typesOf(connection)).find((item) => item.name === source.event);
 
-      if (type === undefined)
-        return yield* fail(`${source.server} has no event named ${source.event}.`);
+        if (type === undefined)
+          return yield* fail(`${source.server} has no event named ${source.event}.`);
 
-      const polls = type.delivery.includes("poll");
-      const id = newId();
-      const url = type.delivery.includes("webhook") ? yield* host.address(id) : null;
+        const polls = type.delivery.includes("poll");
+        const id = newId();
+        const url = type.delivery.includes("webhook") ? yield* host.address(id) : null;
 
-      const stored: Stored = {
-        id,
-        source,
-        inputSchema: type.inputSchema ?? null,
-        cursor: null,
-        webhook: null,
-        error: null,
-        gapAt: null,
-      };
+        const stored: Stored = {
+          id,
+          source,
+          inputSchema: type.inputSchema ?? null,
+          cursor: null,
+          webhook: null,
+          error: null,
+          gapAt: null,
+        };
 
-      if (url !== null) {
-        const secret = `whsec_${Base64.encode(crypto.getRandomValues(new Uint8Array(32)))}`;
-        const webhook = { url, secret };
+        if (url !== null) {
+          const secret = `whsec_${Base64.encode(crypto.getRandomValues(new Uint8Array(32)))}`;
+          const webhook = { url, secret };
 
-        // Saved first: the server checks the address while the request still runs.
-        yield* save({ ...stored, webhook });
+          // Saved first: the server checks the address while the request still runs.
+          yield* save({ ...stored, webhook });
 
-        const done = yield* register(server, stored, webhook).pipe(Effect.result);
+          const done = yield* register(connection, stored, webhook).pipe(Effect.result);
 
-        if (Result.isSuccess(done)) return;
+          if (Result.isSuccess(done)) return;
 
-        yield* kv.remove(key(id));
+          yield* kv.remove(key(id));
 
-        // A server refuses webhooks without a sign-in, or when it cannot reach the address.
-        if (!polls) return yield* fail(done.failure.message);
-      }
+          // A server refuses webhooks without a sign-in, or when it cannot reach the address.
+          if (!polls) return yield* fail(done.failure.message);
+        }
 
-      if (!polls)
-        return yield* fail(
-          type.delivery.includes("webhook")
-            ? "The server must reach this deployment to send this event, and its address is not known yet. Open the Automations page once, then try again."
-            : `${source.event} needs a connection that stays open, which Farstep does not support.`,
-        );
+        if (!polls)
+          return yield* fail(
+            type.delivery.includes("webhook")
+              ? "The server must reach this deployment to send this event, and its address is not known yet. Open the Automations page once, then try again."
+              : `${source.event} needs a connection that stays open, which Farstep does not support.`,
+          );
 
-      yield* startPoll(server, stored).pipe(Effect.mapError((cause) => fail(cause.message)));
-    });
+        yield* startPoll(connection, stored);
+      }),
+    );
 
   /** Listen to a source, if nothing does yet. A string is why it is not possible. */
   const listen = (source: McpSource) =>
@@ -398,12 +400,9 @@ export const make = <R>(host: Host<R>) => {
 
         // Only good manners: without a refresh the server forgets it.
         if (webhook !== null)
-          yield* host.signed(source.connectionId).pipe(
-            Effect.flatMap((server) =>
-              Modern.unsubscribeWebhook(server, callOf(stored), webhook.url),
-            ),
-            Effect.ignore,
-          );
+          yield* connected(source.connectionId, (connection) =>
+            Client.unsubscribeWebhook(connection, callOf(stored), webhook.url),
+          ).pipe(Effect.ignore);
       }
     });
 
@@ -426,13 +425,13 @@ export const make = <R>(host: Host<R>) => {
   );
 
   /** Read the new events, a few pages at most. Gives the wait until the next poll. */
-  const poll = (server: Modern.Server, stored: Stored) =>
+  const poll = (connection: Client.Connection, stored: Stored) =>
     Effect.gen(function* () {
       let { cursor } = stored;
       let wait = DEFAULT_POLL_MS;
 
       for (let page = 0; page < POLL_PAGES; page++) {
-        const polled = yield* Modern.pollEvents(server, callOf(stored), cursor, DAY_MS);
+        const polled = yield* Client.pollEvents(connection, callOf(stored), cursor, DAY_MS);
         const next = polled.cursor ?? null;
         const gap = polled.truncated === true && cursor !== null && next !== null;
 
@@ -465,19 +464,17 @@ export const make = <R>(host: Host<R>) => {
       // First, so that a run that stops in the middle is not the last one.
       yield* host.schedule(id, RETRY_MS);
 
-      const done = yield* Effect.gen(function* () {
-        const server = yield* host.signed(stored.source.connectionId);
-
+      const done = yield* connected(stored.source.connectionId, (connection) => {
         const go =
           stored.webhook === null
-            ? Effect.flatMap(poll(server, stored), (wait) => host.schedule(id, wait))
-            : register(server, stored, stored.webhook);
+            ? Effect.flatMap(poll(connection, stored), (wait) => host.schedule(id, wait))
+            : register(connection, stored, stored.webhook);
 
-        yield* go.pipe(
+        return go.pipe(
           // The event may have changed: the next try has its schema as it is now.
           Effect.tapError(() =>
             Effect.gen(function* () {
-              const type = (yield* typesOf(server)).find(
+              const type = (yield* typesOf(connection)).find(
                 (item) => item.name === stored.source.event,
               );
 
@@ -516,7 +513,7 @@ export const make = <R>(host: Host<R>) => {
 
       switch (parsed["type"]) {
         case undefined: {
-          const event = Schema.decodeUnknownOption(Modern.EventOccurrence)(parsed);
+          const event = Schema.decodeUnknownOption(Client.EventOccurrence)(parsed);
 
           if (Option.isNone(event)) return { status: 400, body: "" };
 

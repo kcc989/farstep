@@ -122,7 +122,7 @@ import {
   Person,
   Role,
 } from "./User.ts";
-import { Trial, TrialMode, TrialPart, TrialRight } from "./SystemOne.ts";
+import { FastDecisions, FastPart } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
@@ -2044,20 +2044,12 @@ const ListNotifications = Rpc.make("ListNotifications", {
 
 // System One (docs/system-one.md)
 
-/** The caller's trials, one for each part that a small model can decide. */
-const ListTrials = Rpc.make("ListTrials", { success: Schema.Array(Trial), error: ApiError });
+/** What a small model decides for the caller. All is on until they turn it off. */
+const GetFastDecisions = Rpc.make("GetFastDecisions", { success: FastDecisions, error: ApiError });
 
-/** `on` needs a trial that passed. `off` deletes the records of the part. */
-const SetTrial = Rpc.make("SetTrial", {
-  payload: { part: TrialPart, mode: TrialMode },
-  success: Schema.Array(Trial),
-  error: ApiError,
-});
-
-/** The caller says which answer of an open case was right. */
-const JudgeTrial = Rpc.make("JudgeTrial", {
-  payload: { key: Schema.String, right: TrialRight },
-  success: Schema.Array(Trial),
+const SetFastDecision = Rpc.make("SetFastDecision", {
+  payload: { part: FastPart, on: Schema.Boolean },
+  success: FastDecisions,
   error: ApiError,
 });
 
@@ -2365,9 +2357,8 @@ export class Api extends RpcGroup.make(
   ListMcpEventSubscriptions,
   WatchNotifications,
   ListNotifications,
-  ListTrials,
-  SetTrial,
-  JudgeTrial,
+  GetFastDecisions,
+  SetFastDecision,
   GetMe,
   UpdateMe,
   ListDevices,

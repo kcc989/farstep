@@ -25,6 +25,8 @@ While a review runs, a chip over the thread's message box says so. Press it to w
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
+When a review ends, its result is on the change's card, in the panel at the right of the thread. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
+
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
 Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, turn off **Fix high findings** in the agent's settings.
@@ -45,15 +47,15 @@ Reviews and checks use your model, so they add to your usage. They cover changes
 
 ## Explanations
 
-When a thread finishes a large change (500 lines or more in at least 4 files, without tests and generated files), an agent makes an interactive page that explains it: a picture of the parts, a walk through what happens, the choices and what they cost. Press **Open the explanation** on the change's card or in the review pane. The page opens beside a chat, where you can ask questions about the change.
+When a thread finishes a large change (500 lines or more in at least 4 files, without tests and generated files), it makes an interactive page that explains it: a picture of the parts, a walk through what happens, the choices and what they cost. Press **Open the explanation** on the change's card or in the review pane. The page opens beside the chat, where you can ask questions about the change.
 
-Farstep takes the code on the page from the commit itself. An agent writes the words, so they can be wrong: compare them with the code beside them.
+The agent that made the change writes the page and copies the code from the commit. It checks the copied code, but its words can be wrong: compare them with the code beside them.
 
-- For a smaller change, press **Explain this change** on its card.
-- After new commits, the card says that the page is about an older commit. Press **Update** to make a new one.
+- For a smaller change, press **Explain this change** on its card. This asks the thread for a page.
+- After new commits, the card says that the page is about an older commit. Press **Update** to ask for a new one.
 - To get a page about a part of your code, ask for it in a chat.
 
-Each page uses your model account. To turn off the automatic pages or choose the model, go to **Project settings > Review agents**. With no choice, a small model of the same account as your threads writes them.
+The page uses the same model as the thread. If you do not want these pages, say so in the instructions of the project.
 
 ## Check that a change works
 
@@ -65,7 +67,7 @@ It is on for every project and runs on each change. It does not run when a chang
 
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in **How to run it** what it needs.
 
-A failed scenario goes back to the thread by itself, for up to 3 rounds. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
+A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
 
 **To say what must always work**, add Markdown files to `.farstep/acceptance/` on the default branch. Each `##` heading is one scenario:
 

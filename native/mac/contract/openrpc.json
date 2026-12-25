@@ -4906,6 +4906,21 @@
                   },
                   "patch": {
                     "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -5014,6 +5029,21 @@
                     },
                     "patch": {
                       "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     },
                     "url": {
                       "anyOf": [
@@ -5684,6 +5714,9 @@
                   "whole"
                 ],
                 "additionalProperties": false
+              },
+              "retry": {
+                "type": "boolean"
               },
               "doing": {
                 "type": "string"
@@ -5894,6 +5927,21 @@
                   },
                   "patch": {
                     "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -6002,6 +6050,21 @@
                     },
                     "patch": {
                       "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     },
                     "url": {
                       "anyOf": [
@@ -6673,6 +6736,9 @@
                 ],
                 "additionalProperties": false
               },
+              "retry": {
+                "type": "boolean"
+              },
               "doing": {
                 "type": "string"
               }
@@ -6767,6 +6833,9 @@
                   },
                   "opens": {
                     "type": "string"
+                  },
+                  "retry": {
+                    "type": "boolean"
                   },
                   "merges": {
                     "type": "string"
@@ -7037,6 +7106,21 @@
                               },
                               {
                                 "type": "null"
+                              }
+                            ]
+                          },
+                          "number": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
                               }
                             ]
                           },
@@ -8771,6 +8855,9 @@
                         },
                         "said": {
                           "type": "string"
+                        },
+                        "withdrawn": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -9055,6 +9142,21 @@
                         },
                         "patch": {
                           "type": "string"
+                        },
+                        "number": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -9163,6 +9265,21 @@
                           },
                           "patch": {
                             "type": "string"
+                          },
+                          "number": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
                           },
                           "url": {
                             "anyOf": [
@@ -9833,6 +9950,9 @@
                         "whole"
                       ],
                       "additionalProperties": false
+                    },
+                    "retry": {
+                      "type": "boolean"
                     },
                     "doing": {
                       "type": "string"
@@ -11335,6 +11455,9 @@
                             },
                             "said": {
                               "type": "string"
+                            },
+                            "withdrawn": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -11619,6 +11742,21 @@
                             },
                             "patch": {
                               "type": "string"
+                            },
+                            "number": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -11727,6 +11865,21 @@
                               },
                               "patch": {
                                 "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
                               },
                               "url": {
                                 "anyOf": [
@@ -12397,6 +12550,9 @@
                             "whole"
                           ],
                           "additionalProperties": false
+                        },
+                        "retry": {
+                          "type": "boolean"
                         },
                         "doing": {
                           "type": "string"
@@ -13896,6 +14052,9 @@
                           },
                           "said": {
                             "type": "string"
+                          },
+                          "withdrawn": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -14180,6 +14339,21 @@
                           },
                           "patch": {
                             "type": "string"
+                          },
+                          "number": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -14288,6 +14462,21 @@
                             },
                             "patch": {
                               "type": "string"
+                            },
+                            "number": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
                             },
                             "url": {
                               "anyOf": [
@@ -14958,6 +15147,9 @@
                           "whole"
                         ],
                         "additionalProperties": false
+                      },
+                      "retry": {
+                        "type": "boolean"
                       },
                       "doing": {
                         "type": "string"
@@ -24148,6 +24340,21 @@
                     },
                     "patch": {
                       "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -26844,6 +27051,21 @@
                 },
                 "patch": {
                   "type": "string"
+                },
+                "number": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
                 }
               },
               "required": [
@@ -26952,6 +27174,21 @@
                   },
                   "patch": {
                     "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   },
                   "url": {
                     "anyOf": [
@@ -27622,6 +27859,9 @@
                 "whole"
               ],
               "additionalProperties": false
+            },
+            "retry": {
+              "type": "boolean"
             },
             "doing": {
               "type": "string"
@@ -31370,6 +31610,21 @@
                   },
                   "patch": {
                     "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -31478,6 +31733,21 @@
                     },
                     "patch": {
                       "type": "string"
+                    },
+                    "number": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     },
                     "url": {
                       "anyOf": [
@@ -32148,6 +32418,9 @@
                   "whole"
                 ],
                 "additionalProperties": false
+              },
+              "retry": {
+                "type": "boolean"
               },
               "doing": {
                 "type": "string"
@@ -32841,37 +33114,6 @@
                 ],
                 "additionalProperties": false
               }
-            },
-            "explains": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "threadId": {
-                      "type": "string"
-                    },
-                    "repository": {
-                      "type": "string"
-                    },
-                    "old": {
-                      "type": "boolean"
-                    },
-                    "running": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "threadId",
-                    "repository",
-                    "old",
-                    "running"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           },
           "required": [
@@ -49632,95 +49874,31 @@
       }
     },
     {
-      "name": "ListTrials",
+      "name": "GetFastDecisions",
       "paramStructure": "by-name",
       "params": [],
       "result": {
         "name": "result",
         "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "part": {
-                "type": "string",
-                "enum": [
-                  "routes",
-                  "results"
-                ]
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "trial",
-                  "on"
-                ]
-              },
-              "passed": {
-                "type": "boolean"
-              },
-              "says": {
-                "type": "string"
-              },
-              "open": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "key": {
-                      "type": "string"
-                    },
-                    "at": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "now": {
-                      "type": "string"
-                    },
-                    "small": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "key",
-                    "at",
-                    "text",
-                    "now",
-                    "small"
-                  ],
-                  "additionalProperties": false
-                }
-              }
+          "type": "object",
+          "properties": {
+            "routes": {
+              "type": "boolean"
             },
-            "required": [
-              "part",
-              "mode",
-              "passed",
-              "says",
-              "open"
-            ],
-            "additionalProperties": false
-          }
+            "results": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "routes",
+            "results"
+          ],
+          "additionalProperties": false
         }
       }
     },
     {
-      "name": "SetTrial",
+      "name": "SetFastDecision",
       "paramStructure": "by-name",
       "params": [
         {
@@ -49735,14 +49913,9 @@
           "required": true
         },
         {
-          "name": "mode",
+          "name": "on",
           "schema": {
-            "type": "string",
-            "enum": [
-              "off",
-              "trial",
-              "on"
-            ]
+            "type": "boolean"
           },
           "required": true
         }
@@ -49750,84 +49923,20 @@
       "result": {
         "name": "result",
         "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "part": {
-                "type": "string",
-                "enum": [
-                  "routes",
-                  "results"
-                ]
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "trial",
-                  "on"
-                ]
-              },
-              "passed": {
-                "type": "boolean"
-              },
-              "says": {
-                "type": "string"
-              },
-              "open": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "key": {
-                      "type": "string"
-                    },
-                    "at": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "now": {
-                      "type": "string"
-                    },
-                    "small": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "key",
-                    "at",
-                    "text",
-                    "now",
-                    "small"
-                  ],
-                  "additionalProperties": false
-                }
-              }
+          "type": "object",
+          "properties": {
+            "routes": {
+              "type": "boolean"
             },
-            "required": [
-              "part",
-              "mode",
-              "passed",
-              "says",
-              "open"
-            ],
-            "additionalProperties": false
-          }
+            "results": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "routes",
+            "results"
+          ],
+          "additionalProperties": false
         }
       },
       "x-effect-params-schema": {
@@ -49840,147 +49949,13 @@
               "results"
             ]
           },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "off",
-              "trial",
-              "on"
-            ]
+          "on": {
+            "type": "boolean"
           }
         },
         "required": [
           "part",
-          "mode"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "JudgeTrial",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "key",
-          "schema": {
-            "type": "string"
-          },
-          "required": true
-        },
-        {
-          "name": "right",
-          "schema": {
-            "type": "string",
-            "enum": [
-              "now",
-              "small",
-              "neither"
-            ]
-          },
-          "required": true
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "part": {
-                "type": "string",
-                "enum": [
-                  "routes",
-                  "results"
-                ]
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "trial",
-                  "on"
-                ]
-              },
-              "passed": {
-                "type": "boolean"
-              },
-              "says": {
-                "type": "string"
-              },
-              "open": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "key": {
-                      "type": "string"
-                    },
-                    "at": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "now": {
-                      "type": "string"
-                    },
-                    "small": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "key",
-                    "at",
-                    "text",
-                    "now",
-                    "small"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "required": [
-              "part",
-              "mode",
-              "passed",
-              "says",
-              "open"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "x-effect-params-schema": {
-        "type": "object",
-        "properties": {
-          "key": {
-            "type": "string"
-          },
-          "right": {
-            "type": "string",
-            "enum": [
-              "now",
-              "small",
-              "neither"
-            ]
-          }
-        },
-        "required": [
-          "key",
-          "right"
+          "on"
         ],
         "additionalProperties": false
       }

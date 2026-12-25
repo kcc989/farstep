@@ -90,7 +90,8 @@ Linear gets the thread's own answer (`saidLately`).
 A report "done" ends the work: Farstep pushes the commits, opens the pull request with the
 report's `title` and `body` (or the thread's title and the summary), and follows its checks
 (`follow` in `lib/SelfWake.ts`). Only a failed check wakes the agent, once for each commit, and not
-when the owner turned auto-fix off. So a small task needs one call at its end. `change_open` and
+when the owner turned auto-fix off. The checks of an open pull request are followed after any other
+report too: an agent that waits for its owner can still repair its build. So a small task needs one call at its end. `change_open` and
 `ci_wait` are for work that depends on the open pull request in the same turn. Before this, each
 small fix ended with four calls (`docs/native-eval.md`).
 
@@ -145,9 +146,8 @@ change only. In other threads `change_read` shows the findings, and
 
 ## Explain a change
 
-`explain_page` makes the page that explains a change or a part of the code
-([explanations.md](explanations.md)). It is the only tool of the thread that explains a large
-change; workers and the project chat have it for when a person asks.
+`page_guide` with `about` set to `change` says how to make the page that explains a change or a part
+of the code ([explanations.md](explanations.md)). The page is saved with `page_write`, as any other.
 
 ## Limits
 

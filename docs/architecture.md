@@ -64,8 +64,15 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
   person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+  The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
+  to decide yet. The Threads tab counts it.
+- Each item says what the person can do (`asks`), and has a button that does it or that goes to the
+  place. A press opens the thread anew at its end, with the message box ready, also when it is
+  open beside the list already.
+- A thread whose last turn failed has **Try again** (`retry` on its summary). One at a usage limit has not:
+  the same turn fails again.
 - An approval or a question has its buttons in the inbox only when all of it can be read there
-  (`ask.whole`). Else the item opens the thread.
+  (`ask.whole`). Else the item opens the thread, and only the no is there: a no is safe unread.
 - The inbox shows the same words as the card in the thread (`ask.card`, `ask.choices`).
 - The server says what each item is about (`asks`) and names its buttons by what they open or do
   (`opens`, `merges`), so no button says only "Open" or "Review". **See the changes** opens the diff.
@@ -316,9 +323,10 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
-Farstep speaks revision 2026-07-28 (`lib/McpModern.ts`) and the older ones with a handshake,
-2024-11-05 to 2025-11-25 (`lib/McpLegacy.ts`). The Tasks, Apps, Events and Skills extensions
-are supported.
+Pi's client, `@earendil-works/pi-mcp`, speaks the protocol: revision 2026-07-28 and the older
+ones with a handshake, 2024-11-05 to 2025-11-25. `lib/McpClient.ts` tries the new revision first,
+because only that one lets a call wait for the owner without an open connection. It also adds the
+Tasks, Apps, Events and Skills extensions.
 
 - The CLIs do not support all of this, so a CLI never talks to a connected server itself. The
   gateway gives it a plain older server (`lib/McpBridge.ts`), and the `Thread` DO makes the
@@ -330,7 +338,8 @@ are supported.
   chat. Farstep checks the size and digest of each file, and asks again if the skill changes.
 - Sign-in (`lib/McpAuth.ts`) uses the owner's own OAuth client if there is one, then the
   client metadata document at `/mcp/client.json`, then dynamic registration. An owner's client
-  can also sign in as an app (client credentials with a secret).
+  can also sign in as an app (client credentials with a secret). `pi-mcp` has a sign-in too, but it refuses servers with
+  incomplete metadata that work here, and it cannot sign in as an app.
 - Not supported: the old HTTP+SSE transport of 2024-11-05, the experimental tasks of
   2025-11-25, and enterprise-managed authorization. A server's model requests need an API key
   or Codex credential on the thread.
@@ -367,6 +376,13 @@ happens after it. The last row takes the person's own words.
   and values.
 - A change of the environment and a request for an address need a reason from the agent, in words for
   a person who has not seen the work. The card asks about what the change does (`settingsCard`).
+- A card that waits stands at the end of the chat, whatever came after it, so it is where the person looks
+  and where the inbox leads.
+- A question about a call ends when nobody needs the answer (`withdraw` in `lib/Approvals.ts`): the
+  agent reports its work as done, or the same call runs. The card then says "No longer needed", and nothing
+  runs by it. The agent hears of the open question at its first report of a turn, and can say
+  that it is blocked. Merges, settings and the other tools in `ALWAYS_ASKED` keep their card.
+  `closeLeftOver` does the same for threads that finished before this rule, when the inbox is read.
 - The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
   all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.
@@ -466,7 +482,7 @@ for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push
 
 Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
 of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
-decides. Each person turns a part on in Settings after a trial of 200 real examples. See
+decides. Both parts are on, and each person can turn them off in Settings. See
 `docs/system-one.md`.
 
 ## Memory

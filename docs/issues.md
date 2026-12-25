@@ -7,7 +7,8 @@ not copied here. Agents can read and write both kinds with their tools
 (docs/agent-tools.md).
 
 - **New issue** writes one. Numbers count from 1 in each project and are not
-  used again.
+  used again. Changes stored in Farstep take their numbers from the same count, so
+  "#12" is one issue or one change.
 - **Start work** starts a thread with the issue as its task. The issue then
   shows that thread's state: In progress, Ready for review.
 - When the thread's change merges, in Farstep or on GitHub, the issue closes by itself. You can
@@ -22,8 +23,8 @@ not copied here. Agents can read and write both kinds with their tools
 ## Changes
 
 A change belongs to its thread, so it shows in the **Threads** tab, on the line
-under the thread's title: the pull request's number, or the size of a change
-request on a repository stored in Farstep. The line also says when the change is
+under the thread's title: the number of the pull request, or of the change
+request on a repository stored in Farstep, and its size. The line also says when the change is
 ready to merge. For a change request, checks that run or failed show in place of
 that; a failed check does not stop a merge. Threads that are ready to merge are
 listed first, after those that need you.

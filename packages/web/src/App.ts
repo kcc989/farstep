@@ -66,6 +66,8 @@ const AppMessage = UiSchema.TaggedEnum({
     threadId: Schema.String,
     /** Its changes open with it. */
     changes: Schema.optionalKey(Schema.Boolean),
+    /** Open it anew when it is there already: at its end, with the message box ready. */
+    anew: Schema.optionalKey(Schema.Boolean),
   },
   ClosedBeside: {},
   DeletedThread: { threadId: Schema.String },
@@ -97,12 +99,19 @@ const loadSignIn = LoadSignIn.make().pipe(
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
-/** The pages with a chat, and the inbox: another thread can stand beside them. */
-const besideFits = (route: AppRoute) =>
-  AppRoute.guards.Thread(route) ||
-  AppRoute.guards.Project(route) ||
-  AppRoute.guards.Chat(route) ||
-  AppRoute.guards.Inbox(route);
+/**
+ * A thread stands beside the inbox, which is of all projects, or beside a chat of its own project
+ * that is not the thread itself.
+ */
+const besideFits = (
+  route: AppRoute,
+  beside: { readonly projectId: string; readonly threadId: string },
+) =>
+  AppRoute.guards.Inbox(route) ||
+  (AppRoute.guards.Project(route) && route.params.projectId === beside.projectId) ||
+  (AppRoute.guards.Thread(route) &&
+    route.params.projectId === beside.projectId &&
+    route.params.threadId !== beside.threadId);
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
@@ -149,8 +158,9 @@ export const App = Html.component({
       Schema.Struct({
         projectId: Schema.String,
         threadId: Schema.String,
-        /** When the person asked for its changes: each time opens them again. Null: only the chat. */
-        changesAt: Schema.NullOr(Schema.Number),
+        changes: Schema.Boolean,
+        /** When it opened, if a press opens it anew. */
+        openedAt: Schema.NullOr(Schema.Number),
       }),
     ),
     token: Schema.String,
@@ -205,10 +215,7 @@ export const App = Html.component({
         if (isWindow(route)) return $.evolve({ route, drawer: false, search: false });
 
         // The page now shows the thread that was beside it, or is no place for one.
-        const keeps =
-          beside !== null &&
-          besideFits(route) &&
-          !(AppRoute.guards.Thread(route) && route.params.threadId === beside.threadId);
+        const keeps = beside !== null && besideFits(route, beside);
 
         const next = $.evolve({
           route,
@@ -230,7 +237,8 @@ export const App = Html.component({
           beside: {
             projectId: beside.projectId,
             threadId: beside.threadId,
-            changesAt: beside.changes === true ? Date.now() : null,
+            changes: beside.changes === true,
+            openedAt: beside.anew === true ? Date.now() : null,
           },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
@@ -584,7 +592,7 @@ export const App = Html.component({
             props: { threadId: model.beside?.threadId ?? null },
             onEmit: {
               Beside: ({ changes, projectId, threadId }) =>
-                AppMessage.OpenedBeside({ projectId, threadId, changes }),
+                AppMessage.OpenedBeside({ projectId, threadId, changes, anew: true }),
             },
           }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
@@ -739,12 +747,12 @@ export const App = Html.component({
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
                       fallback: untilLoaded(h),
-                      key: `beside-${model.beside.threadId}-${model.beside.changesAt ?? ""}`,
+                      key: `beside-${model.beside.threadId}-${model.beside.openedAt ?? ""}`,
                       props: {
                         projectId: model.beside.projectId,
                         threadId: ThreadId.make(model.beside.threadId),
                         beside: true,
-                        changes: model.beside.changesAt !== null,
+                        changes: model.beside.changes,
                       },
                     }),
                   ),

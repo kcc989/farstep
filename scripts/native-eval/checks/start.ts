@@ -126,6 +126,7 @@ const start = async (length: number, letter: string, kind: "worker" | "orchestra
       systemPrompt: system,
       sessionId: null,
       generation: 0,
+      from: null,
       controls: DEFAULT_CONTROLS,
       servers: [],
     }),

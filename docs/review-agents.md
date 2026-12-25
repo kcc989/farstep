@@ -19,6 +19,11 @@ only when an agent for it is on.
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread, and its gear opens the setting.
 
+The change's card is in the thread's own panel. In a small window and beside another chat, that
+panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
+not on show, one more chip says how the reviews ended, the worst result first (`worstResult` in the
+contract), also when a review did not finish. It opens the panel.
+
 ## What the thread's agent knows and can do
 
 The prompt of the project chat and of each thread says which review agents are on
@@ -40,10 +45,17 @@ owner gets a card only when the verifier is off, or ran and did not pass.
 1. A thread ends a turn with a change: a change request on a stored repository, or its own
    pull request on GitHub.
 2. Each agent that is on, and whose patterns fit the change, reviews the newest commit.
-3. When no review runs, the open findings of high severity go to the thread as one message.
+3. When no review runs, the open findings of high severity go to the thread as one message. They
+   also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
+   `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
+   limit or a sign-in holds the thread.
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
+
+A reviewer that cannot start tries again by itself, 4 times in about 18 minutes (`RETRY_MS`). While a
+deployment updates, its objects run different versions for some minutes, and calls between them can
+fail. Only after the last try does the change say that the reviewer could not start.
 
 `next` in `lib/ReviewAgents.ts` decides each step from what is stored, so a step that runs
 twice does nothing the second time. `Reviews.advance` runs in a callback of the `Project`
@@ -57,9 +69,18 @@ base came in, keeps its result and starts no review.
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
 what it said before. It is in no list. The agent's name on the change's card opens it.
 
-It gets the diff, the commits, the task and the author's last report in
-`/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
-can hold text that tries to steer the reviewer. So:
+The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
+contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it
+in the thread as text, with the screenshots (`resultText` in `lib/ReviewAgents.ts`).
+
+It gets the task in its message, the diff in `/workspace/farstep-review`, and a checkout of the exact
+commit. The task is the thread's first message and all that people asked for after it, in their own
+words (`laterRequests`). Messages that agents and events sent are left out, and a long thread keeps
+the newest requests. Each round has the task as it is then. The reviewer does not get the author's report or the commit messages, because the author's own view
+would steer what it looks for. Only while findings are open does a later round have the author's last
+report, which can say why a finding is wrong. The verifier's first run has no report either.
+
+The code is not trusted: it can hold text that tries to steer the reviewer. So:
 
 - It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every

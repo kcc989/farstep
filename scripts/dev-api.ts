@@ -92,17 +92,9 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
-import {
-  DEFAULT_EXPLAIN,
-  type Explanation,
-  isExplaining,
-  isOldPage,
-} from "@farstep/contract/Explain";
-import type { PageContent } from "../packages/server/src/lib/Explain.ts";
-import * as ExplainPage from "../packages/server/src/lib/ExplainPage.ts";
+import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
-import * as Trial from "../packages/server/src/lib/Trial.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
@@ -152,7 +144,7 @@ import {
 import type { AutoNotice } from "@farstep/contract/AutoNotice";
 import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
-import { type TrialMode, TrialPart } from "@farstep/contract/SystemOne";
+import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
   type Attachment,
   Entry,
@@ -1203,56 +1195,7 @@ const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> 
 /** Read-only links, by thread id. */
 const shares = new Map<string, ThreadShare>();
 
-/** Sample trials of System One: one that waits for the person, and one that passed. */
-const trialModes: Record<TrialPart, TrialMode> = { routes: "trial", results: "trial" };
-
-const sampleTried = (part: TrialPart, index: number, tried: Partial<Trial.Tried>) =>
-  [
-    `tried:${part}:${index}`,
-    {
-      ...Trial.example({
-        part,
-        at: Date.now() - (300 - index) * 600_000,
-        text: "",
-        now: "Done",
-        small: index % 3 === 0 ? null : "Done",
-        smallMs: 180 + index,
-        nowMs: part === "routes" ? 9000 + index * 20 : null,
-        ...tried,
-      }),
-      right: tried.right ?? null,
-    },
-  ] as const;
-
-let tried: ReadonlyArray<readonly [string, Trial.Tried]> = [
-  ...Array.from({ length: 61 }, (_, index) => sampleTried("routes", index, {})),
-  sampleTried("routes", 61, {
-    text: "The export also has to work on iPad, people use it in meetings.",
-    now: "Start a new thread",
-    small: "Send to “Fix Safari export button”",
-  }),
-  sampleTried("routes", 62, {
-    text: "Which browsers did you try?",
-    now: "Answer in the project chat",
-    small: "Ask “Fix Safari export button”",
-  }),
-  ...Array.from({ length: 199 }, (_, index) => sampleTried("results", index, {})),
-  sampleTried("results", 199, {
-    text: "The page is ready. The last test still fails on Windows.",
-    now: "Failed",
-    small: "Waits for you",
-    right: "small",
-  }),
-];
-
-const trialsNow = () =>
-  TrialPart.literals.map((part) =>
-    Trial.trialOf(
-      part,
-      trialModes[part],
-      tried.filter(([, record]) => record.part === part),
-    ),
-  );
+let fastDecisions: FastDecisions = { routes: true, results: true };
 
 /** Sample run history: newest first, a few runs per sample thread. */
 const sampleRuns: Array<Run> = [];
@@ -1741,6 +1684,39 @@ const OLD_BUILD_CARD = ApprovalCards.cardOf({
   page: false,
 });
 
+/** A long script, and the agent went on with other work after it asked. */
+const FILL_INPUT = JSON.stringify({
+  description: "Fill the test database with sample notes",
+  command: [
+    "python3 - <<'PY'",
+    "import json, urllib.request",
+    "",
+    'url = "https://notes-test.example.com/api/notes"',
+    "",
+    "notes = [",
+    ...Array.from(
+      { length: 24 },
+      (_, at) => `    {"title": "Sample note ${at + 1}", "tags": ["test"]},`,
+    ),
+    "]",
+    "",
+    "for note in notes:",
+    "    body = json.dumps(note).encode()",
+    '    urllib.request.urlopen(urllib.request.Request(url, body, method="POST"))',
+    "PY",
+  ].join("\n"),
+});
+
+const FILL_REASON = "This writes 24 notes to a server that you did not name.";
+
+const fillCard = {
+  approvalId: "appr_fill",
+  tool: "bash",
+  input: FILL_INPUT,
+  reason: FILL_REASON,
+  card: ApprovalCards.cardOf({ tool: "bash", input: FILL_INPUT, stopped: true, page: false }),
+};
+
 const EXPORT_CHOICES: ReadonlyArray<AskChoice> = [
   {
     label: "In R2, for 30 days",
@@ -1778,6 +1754,32 @@ addThread(
       input: JSON.stringify({ command: OLD_BUILD }),
       reason: OLD_BUILD_REASON,
       card: OLD_BUILD_CARD,
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_fill", "Add sample notes for tests", "WaitingOnYou", 4, {
+    projectId: ProjectId.make("proj_notes"),
+    waitingReason: fillCard.card.question,
+    ask: Asks.ofApproval(fillCard),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "s1",
+      at: now - 30 * MINUTE,
+      text: "Add sample notes for the search tests.",
+    }),
+    Entry.cases.Approval.make({ id: "s2", at: now - 25 * MINUTE, ...fillCard }),
+    Entry.cases.Assistant.make({
+      id: "s3",
+      at: now - 20 * MINUTE,
+      text: "I wrote the search tests against a list in the test file, so they run with no server.\n\n- The tests look for a word in the title, a word in the text and a tag.\n- A search with no result shows the empty state.\n- A search with two words finds notes that have both.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "s4",
+      at: now - 4 * MINUTE,
+      text: "All 12 tests pass. Only the notes on the test server are missing: the page that lists them stays empty until they are there.",
     }),
   ],
 );
@@ -2476,6 +2478,7 @@ addThread(
       deletions: 2,
       state: "open",
       baseState: "conflict",
+      number: 4,
     },
   }),
   [
@@ -2522,6 +2525,7 @@ const both = withChanges(
       deletions: 2,
       state: "open",
       baseState: "behind",
+      number: 5,
       url: null,
     },
   ],
@@ -2616,6 +2620,7 @@ const failedStart = Fault.gaveUp(
 addThread(
   summary("thr_fault", "Add document artifacts", "WaitingOnYou", 5, {
     waitingReason: Fault.textOf(failedStart),
+    retry: true,
   }),
   [
     Entry.cases.User.make({
@@ -3764,10 +3769,34 @@ addThread(
     Entry.cases.User.make({
       id: "rv1",
       at: now - 9 * MINUTE,
-      text: 'Review the change "Fix Safari export button".',
+      relayed: "review",
+      text: [
+        'Review the change "Fix Safari export button" of the thread thr_safari in kcc989/farstep.',
+        "The commit 4f9c2d17a0b3 is checked out in /workspace/farstep. The whole change is in /workspace/farstep-review/change.diff.",
+        "What the author was asked to do:\n<task>\nThe export button does nothing in Safari.\n\n- Fix it in `Export.ts`\n- Try a call again after a **429**, and wait as long as `Retry-After` says\n</task>",
+      ].join("\n\n"),
+    }),
+    Entry.cases.ToolCall.make({
+      id: "rv2",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      name: "read",
+      input: '{"path":"/workspace/farstep-review/change.diff"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "rv3",
+      at: now - 8 * MINUTE,
+      callId: "rvc1",
+      output: "diff --git a/packages/server/src/lib/Retry.ts b/packages/server/src/lib/Retry.ts",
+      isError: false,
     }),
     Entry.cases.Assistant.make({
-      id: "rv2",
+      id: "rv4",
+      at: now - 5 * MINUTE,
+      text: "### 2 open findings\n\nI checked the retry rules and their callers.\n\n- **High: A Retry-After date makes the wait NaN, so it is dropped**\n\n  `packages/server/src/lib/Retry.ts:24`\n\n  Parse the date and wait for the time that is left.\n- **Medium: The jitter can make the first wait longer than the limit**\n\n  `packages/server/src/lib/Retry.ts:16`\n\n  Cap the wait after the jitter.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "rv5",
       at: now - 5 * MINUTE,
       text: "The review is saved: one high finding and one medium finding.",
     }),
@@ -3792,73 +3821,31 @@ const devReview = (threadId: string, over: Partial<Review>): Review => ({
   ...over,
 });
 
-/* A page as the agents' tool makes it, for a change of Farstep itself. */
-const devPage: PageContent = JSON.parse(
-  readFileSync(new URL("./dev-artifacts/explain.json", import.meta.url), "utf8"),
-);
-
 saveArtifact(
-  "explain-guide",
-  devPage.title,
-  ExplainPage.render(devPage),
-  "thr_guide",
+  "explain-safari-export",
+  "How the export retries in Safari",
+  '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"><meta name="explains" content="kcc989/farstep@a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c"><link rel="stylesheet" href="farstep.css"></head><body><main><h1>How the export retries in Safari</h1><p>An export that Safari stops now starts again by itself, up to three times.</p><h2>What is different</h2><p>Before, a stopped download left the button waiting. Now the button works again.</p><p class="muted">An agent wrote the text. The code is from commit a7d3e9f.</p></main></body></html>',
+  "thr_safari",
   now - 6 * MINUTE,
 );
 
-addThread(
-  {
-    ...summary("thr_guide", "Explain: Fix Safari export button", "Idle", 6, {}),
-    kind: "reviewer",
-  },
-  [
-    Entry.cases.User.make({
-      id: "ex1",
-      at: now - 9 * MINUTE,
-      text: 'Explain the change "Fix Safari export button".',
-    }),
-    Entry.cases.Artifact.make({
-      id: "ex2",
-      at: now - 6 * MINUTE,
-      artifactId: "explain-guide",
-      version: 1,
-      title: devPage.title,
-    }),
-    Entry.cases.Assistant.make({ id: "ex3", at: now - 6 * MINUTE, text: "The page is ready." }),
-  ],
-);
-
-let devExplain = DEFAULT_EXPLAIN;
-
 /** The page is about an older commit than the change's newest one. */
-let devExplanations: ReadonlyArray<Explanation> = [
+const devExplanations: ReadonlyArray<Explanation> = [
   {
     threadId: ThreadId.make("thr_safari"),
     repository: "kcc989/farstep",
-    guideId: ThreadId.make("thr_guide"),
+    guideId: ThreadId.make("thr_safari"),
     head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     state: "done",
     problem: null,
     page: {
-      artifactId: ArtifactId.make("explain-guide"),
+      artifactId: ArtifactId.make("explain-safari-export"),
       version: 1,
       head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     },
     startedAt: now - 9 * MINUTE,
   },
 ];
-
-const devExplains = (artifactId: string) => {
-  const found = devExplanations.find((item) => item.page?.artifactId === artifactId);
-
-  return found === undefined
-    ? null
-    : {
-        threadId: found.threadId,
-        repository: found.repository,
-        old: isOldPage(found, "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192"),
-        running: isExplaining(found, Date.now()),
-      };
-};
 
 let devReviews: ReadonlyArray<Review> = [
   devReview("thr_safari", {
@@ -4041,6 +4028,9 @@ const queueMerge = (threadId: ThreadId, on: boolean) =>
     });
   });
 
+/** `FARSTEP_DEV_SLOW_NEW`: how many milliseconds a new project or chat takes. */
+const SLOW_NEW_PROJECT = Number(process.env["FARSTEP_DEV_SLOW_NEW"] ?? 0);
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -4095,7 +4085,7 @@ const handlers = Api.toLayer({
       );
 
       return project;
-    }),
+    }).pipe(Effect.delay(SLOW_NEW_PROJECT)),
   GetProject: ({ projectId: key }, { headers }) =>
     Effect.flatMap(projectOf(key), (project) =>
       seenBy(project, callerId(headers)) ? Effect.succeed(project) : missing("project", key),
@@ -4808,21 +4798,9 @@ const handlers = Api.toLayer({
     Effect.succeed(
       devExplanations.filter((item) => threadId === null || item.threadId === threadId),
     ),
-  ExplainChange: ({ threadId }) =>
-    Effect.sync(() => {
-      devExplanations = devExplanations.map((item) =>
-        item.threadId === threadId
-          ? { ...item, state: "running" as const, startedAt: Date.now() }
-          : item,
-      );
-    }),
-  GetExplainSettings: () => Effect.succeed(devExplain),
-  SaveExplainSettings: ({ settings }) =>
-    Effect.sync(() => {
-      devExplain = settings;
-
-      return devExplain;
-    }),
+  ExplainChange: () => Effect.void,
+  GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
+  SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
   SetAutoFix: ({ threadId, on }) =>
     Effect.map(threadOf(threadId), (thread) => {
       thread.summary = { ...thread.summary, autoFix: on };
@@ -4854,7 +4832,6 @@ const handlers = Api.toLayer({
           state: "ready" as const,
           allowed: artifactGrants.has(`${artifactId}:${server}/${tool}`),
         })),
-        explains: devExplains(artifactId),
       };
     }),
   ArtifactData: ({ projectId: project, artifactId, request }) =>
@@ -5857,20 +5834,12 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
-  ListTrials: () => Effect.sync(trialsNow),
-  SetTrial: ({ part, mode }) =>
+  GetFastDecisions: () => Effect.sync(() => fastDecisions),
+  SetFastDecision: ({ part, on }) =>
     Effect.sync(() => {
-      trialModes[part] = mode;
+      fastDecisions = { ...fastDecisions, [part]: on };
 
-      if (mode === "off") tried = tried.filter(([, record]) => record.part !== part);
-
-      return trialsNow();
-    }),
-  JudgeTrial: ({ key, right }) =>
-    Effect.sync(() => {
-      tried = tried.map((item) => (item[0] === key ? [key, { ...item[1], right }] : item));
-
-      return trialsNow();
+      return fastDecisions;
     }),
 
   GetMe: (_, { headers }) =>

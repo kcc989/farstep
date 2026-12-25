@@ -1,6 +1,9 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
+import type { CheckSummary } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { briefOf } from "@farstep/contract/ReviewAgent";
 import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
@@ -120,7 +123,7 @@ import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { ReviewFindings, RunningReviews } from "./ReviewAgents.ts";
+import { ReviewChips, ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -162,6 +165,7 @@ import {
   ListTeamCredentials,
   GetMe,
   GetMerges,
+  ListChecks,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -183,7 +187,15 @@ import {
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
-import { type ThreadLink, chatItemsOf, quoteOf, saysAgain } from "../ui/Chat.ts";
+import {
+  type Ended,
+  type ThreadLink,
+  chatItemsOf,
+  endOf,
+  quoteOf,
+  saysAgain,
+  waitsHere,
+} from "../ui/Chat.ts";
 import {
   PromptArgument,
   promptCommand,
@@ -296,8 +308,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
   /** A thread that explains a change shows its newest page. */
-  ShowedPage: { artifactId: Schema.String, version: Schema.Number },
   ToggledPanel: {},
+  /** A thread's own panel, with its change and reviews. */
+  SetDetails: { open: Schema.Boolean },
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
@@ -415,7 +428,7 @@ type Block =
   | {
       readonly kind: "approval";
       readonly entry: Extract<Entry, { _tag: "Approval" }>;
-      readonly done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null;
+      readonly done: Ended | null;
     };
 
 const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
@@ -451,7 +464,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
   };
 
-  const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
+  const decided = new Map<string, Ended>();
 
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
@@ -461,7 +474,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, endOf(entry));
   }
 
   for (const entry of entries) {
@@ -1238,22 +1251,6 @@ const artifactCard = (
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
 };
 
-/** The newest page of a thread that explains a change: it opens by itself beside the chat. */
-const guideCard = (
-  h: H,
-  entry: Extract<Entry, { _tag: "Artifact" }>,
-  open: { readonly artifactId: string; readonly version: number } | null,
-) =>
-  pageCard(h, entry, open)
-    .key(`page-${entry.id}`)
-    .onMount(
-      ArtifactAppeared().pipe(
-        Mount.map(() =>
-          ThreadPageMessage.ShowedPage({ artifactId: entry.artifactId, version: entry.version }),
-        ),
-      ),
-    );
-
 /** Whether the review pane can offer a page for the change, and the commit to compare it with. */
 const explainable = (summary: ThreadSummary | null, repository: string | null) => {
   const changes = summary === null ? [] : changesOf(summary);
@@ -1267,6 +1264,13 @@ const explainable = (summary: ThreadSummary | null, repository: string | null) =
     open: change?.state === "open" && change.head !== undefined && summary?.state !== "Resolved",
     head: change?.head ?? null,
   };
+};
+
+/** Which change the review pane shows: of several, the first open one until the person picks. */
+const reviewedOf = (summary: ThreadSummary | null, picked: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  return picked ?? (changes.length > 1 ? (mainChangeOf(changes)?.repository ?? null) : null);
 };
 
 const kindOf = (entry: Extract<Entry, { _tag: "Artifact" }>) =>
@@ -1770,6 +1774,41 @@ const unansweredLine = (h: H) =>
     .class("msg-unanswered")
     .children("Farstep read this and did not reply. Write @Farstep for an answer.");
 
+/** The task that Farstep gives a reviewer: one line, which opens to the whole text. */
+const briefCard = (h: H, id: string, text: string) => {
+  const { title, parts } = briefOf(text);
+
+  return h.div
+    .class("thread-message")
+    .children(
+      h.div.class("thread-message-head").children(h.span.children("Task from Farstep")),
+      h.div.class("brief-title").children(title),
+      parts.length === 0
+        ? null
+        : h.details
+            .class("steps")
+            .children(
+              h.summary
+                .class("steps-summary")
+                .children("Show the full task", icon(h, "chevronRight", 12, 2.4)),
+              h.div
+                .class("brief-parts")
+                .children(
+                  parts.map((part, index) =>
+                    h.section
+                      .key(String(index))
+                      .children(
+                        part.heading === null
+                          ? null
+                          : h.h3.class("brief-heading").children(part.heading),
+                        prose(h, `${id}-${index}`, part.text),
+                      ),
+                  ),
+                ),
+            ),
+    );
+};
+
 /** Below a message that the project chat passed on: where it is from, and what the chat adds. */
 const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -1791,6 +1830,8 @@ const turnTools = (
   /** The newest reply; `again` when the message it answers is the person's own. */
   last: boolean,
   again: boolean,
+  /** Farstep wrote the message, so there is nothing of the person's to edit. */
+  brief: boolean,
 ): Content | null => {
   if (block.kind === "user")
     return h.div
@@ -1799,7 +1840,7 @@ const turnTools = (
         h.span.class("turn-time").children(clockTime(block.entry.at)),
         reactTool(h, ui, block.entry.id, block.entry.reactions),
         copyTool(h, ui, block.entry.id, block.entry.text),
-        isOwn(block.entry.author, ui.me)
+        !brief && isOwn(block.entry.author, ui.me)
           ? turnTool(
               h,
               "pen",
@@ -2120,15 +2161,16 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-const mergeButton = (h: H, summary: ThreadSummary, inline: boolean) =>
+const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
   MergeButton(h, {
-    // The card is on the page twice, and a key is used once.
-    key: `merge-${summary.id}-${inline ? "inline" : "rail"}`,
+    // The button is on the page more than once, and a key is used once.
+    key: `merge-${summary.id}-${place}`,
     props: {
       projectId: summary.projectId,
       threadId: summary.id,
       state: summary.state,
       ...mergeWords(changesOf(summary)),
+      chip: place === "chip",
     },
   });
 
@@ -2141,17 +2183,17 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
   const open = change.state === "open";
   const note = open ? baseNote(change) : null;
   const { url } = change;
+  const own = checks.filter(({ repository }) => alone || repository === change.repository);
 
   return h.section
     .key(change.repository)
-    .class("pr-card", inline && "pr-card-inline")
+    .class("pr-card")
     .children(
       h.div
         .class("pr-card-head")
@@ -2161,7 +2203,7 @@ const changeCard = (
             .class("pr-card-name")
             .children(
               url === null
-                ? `Change to ${change.repository}`
+                ? `Change ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}`
                 : alone
                   ? `Pull request #${prNumber(url)}`
                   : `${change.repository} #${prNumber(url)}`,
@@ -2189,21 +2231,16 @@ const changeCard = (
         : h.div
             .class("change-base", change.baseState === "conflict" && "change-base-conflict")
             .children(note),
-      url === null
-        ? null
-        : checkList(
-            h,
-            checks.filter(({ repository }) => alone || repository === change.repository),
-          ),
+      checkList(h, own),
       open && summary.state !== "Resolved"
         ? ChangePreview(h, {
-            key: `preview-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+            key: `preview-${summary.id}-${change.repository}`,
             props: { threadId: summary.id, repository: change.repository },
           })
         : null,
       alone && open ? autoFixRow(h, summary) : null,
       ChangeExplanation(h, {
-        key: `explanation-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        key: `explanation-${summary.id}-${change.repository}`,
         props: {
           projectId: summary.projectId,
           threadId: summary.id,
@@ -2211,9 +2248,10 @@ const changeCard = (
           head: change.head ?? null,
           open: open && change.head !== undefined && summary.state !== "Resolved",
         },
+        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
       }),
       ReviewFindings(h, {
-        key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        key: `findings-${summary.id}-${change.repository}`,
         props: {
           projectId: summary.projectId,
           threadId: summary.id,
@@ -2223,7 +2261,7 @@ const changeCard = (
         },
       }),
       h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary, inline) : null,
+        alone && open ? mergeButton(h, summary, "rail") : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2236,7 +2274,17 @@ const changeCard = (
           .children("Review changes"),
       ),
       url === null
-        ? null
+        ? own.length === 0
+          ? null
+          : h.a
+              .class("pr-card-link")
+              .attr(
+                "href",
+                AppRoute.Checks.href({
+                  params: { projectId: summary.projectId, repository: change.repository },
+                }),
+              )
+              .children("View the logs of the checks")
         : h.a
             .class("pr-card-link")
             .attr("href", url)
@@ -2246,15 +2294,10 @@ const changeCard = (
     );
 };
 
-/** The thread's changes: in the rail on wide screens, at the end of the transcript on narrow ones. */
-const changeCards = (
-  h: H,
-  summary: ThreadSummary,
-  checks: ReadonlyArray<PullRequestCheck>,
-  inline: boolean,
-) => {
+/** The cards of the thread's changes. */
+const changeCards = (h: H, summary: ThreadSummary, checks: ReadonlyArray<PullRequestCheck>) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, inline));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2262,10 +2305,10 @@ const changeCards = (
     ...cards,
     h.section
       .key("all-changes")
-      .class("pr-card", inline && "pr-card-inline")
+      .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary, inline)),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, "rail")),
       ),
   ];
 };
@@ -2364,7 +2407,7 @@ const jumpToLatest = (h: H) =>
     .onMount(JumpToLatest())
     .children(icon(h, "arrowDown", 17), h.span.class("jump-label").children("New messages"));
 
-const changeChips = (h: H, summary: ThreadSummary) => {
+const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSummary>) => {
   const changes = changesOf(summary);
 
   return changes.map((change) => {
@@ -2374,21 +2417,46 @@ const changeChips = (h: H, summary: ThreadSummary) => {
     const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
     const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
 
+    const found = checks.find((item) => item.repository === repository && item.sha === change.head);
+
+    // A pull request has its checks on its host, one press away.
+    const word = status === "Open" ? checksWord(found?.state) : status;
+
+    const failed = (found?.checks ?? [])
+      .filter(({ state }) => state === "failure")
+      .map(({ name }) => name);
+
     const look = (name: string) => [
       icon(h, "pullRequest", 15, 2),
       h.span.children(`${place}${name}`),
-      status === "Open" ? null : h.span.class("pr-chip-status").children(status),
+      word === null
+        ? null
+        : h.span
+            .class("pr-chip-status", word === "Checks failed" && "pr-chip-failed")
+            .children(word),
     ];
+
+    const { number } = change;
 
     return url === null
       ? h.button
           .key(`chip-${repository}`)
           .class(tone)
           .attr("type", "button")
-          .attr("title", "Review changes")
-          .attr("aria-label", `Change to ${repository}, ${status.toLowerCase()}`)
+          .attr(
+            "title",
+            failed.length === 0 ? "Review changes" : `Failed: ${failed.join(", ")}. Review changes`,
+          )
+          .attr(
+            "aria-label",
+            `Change ${number === undefined ? "" : `#${number} `}to ${repository}, ${(word ?? status).toLowerCase()}`,
+          )
           .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
-          .children(look(`+${change.insertions} −${change.deletions}`))
+          .children(
+            look(
+              number === undefined ? `+${change.insertions} −${change.deletions}` : `#${number}`,
+            ),
+          )
       : h.a
           .key(`chip-${repository}`)
           .class(tone)
@@ -2400,6 +2468,32 @@ const changeChips = (h: H, summary: ThreadSummary) => {
           .children(look(`#${prNumber(url)}`));
   });
 };
+
+/** The newest commit of each change of the thread, by repository. */
+const headsOf = (summary: ThreadSummary) =>
+  Object.fromEntries(
+    changesOf(summary).flatMap(({ repository, head }) =>
+      head === undefined ? [] : [[repository, head] as const],
+    ),
+  );
+
+/**
+ * The buttons that open and close a thread's own panel. The styles show the one that fits: only
+ * they know if the panel has a place beside the chat.
+ */
+const detailsToggles = (h: H) =>
+  [false, true].map((open) => {
+    const label = open ? "Show details and reviews" : "Hide details";
+
+    return h.button
+      .key(open ? "details-show" : "details-hide")
+      .class("icon-button", open ? "details-show" : "details-hide")
+      .attr("type", "button")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .on("click", ThreadPageMessage.SetDetails({ open }))
+      .children(icon(h, "panelRight", 17));
+  });
 
 const workerRail = (
   h: H,
@@ -2414,8 +2508,8 @@ const workerRail = (
       ? undefined
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
-  return h.aside.class("rail").children(
-    changeCards(h, summary, checks, false),
+  return h.aside.class("rail rail-details").children(
+    changeCards(h, summary, checks),
     // Before there is a pull request, the pushed branch can be reviewed.
     changesOf(summary).length === 0 && summary.branch !== null
       ? h.button
@@ -2722,7 +2816,7 @@ const approvalCard = (
   h: H,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
-  done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null,
+  done: Ended | null,
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
@@ -2897,8 +2991,6 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
-  const lastPage = blocks.findLast((block) => block.kind === "artifact");
-
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
@@ -2907,18 +2999,20 @@ const transcript = (
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
   // The line under the transcript says that the agent thinks: a block with no step yet adds nothing.
-  const shown = blocks.filter(
+  const rest = blocks.filter((block) => !waitsHere(block));
+
+  const shown = rest.filter(
     (block, index) =>
       !working ||
       ui.detail !== "normal" ||
-      index < blocks.length - 1 ||
+      index < rest.length - 1 ||
       block.kind !== "steps" ||
       block.calls.length > 0,
   );
 
   const first = firstRow(shown.length, ui.older);
 
-  const rows = shown.slice(first).map((block, at) => {
+  const rows = [...shown.slice(first), ...blocks.filter(waitsHere)].map((block, at) => {
     const index = first + at;
     const next = shown[index + 1];
 
@@ -2927,6 +3021,12 @@ const transcript = (
       block.kind === "agent" &&
       block !== lastReply &&
       (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
+
+    // A person can ask a reviewer something too: that is a message like any other.
+    const brief =
+      block.kind === "user" &&
+      view.summary?.kind === "reviewer" &&
+      block.entry.relayed !== undefined;
 
     const body: TranscriptContent = (() => {
       switch (block.kind) {
@@ -2938,6 +3038,8 @@ const transcript = (
                 messageAttachments(h, projectId, block.entry.attachments),
                 editBox(h, ui.editing.text, ui.editing.files),
               );
+
+          if (brief) return briefCard(h, block.entry.id, block.entry.text);
 
           return h.div
             .class("msg-user-body")
@@ -3033,9 +3135,7 @@ const transcript = (
             },
           });
         case "artifact":
-          return view.summary?.kind === "reviewer" && block === lastPage
-            ? guideCard(h, block.entry, open)
-            : artifactCard(h, block.entry, open, ui.project, false);
+          return artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -3070,6 +3170,7 @@ const transcript = (
         "block",
         `block-${block.kind}`,
         block.kind === "said" && "block-user",
+        brief && "block-brief",
         middle && "block-middle",
         ui.menu === `react:${blockKey(block)}` && "block-menu-open",
       )
@@ -3080,7 +3181,7 @@ const transcript = (
           : null,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
-          : turnTools(h, block, ui, block === lastReply, again),
+          : turnTools(h, block, ui, block === lastReply, again, brief),
       );
   });
 
@@ -3377,11 +3478,12 @@ const chatTranscript = (
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
-  const items = chatItemsOf(entries);
+  const all = chatItemsOf(entries);
+  const items = all.filter((item) => !waitsHere(item));
 
   const first = firstRow(items.length, ui.older);
 
-  const rows = items.slice(first).map((item, at) => {
+  const rows = [...items.slice(first), ...all.filter(waitsHere)].map((item, at) => {
     const index = first + at;
 
     switch (item.kind) {
@@ -3607,6 +3709,8 @@ export const ThreadPageNoDeps = Html.component({
     /** What is typed in the Threads panel's search box, and its filter. */
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
+    /** The person opened or closed the thread's own panel; null: it shows where it has a place. */
+    details: Schema.NullOr(Schema.Boolean),
     /** The side panel has the whole page, in place of the chat. */
     panelFull: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
@@ -3662,6 +3766,18 @@ export const ThreadPageNoDeps = Html.component({
     checks: {
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    // Those of changes stored in Farstep, which have no host to show them.
+    storedChecks: {
+      query: ListChecks,
+      args: ({ props, queries }) => {
+        const summary = viewOf(queries.feed)?.summary ?? null;
+        const commits = summary === null ? [] : storedCommits(summary);
+
+        return commits.length === 0
+          ? undefined
+          : { projectId: ProjectId.make(props.projectId), commits };
+      },
     },
     // For the number on the Threads tab.
     merges: {
@@ -3740,6 +3856,7 @@ export const ThreadPageNoDeps = Html.component({
     signIn: null,
     railTab: "threads" as const,
     railPicked: false,
+    details: null,
     panelFull: false,
     menu: null,
     copied: null,
@@ -3911,9 +4028,6 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    // On a narrow page the panel lies over the chat, so there the card waits for a click.
-    ShowedPage: ($, artifact) =>
-      globalThis.matchMedia("(max-width: 1180px)").matches ? $.model : $.evolve({ artifact }),
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
@@ -3928,6 +4042,9 @@ export const ThreadPageNoDeps = Html.component({
         panelFull: false,
       });
     },
+    // What stands in the panel's place gives way to it.
+    SetDetails: ($, { open }) =>
+      $.evolve({ details: open, artifact: null, review: false, browser: false }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -4446,6 +4563,18 @@ export const ThreadPageNoDeps = Html.component({
                   : null,
             );
 
+        const storedChecks = AsyncResult.getOrElse(
+          h.queries.storedChecks,
+          (): ReadonlyArray<CheckSummary> => [],
+        );
+
+        const checks: ReadonlyArray<PullRequestCheck> = [
+          ...AsyncResult.getOrElse(h.queries.checks, () => []),
+          ...storedChecks.flatMap((item) =>
+            item.checks.map((check) => ({ ...check, repository: item.repository })),
+          ),
+        ];
+
         const tasks = tasksOf(value.entries);
 
         // A message such as `!ls`: a command for the workspace.
@@ -4473,6 +4602,10 @@ export const ThreadPageNoDeps = Html.component({
 
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
+        // Another panel in its place hides the thread's own, whatever the person chose before.
+        const details =
+          model.artifact !== null || model.review || model.browser ? false : model.details;
+
         // A file dropped anywhere on the chat goes to its message box, which says so (`dropHint`).
         const main = h.div
           .class("thread-main")
@@ -4485,6 +4618,7 @@ export const ThreadPageNoDeps = Html.component({
           .class(
             "thread",
             panelShown && model.panelFull && "panel-full",
+            details !== null && (details ? "details-open" : "details-closed"),
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
           .attr("data-thread", h.props.threadId)
@@ -4511,7 +4645,9 @@ export const ThreadPageNoDeps = Html.component({
                           AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES),
                         ),
                       )
-                    : null,
+                    : orchestrator
+                      ? null
+                      : detailsToggles(h),
                   {
                     menuOpen: model.menu === THREAD_MENU,
                     renaming: model.renaming,
@@ -4606,14 +4742,6 @@ export const ThreadPageNoDeps = Html.component({
                           summary?.waiting ?? [],
                           me?.id ?? null,
                         ),
-                        summary === null || orchestrator || conversation
-                          ? null
-                          : changeCards(
-                              h,
-                              summary,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              true,
-                            ),
                       ),
                   ),
                   h.form
@@ -4655,11 +4783,22 @@ export const ThreadPageNoDeps = Html.component({
                         summary === null || changesOf(summary).length === 0
                           ? null
                           : h.div.class("pr-chips").children(
-                              changeChips(h, summary),
+                              changeChips(h, summary, storedChecks),
+                              // It shows only while the panel with the change's card does not.
+                              storedCommits(summary).length > 0
+                                ? mergeButton(h, summary, "chip")
+                                : null,
                               hasOpenChange(summary)
-                                ? RunningReviews(h, {
-                                    key: `running-${summary.id}`,
-                                    props: { projectId: summary.projectId, threadId: summary.id },
+                                ? ReviewChips(h, {
+                                    key: `reviews-${summary.id}`,
+                                    props: {
+                                      projectId: summary.projectId,
+                                      threadId: summary.id,
+                                      heads: headsOf(summary),
+                                    },
+                                    onEmit: {
+                                      Opened: () => ThreadPageMessage.SetDetails({ open: true }),
+                                    },
                                   })
                                 : null,
                             ),
@@ -4892,11 +5031,11 @@ export const ThreadPageNoDeps = Html.component({
                     })
                   : model.review
                     ? ReviewPanel(h, {
-                        key: `review-${h.props.threadId}-${model.reviewOf ?? ""}`,
+                        key: `review-${h.props.threadId}-${reviewedOf(summary, model.reviewOf) ?? ""}`,
                         props: {
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
-                          repository: model.reviewOf,
+                          repository: reviewedOf(summary, model.reviewOf),
                           pushed: summary !== null && changesOf(summary).length > 0,
                           ...explainable(summary, model.reviewOf),
                           merge:
@@ -4911,6 +5050,7 @@ export const ThreadPageNoDeps = Html.component({
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedReview(),
                           Merged: () => ThreadPageMessage.MergedFromReview(),
+                          OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
                       })
                     : model.browser
@@ -4931,14 +5071,7 @@ export const ThreadPageNoDeps = Html.component({
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
                                   : threadsRail(h, h.props.projectId, model.railPicked, now)
-                          : workerRail(
-                              h,
-                              summary,
-                              project,
-                              credentials,
-                              AsyncResult.getOrElse(h.queries.checks, () => []),
-                              now,
-                            ),
+                          : workerRail(h, summary, project, credentials, checks, now),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
@@ -5058,6 +5191,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListTeamCredentials.layer,
     GetModelSettings.layer,
     GetMe.layer,
+    ListChecks.layer,
     ListPullRequestChecks.layer,
     GetMerges.layer,
     GetChangeDiff.layer,

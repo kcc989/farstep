@@ -120,7 +120,7 @@ const INDEX: [Entry; 33] = [
     ("Memory", "remember forget facts topics", Route::Memory),
     ("Model accounts", "credentials claude chatgpt openrouter antigravity api key subscription", Route::Models),
     ("Model list", "default order picker", Route::Models),
-    ("Fast decisions", "system one small model trial routing report compare", Route::Models),
+    ("Fast decisions", "system one small model routing report", Route::Models),
     ("How long agents think", "effort thinking reasoning", Route::Models),
     ("GitHub", "integrations repositories pull requests", Route::Tools),
     ("Linear", "integrations issues", Route::Tools),

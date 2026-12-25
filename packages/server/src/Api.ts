@@ -208,6 +208,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
+import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
@@ -2647,15 +2648,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return refused;
               }),
-            explain: (given) =>
-              Effect.gen(function* () {
-                const made = yield* stub.explained(given);
-
-                return made.ok
-                  ? yield* project.saveExplanation(threadId, made.page)
-                  : { ok: false, text: made.problem };
-              }),
-            report: (report) => stub.keepReport(report),
+            report: (report) =>
+              Effect.flatMap(project.explainSettings(), ({ auto }) =>
+                stub.keepReport(report, auto),
+              ),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
             threads: project.threads(),
@@ -2725,7 +2721,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               (yield* reviewAgents).length > 0,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
-            explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
           body,
         );
@@ -3370,6 +3365,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
         }
 
+        if (UpcallBody.guards.ChangeNumber(body))
+          return HttpServerResponse.text(String(yield* project.nextNumber()));
+
         if (UpcallBody.guards.ReadPage(body))
           return HttpServerResponse.text(
             yield* readPage(props.projectId, body.threadId, body.url, body.question),
@@ -3377,13 +3375,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (UpcallBody.guards.Route(body))
           return HttpServerResponse.text(
-            (yield* project.routeAlone(
-              body.threadId,
-              body.requestId,
-              body.message,
-              body.before,
-              body.on,
-            )) ?? "",
+            (yield* project.routeAlone(body.threadId, body.requestId, body.message, body.before)) ??
+              "",
           );
 
         yield* UpcallBody.match(body, {
@@ -3392,6 +3385,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
           CommitChecks: () => Effect.void,
+          ChangeNumber: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
           MergeEnded: (value) =>
             project.mergeEnded(
@@ -3408,13 +3402,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.andThen(noteTeamSpend(value.threadId, value.author ?? null, value.costUsd)),
               ),
           Run: (value) => project.recordRun(value.run),
-          Routed: (value) =>
-            project.compareRoutes(
-              value.threadId,
-              value.requestId,
-              value.message,
-              value.failed === true,
-            ),
+          Routed: (value) => project.forgetRoutes(value.threadId, value.requestId),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
@@ -5939,16 +5927,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           ExplainChange: (payload) =>
-            Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap((thread) =>
+                deliver(thread, {
+                  text: Explanations.request(payload.repository),
+                  requestId: `explain-${crypto.randomUUID()}`,
+                  attachments: [],
+                  source: "person",
+                }),
+              ),
+              Effect.asVoid,
+              asApiError,
+            ),
 
-              const problem = yield* projects
-                .getByName(summary.projectId)
-                .explainChange(payload.threadId, payload.repository);
-
-              if (problem !== null) return yield* new Invalid({ message: problem });
-            }).pipe(asApiError),
-
+          // Until 2026-12-24 a project had a switch for these pages. Older apps still show it.
           GetExplainSettings: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((stub) => stub.explainSettings()),
@@ -5956,14 +5948,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           SaveExplainSettings: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-              const known = yield* stub.explainSettings();
-
-              yield* onlyOwnThings([payload.settings.model], null, [known.model]);
-
-              return yield* stub.saveExplainSettings(payload.settings);
-            }).pipe(asApiError),
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveExplainSettings(payload.settings)),
+              asApiError,
+            ),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(
@@ -6908,7 +6896,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
 
-          DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
+          DeleteCredential: (payload) =>
+            Effect.gen(function* () {
+              const owned = yield* owner().credentialIds();
+
+              yield* owner().removeCredential(payload.credentialId);
+
+              if (owned.includes(payload.credentialId))
+                yield* credentials.getByName(payload.credentialId).stop();
+            }),
 
           ListEnvironments: () =>
             Effect.gen(function* () {
@@ -7506,21 +7502,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListNotifications: () => owner().recentNotifications(),
 
-          ListTrials: () => owner().trials(),
+          GetFastDecisions: () => owner().fastDecisions(),
 
-          SetTrial: ({ part, mode }) =>
-            owner()
-              .setTrial(part, mode)
-              .pipe(
-                Effect.flatMap((set) =>
-                  set
-                    ? owner().trials()
-                    : Effect.fail(new Invalid({ message: "The trial has not passed yet." })),
-                ),
-              ),
-
-          JudgeTrial: ({ key, right }) =>
-            owner().judgeTrial(key, right).pipe(Effect.andThen(owner().trials())),
+          SetFastDecision: ({ part, on }) => owner().setFastDecision(part, on),
 
           /* ---------- people ---------- */
 

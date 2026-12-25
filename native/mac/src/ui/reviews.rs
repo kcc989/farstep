@@ -115,11 +115,6 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
     col().w_full().child(head).children(expanded.then(|| detail(s, p, review, finding)))
 }
 
-/// The newest commit of the thread's change to this repository, when it is known.
-fn head_of(thread: &ThreadSummary, repository: &str) -> Option<String> {
-    changes::of(thread).iter().find(|change| change.repository == repository)?.head.clone()
-}
-
 /// What the verifier did and saw for one scenario.
 fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -188,8 +183,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
 fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
-    let old = !proof.is_empty()
-        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(&head));
+    let old = reviews::is_old_proof(review, reviews::head_of(thread, &review.repository).as_deref());
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
@@ -313,6 +307,13 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
 pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> El {
     let small = sans(13.0, 19.5, 400.0);
     let status = changes::word(thread, change);
+    let number = change.number.map(|number| format!("#{} ", number.0)).unwrap_or_default();
+    let checks = changes::checks_of(&s.data.change_checks, change);
+    let checks: Vec<_> = checks
+        .iter()
+        .flat_map(|found| &found.checks)
+        .map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0)))
+        .collect();
     let count = |count: f64, one: &str| format!("{count} {one}{}", if count == 1.0 { "" } else { "s" });
     let card = col()
         .w_full()
@@ -327,7 +328,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .items_center()
                 .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.ink3.c()))
                 .child(
-                    label(format!("Change to {}", change.repository), small, p.ink3.c())
+                    label(format!("Change {number}to {}", change.repository), small, p.ink3.c())
                         .grow(1.0)
                         .flex_basis(0.0)
                         .min_w(0.0)
@@ -348,6 +349,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
                 .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
         )
+        .children(super::thread::check_list(p, checks.into_iter()))
         .children(super::explain::on_card(s, p, thread))
         .children(findings(s, p, thread))
         .children(super::merging::merge_button(s, p, thread))
@@ -375,8 +377,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         None => list_box(p, s.data.review_agents.iter().map(|agent| agent_row(p, agent))),
     };
     let failed = open.notice.as_ref().filter(|_| open.form.is_none()).map(|text| note(text, true, p));
-    let explain = open.form.is_none().then(|| super::explain::setting(s, p)).flatten();
-    window_page(head, [failed, Some(body), explain].into_iter().flatten())
+    window_page(head, [failed, Some(body)].into_iter().flatten())
 }
 
 /// `.review-agent-row`.
