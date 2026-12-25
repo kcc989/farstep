@@ -3681,23 +3681,31 @@ const devStep = (
 
 const DEV_T0 = Date.now() - 40_000;
 
-/** A deploy that a person started goes on by the clock: it is live after a few seconds. */
+/** `FARSTEP_DEV_DEPLOY`: how many milliseconds a deploy takes that a person started. */
+const DEPLOY_TAKES = Number(process.env["FARSTEP_DEV_DEPLOY"] ?? 7000);
+
+/** It waits for this part of the time. */
+const DEPLOY_WAITS = Math.round((DEPLOY_TAKES * 2) / 7);
+
+/** A deploy that a person started goes on by the clock. */
 const devProgress = (item: Pipeline): Pipeline => {
   const age = Date.now() - item.createdAt;
 
-  if (item.action !== DEPLOY_ACTION.name || item.state === "cancelled" || age < 2000) return item;
+  if (item.action !== DEPLOY_ACTION.name || item.state === "cancelled" || age < DEPLOY_WAITS)
+    return item;
 
-  const at = item.createdAt + 2000;
-  const done = age > 7000;
+  const at = item.createdAt + DEPLOY_WAITS;
+  const done = age > DEPLOY_TAKES;
+  const seconds = (DEPLOY_TAKES - DEPLOY_WAITS) / 1000;
 
   const next: Pipeline = {
     ...item,
     sha: "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c",
     state: done ? "success" : "running",
     startedAt: at,
-    endedAt: done ? at + 5000 : null,
+    endedAt: done ? item.createdAt + DEPLOY_TAKES : null,
     steps: [
-      devStep("deploy", "deploy", "npx wrangler deploy", done ? "success" : "running", at, 5),
+      devStep("deploy", "deploy", "npx wrangler deploy", done ? "success" : "running", at, seconds),
     ],
   };
 
@@ -4011,6 +4019,7 @@ let devReviews: ReadonlyArray<Review> = [
     id: "thr_csv:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
+    reviewerId: ThreadId.make("thr_csv_verify"),
     head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     summary: "The import works for a normal file and loses a row for one kind of file.",
     proofHead: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
@@ -4048,17 +4057,53 @@ let devReviews: ReadonlyArray<Review> = [
       },
     ],
   }),
-  devReview("thr_csv", { summary: "The import keeps every row, and the tests cover empty lines." }),
+  devReview("thr_csv", {
+    reviewerId: ThreadId.make("thr_csv_review"),
+    summary: "The import keeps every row, and the tests cover empty lines.",
+  }),
   devReview("thr_csv", {
     id: "thr_csv:slop",
     agentId: "slop",
     agentName: "Slop",
+    reviewerId: ThreadId.make("thr_csv_slop"),
     state: "running",
     rounds: 0,
     startedAt: Date.now(),
     endedAt: null,
   }),
+  // One reviewer for each repository that the thread changed.
+  devReview("thr_two", {
+    reviewerId: ThreadId.make("thr_two_service"),
+    summary: "The old endpoint still answers, so older apps go on.",
+  }),
+  devReview("thr_two", {
+    id: "thr_two:code-review:field-notes",
+    reviewerId: ThreadId.make("thr_two_app"),
+    repository: "field-notes",
+    head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    summary: "The app uses the new endpoint everywhere.",
+  }),
 ];
+
+for (const review of devReviews) {
+  const title = threads.get(review.threadId)?.summary.title ?? "";
+  const { agentName, reviewerId } = review;
+
+  if (!threads.has(reviewerId))
+    addThread({ ...summary(reviewerId, `${agentName}: ${title}`, "Idle", 5), kind: "reviewer" }, [
+      Entry.cases.User.make({
+        id: `${reviewerId}-task`,
+        at: review.startedAt,
+        relayed: "review",
+        text: `Check the change "${title}" in ${review.repository}.\n\nThe whole change is in /workspace/farstep-review/change.diff.`,
+      }),
+      Entry.cases.Assistant.make({
+        id: `${reviewerId}-says`,
+        at: review.startedAt,
+        text: review.state === "running" ? "I read the change now." : review.summary,
+      }),
+    ]);
+}
 
 /** Give the sample agent a message, or let it wait for the running turn. */
 const sendMessage = (
@@ -4877,12 +4922,13 @@ const handlers = Api.toLayer({
       yield* setState(threadId, "Working");
     }),
   ListReviews: ({ threadId }) =>
-    Effect.succeed(
-      devReviews.filter(
-        (review) =>
-          threadId === null || review.threadId === threadId || review.reviewerId === threadId,
-      ),
-    ),
+    Effect.sync(() => {
+      const read = devReviews.find((review) => review.reviewerId === threadId)?.threadId;
+
+      return devReviews.filter(
+        (review) => threadId === null || review.threadId === (read ?? threadId),
+      );
+    }),
   StartReview: ({ threadId, agentId }) =>
     Effect.gen(function* () {
       const reviewers = new Set<ThreadId>();

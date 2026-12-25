@@ -6,7 +6,7 @@
   { "t": 4.8, "type": "type", "text": "Third way" },
   { "t": 5.8, "type": "tap", "key": "doc-tool-add-a-column" },
   { "t": 6.2, "type": "type", "text": "x1" },
-  { "t": 6.9, "type": "tap", "x": 900, "y": 272 },
+  { "t": 6.9, "type": "tap", "x": 900, "y": 313 },
   { "t": 7.3, "type": "key", "name": "Up", "cmd": true },
   { "t": 7.6, "type": "key", "name": "End" },
   { "t": 7.9, "type": "key", "name": "Enter" },

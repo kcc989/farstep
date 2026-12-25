@@ -66,6 +66,8 @@ const AppMessage = UiSchema.TaggedEnum({
     threadId: Schema.String,
     /** Its changes open with it. */
     changes: Schema.optionalKey(Schema.Boolean),
+    /** Of a thread that changed several repositories: the one whose changes open. */
+    repository: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /** Open it anew when it is there already: at its end, with the message box ready. */
     anew: Schema.optionalKey(Schema.Boolean),
   },
@@ -159,6 +161,7 @@ export const App = Html.component({
         projectId: Schema.String,
         threadId: Schema.String,
         changes: Schema.Boolean,
+        repository: Schema.NullOr(Schema.String),
         /** When it opened, if a press opens it anew. */
         openedAt: Schema.NullOr(Schema.Number),
       }),
@@ -234,12 +237,18 @@ export const App = Html.component({
       OpenedBeside: ($, beside) =>
         $.evolve({
           drawer: false,
-          beside: {
-            projectId: beside.projectId,
-            threadId: beside.threadId,
-            changes: beside.changes === true,
-            openedAt: beside.anew === true ? Date.now() : null,
-          },
+          // The page can show that thread already.
+          beside:
+            AppRoute.guards.Thread($.model.shown) &&
+            $.model.shown.params.threadId === beside.threadId
+              ? null
+              : {
+                  projectId: beside.projectId,
+                  threadId: beside.threadId,
+                  changes: beside.changes === true,
+                  repository: beside.repository ?? null,
+                  openedAt: beside.anew === true ? Date.now() : null,
+                },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
       DeletedThread: ($, { threadId }) =>
@@ -753,6 +762,12 @@ export const App = Html.component({
                         threadId: ThreadId.make(model.beside.threadId),
                         beside: true,
                         changes: model.beside.changes,
+                        repository: model.beside.repository,
+                      },
+                      // The tabs of a thread stay on its side.
+                      onEmit: {
+                        Beside: (thread) => AppMessage.OpenedBeside(thread),
+                        Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
                       },
                     }),
                   ),

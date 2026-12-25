@@ -88,6 +88,24 @@ export type AppRoute = typeof AppRoute.Type;
 /** After the address of a thread: its changes are open beside the chat. */
 export const CHANGES_HASH = "#changes";
 
+/** `CHANGES_HASH` for one repository, of a thread that changed several; null: its main change. */
+export const changesHash = (repository: string | null) =>
+  repository === null ? CHANGES_HASH : `${CHANGES_HASH}=${encodeURIComponent(repository)}`;
+
+/** Which changes a hash opens; null when it opens none. */
+export const changesIn = (hash: string): { readonly repository: string | null } | null => {
+  if (hash === CHANGES_HASH) return { repository: null };
+
+  if (!hash.startsWith(`${CHANGES_HASH}=`)) return null;
+
+  try {
+    return { repository: decodeURIComponent(hash.slice(CHANGES_HASH.length + 1)) };
+  } catch {
+    // A person can cut an address in the middle of a sign.
+    return { repository: null };
+  }
+};
+
 /**
  * The parts of a project's settings, in the order the window lists them. The window has an
  * address for each one, and stands over the page it was opened on.

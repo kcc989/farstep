@@ -36,8 +36,13 @@ const FLOWS = {
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
-  // From no Cloudflare account to the first live address.
-  deploys: { scene: "deploys", shows: "farstep.example.workers.dev" },
+  // From no Cloudflare account to the first live address. The app reads a deploy again after 4
+  // seconds, so one that takes less is live at that first look.
+  deploys: {
+    scene: "deploys",
+    shows: "farstep.example.workers.dev",
+    data: { FARSTEP_DEV_DEPLOY: "3000" },
+  },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
@@ -93,14 +98,28 @@ const FLOWS = {
   // In place of the message box: to the author, back by the change's card, and run again.
   "reviewer-again": { scene: "verifier", shows: '"Stop"' },
   "reviewer-author": { scene: "reviewer", shows: "Reply to this thread" },
+  // Beside the project chat, the author's thread takes the reviewer's place, and the chat stays.
+  "reviewer-author-beside": {
+    scene: "chat",
+    shows: "Import a title with a comma",
+    size: "1440x1000",
+  },
+  // A thread with two changes, on the tab of the second one's reviewer: its card and the tab
+  // Changes open the change that this reviewer read.
+  "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
+  "second-changes": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
   "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {
     scene: "chat",
-    shows: "The review is saved: one high finding",
+    shows: "I read the change now.",
     size: "1440x1000",
   },
+  // The tab Chat leads back to the thread, whose chip with the result shows again beside the chat.
+  // From one reviewer to the next, and to the diff: the bar and its tabs stay.
+  "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
+  "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   // Beside the chat there is no place for the panel: the chip with the result opens it.
   "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },

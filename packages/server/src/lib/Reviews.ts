@@ -636,11 +636,14 @@ export const make = (deps: Deps) => {
         stuck: 0,
       }),
 
-    /** The reviews of a thread's changes, or of the project. For a reviewer: the one it works on. */
+    /**
+     * The reviews of a thread's changes, or of the project. For a reviewer's thread: those of the
+     * change that it reads, its own among them, which say whose change it is.
+     */
     list: (thread: ThreadId | null) =>
       Effect.gen(function* () {
-        const own = thread === null ? null : yield* ofReviewer(thread);
-        const all = own === null ? yield* storedOf(thread) : [own];
+        const read = thread === null ? null : yield* ofReviewer(thread);
+        const all = yield* storedOf(read === null ? thread : read.threadId);
 
         return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
       }),

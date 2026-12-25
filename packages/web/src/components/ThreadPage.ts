@@ -3,7 +3,13 @@ import type { PullRequestCheck } from "@farstep/contract/Api";
 import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
 import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
-import { briefOf } from "@farstep/contract/ReviewAgent";
+import {
+  briefOf,
+  isRunning,
+  openProblems,
+  type Review,
+  reviewLabel,
+} from "@farstep/contract/ReviewAgent";
 import { EMPTY_MERGES } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
@@ -45,6 +51,7 @@ import {
   type Reaction,
   WaitingMessage,
   autoFixes,
+  sameRepo,
   takesMessages,
 } from "@farstep/contract/Thread";
 import {
@@ -124,7 +131,7 @@ import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { ReviewChips, ReviewerBar, ReviewFindings } from "./ReviewAgents.ts";
+import { ReviewChips, ReviewerBar, ReviewFindings, staysBeside } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -168,6 +175,7 @@ import {
   GetMerges,
   ListChecks,
   ListPullRequestChecks,
+  ListReviews,
   ListThreads,
   ResolveThread,
   ResumeThread,
@@ -185,7 +193,7 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute, CHANGES_HASH } from "../routes.ts";
+import { AppRoute, changesHash, changesIn } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
@@ -207,7 +215,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, workingDots } from "../ui/Icons.ts";
+import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -273,7 +281,11 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   PickedStarter: { text: Schema.String },
   OpenedContext: {},
   /** A thread of this project, opened in the panel beside its chat. */
-  OpenedThread: { threadId: Schema.String },
+  OpenedThread: {
+    threadId: Schema.String,
+    changes: Schema.optionalKey(Schema.Boolean),
+    repository: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  },
   /** The person deleted a thread in the Threads panel. */
   DeletedOther: { threadId: Schema.String },
   ToggledAside: {},
@@ -286,7 +298,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
   MergedFromReview: {},
-  ToggledAutoFix: { on: Schema.Boolean },
+  ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
   PickedEffort: { effort: Schema.NullOr(Effort) },
   FinishedAction: {},
@@ -298,6 +310,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** Null: the only change of the thread, or its branch. */
   OpenedReview: { repository: Schema.NullOr(Schema.String) },
   ClosedReview: {},
+  /** Only the chat, with nothing beside it but the thread's own panel. */
+  ClosedPanes: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: RailTab },
@@ -1347,6 +1361,51 @@ const sharedMark = (h: H, project: Project | null) =>
             : `${project.sharing.members.length} ${project.sharing.members.length === 1 ? "person" : "people"}`,
         );
 
+/**
+ * Whose change a reviewer reads, by the reviewer's thread. Its page asks for the same reviews as
+ * the page before it, so the bar, the tabs and the panel are there at once.
+ */
+const authorOf = new Map<string, ThreadId>();
+
+/** The thread that a page is about: for the thread of a reviewer, the one whose change it reads. */
+const originalOf = (
+  threadId: string,
+  reviews: ReadonlyArray<Review>,
+  threads: ReadonlyArray<ThreadSummary>,
+): ThreadSummary | null => {
+  const review = reviews.find((item) => item.reviewerId === threadId);
+
+  return threads.find(({ id }) => id === review?.threadId) ?? null;
+};
+
+/**
+ * A link to a thread that opens where this one is, also beside another chat. `changes`: with its
+ * diff open, of this repository when the thread changed several.
+ */
+const threadHere = (
+  h: H,
+  thread: ThreadSummary,
+  beside: boolean,
+  changes: { readonly repository: string | null } | null = null,
+) =>
+  h.a
+    .attr(
+      "href",
+      `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes.repository)}`,
+    )
+    .on(
+      "click",
+      staysBeside(
+        beside,
+        ThreadPageMessage.OpenedThread({
+          threadId: thread.id,
+          changes: changes !== null,
+          repository: changes?.repository ?? null,
+        }),
+      ),
+      { preventDefault: true },
+    );
+
 const header = (
   h: H,
   summary: ThreadSummary,
@@ -1466,6 +1525,133 @@ const header = (
             .children(icon(h, "gear", 17)),
     panel,
   );
+};
+
+/** What a thread's tabs show, and which one is on. */
+interface TabsOf {
+  /** The thread that the page is about. */
+  readonly thread: ThreadSummary;
+  /** The thread whose chat is on show: `thread`, or that of one of its reviewers. */
+  readonly shown: string;
+  readonly reviews: ReadonlyArray<Review>;
+  /** What stands beside the chat, or null. */
+  readonly pane: "changes" | "browser" | "page" | null;
+  readonly beside: boolean;
+}
+
+/** How a review stands: it works, it found a problem, or it is good. */
+const reviewGlyph = (h: H, review: Review) => {
+  if (isRunning(review, Date.now())) return spinner(h, 13);
+
+  const good = review.state === "done" && openProblems(review) === 0;
+
+  return h.span
+    .class("thread-tab-mark", openProblems(review) > 0 && "danger")
+    .children(icon(h, good ? "ready" : "info", 15));
+};
+
+/** On a phone the row is longer than the screen: the tab on show is in view. */
+const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
+  Effect.sync(() => {
+    const row = tab.parentElement;
+
+    if (row !== null && tab.getAttribute("aria-current") === "page")
+      row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+
+    return Component.noop;
+  }),
+);
+
+/**
+ * The one navigation of a thread, under its bar. The bar and the panel are of the thread on every
+ * tab; a tab changes only what is between them. A new part of a thread gets a tab here, not a
+ * link of its own. What opens beside the chat (a page, the browser) has a tab while it is open.
+ */
+const threadTabs = (h: H, { beside, pane, reviews, shown, thread }: TabsOf) => {
+  const home = shown === thread.id;
+  const several = new Set(reviews.map(({ repository }) => repository)).size > 1;
+  const changes = changesOf(thread);
+  const hasChanges = changes.length > 0 || thread.branch !== null;
+  const read = reviews.find(({ reviewerId }) => reviewerId === shown)?.repository;
+
+  /** From a reviewer's tab: the change that it reads. A thread with one change does not name it. */
+  const repository =
+    read === undefined || changes.length < 2
+      ? null
+      : (changes.find((change) => sameRepo(change.repository, read))?.repository ?? null);
+
+  /** The chat of the thread, or of one of its reviewers. */
+  const chat = (id: ThreadId) => ({
+    on: pane === null && shown === id,
+    element:
+      shown === id
+        ? h.button.attr("type", "button").on("click", ThreadPageMessage.ClosedPanes())
+        : threadHere(h, { ...thread, id }, beside),
+  });
+
+  const parts = [
+    { key: "chat", name: "Chat", title: "Chat", glyph: icon(h, "chat", 15), ...chat(thread.id) },
+    ...(hasChanges
+      ? [
+          {
+            key: "changes",
+            name: "Changes",
+            title: "Read the diff and comment on lines",
+            glyph: icon(h, "pullRequest", 15),
+            on: pane === "changes",
+            element: home
+              ? h.button
+                  .attr("type", "button")
+                  .on("click", ThreadPageMessage.OpenedReview({ repository: null }))
+              : threadHere(h, thread, beside, { repository }),
+          },
+        ]
+      : []),
+    ...reviews
+      // A skipped change never had a reviewer to look at.
+      .filter(({ state }) => state !== "skipped")
+      // Not by time: a tab keeps its place when its review runs again.
+      .toSorted((a, b) => a.id.localeCompare(b.id))
+      .map((review) => ({
+        key: review.id,
+        name: several
+          ? `${review.agentName}, ${review.repository.split("/").at(-1) ?? ""}`
+          : review.agentName,
+        title: `${review.agentName}: ${reviewLabel(review, Date.now())}`,
+        glyph: reviewGlyph(h, review),
+        ...chat(review.reviewerId),
+      })),
+    ...(pane === "page" || pane === "browser"
+      ? [
+          {
+            key: pane,
+            name: pane === "page" ? "Page" : "Browser",
+            title: pane === "page" ? "The open page" : "The agent's browser",
+            glyph: icon(h, pane === "page" ? "report" : "globe", 15),
+            on: true,
+            element: h.span,
+          },
+        ]
+      : []),
+  ];
+
+  // One tab has nowhere to go.
+  return parts.length < 2
+    ? null
+    : h.nav
+        .class("thread-tabs")
+        .attr("aria-label", "Parts of this thread")
+        .children(
+          parts.map(({ element, glyph, key, name, on, title }) =>
+            element
+              .key(key)
+              .class("rail-tab", on && "rail-tab-on")
+              .attr("title", title)
+              .attr("aria-current", on ? "page" : "false")
+              .onMount(TabInView())
+              .children(glyph, name),
+          ),
+        );
 };
 
 /** What the header needs to rename, pin or delete the thread. */
@@ -2174,7 +2360,7 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
           ? "Your agent fixes the checks of this change when they fail"
           : "Fix failing CI and answer review comments on the pull requests",
       )
-      .on("click", ThreadPageMessage.ToggledAutoFix({ on: !on }))
+      .on("click", ThreadPageMessage.ToggledAutoFix({ threadId: summary.id, on: !on }))
       .children(h.span.class("switch-knob")),
   );
 };
@@ -2214,6 +2400,14 @@ const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
     },
   });
 
+/** Where the card of a change is. */
+interface CardPlace {
+  /** The reviewer whose thread is on show; null: the thread that made the change is. */
+  readonly reviewer: string | null;
+  /** The thread on show is beside another chat. */
+  readonly beside: boolean;
+}
+
 /**
  * The card of one change: a pull request, or a change to a repository stored in Farstep.
  * The owner reads the diff here. With several changes, `changeCards` has the merge.
@@ -2223,6 +2417,7 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
+  at: CardPlace,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
@@ -2251,7 +2446,15 @@ const changeCard = (
         h.span.class("spacer"),
         h.span.children(changeWord(summary, change)),
       ),
-      alone ? h.div.class("pr-card-title").children(summary.title) : null,
+      alone
+        ? h.div
+            .class("pr-card-title")
+            .children(
+              at.reviewer === null
+                ? summary.title
+                : threadHere(h, summary, at.beside).children(summary.title),
+            )
+        : null,
       // A pull request from before these numbers were kept has none.
       change.commits === 0
         ? null
@@ -2265,16 +2468,22 @@ const changeCard = (
             ),
       h.div.class("pr-card-actions").children(
         alone && open ? mergeButton(h, summary, "rail") : null,
-        h.button
-          .class("button")
-          .attr("type", "button")
-          .attr("title", "Read the diff and comment on lines")
-          .attr("data-review", "")
-          .on(
-            "click",
-            ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
-          )
-          .children("Review changes"),
+        at.reviewer === null
+          ? h.button
+              .class("button")
+              .attr("type", "button")
+              .attr("title", "Read the diff and comment on lines")
+              .attr("data-review", "")
+              .on(
+                "click",
+                ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
+              )
+              .children("Review changes")
+          : // The comments go to the thread that made the change, so its chat is beside them.
+            threadHere(h, summary, at.beside, { repository: alone ? null : change.repository })
+              .class("button")
+              .attr("title", "Read the diff and comment on lines")
+              .children("Review changes"),
       ),
       note === null
         ? null
@@ -2290,7 +2499,9 @@ const changeCard = (
           repository: alone ? null : change.repository,
           head: change.head ?? null,
           open: open && change.head !== undefined && summary.state !== "Resolved",
+          ...at,
         },
+        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
       }),
       ChangeExplanation(h, {
         key: `explanation-${summary.id}-${change.repository}`,
@@ -2332,9 +2543,14 @@ const changeCard = (
 };
 
 /** The cards of the thread's changes. */
-const changeCards = (h: H, summary: ThreadSummary, checks: ReadonlyArray<PullRequestCheck>) => {
+const changeCards = (
+  h: H,
+  summary: ThreadSummary,
+  checks: ReadonlyArray<PullRequestCheck>,
+  at: CardPlace,
+) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks, at));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2532,9 +2748,11 @@ const detailsToggles = (h: H) =>
       .children(icon(h, "panelRight", 17));
   });
 
+/** The panel of the thread, also beside the chat of a reviewer. */
 const workerRail = (
   h: H,
   summary: ThreadSummary,
+  at: CardPlace,
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   checks: ReadonlyArray<PullRequestCheck>,
@@ -2546,7 +2764,7 @@ const workerRail = (
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
   return h.aside.class("rail rail-details").children(
-    changeCards(h, summary, checks),
+    changeCards(h, summary, checks, at),
     // Before there is a pull request, the pushed branch can be reviewed.
     changesOf(summary).length === 0 && summary.branch !== null
       ? h.button
@@ -3658,6 +3876,30 @@ const chatTranscript = (
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
 
+const listOf = <A>(result: AsyncResult.AsyncResult<ReadonlyArray<A>, unknown>): ReadonlyArray<A> =>
+  AsyncResult.getOrElse(result, () => []);
+
+/** What the bar, the tabs and the panel of a page are about: `originalOf`, else the thread itself. */
+const subjectOf = (
+  threadId: string,
+  queries: {
+    readonly feed: AsyncResult.AsyncResult<ThreadView, unknown>;
+    readonly reviews: AsyncResult.AsyncResult<ReadonlyArray<Review>, unknown>;
+    readonly threads: AsyncResult.AsyncResult<ReadonlyArray<ThreadSummary>, unknown>;
+  },
+) =>
+  originalOf(threadId, listOf(queries.reviews), listOf(queries.threads)) ??
+  viewOf(queries.feed)?.summary ??
+  null;
+
+const subjectId = ({
+  props,
+  queries,
+}: {
+  readonly props: { readonly threadId: ThreadId };
+  readonly queries: Parameters<typeof subjectOf>[1];
+}) => subjectOf(props.threadId, queries)?.id ?? props.threadId;
+
 /** Send a message. When that fails, its text and files go back in the composer. */
 const land = (threadId: ThreadId) =>
   LandThread.make({ threadId }).pipe(
@@ -3716,7 +3958,14 @@ const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
 
 const ThreadPageEvents = UiSchema.TaggedEnum({
   /** Show this thread beside the page. */
-  Beside: { projectId: Schema.String, threadId: Schema.String },
+  Beside: {
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** Its changes open with it. */
+    changes: Schema.Boolean,
+    /** Of a thread that changed several repositories: the one whose changes open. */
+    repository: Schema.NullOr(Schema.String),
+  },
   /** This thread is no more: it cannot stay beside the page. */
   Deleted: { threadId: Schema.String },
 });
@@ -3732,6 +3981,8 @@ export const ThreadPageNoDeps = Html.component({
     beside: Schema.optional(Schema.Boolean),
     /** Its changes are open from the start. */
     changes: Schema.optional(Schema.Boolean),
+    /** Of a thread that changed several repositories: the one whose changes are open. */
+    repository: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   model: Schema.Struct({
     draft: Schema.String,
@@ -3805,15 +4056,38 @@ export const ThreadPageNoDeps = Html.component({
         AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    // For the tabs. For the thread of a reviewer, they also say whose change it reads.
+    reviews: {
+      query: ListReviews,
+      args: ({ props, queries }) => {
+        const author = authorOf.get(props.threadId);
+        const kind = viewOf(queries.feed)?.summary?.kind;
+
+        return author !== undefined || kind === "reviewer" || kind === "worker"
+          ? {
+              projectId: ProjectId.make(props.projectId),
+              threadId: author ?? props.threadId,
+            }
+          : undefined;
+      },
+    },
     checks: {
       query: ListPullRequestChecks,
-      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+      args: ({ props, queries }) => ({
+        threadId:
+          originalOf(props.threadId, listOf(queries.reviews), listOf(queries.threads))?.id ??
+          props.threadId,
+      }),
     },
     // Those of changes stored in Farstep, which have no host to show them.
     storedChecks: {
       query: ListChecks,
       args: ({ props, queries }) => {
-        const summary = viewOf(queries.feed)?.summary ?? null;
+        const summary =
+          originalOf(props.threadId, listOf(queries.reviews), listOf(queries.threads)) ??
+          viewOf(queries.feed)?.summary ??
+          null;
+
         const commits = summary === null ? [] : storedCommits(summary);
 
         return commits.length === 0
@@ -3904,8 +4178,12 @@ export const ThreadPageNoDeps = Html.component({
     menu: null,
     copied: null,
     artifact: null,
-    review: props.changes ?? (props.beside !== true && globalThis.location.hash === CHANGES_HASH),
-    reviewOf: null,
+    review:
+      props.changes ?? (props.beside !== true && changesIn(globalThis.location.hash) !== null),
+    reviewOf:
+      props.beside === true
+        ? (props.repository ?? null)
+        : (changesIn(globalThis.location.hash)?.repository ?? null),
     browser: false,
     share: false,
     change: false,
@@ -4103,7 +4381,7 @@ export const ThreadPageNoDeps = Html.component({
     ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
     ClickedStar: ($, { starred }) =>
       $.evolve({ menu: null }).run(
-        StarThread.make({ threadId: $.props.threadId, starred }).pipe(
+        StarThread.make({ threadId: subjectId($), starred }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
             onFailure: () => ThreadPageMessage.Failed({ reason: "Could not save the pin." }),
@@ -4111,14 +4389,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedRename: ($) =>
-      $.evolve({
-        menu: null,
-        renaming: AsyncResult.match($.queries.feed, {
-          onInitial: () => "",
-          onFailure: () => "",
-          onSuccess: ({ value }) => value.summary?.title ?? "",
-        }),
-      }),
+      $.evolve({ menu: null, renaming: subjectOf($.props.threadId, $.queries)?.title ?? "" }),
     ChangedTitle: ($, { text }) => $.evolve({ renaming: text }),
     CancelledRename: ($) => $.evolve({ renaming: null }),
     SubmittedTitle: ($) => {
@@ -4127,7 +4398,7 @@ export const ThreadPageNoDeps = Html.component({
       return title === ""
         ? $.evolve({ renaming: null })
         : $.evolve({ renaming: null }).run(
-            RenameThread.make({ threadId: $.props.threadId, title }).pipe(
+            RenameThread.make({ threadId: subjectId($), title }).pipe(
               Command.match({
                 onSuccess: () => ThreadPageMessage.FinishedAction(),
                 onFailure: () =>
@@ -4139,7 +4410,7 @@ export const ThreadPageNoDeps = Html.component({
     AskedDelete: ($) => $.evolve({ confirmDelete: true }),
     ClickedDelete: ($) =>
       $.evolve({ menu: null, confirmDelete: false }).run(
-        DeleteThread.make({ threadId: $.props.threadId }).pipe(
+        DeleteThread.make({ threadId: subjectId($) }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.Deleted(),
             onFailure: () => ThreadPageMessage.Failed({ reason: "Could not delete the thread." }),
@@ -4148,7 +4419,7 @@ export const ThreadPageNoDeps = Html.component({
       ),
     Deleted: ($) =>
       $.run(
-        ForgetMessages.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
+        ForgetMessages.make({ threadId: subjectId($) }).pipe(Command.asNoop),
         Navigation.Project.push({ params: { projectId: $.props.projectId } }).pipe(
           Command.map(() => ThreadPageMessage.FinishedAction()),
         ),
@@ -4245,10 +4516,10 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
-    OpenedThread: ($, { threadId }) =>
+    OpenedThread: ($, { threadId, changes = false, repository = null }) =>
       // The thread takes the panel's place, beside the chat.
       $.evolve({ panelFull: false }).emit(
-        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId }),
+        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId, changes, repository }),
       ),
     DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
@@ -4334,7 +4605,7 @@ export const ThreadPageNoDeps = Html.component({
       ),
     ClickedResolve: ($, { resolved }) =>
       $.evolve({ menu: null }).run(
-        ResolveThread.make({ threadId: $.props.threadId, resolved }).pipe(
+        ResolveThread.make({ threadId: subjectId($), resolved }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
             onFailure: () =>
@@ -4344,9 +4615,9 @@ export const ThreadPageNoDeps = Html.component({
       ),
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
     MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
-    ToggledAutoFix: ($, { on }) =>
+    ToggledAutoFix: ($, { threadId, on }) =>
       $.run(
-        SetAutoFix.make({ threadId: $.props.threadId, on }).pipe(
+        SetAutoFix.make({ threadId, on }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
             onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not change auto-fix" }),
@@ -4410,7 +4681,7 @@ export const ThreadPageNoDeps = Html.component({
     ClickedCopyShare: ($, { url }) => $.evolve({ copied: "share" }).run(copied("share", url)),
     ClickedFork: ($, { upTo }) =>
       $.evolve({ notice: null, menu: null }).run(
-        ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
+        ForkThread.make({ threadId: upTo === null ? subjectId($) : $.props.threadId, upTo }).pipe(
           Command.match({
             onSuccess: (fork) =>
               ThreadPageMessage.Forked({
@@ -4485,6 +4756,7 @@ export const ThreadPageNoDeps = Html.component({
     OpenedReview: ($, { repository }) =>
       $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
+    ClosedPanes: ($) => $.evolve({ review: false, artifact: null, browser: false }),
     ToggledBrowser: ($) =>
       $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
@@ -4540,11 +4812,64 @@ export const ThreadPageNoDeps = Html.component({
       () => EMPTY_MODEL_SETTINGS,
     );
 
+    const reviews = listOf(h.queries.reviews);
+    const original = originalOf(h.props.threadId, reviews, threads);
+
+    for (const review of reviews) authorOf.set(review.reviewerId, review.threadId);
+
+    const place: CardPlace = {
+      reviewer: original === null ? null : h.props.threadId,
+      beside: h.props.beside === true,
+    };
+
+    const tabs = (thread: ThreadSummary) =>
+      threadTabs(h, {
+        thread,
+        shown: h.props.threadId,
+        reviews,
+        pane:
+          model.artifact !== null
+            ? "page"
+            : model.review
+              ? "changes"
+              : model.browser
+                ? "browser"
+                : null,
+        beside: place.beside,
+      });
+
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
-        h.props.pending === undefined || h.props.pending === null
-          ? h.div.class("page-loading").children("Loading thread")
-          : pendingThread(h, h.props.pending, null),
+        // From one tab to the next, only the chat has to load.
+        original !== null
+          ? h.section
+              .class("thread", project !== null && `project-tint hue-${hueOf(project)}`)
+              .children(
+                header(
+                  h,
+                  original,
+                  h.props.projectId,
+                  project,
+                  project?.name ?? "Project",
+                  false,
+                  detailsToggles(h),
+                  { menuOpen: false, renaming: null, confirmDelete: false },
+                  place.beside,
+                  false,
+                ),
+                tabs(original),
+                h.div
+                  .class("thread-body")
+                  .children(
+                    h.div
+                      .class("thread-main")
+                      .children(h.div.class("page-loading").children("Loading thread")),
+                    workerRail(h, original, place, project, credentials, [], Date.now()),
+                  ),
+              )
+          : h.props.pending === undefined || h.props.pending === null
+            ? h.div.class("page-loading").children("Loading thread")
+            : pendingThread(h, h.props.pending, null),
       onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
       onSuccess: ({ value, waiting }) => {
         const pending =
@@ -4675,7 +5000,7 @@ export const ThreadPageNoDeps = Html.component({
               ? null
               : header(
                   h,
-                  summary,
+                  original ?? summary,
                   h.props.projectId,
                   project,
                   projectName,
@@ -4704,6 +5029,7 @@ export const ThreadPageNoDeps = Html.component({
                   h.props.beside === true,
                   model.browser,
                 ),
+            summary === null || conversation || orchestrator ? null : tabs(original ?? summary),
             h.div
               .class(
                 "thread-body",
@@ -4845,8 +5171,11 @@ export const ThreadPageNoDeps = Html.component({
                                       projectId: summary.projectId,
                                       threadId: summary.id,
                                       heads: headsOf(summary),
+                                      beside: h.props.beside === true,
                                     },
                                     onEmit: {
+                                      OpenedReviewer: ({ threadId }) =>
+                                        ThreadPageMessage.OpenedThread({ threadId }),
                                       Opened: () => ThreadPageMessage.SetDetails({ open: true }),
                                     },
                                   })
@@ -4877,6 +5206,11 @@ export const ThreadPageNoDeps = Html.component({
                                 projectId: h.props.projectId,
                                 threadId: h.props.threadId,
                                 working: summary?.state === "Working",
+                                beside: h.props.beside === true,
+                              },
+                              onEmit: {
+                                Opened: ({ threadId }) =>
+                                  ThreadPageMessage.OpenedThread({ threadId }),
                               },
                             }),
                             model.notice === null
@@ -5135,7 +5469,7 @@ export const ThreadPageNoDeps = Html.component({
                     : model.browser
                       ? BrowserPanel(h, {
                           key: `browser-${h.props.threadId}`,
-                          props: { threadId: h.props.threadId },
+                          props: { threadId: original?.id ?? h.props.threadId },
                           onEmit: { Closed: () => ThreadPageMessage.ClosedBrowser() },
                         })
                       : summary === null || conversation
@@ -5150,7 +5484,15 @@ export const ThreadPageNoDeps = Html.component({
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
                                   : threadsRail(h, h.props.projectId, model.railPicked, now)
-                          : workerRail(h, summary, project, credentials, checks, now),
+                          : workerRail(
+                              h,
+                              original ?? summary,
+                              place,
+                              project,
+                              credentials,
+                              checks,
+                              now,
+                            ),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
@@ -5266,6 +5608,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     RewindThread.layer,
     GetProject.layer,
     ListThreads.layer,
+    ListReviews.layer,
     ListCredentials.layer,
     ListTeamCredentials.layer,
     GetModelSettings.layer,

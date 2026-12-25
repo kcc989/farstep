@@ -6,10 +6,10 @@ use rune::{El, TextEdit, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, link, list_box, model_field_options, quiet_button, setting_head, shared_files,
-    spinner, window_head, window_page,
+    button, elevate, icon, label, list_box, model_field_options, quiet_button, setting_head, shared_files, spinner,
+    step_link, window_head, window_page,
 };
-use crate::app::{Route, State, model_name};
+use crate::app::{State, model_name, thread_on_show};
 use crate::changes;
 use crate::generated::contract::{
     Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
@@ -276,9 +276,10 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review,
         let list = col().w_full().gap(2.0).children(played);
         if old { list.opacity(0.6) } else { list }
     });
-    // A skipped change never had a reviewer to look at.
-    let visit = (unfolded && review.state != ReviewState::Skipped).then(|| {
-        link(quiet_button(p, "Open its thread"), Route::Thread(thread.project_id.clone(), review.reviewer_id.clone()))
+    // A skipped change never had a reviewer to look at, and the one on show is open already.
+    let here = thread_on_show(s).as_ref() == Some(&review.reviewer_id);
+    let visit = (unfolded && !here && review.state != ReviewState::Skipped).then(|| {
+        step_link(quiet_button(p, "Open its thread"), s, &thread.project_id, &review.reviewer_id)
             .key(format!("review-{}", review.id))
             .help("See what the reviewer read and wrote")
     });
@@ -323,11 +324,8 @@ pub fn reviewer_bar(s: &State, p: &Palette) -> El {
             .on_press(reviews::run_again)
     });
     let author = found.zip(s.data.thread.as_ref()).map(|((review, _), own)| {
-        link(
-            button(p, "Message the main thread", true, 32.0),
-            Route::Thread(own.project_id.clone(), review.thread_id.clone()),
-        )
-        .key(s.at("reviewer-author"))
+        let main = button(p, "Message the main thread", true, 32.0).key(s.at("reviewer-author"));
+        step_link(main, s, &own.project_id, &review.thread_id)
     });
     let bar = row()
         .w_full()
@@ -389,6 +387,15 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     )
 }
 
+/// `.pr-card-title`: beside a reviewer's chat it goes to the thread that made the change.
+pub fn card_title(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
+    let title = label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap();
+    if thread_on_show(s).as_ref() == Some(&thread.id) {
+        return title;
+    }
+    step_link(title.key(s.at("card-original")), s, &thread.project_id, &thread.id)
+}
+
 /// `.change-stats`: how large a change is. A pull request from before these numbers has none.
 pub fn stats(p: &Palette, change: &ThreadChange) -> Option<El> {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -436,7 +443,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 )
                 .child(label(status, small, p.ink3.c())),
         )
-        .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap())
+        .child(card_title(s, p, thread))
         .children(stats(p, change))
         .children(super::merging::card_actions(s, p, thread))
         .children(super::thread::check_list(s, p, &checks))

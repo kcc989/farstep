@@ -276,12 +276,16 @@ pub fn toggle(s: &mut State) {
 
 /// Opens the pane that the person asked for with the thread, once the thread is here.
 pub fn open_asked(s: &mut State) {
-    if s.data.thread.is_none() {
+    let Some(thread) = &s.data.thread else { return };
+    let Some((asked, repository)) = s.changes_of.take() else { return };
+    if s.review.is_some() || asked != thread.id {
         return;
     }
-    let asked = s.changes_of.take();
-    if s.review.is_none() && asked.as_deref() == s.data.thread.as_ref().map(|thread| thread.id.as_str()) {
-        toggle(s);
+    // The names of repositories are the same in any case.
+    let is_asked = |name: &String| repository.as_ref().is_some_and(|asked| asked.eq_ignore_ascii_case(name));
+    match repositories(thread).into_iter().find(is_asked) {
+        Some(name) => open(s, Some(name)),
+        None => toggle(s),
     }
 }
 

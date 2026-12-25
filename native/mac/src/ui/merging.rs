@@ -255,7 +255,7 @@ fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> O
 /// `.pr-card-actions`: Merge and "Review changes" on the card of a change.
 pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned()).unzip();
-    let openers = super::review::openers(p, thread);
+    let openers = super::review::openers(s, p, thread);
     if act.is_none() && openers.is_empty() {
         return None;
     }

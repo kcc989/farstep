@@ -528,8 +528,9 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
-    /// The thread whose diff opens as soon as the thread is here.
-    pub changes_of: Option<String>,
+    /// The thread whose diff opens as soon as the thread is here, and of which repository when it
+    /// changed several (None: its first open change).
+    pub changes_of: Option<(String, Option<String>)>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
     pub deploys: crate::deploys::Panel,
@@ -1133,8 +1134,11 @@ pub fn navigate(s: &mut State, route: Route) {
     if crate::config::token().is_none() {
         s.data.denied = true;
     }
-    s.data.reviews.clear();
-    s.data.explanations.clear();
+    // Between a thread and its reviewers the card of the change stays on show.
+    if !matches!(&route, Route::Thread(_, id) if crate::reviews::are_of(&s.data.reviews, id)) {
+        s.data.reviews.clear();
+        s.data.explanations.clear();
+    }
     s.route = route.clone();
     // A project that was not open before is in the list already, with the id of its chat.
     if s.data.project.is_none()
@@ -1324,15 +1328,17 @@ fn follow_rows(
             {
                 send(Update::Goal(project_id.clone(), crate::goals::News::Read(goal)));
             }
-            if let Some((project_id, thread_id)) = &shown
-                && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
-            {
-                send(Update::Reviews(crate::reviews::News::Listed(now)));
-            }
-            if let Some((project_id, thread_id)) = &shown
-                && let Some(now) = crate::explain::list(&client, project_id, thread_id)
-            {
-                send(Update::Explain(crate::explain::News::Listed(now)));
+            if let Some((project_id, thread_id)) = &shown {
+                let reviews = crate::reviews::list(&client, project_id, thread_id);
+                // The pages about a change are those of the thread that made it.
+                let read = reviews.as_deref().and_then(|all| crate::reviews::read_by(all, thread_id));
+                let author = read.map_or(thread_id, |review| &review.thread_id).clone();
+                if let Some(now) = reviews {
+                    send(Update::Reviews(crate::reviews::News::Listed(now)));
+                }
+                if let Some(now) = crate::explain::list(&client, project_id, &author) {
+                    send(Update::Explain(crate::explain::News::Listed(now)));
+                }
             }
         }
     });
@@ -2560,6 +2566,16 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     });
 
+    // A reviewer's thread shows the change of the thread that made it.
+    let read = thread.and_then(|(_, id)| crate::reviews::read_by(&data_out.reviews, id));
+    if let (Some((project_id, _)), Some(author)) = (thread, read.map(|review| review.thread_id.clone())) {
+        data_out.explanations = crate::explain::list(client, project_id, &author).unwrap_or_default();
+        if data_out.threads.iter().any(|known| known.id == author && known.pr_url.is_some()) {
+            let payload = ListPullRequestChecksPayload { thread_id: author };
+            data_out.checks = client.call::<ListPullRequestChecks>(&payload).unwrap_or_default();
+        }
+    }
+
     let thread_id = match route {
         Route::Project(_) => data_out.project.as_ref().map(|p| p.orchestrator_id.clone()),
         Route::Thread(_, thread_id) => Some(thread_id.clone()),
@@ -2871,30 +2887,27 @@ pub fn effort_label(effort: Effort) -> &'static str {
 
 /// Pins or unpins the thread on show.
 pub fn star_thread(s: &mut State, starred: bool) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
-    if let Some(thread) = s.data.thread.as_mut() {
-        thread.starred = Some(starred);
-    }
+    let Some(thread_id) = crate::reviews::subject_id(s) else { return };
+    crate::reviews::change_subject(s, |thread| thread.starred = Some(starred));
     run_then_reload(s, move |client| client.call::<StarThread>(&StarThreadPayload { thread_id, starred }).is_ok());
 }
 
 /// Saves the title typed while renaming; an empty title changes nothing.
 pub fn rename_thread(s: &mut State) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = crate::reviews::subject_id(s) else { return };
     let Some(edit) = s.renaming.take() else { return };
     let title = edit.text.trim().to_owned();
     if title.is_empty() {
         return;
     }
-    if let Some(thread) = s.data.thread.as_mut() {
-        thread.title = title.clone();
-    }
+    crate::reviews::change_subject(s, |thread| thread.title = title.clone());
     run_then_reload(s, move |client| client.call::<RenameThread>(&RenameThreadPayload { thread_id, title }).is_ok());
 }
 
 /// Deletes the thread on show and opens its project.
 pub fn delete_thread(s: &mut State) {
-    let Route::Thread(project_id, thread_id) = s.route.clone() else { return };
+    let Route::Thread(project_id, _) = s.route.clone() else { return };
+    let Some(thread_id) = crate::reviews::subject_id(s) else { return };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
@@ -2915,7 +2928,8 @@ pub fn delete_thread(s: &mut State) {
 
 /// Forks the thread on show (up to an entry, or all of it) and opens the new thread.
 pub fn fork(s: &mut State, up_to: Option<String>) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let of = if up_to.is_some() { thread_on_show(s) } else { crate::reviews::subject_id(s) };
+    let Some(thread_id) = of else { return };
     let here = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
@@ -3386,7 +3400,12 @@ pub fn try_again(s: &mut State) {
 
 /// Resolves the thread on show, or opens it again.
 pub fn resolve_thread(s: &mut State, resolved: bool) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let Some(thread_id) = crate::reviews::subject_id(s) else { return };
+    // The server tells the news of the chat on show only, and that can be a reviewer's.
+    if thread_on_show(s).as_ref() != Some(&thread_id) {
+        let state = if resolved { ThreadState::Resolved } else { ThreadState::Idle };
+        crate::reviews::change_subject(s, |thread| thread.state = state);
+    }
     report(s, "Could not change the thread. Try again.", move |client| {
         client.call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved }).map_err(|_| ()).map(|()| None)
     });
