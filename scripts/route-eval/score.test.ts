@@ -9,11 +9,11 @@ interface Given {
 }
 
 const start = (title: string, note = ""): Given => ({
-  name: "thread_start",
+  name: "start_thread",
   args: { title, note },
 });
 
-const send = (to: string, note = ""): Given => ({ name: "thread_message", args: { to, note } });
+const send = (to: string, note = ""): Given => ({ name: "message_thread", args: { to, note } });
 
 const stop = (threadId: string): Given => ({
   name: "thread_update",
@@ -182,7 +182,7 @@ const report = (summary: string): Given => ({
 });
 
 const ASK: Given = {
-  name: "thread_message",
+  name: "message_thread",
   args: { to: "thr_api", text: "Which fields does a result have?" },
 };
 
@@ -221,7 +221,7 @@ it("reports two messages to one thread, and takes the same call twice as one", (
 
 it("ends a turn where each harness does", () => {
   const last = {
-    name: "thread_start",
+    name: "start_thread",
     args: { title: ANDROID, note: "Do Android only.", last: true },
   };
 
@@ -229,11 +229,14 @@ it("ends a turn where each harness does", () => {
   const caller = { kind: "orchestrator" as const, words: "Build both." };
 
   expect(turnOf(caller, "any").take(step).ended).toBe(true);
-  expect(turnOf(caller, "every").take(step).ended).toBe(false);
-  expect(turnOf(caller, "every").take({ ...step, calls: [last] }).ended).toBe(true);
+  expect(turnOf(caller, "every").take(step).ended).toBe(true);
+  // The threads' rows show what it did, so it needs no words.
+  expect(turnOf(caller, "any").take({ ...step, text: "" }).ended).toBe(true);
 
-  // The owner was told nothing, or the call failed.
-  expect(turnOf(caller, "any").take({ ...step, text: "" }).ended).toBe(false);
+  const failed = { name: "start_thread", args: {} };
+
+  expect(turnOf(caller, "any").take({ ...step, calls: [failed, last] }).ended).toBe(true);
+  expect(turnOf(caller, "every").take({ ...step, calls: [failed, last] }).ended).toBe(false);
 
   expect(
     turnOf(caller, "any").take({ ...step, calls: [{ ...last, args: { last: true } }] }).ended,
@@ -248,14 +251,14 @@ it("reads the steps of the CLI, which prints each block of a message on its own 
         printed("m1", { type: "text", text: "I start it." }),
         printed("m1", {
           type: "tool_use",
-          name: "mcp__project__thread_start",
+          name: "mcp__project__start_thread",
           input: { title: IOS },
         }),
         printed("m2", { type: "text", text: "Done." }),
       ].join("\n"),
     ),
   ).toEqual([
-    { text: "I start it.", calls: [{ name: "thread_start", args: { title: IOS } }] },
+    { text: "I start it.", calls: [{ name: "start_thread", args: { title: IOS } }] },
     { text: "Done.", calls: [] },
   ]);
 });

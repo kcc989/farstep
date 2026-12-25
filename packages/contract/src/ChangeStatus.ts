@@ -3,6 +3,21 @@ import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
 import type { InboxChange } from "./Inbox.ts";
 import { changesOf, type ThreadSummary } from "./Thread.ts";
 
+/** The reviews of a thread's open changes. */
+const reviewsOf = (thread: ThreadSummary, reviews: ReadonlyArray<Review>) => {
+  const open = changesOf(thread).filter((change) => change.state === "open");
+
+  return reviews.filter(
+    (review) =>
+      review.threadId === thread.id &&
+      open.some((change) => change.repository === review.repository),
+  );
+};
+
+/** A review of an open change runs: a merge is best left until it ends. */
+export const isInReview = (thread: ThreadSummary, reviews: ReadonlyArray<Review>, now: number) =>
+  reviewsOf(thread, reviews).some((review) => isRunning(review, now));
+
 /**
  * What the Threads panel and the inbox say after a thread's open change. The Mac app has the same rules
  * (`status_of` in native/mac/src/changes.rs). "Ready to merge" is a promise: it needs checks that
@@ -31,18 +46,15 @@ export const changeStatus = (
 
   if (thread.state !== "ReadyForReview") return null;
 
-  const own = reviews.filter(
-    (review) =>
-      review.threadId === thread.id &&
-      open.some((change) => change.repository === review.repository),
+  const problems = reviewsOf(thread, reviews).reduce(
+    (total, review) => total + openProblems(review),
+    0,
   );
-
-  const problems = own.reduce((total, review) => total + openProblems(review), 0);
 
   if (problems > 0)
     return { text: `${problems} open problem${problems === 1 ? "" : "s"}`, tone: "danger" };
 
-  if (own.some((review) => isRunning(review, now))) return { text: "In review", tone: null };
+  if (isInReview(thread, reviews, now)) return { text: "In review", tone: null };
 
   return {
     text: states.every((state) => state === "success") ? "Ready to merge" : "Ready for review",

@@ -76,9 +76,18 @@ const RARE_FOR_WORKER: Lists = new Map([
   ["cards", new Set(["map", "scores", "standings", "weather"])],
 ]);
 
-/** The project chat hands out work and answers questions. */
+/** Of the project's tools, the project chat starts with these alone. */
+const FIRST_FOR_PROJECT_CHAT: ReadonlySet<string> = new Set([
+  "start_thread",
+  "message_thread",
+  "stop_thread",
+  "remember",
+  "search_history",
+]);
+
 const RARE_FOR_PROJECT_CHAT: Lists = new Map([
-  ["project", new Set(["ci_log", "ci_wait", "preview_read", "wake_me"])],
+  // It has `remember`.
+  ["memory", new Set(["memory_append", "memory_create", "memory_str_replace"])],
 ]);
 
 const EXTRA: ReadonlyMap<Kind, Lists> = new Map([
@@ -93,6 +102,7 @@ const listsFor = (kind: Kind): ReadonlyArray<Lists> => {
 };
 
 export const isRare = (server: string, tool: string, kind: Kind) =>
+  (kind === "orchestrator" && server === "project" && !FIRST_FOR_PROJECT_CHAT.has(tool)) ||
   listsFor(kind).some((lists) => lists.get(server)?.has(tool) === true);
 
 /** Whether a server has such tools: Claude Code must then not load all of it at the start. */

@@ -70,8 +70,8 @@ second turn starts from the text of the first, not from a kept session.
 ## Where a turn ends
 
 The eval uses the server's rule (`lib/EndTurn.ts`) and drops what comes after the end of the turn.
-The harnesses differ when one step has several calls: Claude Code ends the turn when one of them
-asks for it, and Pi only when each of them does. The `claude` backend counts as the first and
+The harnesses differ when one step has several calls and one of them fails: Claude Code still ends the
+turn when another one asks for it, and Pi goes on. The `claude` backend counts as the first and
 `openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
 come after the ending one in the same step.
 

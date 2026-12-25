@@ -63,6 +63,8 @@ const JOIN_WAIT_MS = 3000;
 const HELD_WAIT_MS = 15000;
 const TELL_AGAIN_MS = 60000;
 const BACKGROUND = `${DIR}/background`;
+// Between the turns of a project chat (PART in lib/Recent.ts).
+const PART = "\u001e";
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -250,7 +252,12 @@ const serve = (first, command) => {
   child.stdin.on("error", () => {});
 
   const say = (text, uuid) => {
-    const message = { role: "user", content: [{ type: "text", text }] };
+    const parts = text.split(PART).filter((part) => part.trim() !== "");
+    const content = (parts.length > 0 ? parts : [text]).map((part) => ({ type: "text", text: part }));
+    // The CLI marks only the end of the request. The API wants one TTL order, so ours is the CLI's.
+    if (content.length > 1 && process.env.CLAUDE_CODE_PROMPT_CACHE_TTL === "1h")
+      content.at(-2).cache_control = { type: "ephemeral", ttl: "1h" };
+    const message = { role: "user", content };
     child.stdin.write(`${JSON.stringify({ type: "user", uuid, message })}\n`);
   };
 

@@ -33,7 +33,7 @@ These commands work in every chat:
 | `/context`                | Opens the project's context panel                                                                                                     |
 | `/land`                   | Merges the thread's pull request or change (threads only)                                                                             |
 | `/goal [outcome]`         | Works until the outcome is met. In a project chat, it asks for a [goal](/use/goals/) of the project. Elsewhere it needs a Claude plan |
-| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity)                                                              |
+| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity, and not needed in a project chat)                            |
 
 Your own [skills and commands](/agents/skills/) are in the same list.
 
@@ -82,3 +82,5 @@ You can also export the conversation as Markdown (with or without tool calls) or
 ## How much context is left
 
 The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation.
+
+A thread of a project does not need this. When its context is nearly full, the agent reports what is done and what is left, and a new session goes on from the thread's goal and that report. (Not on Antigravity.)

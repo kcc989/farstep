@@ -204,6 +204,8 @@ const Item = Schema.Struct({
   /** Times the thread was asked to repair it. */
   rounds: Schema.Number,
   asIs: Schema.optionalKey(Schema.Boolean),
+  /** A person said yes for when its reviews pass, so it waits for them too. */
+  afterReviews: Schema.optionalKey(Schema.Boolean),
 });
 
 type Item = typeof Item.Type;
@@ -263,6 +265,8 @@ const TAKEN_OUT = "You took it out of the merge queue.";
 
 const CALLED_OFF = "Your agent took it out of the merge queue, because you asked to wait.";
 
+const AFTER_REVIEWS = "Merges when its review passes";
+
 const LOOK_MS = 60_000;
 
 /** The thread itself gives up after two hours: a ticket this old was lost. */
@@ -289,6 +293,7 @@ const publicOf = ({
   startedAt: _startedAt,
   rounds: _rounds,
   asIs: _asIs,
+  afterReviews: _afterReviews,
   ...item
 }: Item): QueuedMerge => item;
 
@@ -457,11 +462,14 @@ export const make = (deps: Deps) => {
     thread: ThreadSummary,
     change: OpenChange,
     allowed: MergeAllowed,
-    { asIs = false, renews = false } = {},
+    { asIs = false, renews = false, afterReviews = false } = {},
   ) =>
     Effect.gen(function* () {
       const id = idOf(thread.id, change.repository);
       const before = yield* itemAt(id);
+
+      // "Merge now" ends the wait for the reviews, so its words go too.
+      const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
 
       const item: Item = {
         id,
@@ -469,13 +477,14 @@ export const make = (deps: Deps) => {
         title: thread.title,
         repository: change.repository,
         state: before?.state ?? "waiting",
-        note: before?.note ?? "Waits for its place",
+        note: note ?? (afterReviews ? AFTER_REVIEWS : "Waits for its place"),
         allowed,
         at: before?.at ?? deps.now(),
         ticket: before?.ticket ?? null,
         startedAt: before?.startedAt ?? 0,
         rounds: before?.rounds ?? 0,
         asIs,
+        afterReviews,
       };
 
       yield* kv.remove(heldKey(id));
@@ -617,8 +626,14 @@ export const make = (deps: Deps) => {
 
       const said = yield* deps.reviews(item.threadId, item.repository);
 
-      if (item.asIs !== true && byItself(item.allowed)) {
-        if (said.running) return yield* note("Waits for its review");
+      const waitsForReviews = byItself(item.allowed) || item.afterReviews === true;
+
+      if (item.asIs !== true && waitsForReviews) {
+        if (said.running) {
+          if (byItself(item.allowed)) return yield* note("Waits for its review");
+
+          return yield* said.finding === null ? note(AFTER_REVIEWS) : forFinding(item);
+        }
 
         if (said.problem !== null) {
           yield* hold(item, change.head, said.problem, { forReview: true });
@@ -828,6 +843,7 @@ export const make = (deps: Deps) => {
         queue: (yield* items).map(publicOf),
         held: yield* held,
         records: (yield* records).slice(0, RECORDS_KEPT),
+        canWait: true,
       };
 
       return merges;
@@ -935,8 +951,16 @@ export const make = (deps: Deps) => {
         return Rule.pathProblem(rule, files) !== null;
       }),
 
-    /** Put a thread's open changes in the queue. A string is why not. */
-    queue: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
+    /**
+     * Put a thread's open changes in the queue. With `afterReviews` they also wait for the reviews
+     * that run. A string is why not.
+     */
+    queue: (
+      threadId: ThreadId,
+      repository: string | null,
+      allowed: MergeAllowed,
+      afterReviews = false,
+    ) =>
       Effect.gen(function* () {
         const thread = yield* deps.thread(threadId);
 
@@ -951,7 +975,11 @@ export const make = (deps: Deps) => {
 
         yield* Effect.forEach(
           changes,
-          (change) => add(thread, change, allowed, { renews: MergeAllowed.guards.Person(allowed) }),
+          (change) =>
+            add(thread, change, allowed, {
+              renews: MergeAllowed.guards.Person(allowed),
+              afterReviews,
+            }),
           { discard: true },
         );
         yield* deps.later(0);
@@ -990,6 +1018,20 @@ export const make = (deps: Deps) => {
 
         // While it merges, newer work of the base moves its commit.
         return item.state === "merging" || (yield* newQuestion(threadId, change)) === null;
+      }),
+
+    /**
+     * When a person said yes to this change for when its reviews pass. Null: it does not wait for
+     * them. Later words can still ask for the merge at once.
+     */
+    afterReviewsSince: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const id = idOf(threadId, repository);
+        const item = yield* itemAt(id);
+
+        if (item?.afterReviews !== true || item.state === "merging") return null;
+
+        return (yield* yesAt(id))?.at ?? item.at;
       }),
 
     /**
@@ -1320,6 +1362,8 @@ export const make = (deps: Deps) => {
         const waiting = (yield* held).filter(
           (item) => item.threadId === threadId && item.forReview,
         );
+
+        if ((yield* items).some((item) => item.threadId === threadId)) yield* deps.later(0);
 
         const thread = yield* deps.thread(threadId);
 

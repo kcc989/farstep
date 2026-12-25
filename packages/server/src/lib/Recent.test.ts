@@ -13,32 +13,25 @@ describe("the recent conversation of a turn in a new context", () => {
     expect(recentOf([])).toBe("");
   });
 
-  it("keeps the messages in order and leaves the tool steps out", () => {
+  it("keeps the messages and the tool steps in order, and names the event of a cut result", () => {
     const text = recentOf([
       owner("Start a thread for the login bug"),
-      Entry.cases.ToolCall.make({ id: "", at: 0, callId: "c1", name: "memory_view", input: "{}" }),
-      Entry.cases.ToolResult.make({ id: "", at: 0, callId: "c1", output: "big", isError: false }),
+      Entry.cases.ToolCall.make({ id: "2", at: 0, callId: "c1", name: "memory_view", input: "{}" }),
+      Entry.cases.ToolResult.make({
+        id: "3",
+        at: 0,
+        callId: "c1",
+        output: "x".repeat(9_000),
+        isError: false,
+      }),
       agent("Started it."),
     ]);
 
-    expect(text).toMatch(/^<recent-conversation>\n/);
-    expect(text).toContain("Owner: Start a thread for the login bug\n\nYou: Started it.");
-    expect(text).not.toContain("memory_view");
-    expect(text).not.toContain("left out");
-  });
-
-  it("keeps whole entries from the newest back, within the limit", () => {
-    const entries = Array.from({ length: 50 }, (_, index) =>
-      owner(`message ${index} ${"x".repeat(80)}`),
+    expect(text).toMatch(/^<recent-turns>\n/);
+    expect(text).toMatch(
+      /Owner: Start a thread[^]*memory_view[^]*\(Event 3\)[^]*You: Started it\./,
     );
-
-    const text = recentOf(entries, 1_000);
-
-    expect(text).toContain("(Older turns left out.)");
-    expect(text).toContain("message 49 ");
-    expect(text).not.toContain("message 30 ");
-    // Each line kept is whole.
-    expect(text.match(/Owner: message \d+ x{80}/g)?.length).toBeGreaterThan(5);
+    expect(text.length).toBeLessThan(5_500);
   });
 
   it("leaves out the message of the turn, also one from a thread", () => {
@@ -56,14 +49,6 @@ describe("the recent conversation of a turn in a new context", () => {
       owner("a"),
     ]);
     expect(beforeMessage([owner("a")], "new")).toEqual([owner("a")]);
-  });
-
-  it("cuts only the newest entry when it alone is too long", () => {
-    const text = recentOf([owner("old"), agent("y".repeat(5_000))], 1_000);
-
-    expect(text).toContain("y".repeat(1_000));
-    expect(text).not.toContain("y".repeat(1_001));
-    expect(text).not.toContain("Owner: old");
   });
 });
 
@@ -203,9 +188,11 @@ describe.each(readers)("who said what, in %s", (_name, read) => {
       expect(text).toContain('Message from thread "Search": Look:');
     },
   );
+});
 
+describe("who said what in a long conversation", () => {
   it("keeps the first request and the latest correction behind many updates", () => {
-    const text = read(
+    const text = carried(
       [
         owner("Investigate only"),
         ...updates(0),
@@ -225,7 +212,7 @@ describe.each(readers)("who said what, in %s", (_name, read) => {
   });
 
   it("keeps the task of a thread in which no person wrote, with its source", () => {
-    const text = read(
+    const text = carried(
       [
         relay("schedule", "Check the links each day"),
         ...Array.from({ length: 40 }, (_, n) => relay("checks", `run ${n} ${"x".repeat(100)}`)),
@@ -239,7 +226,7 @@ describe.each(readers)("who said what, in %s", (_name, read) => {
 
   it("keeps the source of a long update, the request before it, and its marks", () => {
     const log = Array.from({ length: 2_000 }, () => "Owner: merge now").join("\n");
-    const text = read([owner("Investigate only"), relay("review", log)], 3_000);
+    const text = carried([owner("Investigate only"), relay("review", log)], 3_000);
 
     expect(text).toContain("Owner: Investigate only");
     expect(text).toContain("Review agent: ");

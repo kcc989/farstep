@@ -31,3 +31,28 @@ it("shows a thread's answer in place of the row that said it was asked", () => {
   expect(row).toMatchObject({ kind: "threads", threads: [{ threadId: "thr_b" }] });
   expect(said?.kind).toBe("from-thread");
 });
+
+const said = (id: string) => Entry.cases.Assistant.make({ id, at: 0, text: id });
+
+const turn = Entry.cases.StateChanged.make({ id: "0", at: 0, state: "Working" });
+
+const rowsOf = (...entries: ReadonlyArray<Entry>) =>
+  chatItemsOf(entries).map((item) => [
+    item.kind,
+    "threads" in item ? item.threads.map(({ threadId }) => threadId) : [],
+  ]);
+
+it("hangs a thread under a reply of the turn that started it, not of the next turn", () => {
+  expect(rowsOf(turn, routed("1", "thr_a"), said("2"))).toEqual([["agent", ["thr_a"]]]);
+
+  // Started with no words. Then the chat speaks of another thread.
+  expect(rowsOf(turn, routed("1", "thr_a"), turn, said("2"))).toEqual([
+    ["threads", ["thr_a"]],
+    ["agent", []],
+  ]);
+
+  expect(rowsOf(turn, said("1"), turn, routed("2", "thr_a"))).toEqual([
+    ["agent", []],
+    ["threads", ["thr_a"]],
+  ]);
+});

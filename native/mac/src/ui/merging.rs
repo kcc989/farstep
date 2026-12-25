@@ -1,14 +1,18 @@
 //! Merging (`Merging.ts`): the rule in Project settings, and the buttons on a change. The grant and
 //! the queue show in the Threads panel (`threads.rs`).
 
-use rune::{El, col, row};
+use rune::{El, Tx, col, el, row};
 
 use super::flat;
-use super::parts::{button, elevate, label};
+use super::parts::{button, elevate, icon, label};
 use crate::app::State;
-use crate::generated::contract::{MergeAllowed, MergeGrant, MergeMethod, Merges, ThreadState, ThreadSummary};
+use crate::generated::contract::{
+    MergeAllowed, MergeGrant, MergeMethod, Merges, QueuedMergeState, ThreadState, ThreadSummary,
+};
+use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
+use crate::select::Options;
 use crate::theme::sans;
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
@@ -116,9 +120,54 @@ fn can_merge(merges: &Merges, thread: &ThreadSummary) -> bool {
     rests && crate::changes::has_open(thread)
 }
 
+const OUT: &str = "Take out of the queue";
+
 fn merge_label(thread: &ThreadSummary) -> &'static str {
     let open = crate::changes::of(thread).iter().filter(|change| crate::changes::is_open(change)).count();
     if open > 1 { "Merge all" } else { "Merge" }
+}
+
+/// `.merge-split`: while a review runs, a quiet button and beside it a small menu with "Merge now",
+/// which does not wait for the review (`MergeNow`). `radius`: of the outer corners.
+fn split(
+    s: &State,
+    p: &Palette,
+    text: &str,
+    now: String,
+    (key, radius): (String, f32),
+    act: impl Fn(&mut State) + 'static,
+    at_once: impl Fn(&mut State) + Clone + 'static,
+) -> El {
+    let part = || row().h(36.0).center().hover_fill(p.sunken.c());
+    let main = part()
+        .grow(1.0)
+        .pl(14.0)
+        .pr(10.0)
+        .corners([radius, 0.0, 0.0, radius])
+        .child(label(text, sans(13.0, 16.0, 500.0), p.ink.c()))
+        .key(key.clone())
+        .on_press(act);
+    let anchor = format!("{key}-more");
+    let more = part()
+        .w(33.0)
+        .corners([0.0, radius, radius, 0.0])
+        .child(icon(&icons::CHEVRON_DOWN_W2, 14.0, p.ink2.c()))
+        .key(anchor.clone())
+        .label("More ways to merge")
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            let at_once = at_once.clone();
+            let menu = Options::new([("now", now.clone())], "");
+            crate::select::open(s, tx, anchor.clone(), menu, move |s: &mut State, _| at_once(s));
+        });
+    let line = el().w(1.0).h(36.0).fill(p.line.c());
+    let both = row().h(36.0).items_center().radius(radius).fill(p.raised.c());
+    waits(s, elevate(both.child(main).child(line).child(more), p.control))
+}
+
+/// A review of one of the thread's open changes runs, and the deployment can wait for it.
+fn in_review(s: &State, thread: &ThreadSummary) -> bool {
+    let can_wait = s.data.merges.as_ref().is_some_and(|merges| merges.can_wait == Some(true));
+    can_wait && crate::changes::in_review(thread, &s.data.reviews, s.now)
 }
 
 /// "Merge" at the foot of the review pane, for a change that can go in the queue.
@@ -127,34 +176,57 @@ pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El
     if !can_merge(merges, thread) || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
         return None;
     }
-    let id = thread.id.clone();
     let right = s.right;
-    Some(waits(s, button(p, merge_label(thread), true, 36.0)).key(s.at("review-merge")).on_press(
+    // The chat and the change's card say how the merge goes, so the pane gives the room back.
+    let press = |run: fn(&mut State, String)| {
+        let id = thread.id.clone();
         move |s: &mut State| {
-            // The chat and the change's card say how the merge goes, so the pane gives the room back.
             crate::beside::on_side(s, right, crate::review::close);
-            merging::merge(s, id.clone());
-        },
-    ))
+            run(s, id.clone());
+        }
+    };
+    let (text, key) = (merge_label(thread), s.at("review-merge"));
+    if in_review(s, thread) {
+        let (wait, now) = (format!("{text} when verified"), format!("{text} now"));
+        let look = (key, tokens::RADIUS_BUTTON);
+        return Some(split(s, p, &wait, now, look, press(merging::merge_when_verified), press(merging::merge)));
+    }
+    Some(waits(s, button(p, text, true, 36.0)).key(key).on_press(press(merging::merge)))
 }
 
 /// "Merge" on the change of a thread at rest, or how its merge goes and the way out of the queue
-/// (`MergeButton`).
-fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> Option<(Option<String>, El)> {
+/// (`MergeButton`). `radius`: of its corners.
+fn merge_parts(
+    s: &State,
+    p: &Palette,
+    thread: &ThreadSummary,
+    key: String,
+    radius: f32,
+) -> Option<(Option<String>, El)> {
     let merges = s.data.merges.as_ref()?;
     let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
     if waiting.is_none() && !can_merge(merges, thread) {
         return None;
     }
-    let (id, on) = (thread.id.clone(), waiting.is_none());
-    let text = if on { merge_label(thread) } else { "Take out of the queue" };
-    let act = waits(s, button(p, text, on, 36.0)).key(key).on_press(move |s: &mut State| {
-        if on {
-            merging::merge(s, id.clone());
-        } else {
-            merging::queue(s, id.clone(), false);
-        }
-    });
+    let press = |run: fn(&mut State, String)| {
+        let id = thread.id.clone();
+        move |s: &mut State| run(s, id.clone())
+    };
+    let take_out: fn(&mut State, String) = |s, id| merging::queue(s, id, false);
+    let name = merge_label(thread);
+    // A change that merges already waits for no review.
+    let can_wait = waiting.is_none_or(|entry| entry.state == QueuedMergeState::Waiting);
+    let act = if can_wait && in_review(s, thread) {
+        let (text, run) = match waiting {
+            None => (format!("{name} when verified"), merging::merge_when_verified as fn(&mut State, String)),
+            Some(_) => (OUT.to_owned(), take_out),
+        };
+        split(s, p, &text, format!("{name} now"), (key, radius), press(run), press(merging::merge))
+    } else {
+        let (text, run) =
+            if waiting.is_none() { (name, merging::merge as fn(&mut State, String)) } else { (OUT, take_out) };
+        waits(s, button(p, text, waiting.is_none(), 36.0)).radius(radius).key(key).on_press(press(run))
+    };
     Some((waiting.map(|entry| entry.note.clone()), act))
 }
 
@@ -169,7 +241,7 @@ pub enum Actions<'a> {
 /// `.pr-card-actions`: Merge and "Review changes". On the card of one change of several there is only
 /// the second, for its `repository`; the card below them all has only the merge.
 pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary, on: Actions) -> Option<El> {
-    let merge = || merge_parts(s, p, thread, s.at("merge-change"));
+    let merge = || merge_parts(s, p, thread, s.at("merge-change"), tokens::RADIUS_BUTTON);
     let (note, act) = if matches!(on, Actions::Review(_)) { None } else { merge() }.unzip();
     let openers = match on {
         Actions::Both => super::review::opener_of_all(s, p, thread).into_iter().collect(),
@@ -192,7 +264,7 @@ pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary, on: Actions)
 
 /// `.merge-chip`: Merge over the message box, for a thread beside a chat.
 pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let (note, act) = merge_parts(s, p, thread, s.at("merge-chip"))?;
+    let (note, act) = merge_parts(s, p, thread, s.at("merge-chip"), tokens::RADIUS_PILL)?;
     let says = |text: &str, ink: rune::Color| {
         let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), ink).shrink().min_w(0.0).truncate();
         let pill = row().h(36.0).px(14.0).min_w(0.0).shrink().items_center().radius(tokens::RADIUS_PILL);
@@ -205,7 +277,7 @@ pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> 
             .gap(8.0)
             .items_center()
             .children(note.map(|note| says(&note, p.ink2.c())))
-            .child(elevate(act.radius(tokens::RADIUS_PILL), p.lift))
+            .child(elevate(act, p.lift))
             .children(s.merging.notice.as_ref().map(|text| says(text, p.danger.c()))),
     )
 }

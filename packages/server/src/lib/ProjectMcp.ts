@@ -11,6 +11,7 @@ import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import * as McpServer from "./McpServer.ts";
+import * as Memory from "./Memory.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
 import * as RareTools from "./RareTools.ts";
@@ -39,11 +40,18 @@ const NOTE = {
     "Most often omitted: the thread gets the owner's message itself. Give it only for a fact that the thread needs and the message does not say: which of several asks is its part, or a decision from this chat. One short sentence. No plan, no steps, no summary of the message. When a thread's message is what you answer, it is the whole message instead, as long as needed.",
 };
 
+/** After a call of the project chat that worked: it repeats what it reads there to its owner. */
+export const ROW_SHOWS_START =
+  "The owner sees it in this chat already, so do not write that it started or runs.";
+
+export const ROW_SHOWS_MESSAGE =
+  "The owner sees it in this chat already, so do not write that you sent it.";
+
 /** Read by `endsTurn` (lib/EndTurn.ts) and by workspace/bin/end-turn. */
 const LAST = {
   type: "boolean",
   description:
-    "True when this call is all that is left of your turn: you have told the owner what you start or send, in this same step and ahead of the call. With `question`, you tell the owner nothing. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do or say.",
+    "True when this call is all that is left of your turn, also when you wrote no text: the chat shows the thread by itself. When the call succeeds, Farstep then ends your turn. When it fails, you go on. Omit it when you still have something to do, or something to say that the thread's row does not show.",
 };
 
 /**
@@ -52,7 +60,7 @@ const LAST = {
  */
 const FOR_PROJECT_CHAT = new Map([
   [
-    "thread_start",
+    "start_thread",
     {
       description:
         "Start a new worker thread, with its own workspace, branch and pull request. Farstep gives it the owner's message that you answer, word for word, with its files. The result says whether the thread started.",
@@ -79,7 +87,7 @@ const FOR_PROJECT_CHAT = new Map([
     },
   ],
   [
-    "thread_message",
+    "message_thread",
     {
       description:
         "Pass the owner's message that you answer on to a worker thread that exists, word for word, with its files. It arrives as that thread's next task. When a thread's message is what you answer, only your note is sent, so write the whole answer there. The result says whether it was sent.",
@@ -104,6 +112,17 @@ const FOR_PROJECT_CHAT = new Map([
 
 const UPDATE_TOOL = "thread_update";
 
+const REMEMBER_TOOL = "remember";
+const HISTORY_TOOL = "search_history";
+
+const STOP_TOOL = "stop_thread";
+
+/** A conversation that began before an update still knows these. */
+const OLD_NAMES = new Map([
+  ["thread_start", "start_thread"],
+  ["thread_message", "message_thread"],
+]);
+
 /** How a worker answers a question that the project chat passed to it. Its turn goes on. */
 const ANSWER_TOOL = {
   name: "chat_answer",
@@ -127,18 +146,86 @@ const ANSWER_TOOL = {
 /** Tools that only the project chat has: it keeps the project's threads in order. */
 const CHAT_ONLY_TOOLS = [
   {
+    name: REMEMBER_TOOL,
+    description:
+      "Save one decision, rule or lasting fact to memory, at once. Every later turn of this chat and every thread can use it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          description:
+            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today".',
+        },
+        replaces: {
+          type: "string",
+          description:
+            "The exact line in that file that is no longer true. The new text takes its place.",
+        },
+        file: {
+          type: "string",
+          description:
+            "Omit it for what the owner decided or wants: it goes with their rules in MEMORY.md, which every agent reads. For another fact, a file on the subject, such as deploys.md.",
+        },
+        scope: {
+          type: "string",
+          enum: Memory.MemoryScope.literals,
+          description:
+            "project (the default), or general for how the owner likes all work done, in every project.",
+        },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: HISTORY_TOOL,
+    description:
+      "Search everything that happened in this chat, from its first message: messages, replies, tool calls with their full results, and reports. Use it for what is not in the recent turns or in memory. Give a query for a list of events, or an event for the whole text of one.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "Words that the event holds, such as a name or a term. Try other words when it finds nothing.",
+        },
+        event: {
+          type: "integer",
+          description: "An event's number, from a search or the recent turns.",
+        },
+        page: { type: "integer", description: "The page of a long event. The first is 1." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: STOP_TOOL,
+    description:
+      "End the running turn of a worker thread. The thread stays open, and a message that waits there runs next. The result says what changed.",
+    inputSchema: {
+      type: "object",
+      properties: { threadId: { type: "string", description: "A worker thread's id." } },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
     name: UPDATE_TOOL,
     description:
-      "Stop, resolve, reopen or rename a worker thread. The result says what changed. To give a thread work, use thread_message.",
+      "Resolve, reopen or rename a worker thread. The result says what changed. To give a thread work, use message_thread.",
     inputSchema: {
       type: "object",
       properties: {
         threadId: { type: "string", description: "A worker thread's id." },
         action: {
           type: "string",
-          enum: ["stop", "resolve", "reopen"],
+          enum: ["resolve", "reopen"],
           description:
-            "stop: end the running turn; the thread stays open, and a message that waits there runs next. resolve: the thread is finished; it also ends a running turn. reopen: a resolved thread is open again, with no new work.",
+            "resolve: the thread is finished; it also ends a running turn. reopen: a resolved thread is open again, with no new work.",
         },
         title: { type: "string", description: "A new title. Sentence case, 3 to 6 words." },
       },
@@ -186,7 +273,24 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
   readonly criteria?: ReadonlyArray<string> | undefined;
 };
 
+export const Remembered = Schema.Struct({
+  text: Schema.String,
+  replaces: Schema.optional(Schema.String),
+  file: Schema.optional(Schema.String),
+  scope: Schema.optional(Memory.MemoryScope),
+});
+
+export type Remembered = typeof Remembered.Type;
+
 export interface Deps {
+  readonly remember: (
+    asked: Remembered,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
+  readonly history: (
+    query: string,
+    event: number | null,
+    page: number,
+  ) => Effect.Effect<string, never, RuntimeContext>;
   readonly change: ChangeTools.Deps;
   readonly preview: PreviewTools.Deps;
   readonly owner: OwnerTools.Deps;
@@ -341,7 +445,7 @@ const WORK_TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
-    name: "thread_start",
+    name: "start_thread",
     description:
       "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started. Starts are limited per hour.",
     inputSchema: {
@@ -361,7 +465,7 @@ const WORK_TOOLS = [
     annotations: { readOnlyHint: false },
   },
   {
-    name: "thread_message",
+    name: "message_thread",
     description:
       'Send a message to another thread of this project; it arrives as that thread\'s next task. "project" names the project chat. The result says whether it was sent.',
     inputSchema: {
@@ -435,7 +539,7 @@ const WORK_TOOLS = [
   {
     name: "issue_start",
     description:
-      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also call thread_start for it.",
+      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also call start_thread for it.",
     inputSchema: {
       type: "object",
       properties: { number, repository },
@@ -487,6 +591,8 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   // The project turned its review agents on: a run of them needs no other yes.
   nameOf(ChangeTools.REVIEW_TOOL),
   nameOf(ANSWER_TOOL.name),
+  nameOf(REMEMBER_TOOL),
+  nameOf(HISTORY_TOOL),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
@@ -538,6 +644,7 @@ const Args = Schema.Struct({
   note: Schema.optional(Schema.String),
   question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
+  event: Schema.optional(Schema.Int),
   query: Schema.optional(Schema.String),
   page: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
@@ -625,8 +732,9 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     const started = yield* deps.start(title, task, wanted);
 
-    const next =
-      wanted.wait !== true
+    const next = fromChat
+      ? ROW_SHOWS_START
+      : wanted.wait !== true
         ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
         : started.ok && started.noWait !== undefined
           ? `Its result does not come back to you: ${started.noWait}`
@@ -929,8 +1037,9 @@ const updateIssue = (deps: Deps, wanted: number, args: Args) =>
   });
 
 /** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
-export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =>
+export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) =>
   Effect.gen(function* (): Effect.fn.Return<ChangeTools.Result, never, RuntimeContext> {
+    const call = { ...asked, name: OLD_NAMES.get(asked.name) ?? asked.name };
     const tool = toolsFor(caller).find((item) => item.name === call.name);
 
     if (tool === undefined) return fail(`No tool named ${call.name}.`);
@@ -939,6 +1048,16 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
     const off = yield* deps.refusal(tool === FETCH_TOOL ? FETCH_TOOL.name : nameOf(tool.name));
 
     if (off !== null) return fail(off);
+
+    if (call.name === REMEMBER_TOOL) {
+      const given = Schema.decodeUnknownOption(Remembered)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const saved = yield* deps.remember(given.value);
+
+      return saved.ok ? ok(saved.text) : fail(saved.text);
+    }
 
     if (call.name === FETCH_TOOL.name) {
       const given = Schema.decodeUnknownOption(FetchArgs)(call.arguments ?? {});
@@ -1072,11 +1191,19 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
     if (call.name === "thread_read")
       return yield* readThread(deps, caller, args.threadId ?? "", args.before ?? null);
 
-    if (call.name === "thread_start") return yield* startThread(deps, caller, args);
+    if (call.name === "start_thread") return yield* startThread(deps, caller, args);
+
+    if (call.name === HISTORY_TOOL)
+      return (args.query ?? "").trim() === "" && args.event === undefined
+        ? fail("Give a query or an event.")
+        : ok(yield* deps.history(args.query ?? "", args.event ?? null, args.page ?? 1));
+
+    if (call.name === STOP_TOOL)
+      return yield* updateThread(deps, { threadId: args.threadId, action: "stop" });
 
     if (call.name === UPDATE_TOOL) return yield* updateThread(deps, args);
 
-    if (call.name === "thread_message") {
+    if (call.name === "message_thread") {
       const fromChat = caller.kind === "orchestrator";
       const text = fromChat ? noteOf(args, args.text) : (args.text ?? "").trim();
 
@@ -1089,7 +1216,9 @@ export const callTool = (deps: Deps, caller: Caller, call: McpServer.ToolCall) =
 
       if (refused !== null) return fail(`Not sent: ${refused}`);
 
-      return ok(question ? "Sent. The thread answers in this chat itself." : "Sent.");
+      if (question) return ok("Sent. The thread answers in this chat itself.");
+
+      return ok(fromChat ? `Sent. ${ROW_SHOWS_MESSAGE}` : "Sent.");
     }
 
     if (call.name === ANSWER_TOOL.name) {
