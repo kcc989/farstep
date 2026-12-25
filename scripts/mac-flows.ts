@@ -36,8 +36,13 @@ const FLOWS = {
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
-  // From no Cloudflare account to the first live address.
-  deploys: { scene: "deploys", shows: "farstep.example.workers.dev" },
+  // From no Cloudflare account to the first live address. The app reads a deploy again after 4
+  // seconds, so one that takes less is live at that first look.
+  deploys: {
+    scene: "deploys",
+    shows: "farstep.example.workers.dev",
+    data: { FARSTEP_DEV_DEPLOY: "3000" },
+  },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // The card opens beside the project chat too, and the text goes there with the pointer elsewhere.
