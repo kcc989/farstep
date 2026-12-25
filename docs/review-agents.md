@@ -25,10 +25,9 @@ buttons to check again and to open the reviewer's thread.
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread.
 
-The change's card is in the thread's own panel. In a small window and beside another chat, that
-panel has no place and opens over the chat, from a button in the thread's bar. While the panel is
-not on show, one more chip says how the reviews ended, the worst result first (`worstResult` in the
-contract), also when a review did not finish. It opens the panel.
+The change's card is on the thread's tab Pull requests. One more chip over the message box says how the
+reviews ended, the worst result first (`worstResult` in the contract), also when a review did not
+finish. It opens that tab.
 
 ## What the thread's agent knows and can do
 
@@ -80,6 +79,19 @@ already ends as usual, and so does an agent that reads.
 A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
 base came in, keeps its result and starts no review.
 
+## Which run was about which change
+
+A thread can open a second pull request after the first one was merged or closed. The first one then
+goes to `earlier` of its summary, with how it ended (`replacedBy` in the contract). Threads from before
+this look for theirs on the Git host once, by the name of their branch (`findingEarlier` in `Thread.ts`).
+
+A review is one record for each agent and repository, about the newest run. Before the next run starts,
+that run goes to `runs` in short: the commit, how it ended and the change that it read (`runOf`, `isAbout`).
+The newest 30 stay. The scenarios of one change do not go over to the next change.
+
+The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each
+with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`).
+
 ## The reviewer is a thread
 
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
@@ -87,7 +99,7 @@ what it said before. It is in no list. Its tab opens it, and so does **Open its 
 agent's opened line on the change's card.
 
 Its chat is a tab of the thread that made the change. A thread has one navigation (`threadTabs` in the
-web app, `tabs` in `ui/thread.rs`): Chat, Changes, one tab for each reviewer, and the page or the
+web app, `tabs` in `ui/thread.rs`): Chat, Pull requests, Changes, one tab for each reviewer, and the page or the
 browser while it is open. The bar above it, its menu and the panel beside it are of the thread on
 every tab; a tab changes only what is between them. Beside another chat, all tabs open on the same
 side. The bar is a path, project › thread › reviewer, and each part before the last one leads up to it.

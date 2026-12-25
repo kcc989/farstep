@@ -113,8 +113,8 @@ const FLOWS = {
     shows: "Import a title with a comma",
     size: "1440x1000",
   },
-  // A thread with two changes, on the tab of the second one's reviewer: its card and the tab
-  // Changes open the change that this reviewer read.
+  // A thread with two changes, on the tab of the second one's reviewer: its card on the
+  // tab Pull requests and the tab Changes open the change that this reviewer read.
   "second-card": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
   "second-changes": { scene: "chat", shows: "Review changes to field-notes", size: "1440x1000" },
   reviews: { scene: "finding-open", shows: "Farstep" },
@@ -128,7 +128,11 @@ const FLOWS = {
   // From one reviewer to the next, and to the diff: the bar and its tabs stay.
   "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
   "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
-  // Beside the chat there is no place for the panel: the chip with the result opens it.
+  // The tab with the pull requests: the open one with its runs, and the one that was merged before.
+  "pull-requests": { scene: "thread", shows: "Earlier pull request", size: "1440x1400" },
+  // On a reviewer's page the same tab shows them, and the reviewer's own tab goes back to its chat.
+  "pull-requests-chat": { scene: "verifier", shows: "This thread is read only.", size: "1440x900" },
+  // The chip with the result opens the tab with the change's card.
   "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.

@@ -199,6 +199,9 @@ The lists of projects, chats and threads, and usage, are kept in `cache.json` be
 of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
+The tab Pull requests of a thread has a card for each change, and the earlier ones with their runs
+(`src/ui/pulls.rs`, `parity/flows/pull-requests.json`).
+
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).
 `parity/flows/running-review.json` presses the chip of a review that runs, and

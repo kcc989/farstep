@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Diff from "./Diff.ts";
-import { type Host, HostRefused, type Pull, type PullRow, type Remark } from "./GitHost.ts";
+import {
+  type EndedPull,
+  type Host,
+  HostRefused,
+  type Pull,
+  type PullRow,
+  type Remark,
+} from "./GitHost.ts";
 import { type Check, type CommitCi, sumUp } from "./GitHubCi.ts";
 import type * as GitHubWork from "./GitHubWork.ts";
 
@@ -400,6 +407,23 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
     find: (slug, branch) =>
       rows(slug, `source_branch=${encodeURIComponent(branch)}&per_page=1`).pipe(
         Effect.map(([row]) => row ?? null),
+      ),
+
+    ended: (slug, branch) =>
+      ask(
+        Schema.Array(MergeRequest),
+        "GET",
+        `${root(slug)}/merge_requests?state=all&source_branch=${encodeURIComponent(branch)}&order_by=created_at&sort=asc&per_page=${PAGE}`,
+      ).pipe(
+        Effect.map((found) =>
+          found.flatMap((row): ReadonlyArray<EndedPull> => {
+            const state = stateOf(row);
+
+            return state === "merged" || state === "closed"
+              ? [{ url: row.web_url, state, head: row.sha ?? "", base: row.target_branch }]
+              : [];
+          }),
+        ),
       ),
 
     openPull: (slug, { title, body, branch, base }) =>

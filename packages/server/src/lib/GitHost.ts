@@ -34,6 +34,11 @@ export interface Pull {
   readonly mergeCommit: string | null;
 }
 
+/** A change that was merged or closed. */
+export type EndedPull = Pick<Pull, "base" | "head" | "url"> & {
+  readonly state: "merged" | "closed";
+};
+
 export type PullRow = Pick<Pull, "number" | "title" | "state" | "url">;
 
 /** Something a person or a bot said on a change. */
@@ -65,6 +70,8 @@ export interface Host {
   readonly openPulls: (slug: string) => Answer<ReadonlyArray<PullRow>>;
   /** The open change of a branch of this repository, or null. */
   readonly find: (slug: string, branch: string) => Answer<PullRow | null>;
+  /** The changes of a branch of this repository that ended, oldest first. */
+  readonly ended: (slug: string, branch: string) => Answer<ReadonlyArray<EndedPull>>;
   readonly openPull: (
     slug: string,
     draft: {

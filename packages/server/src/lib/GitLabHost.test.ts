@@ -204,4 +204,17 @@ describe("GitLab", () => {
       { kind: "review", result: "approved", text: "" },
     ]);
   });
+
+  it("finds the merge requests of a branch that ended, not the open one", async () => {
+    const { host } = lab({
+      "GET /merge_requests": [
+        [200, [{ ...request, iid: 3, state: "merged" }, { ...request, state: "closed" }, request]],
+      ],
+    });
+
+    expect(await run(host.ended("group/app", "farstep/search"))).toMatchObject([
+      { state: "merged", head: "abc", base: "main" },
+      { state: "closed" },
+    ]);
+  });
 });

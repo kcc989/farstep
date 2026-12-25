@@ -89,3 +89,31 @@ it("does not merge later a commit that nobody approved", async () => {
   await expect(done).rejects.toThrow("Checks are not done");
   expect(asked).not.toContain("POST /graphql");
 });
+
+it("finds the pull requests of a branch that ended", async () => {
+  const row = (number: number, merged: string | null) => ({
+    html_url: `https://github.com/acme/app/pull/${number}`,
+    merged_at: merged,
+    head: { sha: HEAD },
+    base: { ref: "main" },
+  });
+
+  const host = GitHubHost.make((method, path) =>
+    Effect.succeed(
+      method === "GET" && path.includes("state=closed&head=acme%3Afarstep%2Fsearch&")
+        ? { status: 200, text: JSON.stringify([row(3, "2026-12-24T10:00:00Z"), row(5, null)]) }
+        : { status: 404, text: "{}" },
+    ),
+  );
+
+  const found = await Effect.runPromise(
+    host
+      .ended("acme/app", "farstep/search")
+      .pipe(Effect.provideService(RuntimeContext, testContext)),
+  );
+
+  expect(found).toMatchObject([
+    { url: "https://github.com/acme/app/pull/3", state: "merged", head: HEAD, base: "main" },
+    { url: "https://github.com/acme/app/pull/5", state: "closed" },
+  ]);
+});

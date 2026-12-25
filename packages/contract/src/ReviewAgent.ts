@@ -160,6 +160,23 @@ export const Proof = Schema.Struct({
 
 export type Proof = typeof Proof.Type;
 
+/** One run of a review agent that ended, in short. The reviewer's own thread has all of it. */
+export const ReviewRun = Schema.Struct({
+  /** The change that it read, as `changeKey` names it. Missing on runs from before this was kept. */
+  change: Schema.optionalKey(Schema.String),
+  head: Schema.String,
+  /** How it ended, in the words that the change shows. */
+  label: Schema.String,
+  /** passed: all was good. failed: it found a problem. partial: something is open or did not run. */
+  result: Schema.Literals(["passed", "failed", "partial"]),
+  startedAt: Schema.Number,
+});
+
+export type ReviewRun = typeof ReviewRun.Type;
+
+/** Older runs than these are left out. */
+export const MAX_REVIEW_RUNS = 30;
+
 /** One agent's review of one thread's change: the findings of all its rounds. */
 export const Review = Schema.Struct({
   id: Schema.String,
@@ -185,6 +202,10 @@ export const Review = Schema.Struct({
   rounds: Schema.Number,
   startedAt: Schema.Number,
   endedAt: Schema.NullOr(Schema.Number),
+  /** The change that `head` belongs to, as `changeKey` names it. Missing: not known. */
+  change: Schema.optionalKey(Schema.String),
+  /** The runs before this one, oldest first; missing when there are none. */
+  runs: Schema.optionalKey(Schema.Array(ReviewRun)),
 });
 
 export type Review = typeof Review.Type;
@@ -283,6 +304,50 @@ export const reviewLabel = (review: Review, now: number) => {
 /** The verifier's result is about another commit than the newest one, `head`. */
 export const isOldProof = (review: Pick<Review, "proof" | "proofHead">, head: string | null) =>
   (review.proof ?? []).length > 0 && head !== null && review.proofHead !== head;
+
+/** What stays of a review when its next run starts. Null: it did not run. */
+export const runOf = (review: Review, now: number): ReviewRun | null => {
+  if (review.state === "skipped") return null;
+
+  const good =
+    review.state === "done" &&
+    openFindings(review).length === 0 &&
+    (review.proof ?? []).every((item) => item.result === "passed");
+
+  // The findings and the proof of a run with no result are those of the run before it.
+  const failed = review.state === "done" && openProblems(review) > 0;
+
+  return {
+    ...(review.change === undefined ? undefined : { change: review.change }),
+    head: review.head,
+    label: isRunning(review, now) ? "Stopped for newer work" : reviewLabel(review, now),
+    result: failed ? "failed" : good ? "passed" : "partial",
+    startedAt: review.startedAt,
+  };
+};
+
+/**
+ * Whether a review or a run is about the change that `key` names. Nobody knows which change one
+ * from before this was kept read, so it stays with the `newest`.
+ */
+export const isAbout = (run: { readonly change?: string }, key: string, newest: boolean) =>
+  run.change === undefined ? newest : run.change === key;
+
+/** The runs of a review that ended and are about one change, newest first. */
+export const runsAbout = (
+  review: Review,
+  key: string,
+  newest: boolean,
+  now: number,
+): ReadonlyArray<ReviewRun> => {
+  // On the card of an earlier change, the last run is one of those before.
+  const last = newest || !isAbout(review, key, newest) ? null : runOf(review, now);
+
+  return [
+    ...(review.runs ?? []).filter((run) => isAbout(run, key, newest)),
+    ...(last === null ? [] : [last]),
+  ].toReversed();
+};
 
 /**
  * The result that a person must know of first, for the chip that stands in for the change's card:

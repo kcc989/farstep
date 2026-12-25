@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ThreadId } from "./Ids.ts";
-import { briefOf, type Proof, type Review, reviewLabel, worstResult } from "./ReviewAgent.ts";
+import {
+  briefOf,
+  type Proof,
+  type Review,
+  reviewLabel,
+  type ReviewRun,
+  runOf,
+  runsAbout,
+  worstResult,
+} from "./ReviewAgent.ts";
 
 const review = (agentName: string, over: Partial<Review>): Review => ({
   id: agentName,
@@ -69,6 +78,43 @@ it("says what passed when a scenario could not run", () => {
   expect(says("passed", "blocked", "passed")).toBe("2 passed, 1 not run");
   expect(says("blocked")).toBe("1 not run");
   expect(says("passed", "blocked", "failed")).toBe("1 of 3 failed");
+});
+
+it("says how a run ended, also one that newer work stopped", () => {
+  const failed = review("Verifier", { proof: [proof("failed")] });
+
+  expect(runOf(failed, 2)).toMatchObject({ label: "1 of 1 failed", result: "failed" });
+  // Until it ends, a run shows the proof of the one before it.
+  expect(runOf({ ...failed, state: "running" }, 2)).toMatchObject({
+    label: "Stopped for newer work",
+    result: "partial",
+  });
+  expect(runOf(review("No", { state: "skipped" }), 2)).toBeNull();
+});
+
+const ran = (head: string, change?: string): ReviewRun => ({
+  ...(change === undefined ? undefined : { change }),
+  head,
+  label: "Passed",
+  result: "passed",
+  startedAt: 0,
+});
+
+it("lists the runs of each change apart, newest first", () => {
+  const now = review("Verifier", {
+    change: "#2",
+    runs: [ran("old"), ran("a", "#1"), ran("b", "#2"), ran("c", "#2")],
+  });
+
+  const heads = (key: string, newest: boolean) =>
+    runsAbout(now, key, newest, 2).map(({ head }) => head);
+
+  // The run on show is not one of the earlier ones.
+  expect(heads("#2", true)).toEqual(["c", "b", "old"]);
+  expect(heads("#1", false)).toEqual(["a"]);
+
+  // The next change has no run yet, so the last one is of the change before it.
+  expect(heads("#2", false)).toEqual(["new", "c", "b"]);
 });
 
 it("takes the task of a reviewer apart, so that no tag hides text", () => {

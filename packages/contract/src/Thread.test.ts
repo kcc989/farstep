@@ -3,6 +3,8 @@ import { ProjectId, ThreadId } from "./Ids.ts";
 import { hasOpenChange } from "./Issue.ts";
 import {
   changesOf,
+  earlierOf,
+  replacedBy,
   compactCommand,
   Entry,
   SharedEntry,
@@ -12,6 +14,7 @@ import {
   type ThreadChange,
   type ThreadSummary,
   withChanges,
+  withEarlier,
 } from "./Thread.ts";
 import { transcriptFileName, transcriptMarkdown } from "./Export.ts";
 
@@ -146,5 +149,31 @@ describe("the changes of a thread", () => {
     expect(changesOf(then)).toEqual([closed]);
     expect(hasOpenChange({ ...then, state: "Idle" })).toBe(false);
     expect(withChanges(then, [pull]).changes).toEqual([pull]);
+  });
+
+  it("keep a merged pull request when newer work gets another one", () => {
+    const merged = { ...pull, state: "merged" as const };
+    const next = { ...pull, url: pull.url?.replace("/7", "/9") ?? null, head: "d".repeat(40) };
+    const before = withChanges(thread, [merged]);
+
+    const after = withChanges(withEarlier(before, replacedBy(before, [next])), [next]);
+
+    expect(earlierOf(after)).toEqual([merged]);
+    expect(changesOf(after)).toEqual([next]);
+    // The next save of the same changes adds nothing.
+    expect(replacedBy(after, [next])).toEqual([]);
+    expect(withEarlier(after, [merged])).toBe(after);
+  });
+
+  it("keep a merged stored change, but not one that only got a new commit or opened again", () => {
+    const first = { ...stored, number: 4 };
+    const next = { ...stored, number: 5, head: "e".repeat(40) };
+    const merged = { ...first, state: "merged" as const };
+    const closed = { ...pull, state: "closed" as const };
+
+    expect(replacedBy(withChanges(thread, [merged]), [next])).toEqual([merged]);
+    expect(replacedBy(withChanges(thread, [merged]), [merged])).toEqual([]);
+    expect(replacedBy(withChanges(thread, [first]), [{ ...first, head: "f" }])).toEqual([]);
+    expect(replacedBy(withChanges(thread, [closed]), [pull])).toEqual([]);
   });
 });

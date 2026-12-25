@@ -148,7 +148,10 @@ const SCENES: &[Scene] = &[
     ("memory", |s| open_settings(s, Route::Memory)),
     ("app-general", |s| open_settings(s, Route::General)),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
-    ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
+    ("change", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        s.pulls = true;
+    }),
     // The diff of that change, and what changed since the last message.
     ("review", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
@@ -167,6 +170,7 @@ const SCENES: &[Scene] = &[
     }),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        s.pulls = true;
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
         s.reviews.unfolded = s.data.reviews.iter().map(|review| review.id.clone()).collect();
@@ -174,6 +178,7 @@ const SCENES: &[Scene] = &[
     // A change that failed a scenario, with that scenario open.
     ("proof-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        s.pulls = true;
         s.reviews.expanded = s
             .data
             .reviews

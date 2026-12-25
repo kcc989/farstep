@@ -158,10 +158,24 @@ fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> O
     Some((waiting.map(|entry| entry.note.clone()), act))
 }
 
-/// `.pr-card-actions`: Merge and "Review changes" on the card of a change.
-pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned()).unzip();
-    let openers = super::review::openers(s, p, thread);
+/// What a card lets a person do.
+#[derive(Clone, Copy)]
+pub enum Actions<'a> {
+    Both,
+    Merge,
+    Review(&'a str),
+}
+
+/// `.pr-card-actions`: Merge and "Review changes". On the card of one change of several there is only
+/// the second, for its `repository`; the card below them all has only the merge.
+pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary, on: Actions) -> Option<El> {
+    let merge = || merge_parts(s, p, thread, s.at("merge-change"));
+    let (note, act) = if matches!(on, Actions::Review(_)) { None } else { merge() }.unzip();
+    let openers = match on {
+        Actions::Both => super::review::opener_of_all(s, p, thread).into_iter().collect(),
+        Actions::Merge => Vec::new(),
+        Actions::Review(repository) => vec![super::review::opener_of(s, p, thread, repository)],
+    };
     if act.is_none() && openers.is_empty() {
         return None;
     }

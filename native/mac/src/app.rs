@@ -454,6 +454,8 @@ pub struct State {
     pub panel_full: bool,
     /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
     pub details: Option<bool>,
+    /// The thread's pull requests have the place of the chat, while no review pane or page is open.
+    pub pulls: bool,
     /// The widths of the sidebar, the side panel and a thread beside the page.
     pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
@@ -693,6 +695,7 @@ impl Default for State {
             panel_hidden: false,
             panel_full: false,
             details: None,
+            pulls: false,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
@@ -1025,6 +1028,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.own_answer = None;
         s.tasks_open = false;
         s.details = None;
+        s.pulls = false;
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();

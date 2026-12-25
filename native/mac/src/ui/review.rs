@@ -508,31 +508,36 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .child(foot(s, p, pane))
 }
 
-/// The buttons on a change's card, and in the rail before there is a change: one for each
-/// repository that the thread changed.
-pub fn openers(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Vec<El> {
-    if !review::can_open(thread) {
-        return Vec::new();
-    }
+/// Opens the diff of a thread's change, from its card or its panel. `repository`: which one, when
+/// there are several.
+fn opener(
+    s: &State,
+    p: &Palette,
+    thread: &crate::generated::contract::ThreadSummary,
+    key: String,
+    repository: Option<String>,
+) -> El {
     let home = crate::app::thread_on_show(s).as_ref() == Some(&thread.id);
-    let opener = |text: &str, key: String, repository: Option<String>| {
-        let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
-        button(p, text, false, 36.0).key(key).grow(1.0).help("Read the diff and comment on lines").on_press(
-            move |s: &mut State| {
-                if home {
-                    review::open(s, repository.clone());
-                } else {
-                    // Beside a reviewer's chat: the comments go to the thread that made the change,
-                    // so its chat comes with them.
-                    crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), repository.clone());
-                }
-            },
-        )
-    };
-    let many = review::repositories(thread);
-    if many.is_empty() {
-        return vec![opener("Review changes", "review-open".into(), None)];
-    }
-    let many = many.into_iter();
-    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.clone()))).collect()
+    let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
+    button(p, "Review changes", false, 36.0).key(key).grow(1.0).help("Read the diff and comment on lines").on_press(
+        move |s: &mut State| {
+            if home {
+                review::open(s, repository.clone());
+            } else {
+                // Beside a reviewer's chat: the comments go to the thread that made the change,
+                // so its chat comes with them.
+                crate::beside::step_to_changes(s, right, project_id.clone(), id.clone(), repository.clone());
+            }
+        },
+    )
+}
+
+/// The button of a thread with one change, or with a branch and no change yet.
+pub fn opener_of_all(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Option<El> {
+    review::can_open(thread).then(|| opener(s, p, thread, "review-open".into(), None))
+}
+
+/// The button on the card of one change of several.
+pub fn opener_of(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary, repository: &str) -> El {
+    opener(s, p, thread, format!("review-open-{repository}"), Some(repository.to_owned()))
 }

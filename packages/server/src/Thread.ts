@@ -62,9 +62,12 @@ import {
   autoFixes,
   changeAt,
   changesOf,
+  earlierOf,
   mainChangeOf,
+  replacedBy,
   sameRepo,
   withChanges,
+  withEarlier,
   type ThreadChange,
   type ThreadReminder,
 } from "@farstep/contract/Thread";
@@ -240,6 +243,9 @@ const REPORTED = "reported";
 
 /** The agent was asked for the page that explains its large change. That happens once. */
 const EXPLAIN_ASKED = "explain:asked";
+
+/** The earlier pull requests of the thread were looked for on their host. */
+const EARLIER_FOUND = "earlier:found";
 
 /** The questions from the project chat that the agent answered in the running turn. */
 const ANSWERED = "answered";
@@ -478,6 +484,10 @@ const withSeen = (current: Meta, repository: string, seen: AutoFix.Seen): Meta =
 /** A change that Farstep stores and did not count yet. A pull request has the number of its host. */
 const needsNumber = (change: ThreadChange) =>
   change.url === null && change.state === "open" && change.number === undefined;
+
+/** A pull request that the thread does not have yet. */
+const isNewPull = (summary: ThreadSummary, { url }: ThreadChange) =>
+  ![...changesOf(summary), ...earlierOf(summary)].some((item) => item.url === url);
 
 /** The names that `change` tools know a thread's own changes by (`ChangeTools.refOf`). */
 const refsOf = (summary: ThreadSummary) =>
@@ -1353,7 +1363,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         patch: Partial<ThreadSummary> = {},
       ) =>
         Effect.flatMap(withNumbers(changes), (numbered) =>
-          changeSummary((summary) => withChanges({ ...summary, ...patch }, numbered)),
+          changeSummary((summary) =>
+            withChanges(
+              withEarlier({ ...summary, ...patch }, replacedBy(summary, numbered)),
+              numbered,
+            ),
+          ),
         );
 
       /** Set something of the change to one repository. */
@@ -2994,6 +3009,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* noted(news.text);
           yield* keepPullNews(news.text);
+          // Newer work can replace it in a moment: then the thread keeps it as it ended.
+          yield* editChange(repo.slug, { state: news.state });
 
           return { ...known, state: news.state };
         }).pipe(Effect.catchTag("HostRefused", () => Effect.succeed(known)));
@@ -4729,6 +4746,68 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         }, Effect.ignore),
       );
+
+      /**
+       * Once: the pull requests that ended before the thread kept them (`earlier`). Its host still
+       * knows them by the thread's branch.
+       */
+      const findingEarlier = yield* Alchemy.makeCallback(
+        "earlier",
+        Effect.fn(
+          function* () {
+            const { context, summary } = yield* meta;
+            const { branch } = summary;
+
+            const found = yield* Effect.forEach(
+              branch === null ? [] : changesOf(summary).filter((change) => change.url !== null),
+              (change) =>
+                Effect.gen(function* () {
+                  const repo = context?.repositories.find((item) =>
+                    sameRepo(item.slug, change.repository),
+                  );
+
+                  if (repo === undefined || isStored(repo)) return [];
+
+                  const ended = yield* hostOf("system", repo).ended(repo.slug, branch ?? "");
+
+                  return ended.map((pull): ThreadChange => ({
+                    repository: change.repository,
+                    branch: branch ?? "",
+                    commits: 0,
+                    files: 0,
+                    insertions: 0,
+                    deletions: 0,
+                    ...pull,
+                  }));
+                }),
+            );
+
+            yield* kv.put(Schema.Boolean, EARLIER_FOUND, true);
+
+            if (!found.flat().some((change) => isNewPull(summary, change))) return;
+
+            yield* changeSummary((now) => {
+              const { earlier: _earlier, ...rest } = now;
+
+              return withEarlier(rest, [
+                ...found.flat().filter((change) => isNewPull(now, change)),
+                ...earlierOf(now),
+              ]);
+            }, true);
+          },
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: earlier pull requests not found", cause),
+          ),
+        ),
+      );
+
+      const kickEarlier = Effect.gen(function* () {
+        if ((yield* meta).summary.kind !== "worker") return;
+
+        if (Option.isSome(yield* kv.get(Schema.Boolean, EARLIER_FOUND))) return;
+
+        yield* findingEarlier.schedule("look", { after: 0, payload: null });
+      }).pipe(Effect.ignore);
 
       const kickCopy = copying.schedule("make", { after: 0, payload: null }).pipe(Effect.ignore);
 
@@ -6764,6 +6843,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     ];
 
               yield* numberOld;
+              yield* kickEarlier;
 
               const current = yield* meta;
 

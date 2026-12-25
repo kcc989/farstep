@@ -42,6 +42,7 @@ mod preview;
 mod principles;
 mod projects;
 pub mod prose;
+mod pulls;
 mod reactions;
 mod repos;
 mod review;
