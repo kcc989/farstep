@@ -55,12 +55,12 @@ The list starts with the newest models that your sign-ins offer, such as the new
 
 ## Choose a model
 
-| For                 | Set it in                                           |
-| ------------------- | --------------------------------------------------- |
-| A new chat          | The picker below the message box                    |
-| A project's threads | **Project settings > General > Thread model**       |
-| A project's chat    | **Project settings > General > Orchestrator model** |
-| One thread          | The picker below its message box                    |
+| For                 | Set it in                                              |
+| ------------------- | ------------------------------------------------------ |
+| A new chat          | The picker below the message box                       |
+| A project's threads | **Project settings > General > Models > Threads**      |
+| A project's chat    | **Project settings > General > Models > Project chat** |
+| One thread          | The picker below its message box                       |
 
 In a project's chat you can also name the model for a new thread, such as "start a Fable thread" or "redo the UI with Neon". A short name means the first model in your list that fits it. If none fits, it means the newest one that your sign-ins can run. If the name is not clear, the chat asks you.
 

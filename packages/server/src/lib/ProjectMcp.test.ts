@@ -1,10 +1,11 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { MergeAllowed } from "@farstep/contract/Merge";
-import { type Review, VERIFIER } from "@farstep/contract/ReviewAgent";
+import { DEFAULT_MERGE_RULES, MergeAllowed } from "@farstep/contract/Merge";
+import { type Review, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
@@ -274,7 +275,10 @@ const setup = (
     owner: {
       now: () => 0,
       remind: () => unused,
-      grantMerges: () => unused,
+      said: () => Effect.succeed(words),
+      grantMerges: (until, allPaths) =>
+        Effect.sync(() => void acts.push(`grant ${until} ${allPaths}`)),
+      endGrant: Effect.sync(() => void acts.push("end")),
       timeZone: Effect.succeed(null),
       automations: unused,
       saveAutomation: () => unused,
@@ -282,7 +286,21 @@ const setup = (
       deleteAutomation: () => unused,
       automationRuns: () => unused,
       mcpEvents: () => unused,
-      project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
+      project: Effect.succeed({
+        name: "App",
+        instructions: "",
+        repositories: [{ slug: "acme/app", defaultBranch: "main" }],
+      }),
+      merges: Effect.succeed({ rules: DEFAULT_MERGE_RULES, grant: null }),
+      saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
+      saveMergeMethod: (next) => Effect.sync(() => void acts.push(`method ${next}`)),
+      reviewAgents: Effect.succeed([VERIFIER, ...REVIEW_PRESETS]),
+      saveReviewAgent: (next) =>
+        Effect.sync(() => {
+          acts.push(`reviewer ${next.id} ${next.enabled}`);
+
+          return [next];
+        }),
       place: Effect.succeed(place),
       setDeploys: (on) => Effect.sync(() => void acts.push(`deploys ${on}`)),
       environment: Effect.succeed(ENVIRONMENT),
@@ -360,10 +378,7 @@ const setup = (
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };
 
-  const call = (
-    name: string,
-    args: Readonly<Record<string, string | number | boolean | ReadonlyArray<string | number>>> = {},
-  ) =>
+  const call = (name: string, args: Readonly<Record<string, Schema.Json>> = {}) =>
     Effect.runPromise(
       callTool(deps, caller, { name, arguments: args }).pipe(
         Effect.provideService(RuntimeContext, testContext),
@@ -700,6 +715,55 @@ it("asks for a change of the environment only with a reason", async () => {
 
   await call("settings_update", { setupScript: "ls", reason: "Threads start sooner." });
   expect(acts).toEqual(['ask {"environment":"Default","setupScript":"ls"}']);
+});
+
+it("saves a merge rule, a merge method and a reviewer only after a yes", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "orchestrator" });
+
+  const calls = [
+    { merge: { mode: "auto" } },
+    { mergeMethod: "squash" },
+    { reviewAgent: { name: "security", enabled: true } },
+  ];
+
+  for (const change of calls) await call("settings_update", { ...change, reason: "You asked." });
+
+  expect(acts.map((act) => act.split(" ")[0])).toEqual(["ask", "ask", "ask"]);
+
+  for (const change of calls) await call("settings_update", { ...change, reason: "The yes." });
+
+  expect(acts.filter((act) => !act.startsWith("ask "))).toEqual([
+    `rule ${JSON.stringify({ repository: null, rule: { ...DEFAULT_MERGE_RULES.project, mode: "auto" } })}`,
+    "method squash",
+    "reviewer security true",
+  ]);
+
+  const both = { mergeMethod: "squash", deploys: true, reason: "The yes." };
+
+  expect(await call("settings_update", both)).toMatchObject({ isError: true });
+  expect((await call("settings_read")).text).toContain("Security (off)");
+});
+
+it("needs no card for a merge permission or a rule that the owner asked for in words", async () => {
+  const until = new Date(6 * 3_600_000).toISOString();
+  const rule = { merge: { mode: "auto" }, reason: "You asked." };
+  const caller = { threadId: "thr_a", kind: "orchestrator" } as const;
+  const clear = setup(caller, false, "free to merge PRs for the next 6 hours");
+
+  await clear.call("merge_grant", { until });
+  await clear.call("settings_update", rule);
+
+  expect(clear.acts.map((act) => act.split(" ")[0])).toEqual(["grant", "rule"]);
+
+  // Words are not enough for what costs money or opens the network.
+  await clear.call("settings_update", { setupScript: "ls", reason: "You asked." });
+
+  expect(clear.acts.at(-1)).toMatch(/^ask /);
+
+  const unclear = setup(caller);
+
+  expect(await unclear.call("merge_grant", { until })).toMatchObject({ isError: true });
+  expect(unclear.acts).toEqual([`ask ${JSON.stringify({ until, allPaths: false })}`]);
 });
 
 it("says whether the account or the project's deploys are missing, and turns them on after a yes", async () => {

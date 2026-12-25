@@ -28,7 +28,12 @@ import {
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
-import { EMPTY_MERGES, MergeAllowed, type Merges } from "@farstep/contract/Merge";
+import {
+  DEFAULT_MERGE_RULE,
+  EMPTY_MERGES,
+  MergeAllowed,
+  type Merges,
+} from "@farstep/contract/Merge";
 import { addressIn, addressProblem, type GitHostInfo } from "@farstep/contract/GitHosts";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
@@ -2555,7 +2560,8 @@ addThread(both, [
 
 /**
  * `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change.
- * `over`: that card ended, because the change was merged in another place.
+ * `over`: that card ended, because the change was merged in another place. `auto`: finished changes
+ * merge by themselves.
  */
 const MERGE_CARD = {
   approvalId: "appr_merge",
@@ -3160,6 +3166,13 @@ const sampleMerges = (key: string): Merges => {
 
   return {
     ...EMPTY_MERGES,
+    rules:
+      process.env["FARSTEP_DEV_MERGE"] === "auto"
+        ? {
+            project: { ...DEFAULT_MERGE_RULE, mode: "auto" },
+            repositories: { "field-notes": { ...DEFAULT_MERGE_RULE, mode: "auto", maxLines: 200 } },
+          }
+        : EMPTY_MERGES.rules,
     queue: [
       {
         id: "thr_safari:kcc989/farstep",

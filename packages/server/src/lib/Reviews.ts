@@ -734,7 +734,7 @@ export const make = (deps: Deps) => {
         );
 
         if (wanted.length === 0)
-          return "This review agent is off. Turn it on in Project settings, Review agents.";
+          return "This review agent is off. Turn it on in Project settings, Advanced, Review agents.";
 
         for (const change of changes) {
           const repository = yield* repositoryOf(change);

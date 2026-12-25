@@ -17,9 +17,10 @@ import {
 } from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
-import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
+import { GRANT_TOOL, grantProblem, type GrantRequest, type Merges } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
-import type { McpEventType, Project } from "@farstep/contract/Project";
+import { type McpEventType, MergeMethod, type Project } from "@farstep/contract/Project";
+import type { ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -28,6 +29,8 @@ import { deploysCard, type HostsRequest, hostsCard, settingsCard } from "./Appro
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
 import { missingOf, type Place } from "./PreviewTools.ts";
+import * as ProjectRules from "./ProjectRules.ts";
+import { localTime, type Wanted } from "./SettingWords.ts";
 
 /**
  * The tools of the `project` server that deal with time, the project's settings and the
@@ -76,13 +79,22 @@ export interface Deps {
     RuntimeContext
   >;
   readonly project: Effect.Effect<
-    Pick<Project, "name" | "instructions" | "repositories">,
+    Pick<Project, "name" | "instructions" | "repositories" | "mergeMethod">,
     never,
     RuntimeContext
   >;
   /** Whether the project may deploy, and to which account. */
   readonly place: Effect.Effect<Place, never, RuntimeContext>;
   readonly setDeploys: (on: boolean) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly merges: Effect.Effect<Pick<Merges, "rules" | "grant">, never, RuntimeContext>;
+  /** Save what a person just asked for in words, or confirmed on a card. */
+  readonly saveRule: (next: ProjectRules.NextRule) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly saveMergeMethod: (next: MergeMethod) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly reviewAgents: Effect.Effect<ReadonlyArray<ReviewAgent>, never, RuntimeContext>;
+  /** Null: the project has as many as it may have. */
+  readonly saveReviewAgent: (
+    next: ReviewAgent,
+  ) => Effect.Effect<ReadonlyArray<ReviewAgent> | null, never, RuntimeContext>;
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
@@ -96,11 +108,21 @@ export interface Deps {
     input: string,
     about?: AskCard,
   ) => Effect.Effect<Verdict, never, RuntimeContext>;
-  /** Save the grant that a person just confirmed. */
+  /**
+   * The words with which the owner asked for this change of a setting, in this chat or in the
+   * project chat, or null: then a card asks. Words from before its last change do not count.
+   */
+  readonly said: (
+    tool: string,
+    input: string,
+    wanted: Wanted,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Save the grant that a person just gave. */
   readonly grantMerges: (
     until: number,
     allPaths: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly endGrant: Effect.Effect<void, never, RuntimeContext>;
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
@@ -316,19 +338,20 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories, whether it deploys to the connected Cloudflare account, and its environment (setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, whether it deploys to the connected Cloudflare account, and its environment (setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
   ),
   tool(
     GRANT_TOOL,
-    'Ask the owner for a time in which finished changes merge without a question. Call it only when the owner said so in this chat, such as "merge on your own until 9 PM". They confirm it on a card; it ends by itself. You cannot change the merge rule: the owner does that in Project settings.',
+    'A time in which finished changes merge without a question, such as "you are free to merge for the next 6 hours". Call it at once when the owner says so in this chat: their words are enough, and only when these are not clear do they get a card. Do not ask first. It ends by itself; when the owner wants it to stop earlier, call it with end. For a rule with no end use settings_update with merge.',
     {
+      end: { type: "boolean", description: "true: the permission that holds now ends." },
       until: {
         type: "string",
         description:
-          "The end, as an ISO time with its offset, such as 2027-01-15T21:00:00-05:00. At most 24 hours from now.",
+          "The end, as an ISO time with its offset, such as 2027-01-15T21:00:00-05:00. At most 24 hours from now, and not later than the owner said. Needed without end.",
       },
       allPaths: {
         type: "boolean",
@@ -336,12 +359,12 @@ export const PROJECT_TOOLS = [
           "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
       },
     },
-    ["until"],
+    [],
     false,
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's environment, or turn its deploys to the connected Cloudflare account on or off. The owner is always asked first, on a card with your reason. Give only what changes, and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). For merges and review agents, the owner's clear words in the chat are enough. For the rest, and when the words are not clear, they get a card with your reason. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -354,6 +377,7 @@ export const PROJECT_TOOLS = [
         description:
           "Whether the project deploys to the Cloudflare account of this Farstep: previews of changes, and production after a merge.",
       },
+      ...ProjectRules.FIELDS,
       reason: {
         type: "string",
         description: `For the owner, who has not seen your work and may not write code: what gets better for them, and what the change does. One or two plain sentences of at most ${REASON_LIMIT} characters, with no names of tools, packages or files. Such as "New threads start work about 3 minutes sooner, because the tools that this project needs are installed first."`,
@@ -407,6 +431,9 @@ export const Args = Schema.Struct({
   removeHosts: Schema.optional(Schema.Array(Schema.String)),
   setVariables: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   deploys: Schema.optional(Schema.Boolean),
+  merge: Schema.optional(ProjectRules.MergeArgs),
+  mergeMethod: Schema.optional(MergeMethod),
+  reviewAgent: Schema.optional(ProjectRules.ReviewerArgs),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
@@ -414,6 +441,7 @@ export const Args = Schema.Struct({
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
   until: Schema.optional(Schema.String),
+  end: Schema.optional(Schema.Boolean),
   allPaths: Schema.optional(Schema.Boolean),
 });
 
@@ -543,7 +571,7 @@ const createAutomation = (deps: Deps, args: Args) =>
       `Created ${automationLine(saved)} (id ${saved.id}).${
         saved.enabled
           ? ""
-          : " It is off, because an automation started your work. Tell the owner to turn it on in Project settings > Automations."
+          : " It is off, because an automation started your work. Tell the owner to turn it on in Project settings > Advanced > Automations."
       }`,
     );
   });
@@ -604,11 +632,17 @@ const readSettings = (deps: Deps) =>
     const project = yield* deps.project;
     const environment = yield* deps.environment;
     const place = yield* deps.place;
+    const { rules } = yield* deps.merges;
 
     const about = [
       `Project: ${project.name}`,
       `Instructions:\n${project.instructions || "(none)"}`,
       `Repositories: ${project.repositories.map((repo) => repo.slug).join(", ") || "(none)"}`,
+      ...ProjectRules.describe({
+        rules,
+        mergeMethod: project.mergeMethod ?? "auto",
+        reviewAgents: yield* deps.reviewAgents,
+      }),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
 
@@ -719,6 +753,77 @@ const setDeploys = (deps: Deps, on: boolean, reason: string) =>
     );
   });
 
+const ALLOW: Verdict = { ok: true };
+
+/** The owner's own words are enough. Else a card asks. */
+const agreed = (deps: Deps, name: string, input: string, wanted: Wanted, card?: AskCard) =>
+  Effect.flatMap(deps.said(name, input, wanted), (words) =>
+    words === null ? deps.approve(name, input, card) : Effect.succeed(ALLOW),
+  );
+
+/** Save what the owner agreed to. `save` gives what to tell the agent. */
+const confirmed = <A>(
+  deps: Deps,
+  asked: ProjectRules.Asked<A> | string,
+  save: (next: A) => Effect.Effect<ReturnType<typeof ok>, never, RuntimeContext>,
+) =>
+  Effect.gen(function* () {
+    if (Schema.is(Schema.String)(asked)) return fail(asked);
+
+    const verdict = yield* agreed(deps, SETTINGS_TOOL, asked.input, asked.wanted, asked.card);
+
+    return verdict.ok ? yield* save(asked.next) : fail(verdict.message);
+  });
+
+const setRule = (deps: Deps, args: ProjectRules.MergeArgs, reason: string) =>
+  Effect.gen(function* () {
+    const { grant, rules } = yield* deps.merges;
+    const slugs = (yield* deps.project).repositories.map((repo) => repo.slug);
+
+    return yield* confirmed(deps, ProjectRules.askRule(rules, slugs, args, reason), (next) =>
+      deps
+        .saveRule(next)
+        .pipe(
+          Effect.as(
+            ok(
+              grant === null
+                ? "Saved. It holds for every change from now on."
+                : `Saved. Until ${new Date(grant.until).toISOString()} finished changes still merge without a question, because the owner allowed that for a time. When they want that to stop too, call ${GRANT_TOOL} with end.`,
+            ),
+          ),
+        ),
+    );
+  });
+
+const setMethod = (deps: Deps, method: MergeMethod, reason: string) =>
+  Effect.gen(function* () {
+    const before = (yield* deps.project).mergeMethod ?? "auto";
+
+    return yield* confirmed(deps, ProjectRules.askMethod(before, method, reason), (next) =>
+      deps.saveMergeMethod(next).pipe(Effect.as(ok("Saved."))),
+    );
+  });
+
+const newReviewerId = () => `agent-${crypto.randomUUID().slice(0, 8)}`;
+
+const setReviewer = (deps: Deps, args: ProjectRules.ReviewerArgs, reason: string) =>
+  Effect.gen(function* () {
+    const agents = yield* deps.reviewAgents;
+    const asked = ProjectRules.askReviewer(agents, args, reason, newReviewerId);
+
+    return yield* confirmed(deps, asked, (next) =>
+      deps
+        .saveReviewAgent(next)
+        .pipe(
+          Effect.map((saved) =>
+            saved === null
+              ? fail("The project has as many review agents as it may have. Change one of them.")
+              : ok("Saved. It holds from the next commit of a change."),
+          ),
+        ),
+    );
+  });
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -732,15 +837,26 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     const none = Object.values(change).every((value) => value === undefined);
 
-    if (none && args.deploys === undefined) return fail("Give at least one change.");
+    const alone = [args.deploys, args.merge, args.mergeMethod, args.reviewAgent].filter(
+      (value) => value !== undefined,
+    ).length;
 
-    if (!none && args.deploys !== undefined) return fail("Change deploys in a call of its own.");
+    if (none && alone === 0) return fail("Give at least one change.");
+
+    if (alone > 1 || (!none && alone > 0))
+      return fail("Change merge, mergeMethod, reviewAgent and deploys each in a call of its own.");
 
     const reason = reasonOf(args);
 
     if (reason === null) return fail(REASON_WANTED);
 
     if (args.deploys !== undefined) return yield* setDeploys(deps, args.deploys, reason);
+
+    if (args.merge !== undefined) return yield* setRule(deps, args.merge, reason);
+
+    if (args.mergeMethod !== undefined) return yield* setMethod(deps, args.mergeMethod, reason);
+
+    if (args.reviewAgent !== undefined) return yield* setReviewer(deps, args.reviewAgent, reason);
 
     const environment = yield* deps.environment;
 
@@ -811,9 +927,19 @@ const requestHosts = (deps: Deps, args: Args) =>
     return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
   });
 
-/** A person's own words can give a grant, but only their answer on the card makes it. */
+/** A person gives a grant, in words or on a card. Its end only makes merges ask again. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
+    const { grant } = yield* deps.merges;
+
+    if (args.end === true) {
+      if (grant === null) return ok("No such permission holds now.");
+
+      yield* deps.endGrant;
+
+      return ok("Ended. The project's merge rule holds again.");
+    }
+
     const until = Date.parse(args.until ?? "");
     const problem = grantProblem(until, deps.now());
 
@@ -824,7 +950,18 @@ const askGrant = (deps: Deps, args: Args) =>
       allPaths: args.allPaths === true,
     };
 
-    const verdict = yield* deps.approve(GRANT_TOOL, JSON.stringify(asked));
+    const zone = yield* deps.timeZone;
+
+    const inWords = (end: number, allPaths: boolean) => ({
+      until: localTime(end, zone),
+      allPaths,
+    });
+
+    const verdict = yield* agreed(deps, GRANT_TOOL, JSON.stringify(asked), {
+      what: "A permission for a time: finished changes of all threads merge without a question",
+      before: grant === null ? null : inWords(grant.until, grant.allPaths),
+      after: inWords(until, asked.allPaths),
+    });
 
     if (!verdict.ok) return fail(verdict.message);
 

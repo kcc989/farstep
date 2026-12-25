@@ -1,8 +1,11 @@
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { DEFAULT_MERGE_RULE, DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
+import { VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
+import { askMethod, askReviewer, askRule } from "./ProjectRules.ts";
 import { type Now, type Open, overOf } from "./Settled.ts";
 
 const change: ThreadChange = {
@@ -58,6 +61,7 @@ const NOW: Now = {
   threads: [threadWith("open")],
   environment,
   grant: null,
+  project: { rules: DEFAULT_MERGE_RULES, mergeMethod: "auto", reviewAgents: [VERIFIER] },
   at: 1000,
 };
 
@@ -117,6 +121,34 @@ it("ends a question about the settings when they say it already", () => {
 
   expect(end(secret)).toBeUndefined();
   expect(end(secret, { environment: { ...environment, secrets } })).toMatchObject({ done: true });
+});
+
+it("ends a question about merges or reviewers when the person did it in the settings", () => {
+  const { project } = NOW;
+
+  const ask = (asked: { readonly input: string } | string, now: Partial<Now["project"]>) =>
+    end(
+      { tool: "mcp__project__settings_update", input: Object(asked).input },
+      { project: { ...project, ...now } },
+    );
+
+  const rule = askRule(DEFAULT_MERGE_RULES, [], { mode: "auto" }, "");
+  const rules = { project: { ...DEFAULT_MERGE_RULE, mode: "auto" as const }, repositories: {} };
+
+  expect(ask(rule, {})).toBeUndefined();
+  expect(ask(rule, { rules })).toMatchObject({ done: true });
+
+  const off = askReviewer([VERIFIER], { name: "Verifier", enabled: false }, "", () => "new");
+
+  expect(ask(off, {})).toBeUndefined();
+  expect(ask(off, { reviewAgents: [{ ...VERIFIER, enabled: false }] })).toMatchObject({
+    done: true,
+  });
+
+  const squash = askMethod("auto", "squash", "");
+
+  expect(ask(squash, {})).toBeUndefined();
+  expect(ask(squash, { mergeMethod: "squash" })).toMatchObject({ done: true });
 });
 
 const until = (at: number, allPaths = false) => ({

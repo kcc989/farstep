@@ -92,6 +92,8 @@ pub enum Route {
     Models,
     /// `/p/:projectId/controls`: the project's agent controls.
     ProjectControls(String),
+    /// `/p/:projectId/advanced`: the pages that few projects need.
+    ProjectAdvanced(String),
     /// `/settings/tools`: the services agents work in, and what agents may do.
     Tools,
     /// `/settings/account`: who the person is, their devices and how this app connects.
@@ -112,6 +114,7 @@ impl Route {
             | Route::ProjectMemory(id)
             | Route::Environment(id)
             | Route::Plugins(Some(id), _)
+            | Route::ProjectAdvanced(id)
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
@@ -138,6 +141,7 @@ impl Route {
                     | Route::ProjectMemory(_)
                     | Route::Environment(_)
                     | Route::ProjectControls(_)
+                    | Route::ProjectAdvanced(_)
                     | Route::Automations(_)
                     | Route::ReviewAgents(_)
                     | Route::Deploys(_)
@@ -852,8 +856,6 @@ pub enum Update {
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
     Principles(String, crate::principles::News),
-    /// The principles files that the repository of this project has.
-    PrinciplesFiles(String, Option<Vec<crate::generated::contract::PrinciplesFile>>),
     /// The Save of a project settings page ended; whether it worked.
     FormSaved(bool),
     /// The answer to the notice about Auto came back, or null when it failed.
@@ -1041,7 +1043,6 @@ pub fn open_now(s: &mut State, route: Route) {
     s.route = route;
     s.read = true;
     crate::context::read_pages_now(s, &client());
-    crate::principles::read_files_now(s, &client());
     if s.route == Route::Usage {
         crate::cost::read_now(s, &client());
     }
@@ -1456,7 +1457,6 @@ pub fn fill_forms(s: &mut State) {
         s.project_orchestrator = saved_role(project, Role::Orchestrator);
         s.project_thread = saved_role(project, Role::Thread);
         s.project_repos = project.repositories.clone();
-        crate::merging::fill(s);
     }
     if s.route == Route::Preferences {
         let saved = s.data.preferences.as_ref();
@@ -1917,13 +1917,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::principles::take(s, id, news);
             continue;
         }
-        if let Update::PrinciplesFiles(id, present) = update {
-            changed = true;
-            if s.route == Route::ProjectSettings(id) {
-                s.principles.present = present;
-            }
-            continue;
-        }
         if let Update::FormSaved(ok) = update {
             changed = true;
             if ok {
@@ -2046,7 +2039,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 if s.form_save == FormSave::Reading {
                     s.form_save = FormSave::Saved;
                 }
-                crate::principles::ask_files(s);
             }
             Update::Event(event) => {
                 let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
@@ -2096,7 +2088,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Context(..)
             | Update::Goal(..)
             | Update::Principles(..)
-            | Update::PrinciplesFiles(..)
             | Update::FormSaved(..)
             | Update::AutoNotice(..)
             | Update::Issues(..)

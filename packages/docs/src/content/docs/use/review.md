@@ -19,7 +19,7 @@ With nothing to say, merge from the same pane. The button is there when the chan
 
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. With one of them on, **Run a review** on a change's card starts it at once.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. Ask for one in the project chat, such as "turn on the security review", or open **Project settings > Advanced > Review agents** and turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. With one of them on, **Run a review** on a change's card starts it at once.
 
 While a review runs, a chip over the thread's message box says so. Press it to watch the review, or the gear beside it to open the setting.
 
@@ -43,7 +43,7 @@ Put rules for all review agents, such as what to ignore, in a file named `REVIEW
 
 Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.
 
-After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**, which shows the files that your repository has and drafts only the missing ones.
+After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also ask for it in the project chat at any time, for example "draft our PRODUCT.md".
 
 Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open.
 
@@ -65,7 +65,7 @@ The page uses the same model as the thread. If you do not want these pages, say 
 
 The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
-It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Review agents > Verifier**. The button then goes away too.
+It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Advanced > Review agents > Verifier**. The button then goes away too.
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, open **How to run it** in the verifier's settings. What you write there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
@@ -107,22 +107,24 @@ If you see on the card that a check failed or a review found a problem, **Merge*
 
 **Merge** in the inbox and on a row of the **Threads** panel always waits for the checks. The panel also shows what the queue does with a change. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
 
-**Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
+**The merge method** says how changes go in: as one commit, with a merge commit, or by a rebase. To change it, say so in the project chat, such as "merge with a merge commit from now on". At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
 
 ### Let finished changes merge by themselves
 
-At first, you say yes to each merge. To change that, open **Project settings > General** and set **Merge finished changes** to **By itself**. A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
+At first, you say yes to each merge. To change that, tell the project chat. There is no setting for it.
+
+**For a time**, write for example "you are free to merge for the next 6 hours", for at most 24 hours. It ends by itself. To end it sooner, say so, or press **End now** over the list of threads.
+
+**From now on**, write for example "merge finished changes by yourself". A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
 
 - it has no checks,
 - it changes more lines than the limit,
-- you turned on **It is proved to work**, and the verifier has not passed it,
+- you asked for proof that it works, and the verifier has not passed it,
 - it changes a file that always asks. At first these are migrations, sign-in code, CI files and the review rules.
 
-A repository can have its own rule.
+You can change each of these in the same way, also for one repository: "ask me about everything in billing/", "changes up to 200 lines are fine". While changes merge by themselves, **Project settings > General** says what holds, and **Ask me each time** ends it.
 
-**When you are away**, use **Merge without asking for a while** on the same page. Pick a time and press **Allow**. It ends by itself, and you can end it sooner. You can also tell your agent "merge on your own until 9 PM", and it asks you to confirm on a card.
-
-Only a person can change the rule or allow a time. An agent cannot.
+Only a person can allow this. Farstep looks for your own words in the chat. If they are not clear, you get a card to confirm.
 
 ### When a merge breaks the default branch
 

@@ -1,21 +1,15 @@
-//! Merging (`Merging.ts`): the rule and the grant in Project settings, and the buttons on a change.
-//! The queue shows in the Threads panel (`threads.rs`).
+//! Merging (`Merging.ts`): the rule in Project settings, and the buttons on a change. The grant and
+//! the queue show in the Threads panel (`threads.rs`).
 
-use rune::{El, Tx, col, el, row, text_input};
+use rune::{El, col, row};
 
-use super::controls::switch;
 use super::flat;
-use super::general::{field_box, select_box};
-use super::parts::{button, elevate, icon, label, segmented, setting_head};
+use super::parts::{button, elevate, label};
 use crate::app::State;
-use crate::generated::contract::{
-    MergeAllowed, MergeGrant, MergeRule, MergeRuleMode, Merges, ThreadState, ThreadSummary,
-};
-use crate::generated::icons;
+use crate::generated::contract::{MergeAllowed, MergeGrant, MergeMethod, Merges, ThreadState, ThreadSummary};
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
-use crate::select::Options;
-use crate::theme::{mono, sans};
+use crate::theme::sans;
 
 /// "9:44 PM", with the day when it is not today (`clockOf`).
 pub fn clock_of(at: f64) -> String {
@@ -56,145 +50,52 @@ pub fn waits(s: &State, element: El) -> El {
 
 /* ---------- Project settings ---------- */
 
-fn scope_menu(s: &mut State, tx: &mut Tx) {
-    let slugs: Vec<String> =
-        s.data.project.iter().flat_map(|project| project.repositories.iter().map(|repo| repo.slug.clone())).collect();
-    let names = slugs.iter().map(|slug| (slug.clone(), slug.clone()));
-    let items = std::iter::once((String::new(), "All repositories".to_owned())).chain(names);
-    let selected = s.merging.scope.clone().unwrap_or_default();
-    crate::select::open(s, tx, "merge-scope", Options::new(items, selected), |s: &mut State, picked| {
-        merging::pick_scope(s, (!picked.is_empty()).then(|| picked.to_owned()));
-    });
+/// How changes go in, when the project does not leave it to each repository.
+fn method_text(method: Option<MergeMethod>) -> Option<&'static str> {
+    match method? {
+        MergeMethod::Auto => None,
+        MergeMethod::Squash => Some("Changes go in as one commit."),
+        MergeMethod::Merge => Some("Changes go in with a merge commit."),
+        MergeMethod::Rebase => Some("Changes go in by a rebase."),
+    }
 }
 
-fn conditions(s: &State, p: &Palette, rule: &MergeRule) -> El {
-    let checks =
-        switch(p, rule.needs_checks).key("merge-checks").label("It has checks").on_press(merging::toggle_checks);
-    let proof =
-        switch(p, rule.needs_proof).key("merge-proof").label("It is proved to work").on_press(merging::toggle_proof);
-    let lines = field_box(p, 38.0).w(104.0).items_center().child(
-        text_input(&s.merging.lines, sans(14.0, 21.0, 400.0))
-            .key("merge-lines")
-            .label("Most changed lines")
-            .color(p.ink.c())
-            .on_edit(|s: &mut State| &mut s.merging.lines)
-            .on_submit(|s: &mut State, _| merging::save_typed(s))
-            .grow(1.0),
-    );
-    let paths = field_box(p, 132.0).child(
-        text_input(&s.merging.paths, mono(13.0, 19.5, 400.0))
-            .key("merge-paths")
-            .label("Files that always ask, one pattern on each line")
-            .color(p.ink.c())
-            .on_edit(|s: &mut State| &mut s.merging.paths)
-            .grow(1.0),
-    );
-    let save = merging::typed(s)
-        .then(|| row().child(waits(s, button(p, "Save", true, 32.0)).key("merge-save").on_press(merging::save_typed)));
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(flat::note(
-            p,
-            "A change merges by itself when its thread reports that it is done, its checks passed and its review has no open high finding. It asks you when one of these does not hold:",
-        ))
-        .child(flat::line(p, None, "It has checks", "Off: a change in a repository with no checks merges too.", [checks]))
-        .child(flat::line(
-            p,
-            None,
-            "It is proved to work",
-            "On: the verifier ran the finished change, and every scenario passed. Turn it on in Review agents.",
-            [proof],
-        ))
-        .child(flat::line(p, None, "Its size is under the limit", "Added and removed lines together. Empty: any size.", [lines]))
-        .child(label("It changes none of these files", sans(14.0, 21.0, 500.0), p.ink.c()))
-        .child(paths)
-        .child(flat::note(p, "One pattern on each line."))
-        .children(save)
-}
-
-fn grant_part(s: &State, p: &Palette, grant: Option<&MergeGrant>) -> El {
-    let line = match grant {
-        Some(grant) => row()
+/// How changes merge, when a person said in a chat that it is not the usual way (`MergeSettings`).
+/// There is nothing to set here, only a way back.
+pub fn setting(s: &State, p: &Palette) -> Option<El> {
+    let rules = &s.data.merges.as_ref()?.rules;
+    let merges = !merging::automatic(rules).is_empty();
+    let method = method_text(s.data.project.as_ref().and_then(|project| project.merge_method.flatten()));
+    if !merges && method.is_none() && s.merging.notice.is_none() {
+        return None;
+    }
+    let mut facts = Vec::new();
+    if merges {
+        facts.push(merging::rule_text(&rules.project));
+        facts.extend(
+            rules
+                .repositories
+                .iter()
+                .map(|(slug, rule)| format!("{slug} has its own rule. {}", merging::rule_text(rule))),
+        );
+    }
+    facts.extend(method.map(str::to_owned));
+    let ask = waits(s, button(p, "Ask me each time", false, 36.0)).key("merge-ask-again").on_press(merging::ask_again);
+    Some(
+        col()
             .w_full()
-            .gap(12.0)
-            .items_center()
-            .child(icon(&icons::CLOCK, 15.0, p.ink2.c()))
-            .child(label(grant_text(grant), sans(14.0, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0))
-            .child(waits(s, button(p, "End now", false, 36.0)).key("grant-end").on_press(merging::end_grant)),
-        None => {
-            let hours = segmented(
-                p,
-                &[(1, "1 hour"), (3, "3 hours"), (8, "8 hours"), (24, "24 hours")],
-                s.merging.hours,
-                |s, hours| {
-                    s.merging.hours = hours;
-                },
-            );
-            let all = row()
-                .gap(8.0)
-                .items_center()
-                .child(switch(p, s.merging.all_paths))
-                .child(label("Also the files that always ask", sans(13.0, 19.5, 400.0), p.ink.c()))
-                .key("grant-all")
-                .on_press(|s: &mut State| s.merging.all_paths = !s.merging.all_paths);
-            row()
-                .w_full()
-                .gap(12.0)
-                .items_center()
-                .child(hours)
-                .child(all)
-                .child(el().grow(1.0))
-                .child(waits(s, button(p, "Allow", false, 36.0)).key("grant-allow").on_press(merging::grant))
-        }
-    };
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(setting_head(
-            p,
-            "Merge without asking for a while",
-            "For when you are away. Finished changes merge when their checks pass, whatever the rule above says. It ends by itself.",
-        ))
-        .child(line)
-}
-
-/// The merge rule and the grant.
-pub fn settings(s: &State, p: &Palette) -> Vec<El> {
-    let (Some(merges), Some(rule)) = (&s.data.merges, merging::rule(s)) else { return Vec::new() };
-    let own = merging::is_own(s);
-    let several = s.data.project.as_ref().is_some_and(|project| project.repositories.len() > 1);
-    let mut part = col().w_full().gap(12.0).child(setting_head(
-        p,
-        "Merge finished changes",
-        "Only a person can change this. A change that you say yes to merges when its checks pass. The others go one at a time, each brought up to date and checked again first.",
-    ));
-    if several {
-        let shown = s.merging.scope.as_deref().unwrap_or("All repositories");
-        part = part.child(select_box(p, shown).key("merge-scope").on_press(scope_menu));
-    }
-    if s.merging.scope.is_some() {
-        let own_switch = switch(p, own)
-            .key("merge-own")
-            .label("Its own rule")
-            .on_press(move |s: &mut State| merging::set_own(s, !own));
-        part = part.child(flat::line(
-            p,
-            None,
-            "Its own rule",
-            "Off: it follows the rule for all repositories.",
-            [own_switch],
-        ));
-    }
-    if own {
-        let modes = [(MergeRuleMode::Ask, "Ask me each time"), (MergeRuleMode::Auto, "By itself")];
-        part = part.child(row().child(segmented(p, &modes, rule.mode, merging::set_mode)));
-        if rule.mode == MergeRuleMode::Auto {
-            part = part.child(conditions(s, p, rule));
-        }
-    }
-    part = part.children(s.merging.notice.as_ref().map(|text| flat::bad(p, text)));
-    vec![part, grant_part(s, p, merges.grant.as_ref())]
+            .gap(10.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(16.0)
+                    .child(label("Merges", sans(14.0, 21.0, 600.0), p.ink.c()).grow(1.0))
+                    .children(merges.then_some(ask)),
+            )
+            .child(col().w_full().gap(3.0).children(facts.into_iter().map(|text| flat::note(p, text))))
+            .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text))),
+    )
 }
 
 /* ---------- A thread's change ---------- */

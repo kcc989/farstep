@@ -2412,6 +2412,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .reviewAgents()
           .pipe(Effect.map((list) => list.filter((agent) => agent.enabled)));
 
+        /** What these chats say since a time about what `input` names, or null. */
+        const saidIn = (
+          chats: ReadonlyMap<string, MergeWords.Line["chat"]>,
+          tool: string,
+          input: string,
+          since: number,
+        ) =>
+          Effect.forEach(
+            chats,
+            ([id, chat]) =>
+              Effect.map(threads.getByName(id).heardOf(tool, input), (said) =>
+                said === null ? null : { ...said, chat },
+              ),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.map((heard) =>
+              // A message that no agent read yet can say something else.
+              heard.includes(null)
+                ? null
+                : MergeWords.together(
+                    heard.filter((said) => said !== null),
+                    since,
+                  ),
+            ),
+          );
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
@@ -2433,27 +2459,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [thread.id, "change"],
               ]);
 
-              const heard = yield* Effect.forEach(
-                chats,
-                ([id, chat]) =>
-                  Effect.map(threads.getByName(id).heardOfMerge(tool, input), (said) =>
-                    said === null ? null : { ...said, chat },
-                  ),
-                { concurrency: "unbounded" },
-              );
+              const lines = yield* saidIn(chats, tool, input, since);
 
-              // A message that no agent read yet can say something else.
-              if (heard.includes(null)) return null;
+              if (lines === null) return null;
 
               return yield* stub.mergeWords(
                 tool,
                 input,
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
-                MergeWords.together(
-                  heard.filter((said) => said !== null),
-                  since,
-                ),
+                lines,
               );
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
@@ -2561,6 +2576,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               yield* followDeploys(info, yield* project.update({ deploys }));
             }),
+          merges: project.merges(),
+          saveRule: ({ repository, rule }) => project.saveMergeRule(repository, rule),
+          saveMergeMethod: (mergeMethod) => project.update({ mergeMethod }),
+          reviewAgents: project.reviewAgents(),
+          saveReviewAgent: (agent) => project.saveReviewAgent(agent),
           environment:
             info.environmentId === null
               ? Effect.succeed(null)
@@ -2568,9 +2588,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
           allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
-          // The person answered a card a moment ago; the card does not say who.
+          said: (name, input, wanted) =>
+            Effect.gen(function* () {
+              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${name}`;
+
+              const chats = new Map<string, MergeWords.Line["chat"]>([
+                [threadId, "other"],
+                [info.orchestratorId, "project"],
+              ]);
+
+              const lines = yield* saidIn(chats, tool, input, yield* project.steeredAt(input));
+
+              if (lines === null) return null;
+
+              const timeZone = yield* project.timeZoneOf(threadId);
+
+              return yield* stub.settingWords(tool, input, wanted, lines, timeZone);
+            }),
+          // The person said so a moment ago, in words or on a card, which does not say who.
           grantMerges: (until, allPaths) =>
             project.grantMerges({ until, allPaths, by: null, at: Date.now() }),
+          endGrant: project.grantMerges(null),
           ask: (question, options, secret) => stub.askOwner(question, options, secret),
           openAsks: stub.openAsks(),
           withdraw: (id) => stub.withdrawAsk(id),

@@ -11,10 +11,15 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 
 - `SaveMergeRule`, `GrantMerges`, `QueueMerge` and `AnswerBrokenMerge` are calls of the API, which
   needs a person's sign-in. No agent, automation or page has a tool for them.
-- An agent can ask with `merge_grant`. The tool is in `ALWAYS_ASKED`, so the person answers a card
-  each time, and "allow in this chat" is not offered. The card shows the end time.
+- An agent asks with `merge_grant` for a grant, and with `settings_update` for a change of the rule
+  or the merge method. The owner's own words ("free to merge for the next 6 hours") are enough, see
+  [Words for a grant or a rule](#words-for-a-grant-or-a-rule). Else the person answers a card, and
+  "allow in this chat" is not offered. An agent ends a grant with no question: that only makes
+  merges ask again.
 - The owner's own words in a chat ("merge it when it passes") allow a merge too, see
   [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.
+- Project settings show the rule only while something merges by itself, with a button that ends it.
+  There is nothing to set there. The Threads panel shows a grant, with **End now**.
 - `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
   requests, releases, runs of checks, and branches other than the default one, in the project's own
   repositories. A merge, a push to the default branch and every request that is not on the
@@ -83,6 +88,18 @@ A yes and the queue are one thing, wherever the person says it:
 - `change_merge` for a change that a person put in the queue already asks nothing.
 - A card ends with no answer when its change is merged or closed in another place, such as on GitHub
   (see [Inbox](architecture.md#inbox)). `change_merge` with `stop` ends the open cards too.
+
+### Words for a grant or a rule
+
+`lib/SettingWords.ts` does the same for a grant, the rule, the merge method and a review agent
+(`said` in `lib/OwnerTools.ts`). The model reads the project chat and the chat that asks, with what
+holds before and after the change, in the owner's time zone. The words must cover all of the change:
+a later end, a missing limit or a question ("can you merge?") is a card.
+
+Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
+also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after
+the owner pressed **End now**. A no on a card ends the words before it too, also when the agent then
+asks for another end.
 
 ## The queue
 

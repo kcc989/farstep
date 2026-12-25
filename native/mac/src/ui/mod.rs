@@ -200,6 +200,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::ProjectMemory(_)
         | Route::Environment(_)
         | Route::ProjectControls(_)
+        | Route::ProjectAdvanced(_)
         | Route::ReviewAgents(_)
         | Route::Deploys(_)
         | Route::Automations(_) => col(),
