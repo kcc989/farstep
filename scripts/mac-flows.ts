@@ -79,7 +79,7 @@ const FLOWS = {
   reply: { scene: "home", shows: "Hello from the Mac app" },
   // The task of a reviewer is a card, which opens to the whole text.
   "reviewer-task": { scene: "reviewer", shows: "What the author was asked to do" },
-  "review-agents": { scene: "review-agents", shows: "Review agents" },
+  "review-agents": { scene: "review-agents", shows: "A model from another vendor" },
   reviews: { scene: "finding-open", shows: "Farstep" },
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {

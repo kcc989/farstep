@@ -7166,6 +7166,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return MergeWords.heardIn(entries, tool, input);
           }),
 
+        /** What this thread was asked to do, for the agents that review its change. */
+        requests: (): Effect.Effect<ReviewAgents.Asked, never, RuntimeContext> =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const first = (yield* entriesAfter(0, 20)).find(Entry.guards.User);
+            const from = Math.max(0, seq - READ_PAGE * READ_PAGES);
+            const entries = yield* entriesBetween(from, seq);
+
+            return {
+              task: first?.text ?? null,
+              later: ReviewAgents.laterRequests(entries, first?.id),
+            };
+          }),
+
         /** What people wrote to this thread since this time, also what no agent read yet. */
         saidSince: (since: number) =>
           Effect.gen(function* () {
