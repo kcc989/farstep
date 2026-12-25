@@ -44,8 +44,13 @@ pub fn grant_asked(tool: &str, input: &str) -> Option<String> {
     ))
 }
 
+/// A button that is pale while a change runs.
+pub fn waits_while(busy: bool, element: El) -> El {
+    if busy { element.opacity(0.45) } else { element }
+}
+
 pub fn waits(s: &State, element: El) -> El {
-    if s.merging.busy { element.opacity(0.45) } else { element }
+    waits_while(s.merging.busy, element)
 }
 
 /* ---------- Project settings ---------- */

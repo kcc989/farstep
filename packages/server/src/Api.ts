@@ -294,6 +294,17 @@ const OWN_SERVERS: ReadonlySet<string> = new Set([
   Artifacts.ARTIFACTS_SERVER,
 ]);
 
+/** The environment of a project that has none yet. */
+const defaultEnvironment = (name: string): Environment => ({
+  ...DEFAULT_POLICY,
+  id: EnvironmentId.make(newId("env")),
+  name,
+  image: WORKSPACE_IMAGE_NAME,
+  size: DEFAULT_SIZE,
+  setupScript: "",
+  envVars: "",
+});
+
 const requestText = (request: Request) =>
   Effect.tryPromise(() => request.text()).pipe(Effect.orElseSucceed(() => ""));
 
@@ -2581,11 +2592,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
           saveMergeMethod: (mergeMethod) => project.update({ mergeMethod }),
           reviewAgents: project.reviewAgents(),
           saveReviewAgent: (agent) => project.saveReviewAgent(agent),
+          deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
+          modelNamed: (name) => project.modelNamed(name),
+          runNotes: project.runNotes(),
+          saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
+          learning: project.learning(),
+          setLearning: (on) => project.setLearning(on),
           environment:
             info.environmentId === null
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
-          saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          newEnvironment: () => defaultEnvironment(info.name),
+          saveEnvironment: (next) =>
+            Effect.gen(function* () {
+              yield* owner().saveEnvironment(next, {});
+
+              if (info.environmentId === null) yield* project.update({ environmentId: next.id });
+            }),
           allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           said: (name, input, wanted) =>
@@ -3693,15 +3716,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (before === null && !on) return null;
 
-        const environment: Environment = before ?? {
-          ...DEFAULT_POLICY,
-          id: EnvironmentId.make(newId("env")),
-          name,
-          image: WORKSPACE_IMAGE_NAME,
-          size: DEFAULT_SIZE,
-          setupScript: "",
-          envVars: "",
-        };
+        const environment = before ?? defaultEnvironment(name);
 
         const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
 
@@ -7398,7 +7413,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           // For apps from before MCP events were automations: those show them on their own page.
           ListMcpEventSubscriptions: () => Effect.succeed([]),
           SubscribeMcpEvent: () =>
-            new Invalid({ message: "Update the app, then use the Automations page for this." }),
+            new Invalid({
+              message: "Update the app, then ask for an automation in the project chat.",
+            }),
           UnsubscribeMcpEvent: () => Effect.succeed([]),
 
           StartMcpSignIn: (payload, { headers }) =>

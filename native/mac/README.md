@@ -200,12 +200,16 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
-Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).
 `parity/flows/running-review.json` presses the chip of a review that runs, and
 `parity/flows/review-result.json` the chip that says how they ended.
-`parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
-(on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
-`--scene reviewer` and `--scene review-agents` render it.
+`parity/flows/reviews.json` (on `--scene finding-open`) is its scripted check; `--scene finding-open`,
+`--scene change` and `--scene reviewer` render it.
+
+Project settings, General, ends with what a person said in the chat that still holds: reviews,
+automations, deploys and tools (`src/in_force.rs`, `src/ui/in_force.rs`). Each part shows only while it
+differs from a new project, and has one button to end it. `parity/flows/in-force.json` (with
+`FARSTEP_DEV_HOLDS=1`) presses them all.
 
 Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on the change's card
 and in the review pane opens the page in place of the rail (`--scene explanation`), or asks the
@@ -267,7 +271,6 @@ differ by more than 16):
 | Thread               | 2.8%  | 2.7% |
 | Project settings     | 2.1%  | 1.8% |
 | Environment          | 1.8%  | 1.6% |
-| Agent controls       | 1.3%  | 1.1% |
 | Thread with approval | 1.5%  | 1.3% |
 | Usage                | 1.6%  | 1.5% |
 
@@ -300,17 +303,14 @@ What still differs:
   picker sits 38px further right. Web search steps and their sources are not drawn yet.
 - The composer's tools button turns blue when a control is narrower than the default, as
   on the web, and names the mode and effort when they are not the default. It opens this
-  chat's controls over the composer, the same editor as Settings > Agent controls and the
-  project's Agent controls. Rule and effort menus use the system pop-up menu; Escape does not
+  chat's controls over the composer, with an editor of its own. Rule and effort menus use the system pop-up menu; Escape does not
   close the pop-over yet (press Tools or its close button).
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
 - Settings: the Mac app does not send notifications yet, so General has no switch for them.
   A new passkey, the sign-in methods and the web addresses open or stay in the web app.
-- Automations: Starts when, Then, Repeat and Day open the system pop-up menu, and
-  the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
-  credential pick from the system pop-up menu and save with Save; New file, Add repository and
+- Project settings: the model picks from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
-  secret and Replace open no form yet, and .env lines are not checked before saving. Plugins: a
+  secret, Replace and Remove open no form yet. Plugins: a
   new event subscription still needs the web app (Stop works here).
 
 ## Fonts

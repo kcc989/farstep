@@ -6,14 +6,12 @@ mod accounts;
 mod app_general;
 pub mod ask;
 mod auto_notice;
-mod automations;
 mod cards;
 mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
 mod cost;
-mod deploys;
 mod document;
 mod edits;
 mod environment;
@@ -23,6 +21,7 @@ mod flat;
 mod general;
 mod goals;
 mod home;
+mod in_force;
 mod inbox;
 mod integrations;
 mod issues;
@@ -199,12 +198,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
         | Route::Environment(_)
-        | Route::ProjectControls(_)
-        | Route::ProjectAdvanced(_)
-        | Route::ReviewAgents(_)
-        | Route::Deploys(_)
-        | Route::Plugins(Some(_), _)
-        | Route::Automations(_) => col(),
+        | Route::Plugins(Some(_), _) => col(),
     };
 
     let side = col()

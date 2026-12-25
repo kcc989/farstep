@@ -1,5 +1,4 @@
-import { Credential, EMPTY_MODEL_SETTINGS, ModelSettings } from "@farstep/contract/Credential";
-import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   ACCEPTANCE_DIR,
   type Finding,
@@ -7,18 +6,13 @@ import {
   isOldProof,
   isRunning,
   isVerifier,
-  MAX_REVIEW_ROUNDS,
   openFindings,
   openHigh,
   openProblems,
   type Proof,
   type Review,
-  REVIEW_FILE,
   ReviewAgent,
-  reviewAgentProblem,
   reviewLabel,
-  RUN_NOTES_LIMIT,
-  RunNotes,
   runningText,
   type Severity,
   VERIFIER,
@@ -31,17 +25,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
-  DeleteReviewAgent,
-  GetModelSettings,
-  GetProject,
-  ListCredentials,
-  ListTeamCredentials,
   ListReviewAgents,
   ListReviews,
-  ListRunNotes,
   ListThreads,
-  SaveReviewAgent,
-  SaveRunNotes,
   SendReview,
   SetFinding,
   StartReview,
@@ -51,15 +37,12 @@ import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
-import { modelOptions, optionName } from "./ModelMenu.ts";
-import { field } from "../ui/View.ts";
-import { Dropdown } from "./Dropdown.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
  * what they found; `ReviewChips` says over the message box which ones work now
- * and how the others ended; `ReviewerBar` stands in place of that box in a reviewer's own thread;
- * `ReviewAgentsPage` is the project's list of agents in its settings.
+ * and how the others ended; `ReviewerBar` stands in place of that box in a reviewer's own thread.
+ * The project chat changes the agents (`settings_update`), and InForce.ts shows what holds.
  */
 
 /* ---------- What they found, on a change's card ---------- */
@@ -639,8 +622,7 @@ const ChipsEvents = UiSchema.TaggedEnum({
 });
 
 /**
- * One chip for each review that runs: a merge can wait for these. The gear leads to the setting,
- * because the verifier is on with nobody asking for it. One more chip has the result to know of
+ * One chip for each review that runs: a merge can wait for these. One more chip has the result to know of
  * first. It opens the panel with the change's card, and the styles show it only while that panel
  * is not on show.
  */
@@ -722,12 +704,6 @@ export const ReviewChips = Html.component({
                     { preventDefault: true },
                   )
                   .children(spinner(h, 13), h.span.children(runningText(review))),
-                h.a
-                  .class("review-chip-setting")
-                  .attr("href", AppRoute.ReviewAgents.href({ params: { projectId } }))
-                  .attr("title", "Choose which agents review your changes")
-                  .attr("aria-label", "Review agent settings")
-                  .children(icon(h, "gear", 15)),
               ),
           ),
       );
@@ -878,473 +854,5 @@ export const ReviewerBar = Html.component({
       ListThreads.layer,
       StartReview.layer,
       StopThread.layer,
-    ]),
-  );
-
-/* ---------- The agents, in the project's settings ---------- */
-
-const Field = Schema.Literals(["name", "instructions", "paths"]);
-
-const PageMessage = UiSchema.TaggedEnum({
-  ClickedNew: {},
-  ClickedEdit: { id: Schema.String },
-  ClosedForm: {},
-  Changed: { field: Field, value: Schema.String },
-  ChangedNotes: { repository: Schema.String, value: Schema.String },
-  /** `value` is "credentialId|model", `OTHER_VENDOR`, or empty for the threads' model. */
-  PickedModel: { value: Schema.String },
-  ToggledFix: {},
-  ToggledOn: { id: Schema.String },
-  Submitted: {},
-  ClickedDelete: { id: Schema.String },
-  Saved: { ok: Schema.Boolean },
-});
-
-/** The model picker's value for `ReviewAgent.otherVendor`. */
-const OTHER_VENDOR = "other-vendor";
-
-type PageMsg = typeof PageMessage.Type;
-
-type PageH = Html.H<PageMsg>;
-
-const Form = Schema.Struct({
-  agent: ReviewAgent,
-  paths: Schema.String,
-  isNew: Schema.Boolean,
-  /** Only for the verifier: how to run each repository, by its name, where the person wrote it. */
-  notes: Schema.Record(Schema.String, Schema.String),
-});
-
-type Form = typeof Form.Type;
-
-const pathsOf = (text: string) =>
-  text
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-
-const saved = Command.match({
-  onSuccess: () => PageMessage.Saved({ ok: true }),
-  onFailure: () => PageMessage.Saved({ ok: false }),
-});
-
-const switchOf = (h: PageH, on: boolean, label: string, message: PageMsg) =>
-  h.button
-    .class("switch", on && "on")
-    .attr("type", "button")
-    .attr("role", "switch")
-    .attr("aria-checked", on ? "true" : "false")
-    .attr("aria-label", label)
-    .on("click", message)
-    .children(h.span.class("switch-knob"));
-
-/** How to run one repository: what the verifier found out, or what a person wrote. */
-const notesField = (h: PageH, known: RunNotes, alone: boolean, written: string | undefined) => {
-  const label = alone ? "How to run it" : `How to run ${known.repository}`;
-
-  return h.div
-    .key(known.repository)
-    .class("run-notes")
-    .children(
-      field(
-        h,
-        label,
-        h.textarea
-          .attr("rows", "6")
-          .attr("maxlength", String(RUN_NOTES_LIMIT))
-          .attr("placeholder", "The verifier finds this out by itself on its first check.")
-          .attr("aria-label", label)
-          .value(written ?? known.text)
-          .on("input", ({ value }) =>
-            PageMessage.ChangedNotes({ repository: known.repository, value }),
-          ),
-      ),
-      h.p
-        .class("setting-sub")
-        .children(
-          known.byOwner
-            ? "You wrote this, so the verifier follows it and does not change it. Clear it to let the verifier find out again."
-            : "The verifier keeps this up to date. When you change it, your words stay.",
-        ),
-    );
-};
-
-const agentForm = (
-  h: PageH,
-  form: Form,
-  runNotes: ReadonlyArray<RunNotes>,
-  notice: string | null,
-  credentials: ReadonlyArray<Credential>,
-  modelSettings: ModelSettings,
-) => {
-  const { agent } = form;
-  const { options, current } = modelOptions(modelSettings, credentials, agent.model);
-  const otherVendor = agent.model === null && agent.otherVendor === true;
-
-  return h.form
-    .key("form")
-    .class("review-agent-form")
-    .on("submit", PageMessage.Submitted(), { preventDefault: true })
-    .children(
-      field(
-        h,
-        "Name",
-        h.input
-          .attr("placeholder", "Such as Accessibility")
-          .attr("aria-label", "Name of the review agent")
-          .value(agent.name)
-          .on("input", ({ value }) => PageMessage.Changed({ field: "name", value })),
-      ),
-      field(
-        h,
-        isVerifier(agent) ? "How to check it" : "What to look for",
-        h.textarea
-          .attr("rows", "6")
-          .attr(
-            "placeholder",
-            isVerifier(agent)
-              ? "What it must always try, and what it must leave alone."
-              : "The faults it must find, and what it must leave alone.",
-          )
-          .attr("aria-label", isVerifier(agent) ? "How to check it" : "What to look for")
-          .value(agent.instructions)
-          .on("input", ({ value }) => PageMessage.Changed({ field: "instructions", value })),
-      ),
-      isVerifier(agent)
-        ? runNotes.map((known) =>
-            notesField(h, known, runNotes.length === 1, form.notes[known.repository]),
-          )
-        : null,
-      field(
-        h,
-        "Only changes with these files (optional)",
-        h.input
-          .class("mono")
-          .attr("placeholder", "packages/web/**, *.css")
-          .attr("aria-label", "Only changes with these files")
-          .value(form.paths)
-          .on("input", ({ value }) => PageMessage.Changed({ field: "paths", value })),
-      ),
-      field(
-        h,
-        "Model",
-        Dropdown(h, {
-          key: "model",
-          props: {
-            label: "Model",
-            options: [
-              { value: "", label: "The model of the project's threads" },
-              { value: OTHER_VENDOR, label: "A model from another vendor" },
-              ...options.map((option) => ({ value: option.value, label: optionName(option) })),
-            ],
-            value: otherVendor ? OTHER_VENDOR : current,
-          },
-          onEmit: { Picked: ({ value }) => PageMessage.PickedModel({ value }) },
-        }),
-      ),
-      otherVendor
-        ? h.p
-            .class("setting-sub")
-            .children(
-              "The first model in Settings > Models that is not from the vendor of the model that wrote the change. It can use a paid key. With no such model, it is the model of the project's threads.",
-            )
-        : null,
-      h.div
-        .class("review-agent-fix")
-        .children(
-          h.div.children(
-            h.span
-              .class("setting-title")
-              .children(isVerifier(agent) ? "Fix failed scenarios" : "Fix high findings"),
-            h.p
-              .class("setting-sub")
-              .children(
-                isVerifier(agent)
-                  ? `Sends failed scenarios to the thread's agent, then runs the fix. At most ${MAX_REVIEW_ROUNDS} rounds.`
-                  : `Sends open high findings to the thread's agent, then reviews the fix. At most ${MAX_REVIEW_ROUNDS} rounds.`,
-              ),
-          ),
-          switchOf(
-            h,
-            agent.fix,
-            isVerifier(agent) ? "Fix failed scenarios" : "Fix high findings",
-            PageMessage.ToggledFix(),
-          ),
-        ),
-      h.div.class("button-row end").children(
-        notice === null ? null : h.span.class("save-notice").children(notice),
-        form.isNew || isVerifier(agent)
-          ? null
-          : h.button
-              .class("button button-quiet")
-              .attr("type", "button")
-              .on("click", PageMessage.ClickedDelete({ id: agent.id }))
-              .children("Delete"),
-        h.button
-          .class("button button-quiet")
-          .attr("type", "button")
-          .on("click", PageMessage.ClosedForm())
-          .children("Cancel"),
-        h.button
-          .class("button button-primary")
-          .attr("type", "submit")
-          .disabled(h.isRunning(SaveReviewAgent))
-          .children(form.isNew ? "Add agent" : "Save"),
-      ),
-    );
-};
-
-export const ReviewAgentsPage = Html.component({
-  name: "ReviewAgentsPage",
-  props: Schema.Struct({ projectId: Schema.String }),
-  model: Schema.Struct({
-    form: Schema.NullOr(Form),
-    notice: Schema.NullOr(Schema.String),
-  }),
-  message: PageMessage,
-  queries: {
-    agents: {
-      query: ListReviewAgents,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    runNotes: {
-      query: ListRunNotes,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    project: {
-      query: GetProject,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    credentials: { query: ListCredentials, args: () => ({}) },
-    teamCredentials: {
-      query: ListTeamCredentials,
-      args: ({ queries }) =>
-        AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
-    },
-    modelSettings: { query: GetModelSettings, args: () => ({}) },
-  },
-})
-  .make({
-    init: () => ({ form: null, notice: null }),
-    update: {
-      ClickedNew: ($) =>
-        $.evolve({
-          notice: null,
-          form: {
-            isNew: true,
-            notes: {},
-            paths: "",
-            agent: {
-              id: `agent-${crypto.randomUUID().slice(0, 8)}`,
-              name: "",
-              instructions: "",
-              enabled: true,
-              fix: true,
-              paths: [],
-              model: null,
-            },
-          },
-        }),
-      ClickedEdit: ($, { id }) => {
-        const agent = AsyncResult.getOrElse(
-          $.queries.agents,
-          (): ReadonlyArray<ReviewAgent> => [],
-        ).find((item) => item.id === id);
-
-        return agent === undefined
-          ? $.model
-          : $.evolve({
-              notice: null,
-              form: { isNew: false, notes: {}, paths: agent.paths.join(", "), agent },
-            });
-      },
-      ClosedForm: ($) => $.evolve({ form: null, notice: null }),
-      Changed: ($, { field: name, value }) =>
-        $.evolve({
-          form: (form) =>
-            form === null
-              ? null
-              : name === "paths"
-                ? { ...form, paths: value }
-                : { ...form, agent: { ...form.agent, [name]: value } },
-        }),
-      ChangedNotes: ($, { repository, value }) =>
-        $.evolve({
-          form: (form) =>
-            form === null ? null : { ...form, notes: { ...form.notes, [repository]: value } },
-        }),
-      PickedModel: ($, { value }) => {
-        const at = value.indexOf("|");
-
-        const model =
-          at < 1
-            ? null
-            : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
-
-        return $.evolve({
-          form: (form) =>
-            form === null
-              ? null
-              : {
-                  ...form,
-                  agent: { ...form.agent, model, otherVendor: value === OTHER_VENDOR },
-                },
-        });
-      },
-      ToggledFix: ($) =>
-        $.evolve({
-          form: (form) =>
-            form === null ? null : { ...form, agent: { ...form.agent, fix: !form.agent.fix } },
-        }),
-      ToggledOn: ($, { id }) => {
-        const agent = AsyncResult.getOrElse(
-          $.queries.agents,
-          (): ReadonlyArray<ReviewAgent> => [],
-        ).find((item) => item.id === id);
-
-        return agent === undefined
-          ? $.model
-          : $.evolve({ notice: null }).run(
-              SaveReviewAgent.make({
-                projectId: ProjectId.make($.props.projectId),
-                agent: { ...agent, enabled: !agent.enabled },
-              }).pipe(saved),
-            );
-      },
-      Submitted: ($) => {
-        const form = $.model.form;
-
-        if (form === null) return $.model;
-
-        const problem = reviewAgentProblem(form.agent);
-
-        if (problem !== null) return $.evolve({ notice: problem });
-
-        const projectId = ProjectId.make($.props.projectId);
-
-        return $.evolve({ notice: null }).run(
-          SaveReviewAgent.make({
-            projectId,
-            agent: { ...form.agent, paths: pathsOf(form.paths) },
-          }).pipe(saved),
-          ...Object.entries(form.notes).map(([repository, text]) =>
-            SaveRunNotes.make({ projectId, repository, text }).pipe(saved),
-          ),
-        );
-      },
-      ClickedDelete: ($, { id }) =>
-        $.evolve({ notice: null }).run(
-          DeleteReviewAgent.make({
-            projectId: ProjectId.make($.props.projectId),
-            agentId: id,
-          }).pipe(saved),
-        ),
-      Saved: ($, { ok }) =>
-        ok
-          ? $.evolve({ form: null, notice: null })
-          : $.evolve({ notice: "Could not save. Try again." }),
-    },
-    view: (h, model) => {
-      const agents = AsyncResult.getOrElse(h.queries.agents, (): ReadonlyArray<ReviewAgent> => []);
-
-      return h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
-          .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1.class("page-title").children("Review agents"),
-                h.p
-                  .class("page-sub")
-                  .children(
-                    `Agents that check each new commit of a thread's change. The verifier runs it, tries to break it, and plays the acceptance checks in ${ACCEPTANCE_DIR}. The others read it and follow ${REVIEW_FILE}. Both come from the default branch, and no agent here can change code.`,
-                  ),
-              ),
-            h.div
-              .class("button-row")
-              .children(
-                model.form === null
-                  ? h.button
-                      .class("button")
-                      .on("click", PageMessage.ClickedNew())
-                      .children("Add agent")
-                  : null,
-              ),
-          ),
-        model.form === null && model.notice !== null
-          ? h.p.class("save-notice").attr("role", "alert").children(model.notice)
-          : null,
-        model.form === null
-          ? AsyncResult.isInitial(h.queries.agents)
-            ? h.p.class("muted").children("Loading")
-            : h.div.class("set-list").children(
-                agents.length === 0
-                  ? h.p.class("setting-sub").children("No review agents.")
-                  : agents.map((agent) =>
-                      h.div
-                        .key(agent.id)
-                        .class("set-row review-agent-row")
-                        .children(
-                          h.span
-                            .class("set-row-icon")
-                            .children(icon(h, isVerifier(agent) ? "terminal" : "search", 16)),
-                          h.div
-                            .class("review-agent-row-text")
-                            .children(
-                              h.span.class("set-row-name").children(agent.name),
-                              h.span
-                                .class("review-agent-row-sub")
-                                .children(
-                                  agent.enabled
-                                    ? agent.paths.length === 0
-                                      ? isVerifier(agent)
-                                        ? "Runs every change, except to documents and tests"
-                                        : "Reviews every change"
-                                      : `${isVerifier(agent) ? "Runs" : "Reviews"} changes in ${agent.paths.join(", ")}`
-                                    : "Off",
-                                ),
-                            ),
-                          h.button
-                            .class("button button-quiet button-small")
-                            .attr("type", "button")
-                            .on("click", PageMessage.ClickedEdit({ id: agent.id }))
-                            .children("Edit"),
-                          switchOf(
-                            h,
-                            agent.enabled,
-                            agent.name,
-                            PageMessage.ToggledOn({ id: agent.id }),
-                          ),
-                        ),
-                    ),
-              )
-          : agentForm(
-              h,
-              model.form,
-              AsyncResult.getOrElse(h.queries.runNotes, (): ReadonlyArray<RunNotes> => []),
-              model.notice,
-              AsyncResult.getOrElse(
-                AsyncResult.getOrElse(h.queries.project, () => null)?.sharing === undefined
-                  ? h.queries.credentials
-                  : h.queries.teamCredentials,
-                (): ReadonlyArray<Credential> => [],
-              ),
-              AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
-            ),
-      );
-    },
-  })
-  .pipe(
-    Component.provide([
-      ListReviewAgents.layer,
-      ListRunNotes.layer,
-      SaveReviewAgent.layer,
-      SaveRunNotes.layer,
-      DeleteReviewAgent.layer,
-      GetProject.layer,
-      ListCredentials.layer,
-      ListTeamCredentials.layer,
-      GetModelSettings.layer,
     ]),
   );

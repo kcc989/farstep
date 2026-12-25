@@ -1,8 +1,0 @@
-[
-  { "t": 0.5, "type": "tap", "key": "automation-auto_sentry" },
-  { "t": 1.5, "type": "tap", "key": "automation-edit" },
-  { "t": 3.0, "type": "tap", "key": "automation-argument-level" },
-  { "t": 3.4, "type": "key", "name": "Down" },
-  { "t": 3.7, "type": "key", "name": "Enter" },
-  { "t": 4.5, "type": "mark", "name": "end" }
-]

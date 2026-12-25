@@ -1,29 +1,20 @@
 import {
   DEFAULT_SIZE,
   Environment,
-  NetworkAccess,
   NetworkSecret,
   parseEnv,
   SIZE_LABEL,
-  WorkspaceSize,
 } from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId } from "@farstep/contract/Ids";
-import { PACKAGE_MANAGER_HOSTS } from "@farstep/contract/Network";
+import { DEFAULT_POLICY } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import {
-  ClearSetupCache,
-  GetProject,
-  GetSetupCache,
-  ListEnvironments,
-  SaveEnvironment,
-  UpdateProject,
-} from "../client/Rpc.ts";
+import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { Dropdown } from "./Dropdown.ts";
+import { PreviewKeys } from "./Preview.ts";
 
 /** The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API. */
 const GITHUB = "GITHUB_TOKEN";
@@ -45,6 +36,28 @@ const githubSecrets: ReadonlyArray<NetworkSecret> = [
 
 const isGithub = (secret: NetworkSecret) => secret.name.startsWith(GITHUB);
 
+/**
+ * The setup that an agent changed after a yes on a card, and what a new project has in its place.
+ * There is nothing to set here: a part shows while it differs, with a way back.
+ */
+const Setup = Schema.Literals(["size", "setupScript", "envVars", "network"]);
+
+type Setup = typeof Setup.Type;
+
+const POLICY = {
+  network: DEFAULT_POLICY.network,
+  packageManagers: DEFAULT_POLICY.packageManagers,
+  webPages: DEFAULT_POLICY.webPages,
+  allowedHosts: DEFAULT_POLICY.allowedHosts,
+};
+
+const DEFAULTS: Readonly<Record<Setup, Partial<Environment>>> = {
+  size: { size: DEFAULT_SIZE },
+  setupScript: { setupScript: "" },
+  envVars: { envVars: "" },
+  network: POLICY,
+};
+
 const SecretDraft = Schema.Struct({
   name: Schema.String,
   host: Schema.String,
@@ -62,17 +75,8 @@ const emptySecret: typeof SecretDraft.Type = {
 };
 
 const Draft = Schema.Struct({
-  name: Schema.String,
-  size: WorkspaceSize,
-  setup: Schema.String,
-  envVars: Schema.String,
-  network: NetworkAccess,
-  packageManagers: Schema.Boolean,
-  webPages: Schema.Boolean,
-  /** The package-manager list is shown. */
-  showList: Schema.Boolean,
-  hosts: Schema.Array(Schema.String),
-  hostDraft: Schema.String,
+  /** The parts of the setup that go back to the defaults on Save. */
+  back: Schema.Array(Setup),
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
   /** New values by secret name. Names left out keep their stored value. */
@@ -85,20 +89,8 @@ const Draft = Schema.Struct({
 
 type Draft = typeof Draft.Type;
 
-const WEB_PAGES_NOTE =
-  "Agents can read a page that you, a search or a page they read named. Commands and the browser reach only the hosts above, and package managers are for downloads only.";
-
 const draftOf = (environment: Environment | null): Draft => ({
-  name: environment?.name ?? "Default",
-  size: environment?.size ?? DEFAULT_SIZE,
-  setup: environment?.setupScript ?? "",
-  envVars: environment?.envVars ?? "",
-  network: environment?.network ?? "limited",
-  packageManagers: environment?.packageManagers ?? true,
-  webPages: environment?.webPages ?? true,
-  showList: false,
-  hosts: environment?.allowedHosts ?? [],
-  hostDraft: "",
+  back: [],
   github: environment?.secrets.some(isGithub) ?? false,
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
   values: [],
@@ -108,17 +100,7 @@ const draftOf = (environment: Environment | null): Draft => ({
 });
 
 const Message = UiSchema.TaggedEnum({
-  ChangedName: { value: Schema.String },
-  PickedSize: { size: WorkspaceSize },
-  ChangedSetup: { value: Schema.String },
-  ChangedEnvVars: { value: Schema.String },
-  PickedNetwork: { network: NetworkAccess },
-  ToggledPackageManagers: { on: Schema.Boolean },
-  ToggledWebPages: { on: Schema.Boolean },
-  ToggledList: {},
-  ChangedHostDraft: { value: Schema.String },
-  SubmittedHost: {},
-  ClickedRemoveHost: { host: Schema.String },
+  ClickedBack: { part: Setup },
   ClickedAddSecret: {},
   ClickedReplace: { name: Schema.String },
   ClickedRemoveSecret: { name: Schema.String },
@@ -138,130 +120,79 @@ type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
 
-const lineCount = (text: string) => Math.max(1, text.split("\n").length);
+const networkFacts = ({
+  allowedHosts,
+  network,
+  packageManagers,
+  webPages,
+}: Environment): ReadonlyArray<string> => {
+  if (network === "none") return ["No internet access"];
 
-const codeEditor = (
-  h: H,
-  options: {
-    readonly text: string;
-    readonly label: string;
-    readonly placeholder: string;
-    readonly onInput: (value: string) => Msg;
-  },
-) => {
-  const lines = Math.max(5, lineCount(options.text));
+  if (network === "full") return ["Agents reach every address"];
 
-  return h.div.class("code-editor").children(
-    h.div
-      .class("code-gutter")
-      .attr("aria-hidden", "true")
-      .children(
-        Array.from({ length: lines }, (_, index) =>
-          h.span.key(String(index)).children(String(index + 1)),
-        ),
-      ),
-    h.textarea
-      .class("code-input")
-      .attr("rows", String(lines))
-      .attr("spellcheck", "false")
-      .attr("aria-label", options.label)
-      .attr("placeholder", options.placeholder)
-      .value(options.text)
-      .on("input", ({ value }) => options.onInput(value)),
-  );
+  return [
+    ...(allowedHosts.length === 0 ? [] : [`Also allowed: ${allowedHosts.join(", ")}`]),
+    ...(packageManagers ? [] : ["No package registries"]),
+    ...(webPages ? [] : ["No web pages of other hosts"]),
+  ];
 };
 
-const networkLabel: Record<NetworkAccess, string> = {
-  none: "None",
-  limited: "Limited",
-  full: "Full",
+/** What differs from a new project: its name, what holds, and its code when it has some. */
+const changedParts = (
+  environment: Environment,
+): ReadonlyArray<{
+  readonly part: Setup;
+  readonly title: string;
+  readonly text: string;
+  readonly code: string | null;
+}> => {
+  const script = environment.setupScript.trim();
+  const names = parseEnv(environment.envVars).vars.map(({ name }) => name);
+  const network = networkFacts(environment);
+
+  return [
+    ...(environment.size === DEFAULT_SIZE
+      ? []
+      : [
+          {
+            part: "size" as const,
+            title: "Workspace size",
+            text: SIZE_LABEL[environment.size],
+            code: null,
+          },
+        ]),
+    ...(script === ""
+      ? []
+      : [
+          {
+            part: "setupScript" as const,
+            title: "Setup script",
+            text: "Runs in each new workspace, before the agent works.",
+            code: script,
+          },
+        ]),
+    ...(names.length === 0
+      ? []
+      : [
+          {
+            part: "envVars" as const,
+            title: "Variables",
+            text: `Agents can read them: ${names.join(", ")}.`,
+            code: null,
+          },
+        ]),
+    ...(network.length === 0
+      ? []
+      : [
+          {
+            part: "network" as const,
+            title: "Network access",
+            text: `${network.join(". ")}.`,
+            code: null,
+          },
+        ]),
+  ];
 };
-
-const networkNote: Record<NetworkAccess, string> = {
-  none: "No internet. Only GitHub, the agent's own model service and network-secret hosts.",
-  limited: "GitHub, the model service, network-secret hosts and the hosts below.",
-  full: "Any host. Network secrets still go only to their own hosts.",
-};
-
-const packageHostCount = PACKAGE_MANAGER_HOSTS.reduce((sum, group) => sum + group.hosts.length, 0);
-
-const CacheMessage = UiSchema.TaggedEnum({ ClickedRebuild: {}, Cleared: {} });
-
-const formatBytes = (bytes: number) =>
-  bytes >= 1e9
-    ? `${(bytes / 1e9).toFixed(1)} GB`
-    : bytes >= 1e6
-      ? `${Math.round(bytes / 1e6)} MB`
-      : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-
-const formatAge = (at: number) => {
-  const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
-
-  if (minutes < 60) return minutes <= 1 ? "just now" : `${minutes} min ago`;
-
-  const hours = Math.round(minutes / 60);
-
-  return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
-};
-
-/** The setup cache of a saved environment: when it was built, and a way to drop it. */
-const SetupCacheRow = Html.component({
-  name: "SetupCacheRow",
-  props: Schema.Struct({ environmentId: Schema.String }),
-  model: Schema.Struct({}),
-  message: CacheMessage,
-  queries: {
-    cache: {
-      query: GetSetupCache,
-      args: ({ props }) => ({ environmentId: EnvironmentId.make(props.environmentId) }),
-    },
-  },
-})
-  .make({
-    init: () => ({}),
-    update: {
-      ClickedRebuild: ($) =>
-        $.run(
-          ClearSetupCache.make({ environmentId: EnvironmentId.make($.props.environmentId) }).pipe(
-            Command.match({
-              onSuccess: () => CacheMessage.Cleared(),
-              onFailure: () => CacheMessage.Cleared(),
-            }),
-          ),
-        ),
-      Cleared: ($) => $.model,
-    },
-    view: (h) => {
-      const status = AsyncResult.match(h.queries.cache, {
-        onInitial: () => "Checking the setup cache",
-        onFailure: () => "The setup cache could not be read.",
-        onSuccess: ({ value }) =>
-          value === null
-            ? "No setup cache yet. The next new container runs the script and saves what it installs."
-            : `Setup cache built ${formatAge(value.builtAt)}, ${formatBytes(value.bytes)}. New containers restore it and skip the script.`,
-      });
-
-      const cached = AsyncResult.match(h.queries.cache, {
-        onInitial: () => false,
-        onFailure: () => false,
-        onSuccess: ({ value }) => value !== null,
-      });
-
-      return h.div
-        .class("cache-row")
-        .children(
-          h.span.class("setting-sub").children(status),
-          cached
-            ? h.button
-                .class("button button-small")
-                .disabled(h.isRunning(ClearSetupCache))
-                .on("click", CacheMessage.ClickedRebuild())
-                .children("Rebuild")
-            : null,
-        );
-    },
-  })
-  .pipe(Component.provide([GetSetupCache.layer, ClearSetupCache.layer]));
 
 const secretEditor = (h: H, draft: Draft) => {
   const replacing = draft.editing !== null && draft.editing !== "";
@@ -359,25 +290,7 @@ const EnvironmentEditor = Html.component({
   .make({
     init: ($) => draftOf($.props.environment),
     update: {
-      ChangedName: ($, { value }) => $.evolve({ name: value }),
-      PickedSize: ($, { size }) => $.evolve({ size }),
-      ChangedSetup: ($, { value }) => $.evolve({ setup: value }),
-      ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value }),
-      PickedNetwork: ($, { network }) => $.evolve({ network }),
-      ToggledPackageManagers: ($, { on }) => $.evolve({ packageManagers: on }),
-      ToggledWebPages: ($, { on }) => $.evolve({ webPages: on }),
-      ToggledList: ($) => $.evolve({ showList: (shown) => !shown }),
-      ChangedHostDraft: ($, { value }) => $.evolve({ hostDraft: value }),
-      SubmittedHost: ($) => {
-        const added = $.model.hostDraft
-          .split(/[\s,]+/)
-          .map((host) => host.trim().toLowerCase())
-          .filter((host) => host !== "" && !$.model.hosts.includes(host));
-
-        return $.evolve({ hosts: (hosts) => [...hosts, ...new Set(added)], hostDraft: "" });
-      },
-      ClickedRemoveHost: ($, { host }) =>
-        $.evolve({ hosts: (hosts) => hosts.filter((item) => item !== host) }),
+      ClickedBack: ($, { part }) => $.evolve({ back: (back) => [...back, part] }),
       ClickedAddSecret: ($) => $.evolve({ editing: "", secret: emptySecret }),
       ClickedReplace: ($, { name }) =>
         $.evolve({ editing: name, secret: { ...emptySecret, name } }),
@@ -453,21 +366,19 @@ const EnvironmentEditor = Html.component({
 
         const environment = $.props.environment;
 
-        if (parseEnv($.model.envVars).errors.length > 0)
-          return $.evolve({ notice: "Fix the environment variables first" });
-
         return $.evolve({ notice: null }).run(
           SaveEnvironment.make({
             id: environment === null ? null : environment.id,
             projectId: $.props.project.id,
-            name: $.model.name.trim() || "Default",
-            size: $.model.size,
-            setupScript: $.model.setup,
-            envVars: $.model.envVars,
-            network: $.model.network,
-            packageManagers: $.model.packageManagers,
-            webPages: $.model.webPages,
-            allowedHosts: $.model.hosts,
+            name: environment?.name ?? $.props.project.name,
+            size: environment?.size ?? DEFAULT_SIZE,
+            setupScript: environment?.setupScript ?? "",
+            envVars: environment?.envVars ?? "",
+            network: environment?.network ?? POLICY.network,
+            packageManagers: environment?.packageManagers ?? POLICY.packageManagers,
+            webPages: environment?.webPages ?? POLICY.webPages,
+            allowedHosts: environment?.allowedHosts ?? POLICY.allowedHosts,
+            ...Object.assign({}, ...$.model.back.map((part) => DEFAULTS[part])),
             secrets: [...($.model.github ? githubSecrets : []), ...$.model.secrets],
             secretValues: values,
           }).pipe(
@@ -481,7 +392,7 @@ const EnvironmentEditor = Html.component({
       Saved: ($, { id }) => {
         if (id === null) return $.evolve({ notice: "Could not save" });
 
-        const next = $.evolve({ notice: "Saved", values: [] });
+        const next = $.evolve({ notice: "Saved", values: [], back: [] });
 
         if ($.props.project.environmentId === id) return next;
 
@@ -502,7 +413,10 @@ const EnvironmentEditor = Html.component({
     },
     view: (h, model) => {
       const pending = (name: string) => model.values.some((item) => item.name === name);
-      const envErrors = parseEnv(model.envVars).errors;
+
+      const parts = (h.props.environment === null ? [] : changedParts(h.props.environment)).filter(
+        ({ part }) => !model.back.includes(part),
+      );
 
       const saving = h.isRunning(SaveEnvironment) || h.isRunning(UpdateProject);
 
@@ -511,11 +425,11 @@ const EnvironmentEditor = Html.component({
           h.div
             .class("page-head-text")
             .children(
-              h.h1.class("page-title").children(`${model.name.trim() || "Default"} environment`),
+              h.h1.class("page-title").children("Environment"),
               h.p
                 .class("page-sub")
                 .children(
-                  "A template for every container in this project. Changes apply to new containers.",
+                  "Agents work in a container of their own, and set it up themselves. To change the setup, such as the sites that agents reach, ask in the project chat.",
                 ),
             ),
           h.div.class("button-row").children(
@@ -529,198 +443,15 @@ const EnvironmentEditor = Html.component({
           ),
         ),
 
-        h.div.class("field-pair").children(
-          h.label.class("field").children(
-            h.span.class("field-label").children("Workspace size"),
-            Dropdown(h, {
-              key: "size",
-              props: {
-                label: "Workspace size",
-                options: WorkspaceSize.literals.map((size) => ({
-                  value: size,
-                  label: `${SIZE_LABEL[size]}${size === DEFAULT_SIZE ? " (default)" : ""}`,
-                })),
-                value: model.size,
-              },
-              onEmit: {
-                Picked: ({ value }) =>
-                  Message.PickedSize({
-                    size: WorkspaceSize.literals.find((size) => size === value) ?? DEFAULT_SIZE,
-                  }),
-              },
-            }),
-            h.span
-              .class("setting-sub")
-              .children(
-                "Larger workspaces cost more. A workspace takes a new size at its next start.",
-              ),
-          ),
-          h.label.class("field").children(
-            h.span.class("field-label").children("Name"),
-            h.input.value(model.name).on("input", ({ value }) => Message.ChangedName({ value })),
-          ),
-        ),
-
         h.div.class("setting").children(
           h.div
             .class("setting-head")
             .children(
               h.div.children(
-                h.h2.class("setting-title").children("Setup script"),
+                h.h2.class("setting-title").children("Secrets"),
                 h.p
                   .class("setting-sub")
-                  .children(
-                    "Runs with bash in the repository after a fresh clone, before the agent starts. What it installs is cached for two days when it finishes within five minutes.",
-                  ),
-              ),
-            ),
-          codeEditor(h, {
-            text: model.setup,
-            label: "Setup script",
-            placeholder: "bun install --frozen-lockfile",
-            onInput: (value) => Message.ChangedSetup({ value }),
-          }),
-          h.props.environment === null
-            ? null
-            : SetupCacheRow(h, {
-                key: h.props.environment.id,
-                props: { environmentId: h.props.environment.id },
-              }),
-        ),
-
-        h.div.class("setting").children(
-          h.div
-            .class("setting-head")
-            .children(
-              h.div.children(
-                h.h2.class("setting-title").children("Environment variables"),
-                h.p
-                  .class("setting-sub")
-                  .children(
-                    "One NAME=value per line, in .env format. Set in every command the agent runs, not in the setup script.",
-                  ),
-              ),
-            ),
-          codeEditor(h, {
-            text: model.envVars,
-            label: "Environment variables",
-            placeholder: "NODE_ENV=development\nLOG_LEVEL=debug",
-            onInput: (value) => Message.ChangedEnvVars({ value }),
-          }),
-          envErrors.length === 0
-            ? h.p
-                .class("setting-sub")
-                .children(
-                  "Agents can read these values. Put keys and tokens in a network secret instead.",
-                )
-            : h.ul
-                .class("env-errors bad")
-                .children(envErrors.map((error) => h.li.key(error).children(error))),
-        ),
-
-        h.div.class("setting").children(
-          h.div
-            .class("setting-head")
-            .children(
-              h.div.children(
-                h.h2.class("setting-title").children("Network access"),
-                h.p.class("setting-sub").children(networkNote[model.network]),
-              ),
-            ),
-          h.div
-            .class("segmented")
-            .attr("role", "radiogroup")
-            .attr("aria-label", "Network access")
-            .children(
-              NetworkAccess.literals.map((value) =>
-                h.button
-                  .key(value)
-                  .class("segment", model.network === value && "selected")
-                  .attr("role", "radio")
-                  .attr("aria-checked", model.network === value ? "true" : "false")
-                  .on("click", Message.PickedNetwork({ network: value }))
-                  .children(networkLabel[value]),
-              ),
-            ),
-          model.network !== "limited"
-            ? null
-            : h.div.class("network-limited").children(
-                h.label.class("check-row").children(
-                  h.input
-                    .attr("type", "checkbox")
-                    .prop("checked", model.packageManagers)
-                    .on("change", ({ checked }) => Message.ToggledPackageManagers({ on: checked })),
-                  h.span.children("Allow package managers"),
-                  h.button
-                    .class("link-button small")
-                    .attr("aria-expanded", model.showList ? "true" : "false")
-                    .on("click", Message.ToggledList())
-                    .children(
-                      model.showList ? "Hide the list" : `See the ${packageHostCount} hosts`,
-                    ),
-                ),
-                model.showList
-                  ? h.div.class("host-groups").children(
-                      PACKAGE_MANAGER_HOSTS.map((group) =>
-                        h.div
-                          .key(group.name)
-                          .class("host-group")
-                          .children(
-                            h.span.class("host-group-name small").children(group.name),
-                            h.span
-                              .class("host-group-hosts mono small")
-                              .children(group.hosts.join("  ")),
-                          ),
-                      ),
-                    )
-                  : null,
-                h.span.class("field-label").children("Allowed hosts"),
-                h.div.class("host-chips").children(
-                  model.hosts.map((host) =>
-                    h.span
-                      .key(host)
-                      .class("chip")
-                      .children(
-                        host,
-                        h.button
-                          .class("chip-remove")
-                          .attr("aria-label", `Remove ${host}`)
-                          .on("click", Message.ClickedRemoveHost({ host }))
-                          .children(icon(h, "close", 12, 2)),
-                      ),
-                  ),
-                  h.form
-                    .class("host-add")
-                    .on("submit", Message.SubmittedHost(), { preventDefault: true })
-                    .children(
-                      h.input
-                        .class("chip-input")
-                        .attr("aria-label", "Add a host")
-                        .attr("placeholder", "Add a host, *.example.com")
-                        .value(model.hostDraft)
-                        .on("input", ({ value }) => Message.ChangedHostDraft({ value })),
-                    ),
-                ),
-                h.label.class("check-row").children(
-                  h.input
-                    .attr("type", "checkbox")
-                    .prop("checked", model.webPages)
-                    .on("change", ({ checked }) => Message.ToggledWebPages({ on: checked })),
-                  h.span.children("Read web pages of other hosts"),
-                ),
-                h.p.class("muted small").children(WEB_PAGES_NOTE),
-              ),
-        ),
-
-        h.div.class("setting").children(
-          h.div
-            .class("setting-head")
-            .children(
-              h.div.children(
-                h.h2.class("setting-title").children("Network secrets"),
-                h.p
-                  .class("setting-sub")
-                  .children("Added to requests by the proxy, after they leave the container."),
+                  .children("Keys that Farstep adds to requests to one host."),
               ),
               h.button
                 .class("button")
@@ -762,6 +493,35 @@ const EnvironmentEditor = Html.component({
                 .class("setting-sub")
                 .children("Add a GitHub token so threads can clone, push and open pull requests."),
         ),
+
+        parts.map(({ code, part, text, title }) =>
+          h.div
+            .key(part)
+            .class("setting")
+            .children(
+              h.div.class("setting-line").children(
+                h.div
+                  .class("in-force-text")
+                  .children(
+                    h.h2.class("setting-title").children(title),
+                    h.span.class("setting-sub").children(text),
+                  ),
+                h.button
+                  .class("button")
+                  .attr("type", "button")
+                  .attr("aria-label", `${title}: use the default`)
+                  .on("click", Message.ClickedBack({ part }))
+                  .children(
+                    part === "setupScript" || part === "envVars" ? "Remove" : "Use the default",
+                  ),
+              ),
+              code === null ? null : h.pre.class("setup-code").children(code),
+            ),
+        ),
+
+        h.props.project.deploys === true
+          ? PreviewKeys(h, { key: "previews", props: { projectId: h.props.project.id } })
+          : null,
       );
     },
   })

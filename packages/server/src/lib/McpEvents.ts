@@ -365,7 +365,7 @@ export const make = <R>(host: Host<R>) => {
         if (!polls)
           return yield* fail(
             type.delivery.includes("webhook")
-              ? "The server must reach this deployment to send this event, and its address is not known yet. Open the Automations page once, then try again."
+              ? "The server must reach this deployment to send this event, and its address is not known yet. Open Project settings once, then try again."
               : `${source.event} needs a connection that stays open, which Farstep does not support.`,
           );
 

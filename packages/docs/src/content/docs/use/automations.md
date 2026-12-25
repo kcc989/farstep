@@ -5,20 +5,19 @@ description: Start agent work at a time, or when something happens in your proje
 
 An automation gives an agent a prompt by itself: every Monday, or each time an issue is opened, checks fail or a deploy fails.
 
-1. Open **Project settings > Advanced > Automations** and press **New automation**.
-2. Choose what starts it: a schedule, or an event.
-3. Write the prompt. Each run starts fresh, so put everything the agent needs in it. For an event, the agent also gets the details of what happened.
-4. Choose who gets the prompt: a new thread, the project chat, or the thread that the event is about.
+To make one, ask in the project chat. Say what starts it and what the agent must do:
 
-You can also ask an agent for one, such as "When a deploy fails, find the cause". The switch turns an automation off and on. Open an automation to see its last runs, what started each one, and why one was skipped.
+- "Update the dependencies every Monday at 7."
+- "When an issue with the word crash is opened, reproduce it."
+- "When a deploy fails, find the cause."
 
-## Ready-made routines
+Each run starts fresh, in a new thread. If you want, say that the project chat or the thread that the event is about gets the work. For an event, the agent also gets the details of what happened.
 
-Under your automations, the same page offers routines for upkeep: remove dead code, fix flaky tests, make CI faster, reduce the bundle size, find crashes, keep the docs and dependencies current, reproduce new bugs, and fix errors from production. It shows only the ones that your code can use.
+**Project settings > General** lists the automations, with the time of the next run and of the last one. The switch turns an automation off and on. To change or delete one, or to see its last runs and why one was skipped, ask in the project chat.
 
-Press **Turn on** to start one as it is, or **Customize** to change its prompt or time first. None is on by itself. After that it is a normal automation, so you can change it, turn it off or delete it.
+## Ideas for upkeep
 
-A routine with a schedule skips its time while the change from its last run is still open.
+Ask for work that a project needs again and again: remove dead code, fix flaky tests, make CI faster, reduce the bundle size, find crashes, or keep the docs current.
 
 ## Events
 
@@ -32,32 +31,30 @@ A routine with a schedule skips its time while the change from its last run is s
 | A review finishes                               | A review agent is done with a change                                 |
 | Production reports an error                     | A service posts an error to the project's address                    |
 
-Events from GitHub need the [GitHub App](/connect/github/). Fill in a filter to listen to less: `main`, or `*crash*` for any text with that word in it.
+Events from GitHub need the [GitHub App](/connect/github/). To listen to less, say so, such as "only on the branch main" or "only titles with crash in them".
 
-Anyone can write an issue or a pull request in a public repository, and an agent reads its text. So work from people outside the repository's team starts nothing, unless you fill in the filter **from** with `outside` or `*`.
+Anyone can write an issue or a pull request in a public repository, and an agent reads its text. So work from people outside the repository's team starts nothing, unless you ask for it.
 
 ### Errors from production
 
-Choose **Production reports an error** and press **Show the address**. Let your error tracker, your alerts or your app send a POST there with JSON or text. Add `?source=sentry` to tell services apart. The same error again within six hours counts once. The address is a secret; **Make a new one** stops the old one.
+Ask for an automation that starts when production reports an error. Then press **Copy the address** beside it in **Project settings > General**. Let your error tracker, your alerts or your app send a POST there with JSON or text. Add `?source=sentry` to tell services apart. The same error again within six hours counts once. The address is a secret.
 
 ## Events of a connected server
 
-Some MCP servers report events, such as a new issue. Choose **A connected server reports an event**, then the server and the event. Fill in what the event asks for, such as the name of a project. The server sends only the events that fit.
+Some MCP servers report events, such as a new issue. Name the server and the event in the project chat, such as "when Sentry reports a new issue, look into it". The server sends only the events that fit.
 
-The list has the [MCP connections](/connect/mcp/) that this project uses. Farstep listens while the automation is on. If the connection needs a sign-in or the server has a problem, the automation says so.
+This works with the [MCP connections](/connect/mcp/) that this project uses. Farstep listens while the automation is on. If the connection needs a sign-in or the server has a problem, the automation says so.
 
-Farstep cannot use an event that a server sends only over a connection that stays open. Such events are not in the list.
+Farstep cannot use an event that a server sends only over a connection that stays open.
 
 ## Limits
 
 An automation does not run on an event that its own work led to. Only after a failure, such as a failed deploy, it may try again: three times at most. A chain of automations stops after five.
 
-Events start at most 20 runs of one automation in 24 hours (you can change this number), and 20 runs of a project in an hour. A run that a limit stops is in the list of runs, with the reason.
+Events start at most 20 runs of one automation in 24 hours (you can ask for another number), and 20 runs of a project in an hour.
 
 ## Schedules
 
-Runs must be at least 15 minutes apart. A cron expression has five fields: minute, hour, day, month and weekday. For example, `30 8 * * 1-5` runs at 8:30 on weekdays.
-
-An agent that makes a schedule for you uses your time zone. It is the zone of the device you used last, unless you set one in **Settings > Preferences**.
+Runs must be at least 15 minutes apart. An agent that makes a schedule for you uses your time zone. It is the zone of the device you used last, unless you set one in **Settings > Preferences**.
 
 To start a thread when something happens in Linear, see [Linear](/connect/linear/).

@@ -1,6 +1,6 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
 import { ALWAYS_ASKED_LABELS, WORKFLOW_PUSH } from "@farstep/contract/Controls";
-import type { Environment } from "@farstep/contract/Environment";
+import { type Environment, SIZE_LABEL, type WorkspaceSize } from "@farstep/contract/Environment";
 import { GRANT_TOOL } from "@farstep/contract/Merge";
 import {
   failedProof,
@@ -268,7 +268,10 @@ export interface SettingsChange {
   readonly packageManagers?: boolean | undefined;
   readonly addHosts?: ReadonlyArray<string> | undefined;
   readonly removeHosts?: ReadonlyArray<string> | undefined;
+  readonly webPages?: boolean | undefined;
   readonly setVariables?: typeof Variables.Type | undefined;
+  readonly removeVariables?: ReadonlyArray<string> | undefined;
+  readonly workspaceSize?: WorkspaceSize | undefined;
 }
 
 const NETWORK = {
@@ -346,6 +349,7 @@ export const settingsCard = (
   reason: string,
 ): AskCard => {
   const { addHosts = [], network, packageManagers, removeHosts = [], setupScript } = change;
+  const { removeVariables = [] } = change;
   const variables = Object.entries(change.setVariables ?? {});
 
   const parts: ReadonlyArray<Part> = [
@@ -369,11 +373,45 @@ export const settingsCard = (
           },
         ]),
     ...(addHosts.length + removeHosts.length === 0 ? [] : [hostsPart(addHosts, removeHosts)]),
+    ...(change.webPages === undefined
+      ? []
+      : [
+          {
+            question: change.webPages
+              ? "Let agents read web pages of other sites?"
+              : "Stop agents from reading web pages of other sites?",
+            facts: [fact("Web pages of other sites", change.webPages ? "Can be read" : "Blocked")],
+          },
+        ]),
     ...(variables.length === 0 ? [] : [variablesPart(variables)]),
+    ...(removeVariables.length === 0
+      ? []
+      : [
+          {
+            question:
+              removeVariables.length === 1
+                ? `Remove the variable ${removeVariables[0] ?? ""}?`
+                : `Remove ${removeVariables.length} variables?`,
+            facts: [fact("No longer set", removeVariables.join(", "))],
+          },
+        ]),
+    ...(change.workspaceSize === undefined
+      ? []
+      : [
+          {
+            question: "Change the size of the workspaces?",
+            facts: [
+              fact(
+                "Workspace size",
+                `${SIZE_LABEL[change.workspaceSize]}. A larger one costs more.`,
+              ),
+            ],
+          },
+        ]),
   ];
 
   const [only] = parts;
-  const kept = setupScript !== undefined || variables.length > 0;
+  const kept = setupScript !== undefined || variables.length + removeVariables.length > 0;
 
   return {
     question:

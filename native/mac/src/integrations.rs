@@ -191,10 +191,6 @@ pub fn cloudflare_answered(s: &mut State, answer: Result<CloudflareConnected, St
             forms.cloudflare_token = TextEdit::default();
             forms.cloudflare_accounts = Vec::new();
             forms.cloudflare_editing = false;
-            // The setup of a project's deploys goes on with its next step.
-            if matches!(s.route, crate::app::Route::Deploys(_)) {
-                forms.open = None;
-            }
             s.data.cloudflare = Some(Ok(status));
         }
         Ok(CloudflareConnected::PickAccount { accounts }) => forms.cloudflare_accounts = accounts,

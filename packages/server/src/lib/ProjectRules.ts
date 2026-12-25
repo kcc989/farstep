@@ -7,14 +7,20 @@ import {
   mergeRuleText,
 } from "@farstep/contract/Merge";
 import { MergeMethod } from "@farstep/contract/Project";
-import { isVerifier, type ReviewAgent, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
+import {
+  isVerifier,
+  type ReviewAgent,
+  reviewAgentProblem,
+  RUN_NOTES_LIMIT,
+  type RunNotes,
+} from "@farstep/contract/ReviewAgent";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AGENT_SAYS } from "./ApprovalCards.ts";
 import type { Wanted } from "./SettingWords.ts";
 
 /**
- * How a project merges and reviews, changed from a chat: the owner says it in words, and the
+ * How a project merges, reviews and learns, changed from a chat: the owner says it in words, and the
  * agent calls `settings_update`. When the words do not clearly ask for it, the owner confirms on
  * a card. What a yes is for (`input`) is the whole result and not the difference, so a yes never
  * saves more than the card was about.
@@ -40,9 +46,22 @@ export const ReviewerArgs = Schema.Struct({
   fix: Schema.optional(Schema.Boolean),
   instructions: Schema.optional(Schema.String),
   paths: Schema.optional(Schema.Array(Schema.String)),
+  /** The name of a model, or one of `REVIEWER_MODELS`. */
+  model: Schema.optional(Schema.String),
+  remove: Schema.optional(Schema.Boolean),
 });
 
 export type ReviewerArgs = typeof ReviewerArgs.Type;
+
+/** What a reviewer can run on besides a named model. */
+export const REVIEWER_MODELS = { project: "project", otherVendor: "other vendor" };
+
+export const NotesArgs = Schema.Struct({
+  repository: Schema.optional(Schema.String),
+  text: Schema.String,
+});
+
+export type NotesArgs = typeof NotesArgs.Type;
 
 const text = { type: "string" };
 const texts = { type: "array", items: text };
@@ -96,8 +115,27 @@ export const FIELDS = {
       fix: { type: "boolean", description: "Whether high findings go back to the thread." },
       instructions: { ...text, description: "What to look for. Replaces the whole text." },
       paths: { ...texts, description: "Only changes with these files. Empty is every change." },
+      model: {
+        ...text,
+        description: `The model it runs on, as the owner said it, such as "opus". "${REVIEWER_MODELS.project}" is the model of the project's threads, and "${REVIEWER_MODELS.otherVendor}" one that is not from the vendor of the model that wrote the change.`,
+      },
+      remove: { type: "boolean", description: "true deletes it. The Verifier can only be off." },
     },
     required: ["name"],
+  },
+  runNotes: {
+    type: "object",
+    description:
+      "How the Verifier builds, starts and uses a repository, in the owner's words. It finds this out by itself, so set it only when the owner says how. An empty text lets it find out again.",
+    properties: {
+      repository: { ...text, description: "Needed when the project has more than one." },
+      text: { ...text, description: "Replaces the whole text." },
+    },
+    required: ["text"],
+  },
+  learnFromThreads: {
+    type: "boolean",
+    description: "Whether the project's memory saves facts by itself from threads that went quiet.",
   },
 };
 
@@ -125,6 +163,8 @@ export const SUBJECTS = {
   merge: "merge",
   mergeMethod: "mergeMethod",
   reviewAgent: (name: string) => `reviewAgent:${name.toLowerCase()}`,
+  runNotes: "runNotes",
+  learning: "learnFromThreads",
 };
 
 const cardOf = (
@@ -343,13 +383,22 @@ const reviewerQuestion = (before: ReviewAgent | undefined, after: ReviewAgent) =
 };
 
 /** What a yes is for: all that a chat can change of a review agent. */
-const reviewerPart = ({ enabled, fix, instructions, name, paths }: ReviewAgent) => ({
-  name,
-  enabled,
-  fix,
-  instructions,
-  paths,
+const reviewerPart = (agent: ReviewAgent) => ({
+  name: agent.name,
+  enabled: agent.enabled,
+  fix: agent.fix,
+  instructions: agent.instructions,
+  paths: agent.paths,
+  ...(agent.model === null && agent.otherVendor !== true
+    ? undefined
+    : { model: agent.model?.model ?? REVIEWER_MODELS.otherVendor }),
 });
+
+const modelText = (agent: ReviewAgent) =>
+  agent.model?.model ??
+  (agent.otherVendor === true
+    ? "One that is not from the vendor of the model that wrote the change"
+    : "The model of the project's threads");
 
 const reviewerInput = (agent: ReviewAgent) => JSON.stringify({ reviewAgent: reviewerPart(agent) });
 
@@ -359,6 +408,8 @@ export const askReviewer = (
   args: ReviewerArgs,
   reason: string,
   newId: () => string,
+  /** The model that `args.model` names. Missing: it stays as it is. */
+  model?: Pick<ReviewAgent, "model" | "otherVendor">,
 ): Asked<ReviewAgent> | string => {
   const name = args.name.trim();
   const before = agents.find((agent) => agent.name.toLowerCase() === name.toLowerCase());
@@ -382,6 +433,7 @@ export const askReviewer = (
     fix: args.fix ?? from.fix,
     instructions: args.instructions?.trim() ?? from.instructions,
     paths: args.paths === undefined ? from.paths : cleaned(args.paths),
+    ...model,
   };
 
   const problem = reviewAgentProblem(next);
@@ -409,6 +461,7 @@ export const askReviewer = (
     ...(before !== undefined && before.paths.join("\n") === next.paths.join("\n")
       ? []
       : [["Only changes with", next.paths.join(", ") || "Any file"] as const]),
+    ...(modelText(before ?? from) === modelText(next) ? [] : [["Model", modelText(next)] as const]),
     ...(before?.instructions === next.instructions
       ? []
       : [[isVerifier(next) ? "How to check it" : "What to look for", next.instructions] as const]),
@@ -431,20 +484,147 @@ export const askReviewer = (
   };
 };
 
+const removalInput = (name: string) => JSON.stringify({ reviewAgent: { name, removed: true } });
+
+/** The review agent to delete. A string is why it is not possible. */
+export const askRemoval = (
+  agents: ReadonlyArray<ReviewAgent>,
+  name: string,
+  reason: string,
+): Asked<ReviewAgent> | string => {
+  const next = agents.find((agent) => agent.name.toLowerCase() === name.trim().toLowerCase());
+
+  if (next === undefined)
+    return `No review agent has the name ${name}. There are: ${agents.map((agent) => agent.name).join(", ")}.`;
+
+  if (isVerifier(next)) return `${next.name} cannot be deleted. Give enabled false to turn it off.`;
+
+  return {
+    next,
+    input: removalInput(next.name),
+    card: cardOf(
+      `Delete the review agent “${next.name}”?`,
+      reason,
+      [["What it looks for", next.instructions]],
+      "Its instructions go away with it.",
+    ),
+    wanted: {
+      what: "Delete an agent that reviews changes, with its instructions",
+      before: reviewerPart(next),
+      after: null,
+    },
+  };
+};
+
+type Notes = Pick<RunNotes, "repository" | "text">;
+
+/** How to run a repository. A string is why it is not possible. */
+export const askNotes = (
+  notes: ReadonlyArray<RunNotes>,
+  args: NotesArgs,
+  reason: string,
+): Asked<Notes> | string => {
+  const [first, ...more] = notes;
+  const wanted = args.repository?.trim() ?? (more.length === 0 ? first?.repository : undefined);
+  const before = notes.find(({ repository }) => repository === wanted);
+
+  if (before === undefined)
+    return `Give the repository. The project has: ${notes.map(({ repository }) => repository).join(", ") || "none"}.`;
+
+  const next = { repository: before.repository, text: args.text.trim() };
+
+  if (next.text.length > RUN_NOTES_LIMIT)
+    return `Keep the text under ${RUN_NOTES_LIMIT} characters.`;
+
+  if (next.text === before.text && (before.byOwner || next.text === ""))
+    return "The notes are like this already.";
+
+  return {
+    next,
+    input: JSON.stringify({ runNotes: next }),
+    card: cardOf(
+      `Change how the Verifier runs ${next.repository}?`,
+      reason,
+      [["How to run it", next.text || "The Verifier finds out by itself"]],
+      "It holds from the next check.",
+    ),
+    wanted: {
+      what: `How the agent that tries out changes runs the repository ${next.repository}`,
+      before: before.text,
+      after: next.text,
+    },
+  };
+};
+
+export const askLearning = (
+  before: boolean,
+  next: boolean,
+  reason: string,
+): Asked<boolean> | string =>
+  before === next
+    ? `Learning from threads is ${next ? "on" : "off"} already.`
+    : {
+        next,
+        input: JSON.stringify({ learnFromThreads: next }),
+        card: cardOf(
+          next
+            ? "Let the project's memory learn from its threads?"
+            : "Stop the project's memory from learning by itself?",
+          reason,
+          [
+            [
+              "After it",
+              next
+                ? "A small model saves decisions and facts from threads that went quiet."
+                : "Only agents and people add to the memory. What is there stays.",
+            ],
+          ],
+          "It holds until someone changes it again.",
+        ),
+        wanted: {
+          what: "Whether a small model saves facts from quiet threads in the project's memory",
+          before: before ? "on" : "off",
+          after: next ? "on" : "off",
+        },
+      };
+
 /** What the project has now. */
 export interface Now {
   readonly rules: MergeRules;
   readonly mergeMethod: MergeMethod;
   readonly reviewAgents: ReadonlyArray<ReviewAgent>;
+  readonly runNotes: ReadonlyArray<RunNotes>;
+  readonly learning: boolean;
 }
 
-/** For `settings_read`. */
-export const describe = ({ mergeMethod, reviewAgents, rules }: Now): ReadonlyArray<string> => [
+const describeReviewer = (agent: ReviewAgent) =>
+  [
+    `- ${agent.name} (${agent.enabled ? "on" : "off"})`,
+    `serious findings ${agent.fix ? "go back to the thread" : "wait for the owner"}`,
+    `model: ${modelText(agent)}`,
+    ...(agent.paths.length === 0 ? [] : [`only changes with ${agent.paths.join(", ")}`]),
+    `instructions: ${agent.instructions}`,
+  ].join("; ");
+
+const describeMerges = ({ mergeMethod, rules }: Now): ReadonlyArray<string> => [
   `Merges: ${mergeRuleText(rules.project, Infinity)}${Object.entries(rules.repositories)
     .map(([slug, rule]) => `\n${slug} has its own rule: ${mergeRuleText(rule, Infinity)}`)
     .join("")}`,
   `Merge method: ${METHODS[mergeMethod]}`,
-  `Review agents: ${reviewAgents.map((agent) => `${agent.name} (${agent.enabled ? "on" : "off"})`).join(", ")}`,
+];
+
+/** For `settings_read`. */
+export const describe = (now: Now): ReadonlyArray<string> => [
+  ...describeMerges(now),
+  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}`,
+  ...now.runNotes.flatMap(({ byOwner, repository, text: notes }) =>
+    notes === ""
+      ? []
+      : [
+          `How to run ${repository}, ${byOwner ? "from the owner" : "as the Verifier found out"}:\n${notes}`,
+        ],
+  ),
+  `Learning from threads: ${now.learning ? "on" : "off"}`,
 ];
 
 const Rule = Schema.Struct({
@@ -467,15 +647,25 @@ const Input = Schema.fromJsonString(
       }),
     }),
     Schema.Struct({ mergeMethod: MergeMethod }),
-    Schema.Struct({ reviewAgent: Schema.Struct({ name: Schema.String }) }),
+    Schema.Struct({
+      reviewAgent: Schema.Struct({
+        name: Schema.String,
+        removed: Schema.optionalKey(Schema.Boolean),
+      }),
+    }),
+    Schema.Struct({
+      runNotes: Schema.Struct({ repository: Schema.String, text: Schema.String }),
+    }),
+    Schema.Struct({ learnFromThreads: Schema.Boolean }),
   ]),
 );
 
 /** Which of `SUBJECTS` the input of a card is about, or null. A chat keeps a long one cut. */
 export const subjectOf = (input: string): string | null => {
   const [, field, name] =
-    /^\{"(until|merge|mergeMethod|reviewAgent)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(input) ??
-    [];
+    /^\{"(until|merge|mergeMethod|reviewAgent|runNotes|learnFromThreads)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(
+      input,
+    ) ?? [];
 
   switch (field) {
     case "until":
@@ -486,6 +676,10 @@ export const subjectOf = (input: string): string | null => {
       return SUBJECTS.mergeMethod;
     case "reviewAgent":
       return name === undefined ? null : SUBJECTS.reviewAgent(String(JSON.parse(name)));
+    case "runNotes":
+      return SUBJECTS.runNotes;
+    case "learnFromThreads":
+      return SUBJECTS.learning;
     default:
       return null;
   }
@@ -499,8 +693,18 @@ export const isSaved = (input: string, now: Now): boolean => {
 
   if ("mergeMethod" in asked) return asked.mergeMethod === now.mergeMethod;
 
+  if ("learnFromThreads" in asked) return asked.learnFromThreads === now.learning;
+
+  if ("runNotes" in asked)
+    return now.runNotes.some(
+      ({ repository, text: notes }) =>
+        repository === asked.runNotes.repository && notes === asked.runNotes.text,
+    );
+
   if ("reviewAgent" in asked) {
     const agent = now.reviewAgents.find(({ name }) => name === asked.reviewAgent.name);
+
+    if (asked.reviewAgent.removed === true) return agent === undefined;
 
     return agent !== undefined && reviewerInput(agent) === input;
   }

@@ -3817,7 +3817,20 @@ let devPreviewKeys: ReadonlyArray<PreviewKey> = [
   { name: "OPENROUTER_KEY", kind: "openrouter", limitUsd: 2, updatedAt: DEV_T0 },
 ];
 
-let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
+/** `FARSTEP_DEV_HOLDS=1`: a review, deploys and an effort that a person asked for in the chat. */
+const devHolds = process.env["FARSTEP_DEV_HOLDS"] === "1";
+
+let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS].map((agent) =>
+  devHolds && agent.id === "security" ? { ...agent, enabled: true } : agent,
+);
+
+if (devHolds) {
+  const [first] = projects;
+
+  if (first !== undefined) projects[0] = { ...first, deploys: true, threadEffort: "high" };
+
+  devCloudflare = { account: DEV_ACCOUNTS[0] ?? null, connectedAt: DEV_T0 };
+}
 
 let devRunNotes: ReadonlyArray<RunNotes> = [
   {
@@ -4903,6 +4916,14 @@ const handlers = Api.toLayer({
 
       if (layer !== null)
         controlLayers.set(layer, patchControls(controlLayers.get(layer) ?? {}, patch));
+
+      // As in Project.ts: one effort for both, which the project keeps.
+      const { effort } = patch;
+      const at = projects.findIndex((item) => item.id === key);
+      const project = projects[at];
+
+      if (scope === "project" && effort !== undefined && project !== undefined)
+        projects[at] = { ...project, orchestratorEffort: effort, threadEffort: effort };
 
       return controlsView(key, threadId);
     }),

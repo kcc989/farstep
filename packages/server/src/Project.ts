@@ -2163,7 +2163,13 @@ This project is shared, so it has no general memory: use only the project scope,
             threads: yield* summaries,
             environment: environmentId === null ? null : yield* owner.environment(environmentId),
             grant,
-            project: { rules, mergeMethod, reviewAgents: yield* reviews.agents },
+            project: {
+              rules,
+              mergeMethod,
+              reviewAgents: yield* reviews.agents,
+              runNotes: yield* reviews.runNotes,
+              learning: yield* learning,
+            },
             at: Date.now(),
           };
 
@@ -3865,9 +3871,25 @@ This project is shared, so it has no general memory: use only the project scope,
 
         runNotes: () => reviews.runNotes,
 
-        saveRunNotes: (repository: string, text: string) => reviews.saveRunNotes(repository, text),
+        saveRunNotes: (repository: string, text: string) =>
+          Effect.andThen(steered(SUBJECTS.runNotes), reviews.saveRunNotes(repository, text)),
 
-        deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
+        deleteReviewAgent: (agentId: string) =>
+          Effect.gen(function* () {
+            const agent = (yield* reviews.agents).find(({ id }) => id === agentId);
+
+            if (agent !== undefined) yield* steered(SUBJECTS.reviewAgent(agent.name));
+
+            return yield* reviews.deleteAgent(agentId);
+          }),
+
+        /** The one model that a name means. A string is why there is none. */
+        modelNamed: (name: string) =>
+          setupOf({ model: name }).pipe(
+            Effect.map((chosen) =>
+              chosen.ok ? (chosen.setup.model ?? "Name a model.") : `Not saved: ${chosen.reason}.`,
+            ),
+          ),
 
         /** Remove the reviews of one thread, or all, with their reviewer threads. */
         /** Null: of all threads, because the project is deleted. */
@@ -4884,7 +4906,8 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Whether this project's memory learns from its threads. */
         learning: () => learning,
 
-        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
+        setLearning: (on: boolean) =>
+          Effect.andThen(steered(SUBJECTS.learning), kv.put(Schema.Boolean, "learning", on)),
 
         storage: () =>
           Effect.gen(function* () {

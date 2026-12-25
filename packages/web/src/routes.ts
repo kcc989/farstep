@@ -54,10 +54,6 @@ export const AppRoute = Route.union({
   ProjectControls: Route.make("/p/:projectId/controls", {
     params: { projectId: Schema.String },
   }),
-  /** What few projects change, one row for each page. */
-  ProjectAdvanced: Route.make("/p/:projectId/advanced", {
-    params: { projectId: Schema.String },
-  }),
   ReviewAgents: Route.make("/p/:projectId/review-agents", {
     params: { projectId: Schema.String },
   }),
@@ -119,33 +115,13 @@ export const ProjectSection = Schema.Literals([
   "projectPeople",
   "projectMemory",
   "environment",
-  "projectAdvanced",
-  "projectControls",
-  "reviewAgents",
-  "deploys",
-  "automations",
   "plugins",
 ]);
 
 export type ProjectSection = typeof ProjectSection.Type;
 
 /** The ones that the window lists at the left, in order. */
-export const PROJECT_TABS: ReadonlyArray<ProjectSection> = [
-  "general",
-  "projectPeople",
-  "projectMemory",
-  "environment",
-  "plugins",
-  "projectAdvanced",
-];
-
-/** The ones that open from the page Advanced, which is the way back from them. */
-export const ADVANCED_SECTIONS = [
-  "projectControls",
-  "reviewAgents",
-  "deploys",
-  "automations",
-] as const;
+export const PROJECT_TABS = ProjectSection.literals;
 
 /** The project settings a route shows, or null on every other page. */
 export const projectSettingsOf = (
@@ -246,11 +222,6 @@ export const Section = Schema.Literals([
   "projectMemory",
   "environment",
   "plugins",
-  "reviewAgents",
-  "deploys",
-  "automations",
-  "projectControls",
-  "projectAdvanced",
   "runs",
   "artifact",
   "none",
@@ -287,15 +258,11 @@ export const focusOf = (
     Organization: () => nowhere,
     Memory: () => nowhere,
     Controls: () => nowhere,
+    // The pages of these are gone. An old address opens General, which shows what holds.
     ProjectControls: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "projectControls" as const,
-    }),
-    ProjectAdvanced: ({ params }) => ({
-      projectId: params.projectId,
-      threadId: null,
-      section: "projectAdvanced" as const,
+      section: "general" as const,
     }),
     GeneralSkills: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
     Plugins: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
@@ -356,22 +323,22 @@ export const focusOf = (
     ReviewAgents: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "reviewAgents" as const,
+      section: "general" as const,
     }),
     Deploys: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "deploys" as const,
+      section: "general" as const,
     }),
     Automations: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "automations" as const,
+      section: "general" as const,
     }),
     Schedules: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "automations" as const,
+      section: "general" as const,
     }),
     Thread: ({ params }) => ({
       projectId: params.projectId,
