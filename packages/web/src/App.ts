@@ -231,11 +231,16 @@ export const App = Html.component({
       OpenedBeside: ($, beside) =>
         $.evolve({
           drawer: false,
-          beside: {
-            projectId: beside.projectId,
-            threadId: beside.threadId,
-            changesAt: beside.changes === true ? Date.now() : null,
-          },
+          // The page can show that thread already.
+          beside:
+            AppRoute.guards.Thread($.model.shown) &&
+            $.model.shown.params.threadId === beside.threadId
+              ? null
+              : {
+                  projectId: beside.projectId,
+                  threadId: beside.threadId,
+                  changesAt: beside.changes === true ? Date.now() : null,
+                },
         }),
       ClosedBeside: ($) => $.evolve({ beside: null }),
       DeletedThread: ($, { threadId }) =>
@@ -749,6 +754,11 @@ export const App = Html.component({
                         threadId: ThreadId.make(model.beside.threadId),
                         beside: true,
                         changes: model.beside.changesAt !== null,
+                      },
+                      // A reviewer's thread takes the place of its original thread, and back.
+                      onEmit: {
+                        Beside: (thread) => AppMessage.OpenedBeside(thread),
+                        Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
                       },
                     }),
                   ),

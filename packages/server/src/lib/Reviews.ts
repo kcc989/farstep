@@ -622,10 +622,15 @@ export const make = (deps: Deps) => {
         stuck: 0,
       }),
 
+    /** For a reviewer's thread: those of the change that it reads, which say whose change it is. */
     list: (thread: ThreadId | null) =>
-      storedOf(thread).pipe(
-        Effect.map((all) => all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt)),
-      ),
+      Effect.gen(function* () {
+        const own = yield* storedOf(thread);
+        const read = thread === null || own.length > 0 ? null : yield* ofReviewer(thread);
+        const all = read === null ? own : yield* storedOf(read.threadId);
+
+        return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
+      }),
 
     advance,
 

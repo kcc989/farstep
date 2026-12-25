@@ -3,7 +3,7 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, link, spinner};
+use super::parts::{elevate, icon, label, link, spinner, step_link};
 use super::thread::set_details;
 use crate::app::{Route, State};
 use crate::beside::on_side;
@@ -213,7 +213,7 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
             .radius(tokens::RADIUS_PILL)
             .fill(p.raised.c())
             .hover_fill(p.sunken.c())
-            .child(link(watch, Route::Thread(thread.project_id.clone(), review.reviewer_id.clone())))
+            .child(step_link(watch, s, &thread.project_id, &review.reviewer_id))
             .child(link(setting, Route::ReviewAgents(thread.project_id.clone())));
         elevate(chip, p.lift)
     };

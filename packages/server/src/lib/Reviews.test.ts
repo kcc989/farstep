@@ -236,6 +236,18 @@ it("starts a reviewer again after a start that failed, and gives up in the end",
   }
 });
 
+it("lists the reviews of a change for its reviewer, which say whose change it is", async () => {
+  const flow = await project();
+
+  await flow.push("a".repeat(40), "p1", ["site"]);
+
+  const all = await flow.list();
+
+  expect(all.map((review) => review.threadId)).toEqual([author, author]);
+  expect(await run(flow.reviews.list(ThreadId.make("thr_reviewer2")))).toEqual(all);
+  expect(await run(flow.reviews.list(ThreadId.make("thr_other")))).toEqual([]);
+});
+
 it("sends high findings back and closes them when the fix holds", async () => {
   const flow = await project();
 

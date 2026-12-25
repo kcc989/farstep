@@ -3787,6 +3787,7 @@ let devReviews: ReadonlyArray<Review> = [
     id: "thr_safari:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
+    reviewerId: ThreadId.make("thr_safari_verify"),
     summary: "I started the app and exported two lists. Both files open.",
     proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
     proof: [
@@ -3817,6 +3818,7 @@ let devReviews: ReadonlyArray<Review> = [
     id: "thr_csv:verify",
     agentId: VERIFIER.id,
     agentName: VERIFIER.name,
+    reviewerId: ThreadId.make("thr_csv_verify"),
     head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     summary: "The import works for a normal file and loses a row for one kind of file.",
     proofHead: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
@@ -3854,17 +3856,41 @@ let devReviews: ReadonlyArray<Review> = [
       },
     ],
   }),
-  devReview("thr_csv", { summary: "The import keeps every row, and the tests cover empty lines." }),
+  devReview("thr_csv", {
+    reviewerId: ThreadId.make("thr_csv_review"),
+    summary: "The import keeps every row, and the tests cover empty lines.",
+  }),
   devReview("thr_csv", {
     id: "thr_csv:slop",
     agentId: "slop",
     agentName: "Slop",
+    reviewerId: ThreadId.make("thr_csv_slop"),
     state: "running",
     rounds: 0,
     startedAt: Date.now(),
     endedAt: null,
   }),
 ];
+
+for (const review of devReviews) {
+  const title = threads.get(review.threadId)?.summary.title ?? "";
+  const { agentName, reviewerId } = review;
+
+  if (!threads.has(reviewerId))
+    addThread({ ...summary(reviewerId, `${agentName}: ${title}`, "Idle", 5), kind: "reviewer" }, [
+      Entry.cases.User.make({
+        id: `${reviewerId}-task`,
+        at: review.startedAt,
+        relayed: "review",
+        text: `Check the change "${title}" in ${review.repository}.\n\nThe whole change is in /workspace/farstep-review/change.diff.`,
+      }),
+      Entry.cases.Assistant.make({
+        id: `${reviewerId}-says`,
+        at: review.startedAt,
+        text: review.state === "running" ? "I read the change now." : review.summary,
+      }),
+    ]);
+}
 
 /** Give the sample agent a message, or let it wait for the running turn. */
 const sendMessage = (
@@ -4606,9 +4632,13 @@ const handlers = Api.toLayer({
       yield* setState(threadId, "Working");
     }),
   ListReviews: ({ threadId }) =>
-    Effect.succeed(
-      devReviews.filter((review) => threadId === null || review.threadId === threadId),
-    ),
+    Effect.sync(() => {
+      const read = devReviews.find((review) => review.reviewerId === threadId)?.threadId;
+
+      return devReviews.filter(
+        (review) => threadId === null || review.threadId === (read ?? threadId),
+      );
+    }),
   StartReview: ({ threadId }) =>
     Effect.sync(() => {
       devReviews = devReviews.map((review) =>

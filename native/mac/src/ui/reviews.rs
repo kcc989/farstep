@@ -6,10 +6,10 @@ use rune::{El, TextEdit, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, link, list_box, model_field_options, quiet_button, setting_head, shared_files,
-    spinner, window_head, window_page,
+    button, elevate, icon, label, list_box, model_field_options, quiet_button, setting_head, shared_files, spinner,
+    step_link, window_head, window_page,
 };
-use crate::app::{Route, State, model_name};
+use crate::app::{State, model_name};
 use crate::changes;
 use crate::generated::contract::{
     Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent, ReviewAgentKind,
@@ -195,12 +195,15 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
     } else {
         icon(&icons::FORWARD_W2, 13.0, p.ink2.c())
     };
-    let name = label(&review.agent_name, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c());
+    // The reviewer whose own thread is on show with this card.
+    let here = s.data.thread.as_ref().is_some_and(|shown| shown.id == review.reviewer_id);
+    let (weight, ink) = if here { (600.0, p.ink.c()) } else { (500.0, p.ink2.c()) };
+    let name = label(&review.agent_name, sans(tokens::TYPE_META, 18.75, weight), ink);
     // A skipped change never had a reviewer to look at.
-    let name = if review.state == ReviewState::Skipped {
+    let name = if here || review.state == ReviewState::Skipped {
         name
     } else {
-        link(row().child(name), Route::Thread(thread.project_id.clone(), review.reviewer_id.clone()))
+        step_link(row().child(name), s, &thread.project_id, &review.reviewer_id)
             .key(format!("review-{}", review.id))
             .help("See what the reviewer read and wrote")
     };
@@ -303,6 +306,15 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     )
 }
 
+/// `.pr-card-title`: beside a reviewer's chat it goes to the thread that made the change.
+pub fn card_title(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
+    let title = label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap();
+    if s.data.thread.as_ref().is_none_or(|shown| shown.id == thread.id) {
+        return title;
+    }
+    step_link(title.key(s.at("card-original")), s, &thread.project_id, &thread.id)
+}
+
 /// `.change-card`: a change request in a repository that Farstep stores.
 pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> El {
     let small = sans(13.0, 19.5, 400.0);
@@ -336,7 +348,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
                 )
                 .child(label(status, small, p.ink3.c())),
         )
-        .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap())
+        .child(card_title(s, p, thread))
         .child(
             label(format!("{} → {}", change.branch, change.base), mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink3.c())
                 .truncate(),
@@ -353,7 +365,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &Thre
         .children(super::explain::on_card(s, p, thread))
         .children(findings(s, p, thread))
         .children(super::merging::merge_button(s, p, thread))
-        .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
+        .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(s, p, thread)));
     elevate(card, p.e1)
 }
 

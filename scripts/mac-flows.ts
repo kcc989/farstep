@@ -80,9 +80,11 @@ const FLOWS = {
   // The chip of a review that runs opens the reviewer's thread.
   "running-review": {
     scene: "chat",
-    shows: "The review is saved: one high finding",
+    shows: "I read the change now.",
     size: "1440x1000",
   },
+  // Its bar leads back to the thread, whose chip with the result shows again beside the chat.
+  "reviewer-back": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   // Beside the chat there is no place for the panel: the chip with the result opens it.
   "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },

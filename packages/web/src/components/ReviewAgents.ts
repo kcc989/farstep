@@ -61,6 +61,7 @@ import { Dropdown } from "./Dropdown.ts";
 /* ---------- What they found, on a change's card ---------- */
 
 const Message = UiSchema.TaggedEnum({
+  ClickedReviewer: { threadId: Schema.String },
   ClickedFinding: { key: Schema.String },
   ToggledClosed: {},
   ClickedReview: {},
@@ -82,6 +83,11 @@ const SEVERITY: Record<Severity, string> = { high: "High", medium: "Medium", low
 /** The mark of a finding's severity: a word, so that it does not depend on color. */
 export const severityMark = <M>(h: Html.H<M>, severity: Severity) =>
   h.span.class("finding-severity", `finding-${severity}`).children(SEVERITY[severity]);
+
+const Events = UiSchema.TaggedEnum({
+  /** Show this reviewer's thread where the thread of the change is, beside another chat. */
+  Opened: { threadId: Schema.String },
+});
 
 const finished = (failure: string) =>
   Command.match({
@@ -234,9 +240,21 @@ const proofRow = (
 const keepText = (item: Proof, repository: string) =>
   `Add this scenario to the acceptance checks of the repository ${repository}, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
 
+/** Beside another chat, a link opens on its own side; else it works as any other. */
+export const staysBeside =
+  <M>(beside: boolean, message: M) =>
+  (press: Html.PointerPayload) =>
+    !beside || press.meta || press.ctrl || press.shift || press.alt ? undefined : message;
+
 const reviewBlock = (
   h: H,
-  at: { readonly projectId: string; readonly open: boolean; readonly head: string | null },
+  at: {
+    readonly projectId: string;
+    readonly open: boolean;
+    readonly head: string | null;
+    readonly reviewer: string | null;
+    readonly beside: boolean;
+  },
   review: Review,
   model: {
     readonly expanded: string | null;
@@ -272,13 +290,23 @@ const reviewBlock = (
         // A skipped change never had a reviewer to look at.
         review.state === "skipped"
           ? h.span.children(review.agentName)
-          : h.a
-              .attr(
-                "href",
-                AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
-              )
-              .attr("title", "See what the reviewer read and wrote")
-              .children(review.agentName),
+          : review.reviewerId === at.reviewer
+            ? h.span
+                .class("review-agent-here")
+                .attr("aria-current", "page")
+                .children(review.agentName)
+            : h.a
+                .attr(
+                  "href",
+                  AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
+                )
+                .attr("title", "See what the reviewer read and wrote")
+                .on(
+                  "click",
+                  staysBeside(at.beside, Message.ClickedReviewer({ threadId: review.reviewerId })),
+                  { preventDefault: true },
+                )
+                .children(review.agentName),
         h.span.class("spacer"),
         h.span.class("review-agent-state").children(reviewLabel(review, now)),
       ),
@@ -325,6 +353,10 @@ export const ReviewFindings = Html.component({
     open: Schema.Boolean,
     /** The newest commit of the change; null when it is not known. */
     head: Schema.NullOr(Schema.String),
+    /** The reviewer whose thread is on show with this card; null: the thread of the change is. */
+    reviewer: Schema.NullOr(Schema.String),
+    /** The card is in a thread beside another chat. */
+    beside: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** The open row, as `<review>/<finding>`. */
@@ -335,6 +367,7 @@ export const ReviewFindings = Html.component({
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
+  events: Events,
   queries: {
     reviews: {
       query: ListReviews,
@@ -352,6 +385,7 @@ export const ReviewFindings = Html.component({
   .make({
     init: () => ({ expanded: null, showClosed: false, kept: [], notice: null }),
     update: {
+      ClickedReviewer: ($, { threadId }) => $.emit(Events.Opened({ threadId })),
       ClickedFinding: ($, { key }) =>
         $.evolve({ expanded: $.model.expanded === key ? null : key, notice: null }),
       ToggledClosed: ($) => $.evolve({ showClosed: !$.model.showClosed }),
@@ -519,9 +553,16 @@ export const ReviewFindings = Html.component({
 
 /* ---------- The reviews, over the message box ---------- */
 
-const ChipsMessage = UiSchema.TaggedEnum({ ClickedResult: {} });
+const ChipsMessage = UiSchema.TaggedEnum({
+  ClickedResult: {},
+  ClickedReviewer: { threadId: Schema.String },
+});
 
-const ChipsEvents = UiSchema.TaggedEnum({ Opened: {} });
+const ChipsEvents = UiSchema.TaggedEnum({
+  Opened: {},
+  /** Show this reviewer's thread where the thread of the change is, beside another chat. */
+  OpenedReviewer: { threadId: Schema.String },
+});
 
 /**
  * One chip for each review that runs: a merge can wait for these. The gear leads to the setting,
@@ -536,6 +577,8 @@ export const ReviewChips = Html.component({
     threadId: Schema.String,
     /** The newest commit of each change, where it is known. */
     heads: Schema.Record(Schema.String, Schema.String),
+    /** The thread is beside another chat. */
+    beside: Schema.Boolean,
   }),
   model: Schema.Struct({}),
   message: ChipsMessage,
@@ -552,10 +595,13 @@ export const ReviewChips = Html.component({
 })
   .make({
     init: () => ({}),
-    update: { ClickedResult: ($) => $.emit(ChipsEvents.Opened()) },
+    update: {
+      ClickedResult: ($) => $.emit(ChipsEvents.Opened()),
+      ClickedReviewer: ($, { threadId }) => $.emit(ChipsEvents.OpenedReviewer({ threadId })),
+    },
     view: (h) => {
       const now = Date.now();
-      const { projectId, heads } = h.props;
+      const { beside, projectId, heads } = h.props;
       const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
       const result = worstResult(reviews, (repository) => heads[repository] ?? null, now);
 
@@ -593,6 +639,14 @@ export const ReviewChips = Html.component({
                     AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
                   )
                   .attr("title", "Watch the review")
+                  .on(
+                    "click",
+                    staysBeside(
+                      beside,
+                      ChipsMessage.ClickedReviewer({ threadId: review.reviewerId }),
+                    ),
+                    { preventDefault: true },
+                  )
                   .children(spinner(h, 13), h.span.children(runningText(review))),
                 h.a
                   .class("review-chip-setting")

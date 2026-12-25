@@ -11,7 +11,7 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
-    shared_files, tool_button, user_message, waiting_messages,
+    shared_files, step_link, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -391,6 +391,20 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
             el().w(10.0),
         ]
     });
+    // A reviewer's thread belongs to the thread whose change it reads: that name leads back, also
+    // beside another chat.
+    let original = crate::reviews::original(&s.data);
+    let back = original.map(|(original, _)| {
+        let name = label(&original.title, sans(13.0, 19.5, 400.0), p.ink3.c()).shrink().min_w(0.0).truncate();
+        let name = row().shrink().min_w(0.0).child(name).key(s.at("thread-original"));
+        [
+            step_link(name.help(format!("Back to {}", original.title)), s, project_id, &original.id),
+            el().w(10.0),
+            icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
+            el().w(10.0),
+        ]
+    });
+    let title = original.map_or(thread.title.as_str(), |(_, name)| name);
     let head = row()
         .w_full()
         .h(56.0)
@@ -399,6 +413,7 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .children(crumb.into_iter().flatten())
+        .children(back.into_iter().flatten())
         .child(match &s.renaming {
             // `.thread-rename-input`.
             Some(edit) => row()
@@ -420,11 +435,7 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
                         .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c())
-                .shrink()
-                .min_w(0.0)
-                .truncate()
-                .help(&thread.title),
+            None => label(title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate().help(&thread.title),
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
@@ -1043,7 +1054,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
                 .child(el().grow(1.0))
                 .child(label(status, small, p.ink3.c())),
         )
-        .child(label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()))
+        .child(reviews::card_title(s, p, thread))
         .child(
             label(
                 format!("{} → {base}", thread.branch.as_deref().unwrap_or("branch")),
@@ -1058,7 +1069,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
         .children(changes::has_open(thread).then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
         .children(super::explain::on_card(s, p, thread))
         .children(reviews::findings(s, p, thread));
-    let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
+    let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(s, p, thread));
     let host = url.to_owned();
     let view = row().w_full().justify_center().child(
         label("View on GitHub", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
@@ -1118,6 +1129,8 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .pr(20.0)
         .gap(22.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
+    // A reviewer has no change of its own: that of the original thread stays on show.
+    let thread = crate::reviews::original(&s.data).map_or(thread, |(original, _)| original);
     let change = changes::main_of(thread);
     panel = panel.children(match &change {
         Some(change) => Some(match &change.url {
@@ -1125,7 +1138,7 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
             None => reviews::change_card(s, p, thread, change),
         }),
         // Before there is a pull request, the pushed branch can be reviewed.
-        None => super::review::openers(p, thread).pop().map(|open| row().w_full().child(open)),
+        None => super::review::openers(s, p, thread).pop().map(|open| row().w_full().child(open)),
     });
     // Findings can be longer than the window.
     panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)

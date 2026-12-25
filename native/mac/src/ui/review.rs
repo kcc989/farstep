@@ -510,9 +510,18 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
 
 /// The buttons on a change's card, and in the rail before there is a change: one for each
 /// repository that the thread changed.
-pub fn openers(p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Vec<El> {
+pub fn openers(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Vec<El> {
     if !review::can_open(thread) {
         return Vec::new();
+    }
+    // Beside a reviewer's chat: the comments go to the thread that made the change, so its chat
+    // comes with them.
+    if s.data.thread.as_ref().is_some_and(|shown| shown.id != thread.id) {
+        let (right, project_id, id) = (s.right, thread.project_id.clone(), thread.id.clone());
+        let open = button(p, "Review changes", false, 36.0).key("review-open").grow(1.0);
+        return vec![open.help("Read the diff and comment on lines").on_press(move |s: &mut State| {
+            crate::beside::step_to_changes(s, right, project_id.clone(), id.clone());
+        })];
     }
     let opener = |text: &str, key: String, repository: Option<String>| {
         button(p, text, false, 36.0)

@@ -3,7 +3,7 @@
 
 use rune::TextEdit;
 
-use crate::app::{Route, State, Update, now_ms, run_jobs};
+use crate::app::{Data, Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
     ListReviews, ListReviewsPayload, ListRunNotes, ModelChoice, Proof, ProofResult, Review, ReviewAgent,
@@ -234,6 +234,23 @@ pub fn running_text(review: &Review) -> String {
     format!("{} is {does} this change", review.agent_name)
 }
 
+/// For the thread of a reviewer: the review it works on, which says whose change it reads.
+pub fn read_by<'a>(reviews: &'a [Review], thread_id: &str) -> Option<&'a Review> {
+    reviews.iter().find(|review| review.reviewer_id == thread_id)
+}
+
+/// For the thread of a reviewer: the thread whose change it reads, and the reviewer's name (`originalOf`).
+pub fn original(data: &Data) -> Option<(&ThreadSummary, &str)> {
+    let review = read_by(&data.reviews, &data.thread.as_ref()?.id)?;
+    let thread = data.threads.iter().find(|thread| thread.id == review.thread_id)?;
+    Some((thread, &review.agent_name))
+}
+
+/// Whether these reviews are of the change that the thread `thread_id` made or reads.
+pub fn are_of(reviews: &[Review], thread_id: &str) -> bool {
+    reviews.iter().any(|review| review.thread_id == thread_id || review.reviewer_id == thread_id)
+}
+
 pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
     let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
     client.call::<ListReviews>(&payload).ok()
@@ -292,6 +309,8 @@ fn change(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> +
     if s.reviews.busy {
         return;
     }
+    // Beside a reviewer's chat, the card is still that of the thread that made the change.
+    let thread_id = original(&s.data).map_or(thread_id, |(thread, _)| thread.id.clone());
     s.reviews.busy = true;
     s.reviews.notice = None;
     run_jobs(s, move |client, send| {

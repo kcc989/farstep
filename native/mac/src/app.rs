@@ -1120,8 +1120,11 @@ pub fn navigate(s: &mut State, route: Route) {
     if crate::config::token().is_none() {
         s.data.denied = true;
     }
-    s.data.reviews.clear();
-    s.data.explanations.clear();
+    // Between a thread and its reviewers the card of the change stays on show.
+    if !matches!(&route, Route::Thread(_, id) if crate::reviews::are_of(&s.data.reviews, id)) {
+        s.data.reviews.clear();
+        s.data.explanations.clear();
+    }
     s.route = route.clone();
     // A project that was not open before is in the list already, with the id of its chat.
     if s.data.project.is_none()
@@ -1311,15 +1314,17 @@ fn follow_rows(
             {
                 send(Update::Goal(project_id.clone(), crate::goals::News::Read(goal)));
             }
-            if let Some((project_id, thread_id)) = &shown
-                && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
-            {
-                send(Update::Reviews(crate::reviews::News::Listed(now)));
-            }
-            if let Some((project_id, thread_id)) = &shown
-                && let Some(now) = crate::explain::list(&client, project_id, thread_id)
-            {
-                send(Update::Explain(crate::explain::News::Listed(now)));
+            if let Some((project_id, thread_id)) = &shown {
+                let reviews = crate::reviews::list(&client, project_id, thread_id);
+                // The pages about a change are those of the thread that made it.
+                let read = reviews.as_deref().and_then(|all| crate::reviews::read_by(all, thread_id));
+                let author = read.map_or(thread_id, |review| &review.thread_id).clone();
+                if let Some(now) = reviews {
+                    send(Update::Reviews(crate::reviews::News::Listed(now)));
+                }
+                if let Some(now) = crate::explain::list(&client, project_id, &author) {
+                    send(Update::Explain(crate::explain::News::Listed(now)));
+                }
             }
         }
     });
@@ -2560,6 +2565,16 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             ..Data::default()
         }
     });
+
+    // A reviewer's thread shows the change of the thread that made it.
+    let read = thread.and_then(|(_, id)| crate::reviews::read_by(&data_out.reviews, id));
+    if let (Some((project_id, _)), Some(author)) = (thread, read.map(|review| review.thread_id.clone())) {
+        data_out.explanations = crate::explain::list(client, project_id, &author).unwrap_or_default();
+        if data_out.threads.iter().any(|known| known.id == author && known.pr_url.is_some()) {
+            let payload = ListPullRequestChecksPayload { thread_id: author };
+            data_out.checks = client.call::<ListPullRequestChecks>(&payload).unwrap_or_default();
+        }
+    }
 
     let thread_id = match route {
         Route::Project(_) => data_out.project.as_ref().map(|p| p.orchestrator_id.clone()),
