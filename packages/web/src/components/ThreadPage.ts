@@ -1520,7 +1520,11 @@ const header = (
     reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
     reviewer === null
       ? null
-      : h.span.class("thread-leaf").attr("aria-current", "page").children(reviewer),
+      : h.span
+          .class("thread-leaf")
+          .attr("aria-current", "page")
+          .attr("title", reviewer)
+          .children(reviewer),
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),

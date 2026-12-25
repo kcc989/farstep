@@ -427,7 +427,7 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
             el().w(10.0),
-            label(name, sans(14.0, 21.0, 600.0), p.ink.c()),
+            label(name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate().help(name),
         ]
     });
     let title = |weight: f32, ink: rune::Color| {

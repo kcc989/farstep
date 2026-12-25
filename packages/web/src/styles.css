@@ -748,10 +748,19 @@ button.side-row {
 }
 
 .thread-leaf {
-  flex: none;
+  overflow: hidden;
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The path needs the room of the thread's state here. The thread's own tabs show it. */
+@media (width <= 1180px) {
+  .thread-title-block:has(+ .thread-leaf-sep) .pill {
+    display: none;
+  }
 }
 
 .pill {
@@ -7069,8 +7078,12 @@ input.search-input:focus {
 
   .thread-mobile-sub {
     display: block;
+    overflow: hidden;
+    max-width: 100%;
     color: var(--ink-3);
     font-size: var(--text-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .thread-head .spacer {
