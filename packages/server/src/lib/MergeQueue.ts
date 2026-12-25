@@ -24,10 +24,11 @@ import * as Rule from "./MergeRule.ts";
 import * as MergeSeen from "./MergeSeen.ts";
 
 /**
- * The merge queue of one project. It decides which finished change may merge, and lets one
- * change of each repository merge at a time. The thread of the change does the merge itself:
- * it gets a ticket, brings the change up to date, waits for the checks, asks here once more
- * (`mayMerge`) and says how it ended (`ended`). A durable job runs `advance`, and nothing
+ * The merge queue of one project. It decides which finished change may merge. Of those that no
+ * person looked at, one merges at a time in each repository. The thread of the change does the
+ * merge itself: it gets a ticket, brings the change up to date (not for a person's yes, which
+ * is `direct`), waits for the checks, asks here once more (`mayMerge`) and says how it ended
+ * (`ended`). A durable job runs `advance`, and nothing
  * else starts a merge, so two never start at once.
  */
 
@@ -60,6 +61,8 @@ export const Ticket = Schema.Struct({
   needsChecks: Schema.Boolean,
   /** A person knows what is wrong with it and wants it in: no update and no wait for checks. */
   asIs: Schema.optionalKey(Schema.Boolean),
+  /** A person said yes to it: this commit merges when its checks pass, also behind its base. */
+  direct: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Ticket = typeof Ticket.Type;
@@ -670,13 +673,19 @@ export const make = (deps: Deps) => {
           MergeAllowed.guards.Rule(allowed) &&
           mergeRuleOf(yield* rules, item.repository).needsChecks,
         asIs: item.asIs === true,
+        direct: !byItself(allowed),
       };
 
       const started: Item = {
         ...item,
         allowed,
         state: "merging",
-        note: item.asIs === true ? "Merges it now" : "Brings it up to date and runs its checks",
+        note:
+          item.asIs === true
+            ? "Merges it now"
+            : byItself(allowed)
+              ? "Brings it up to date and runs its checks"
+              : "Merges when its checks pass",
         ticket: ticket.id,
         startedAt: deps.now(),
       };
@@ -1351,17 +1360,17 @@ export const make = (deps: Deps) => {
       for (const repository of new Set(all.map((item) => item.repository))) {
         const here = (yield* items).filter((item) => item.repository === repository);
 
-        const isBusy = here.some((item) => item.state === "merging");
+        let isBusy = here.some((item) => item.state === "merging");
 
         const broken = (yield* records).find(
           (record) => record.repository === repository && isBroken(record),
         );
 
-        // One that cannot start now holds nobody up.
+        // One that cannot start now holds nobody up, and what a person said yes to waits for no other.
         for (const item of here) {
-          if (item.state !== "waiting" || (isBusy && item.asIs !== true)) continue;
+          if (item.state !== "waiting" || (isBusy && byItself(item.allowed))) continue;
 
-          if (yield* next(item, broken)) break;
+          if (yield* next(item, broken)) isBusy = true;
         }
       }
 

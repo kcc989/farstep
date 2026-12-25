@@ -296,7 +296,7 @@ export const MergeSettings = Html.component({
               h.p
                 .class("setting-sub")
                 .children(
-                  "Only a person can change this. Changes merge one at a time, each brought up to date and checked again first.",
+                  "Only a person can change this. A change that you say yes to merges when its checks pass. The others go one at a time, each brought up to date and checked again first.",
                 ),
             ),
             h.a

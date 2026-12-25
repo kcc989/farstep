@@ -167,7 +167,7 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
     let mut part = col().w_full().gap(12.0).child(setting_head(
         p,
         "Merge finished changes",
-        "Only a person can change this. Changes merge one at a time, each brought up to date and checked again first.",
+        "Only a person can change this. A change that you say yes to merges when its checks pass. The others go one at a time, each brought up to date and checked again first.",
     ));
     if several {
         let shown = s.merging.scope.as_deref().unwrap_or("All repositories");
