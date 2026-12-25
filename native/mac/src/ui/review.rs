@@ -36,7 +36,7 @@ fn hint(text: &str, p: &Palette) -> El {
 /// `.review-counts`.
 fn counts(p: &Palette, additions: f64, deletions: f64) -> El {
     let style = mono(tokens::TYPE_META, 16.0, 400.0);
-    row().gap(6.0).child(label(format!("+{additions}"), style, p.ink2.c())).child(label(
+    row().gap(6.0).child(label(format!("+{additions}"), style, p.diff_add_ink.c())).child(label(
         format!("−{deletions}"),
         style,
         p.diff_del_ink.c(),

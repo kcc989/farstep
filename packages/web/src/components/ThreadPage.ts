@@ -2918,7 +2918,10 @@ const changeSheet = (
             h.p
               .class("pr-card-branch")
               .children(
-                `${change.branch} → ${change.base} · ${plural(change.files, "file")} · +${change.insertions} −${change.deletions}`,
+                `${change.branch} → ${change.base} · ${plural(change.files, "file")} · `,
+                h.span.class("change-add").children(`+${change.insertions}`),
+                " ",
+                h.span.class("change-del").children(`−${change.deletions}`),
               ),
           ),
           h.button
@@ -2983,9 +2986,17 @@ const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSu
       .filter(({ state }) => state === "failure")
       .map(({ name }) => name);
 
-    const look = (name: string) => [
+    // A change from before Farstep gave numbers has its size for a name.
+    const look = (name: string | null) => [
       icon(h, "pullRequest", 15, 2),
-      h.span.children(`${place}${name}`),
+      name === null
+        ? h.span.children(
+            place,
+            h.span.class("change-add").children(`+${change.insertions}`),
+            " ",
+            h.span.class("change-del").children(`−${change.deletions}`),
+          )
+        : h.span.children(`${place}${name}`),
       word === null
         ? null
         : h.span
@@ -3009,11 +3020,7 @@ const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSu
             `Change ${number === undefined ? "" : `#${number} `}to ${repository}, ${(word ?? status).toLowerCase()}`,
           )
           .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
-          .children(
-            look(
-              number === undefined ? `+${change.insertions} −${change.deletions}` : `#${number}`,
-            ),
-          )
+          .children(look(number === undefined ? null : `#${number}`))
       : h.a
           .key(`chip-${repository}`)
           .class(tone)
