@@ -62,6 +62,8 @@ import { Dropdown } from "./Dropdown.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedFinding: { key: Schema.String },
+  /** Show all of one review, or only its result. */
+  ToggledReview: { reviewId: Schema.String },
   ToggledClosed: {},
   ClickedReview: {},
   ClickedVerify: {},
@@ -234,12 +236,46 @@ const proofRow = (
 const keepText = (item: Proof, repository: string) =>
   `Add this scenario to the acceptance checks of the repository ${repository}, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
 
+/** The scenarios that a person must look at come first. */
+const PROOF_ORDER: Record<Proof["result"], number> = { failed: 0, blocked: 1, passed: 2 };
+
+const smallButton = (h: H, text: string, title: string, message: Msg) =>
+  h.button
+    .class("button button-quiet button-small")
+    .attr("type", "button")
+    .attr("title", title)
+    .disabled(h.isRunning(StartReview))
+    .on("click", message)
+    .children(text);
+
+const reviewButton = (h: H, text: string) =>
+  smallButton(h, text, "Review the newest commit now", Message.ClickedReview());
+
+const verifyButton = (h: H, text: string) =>
+  smallButton(
+    h,
+    text,
+    "A separate agent runs the newest commit and uses it like a person",
+    Message.ClickedVerify(),
+  );
+
+/**
+ * One review: a line with its result. Folded, it shows only what stops the merge: failed scenarios
+ * and open findings of high severity. A press shows all that the agent wrote.
+ */
 const reviewBlock = (
   h: H,
-  at: { readonly projectId: string; readonly open: boolean; readonly head: string | null },
+  at: {
+    readonly projectId: string;
+    readonly open: boolean;
+    readonly head: string | null;
+    /** The agent of this review is on and nothing runs, so it can start again. */
+    readonly again: boolean;
+  },
   review: Review,
   model: {
     readonly expanded: string | null;
+    readonly unfolded: ReadonlyArray<string>;
     readonly showClosed: boolean;
     readonly kept: ReadonlyArray<string>;
   },
@@ -247,13 +283,20 @@ const reviewBlock = (
 ) => {
   const { projectId } = at;
   const running = isRunning(review, now);
+  const unfolded = model.unfolded.includes(review.id);
   const open = openFindings(review);
   const closed = review.findings.filter((finding) => finding.status !== "open");
-  const shown = model.showClosed ? [...open, ...closed] : open;
-
   const proof = review.proof ?? [];
-
   const old = isOldProof(review, at.head);
+  const lost = !running && (review.state === "failed" || review.state === "running");
+
+  const findings = unfolded
+    ? [...open, ...(model.showClosed ? closed : [])]
+    : open.filter((finding) => finding.severity === "high");
+
+  const scenarios = unfolded
+    ? proof.toSorted((a, b) => PROOF_ORDER[a.result] - PROOF_ORDER[b.result])
+    : proof.filter((item) => item.result === "failed");
 
   const good =
     review.state === "done" &&
@@ -261,27 +304,26 @@ const reviewBlock = (
     open.length === 0 &&
     proof.every((item) => item.result === "passed");
 
-  const glyph = running ? spinner(h, 13) : icon(h, good ? "check" : "forward", 13, 2);
+  const glyph = running
+    ? spinner(h, 13)
+    : icon(h, good ? "check" : openProblems(review) > 0 ? "failed" : "info", 13, 2);
 
   return h.div
     .key(review.id)
-    .class("review-agent")
+    .class("review-agent", !running && openProblems(review) > 0 && "review-agent-bad")
     .children(
-      h.div.class("review-agent-head").children(
-        glyph,
-        // A skipped change never had a reviewer to look at.
-        review.state === "skipped"
-          ? h.span.children(review.agentName)
-          : h.a
-              .attr(
-                "href",
-                AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
-              )
-              .attr("title", "See what the reviewer read and wrote")
-              .children(review.agentName),
-        h.span.class("spacer"),
-        h.span.class("review-agent-state").children(reviewLabel(review, now)),
-      ),
+      h.button
+        .class("review-agent-head fold-line")
+        .attr("type", "button")
+        .attr("aria-expanded", unfolded ? "true" : "false")
+        .on("click", Message.ToggledReview({ reviewId: review.id }))
+        .children(
+          glyph,
+          h.span.class("fold-name").children(review.agentName),
+          h.span.class("spacer"),
+          h.span.class("review-agent-state").children(reviewLabel(review, now)),
+          icon(h, "chevronRight", 12, 2),
+        ),
       old
         ? h.p
             .class("review-agent-note")
@@ -292,25 +334,51 @@ const reviewBlock = (
       review.state === "failed" && review.problem !== null
         ? h.p.class("review-agent-note").children(review.problem)
         : null,
-      (review.state === "done" || review.state === "skipped") &&
-        open.length === 0 &&
-        review.summary !== ""
+      unfolded && (review.state === "done" || review.state === "skipped") && review.summary !== ""
         ? h.p.class("review-agent-note").children(review.summary)
         : null,
-      shown.length === 0
+      findings.length === 0
         ? null
         : h.ul
             .class("findings")
             .children(
-              shown.map((finding) =>
+              findings.map((finding) =>
                 findingRow(h, review, finding, model.expanded === `${review.id}/${finding.id}`),
               ),
             ),
-      proof.length === 0
+      scenarios.length === 0
         ? null
         : h.ul
             .class("findings", old && "proof-old")
-            .children(proof.map((item) => proofRow(h, at, review, item, model))),
+            .children(scenarios.map((item) => proofRow(h, at, review, item, model))),
+      unfolded || old || lost
+        ? h.div.class("review-agents-foot").children(
+            // A skipped change never had a reviewer to look at.
+            !unfolded || review.state === "skipped"
+              ? null
+              : h.a
+                  .class("button button-quiet button-small")
+                  .attr(
+                    "href",
+                    AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
+                  )
+                  .attr("title", "See what the reviewer read and wrote")
+                  .children("Open its thread"),
+            !at.again
+              ? null
+              : review.agentId === VERIFIER.id
+                ? verifyButton(h, "Check again")
+                : reviewButton(h, "Review again"),
+            !unfolded || closed.length === 0
+              ? null
+              : h.button
+                  .class("button button-quiet button-small")
+                  .attr("type", "button")
+                  .attr("aria-expanded", model.showClosed ? "true" : "false")
+                  .on("click", Message.ToggledClosed())
+                  .children(model.showClosed ? "Hide closed" : `Show ${closed.length} closed`),
+          )
+        : null,
     );
 };
 
@@ -329,6 +397,8 @@ export const ReviewFindings = Html.component({
   model: Schema.Struct({
     /** The open row, as `<review>/<finding>`. */
     expanded: Schema.NullOr(Schema.String),
+    /** The reviews that show all that they have, by id. */
+    unfolded: Schema.Array(Schema.String),
     showClosed: Schema.Boolean,
     /** Scenarios that the thread was asked to keep. */
     kept: Schema.Array(Schema.String),
@@ -350,10 +420,16 @@ export const ReviewFindings = Html.component({
   },
 })
   .make({
-    init: () => ({ expanded: null, showClosed: false, kept: [], notice: null }),
+    init: () => ({ expanded: null, unfolded: [], showClosed: false, kept: [], notice: null }),
     update: {
       ClickedFinding: ($, { key }) =>
         $.evolve({ expanded: $.model.expanded === key ? null : key, notice: null }),
+      ToggledReview: ($, { reviewId }) =>
+        $.evolve({
+          unfolded: (all) =>
+            all.includes(reviewId) ? all.filter((id) => id !== reviewId) : [...all, reviewId],
+          notice: null,
+        }),
       ToggledClosed: ($) => $.evolve({ showClosed: !$.model.showClosed }),
       ClickedReview: ($) =>
         $.evolve({ notice: null }).run(
@@ -456,53 +532,49 @@ export const ReviewFindings = Html.component({
       const busy = reviews.some((review) => isRunning(review, now));
       const high = reviews.flatMap(openHigh).length;
       const failed = reviews.reduce((sum, review) => sum + openProblems(review), 0) - high;
-      const read = reviews.some((review) => review.agentId !== VERIFIER.id);
-      const ran = reviews.some((review) => review.agentId === VERIFIER.id);
 
-      const closed = reviews
-        .flatMap((review) => review.findings)
-        .filter((finding) => finding.status !== "open").length;
+      // An agent that ran has the way to start again on its own line.
+      const ran = (agent: ReviewAgent) => reviews.some((review) => review.agentId === agent.id);
+      const canReview = !busy && on.some((agent) => !isVerifier(agent) && !ran(agent));
+      const canVerify = !busy && on.some((agent) => isVerifier(agent) && !ran(agent));
 
       return h.div.class("review-agents").children(
-        reviews.map((review) => reviewBlock(h, h.props, review, model, now)),
+        reviews.map((review) =>
+          reviewBlock(
+            h,
+            {
+              projectId: h.props.projectId,
+              open: h.props.open,
+              head: h.props.head,
+              again: !busy && on.some((agent) => agent.id === review.agentId),
+            },
+            review,
+            model,
+            now,
+          ),
+        ),
         h.props.open && high + failed > 0
-          ? h.p
-              .class("review-agent-note")
+          ? h.div
+              .class("review-agent")
               .children(
-                `Your agent cannot merge while ${high > 0 ? "a high finding is open" : "a scenario fails"}. You still can.`,
+                h.p
+                  .class("review-agent-note")
+                  .children(
+                    `Your agent cannot merge while ${high > 0 ? "a high finding is open" : "a scenario fails"}. You still can.`,
+                  ),
               )
           : null,
         model.notice === null
           ? null
           : h.p.class("review-agent-note danger").attr("role", "alert").children(model.notice),
-        h.div.class("review-agents-foot").children(
-          !busy && on.some((agent) => !isVerifier(agent))
-            ? h.button
-                .class("button button-quiet button-small")
-                .attr("type", "button")
-                .attr("title", "Review the newest commit now")
-                .disabled(h.isRunning(StartReview))
-                .on("click", Message.ClickedReview())
-                .children(read ? "Review again" : "Run a review")
-            : null,
-          !busy && on.some(isVerifier)
-            ? h.button
-                .class("button button-quiet button-small")
-                .attr("type", "button")
-                .attr("title", "A separate agent runs the newest commit and uses it like a person")
-                .disabled(h.isRunning(StartReview))
-                .on("click", Message.ClickedVerify())
-                .children(ran ? "Check again that it works" : "Check that it works")
-            : null,
-          closed === 0
-            ? null
-            : h.button
-                .class("button button-quiet button-small")
-                .attr("type", "button")
-                .attr("aria-expanded", model.showClosed ? "true" : "false")
-                .on("click", Message.ToggledClosed())
-                .children(model.showClosed ? "Hide closed" : `Show ${closed} closed`),
-        ),
+        canReview || canVerify
+          ? h.div
+              .class("review-agents-foot")
+              .children(
+                canReview ? reviewButton(h, "Run a review") : null,
+                canVerify ? verifyButton(h, "Check that it works") : null,
+              )
+          : null,
       );
     },
   })

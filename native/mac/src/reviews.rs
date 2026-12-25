@@ -93,12 +93,32 @@ fn without_thread(line: &str) -> String {
 pub struct Card {
     /// The open finding: its review and its own id.
     pub expanded: Option<(String, String)>,
+    /// The lines that show all that they have: reviews by id, and `CHECKS`.
+    pub unfolded: Vec<String>,
     pub show_closed: bool,
     /// Scenarios that the thread was asked to keep, by id.
     pub kept: Vec<String>,
     pub notice: Option<String>,
     /// A change runs: the buttons wait.
     pub busy: bool,
+}
+
+/// The line of the checks in `Card::unfolded`.
+pub const CHECKS: &str = "checks";
+
+impl Card {
+    pub fn is_unfolded(&self, id: &str) -> bool {
+        self.unfolded.iter().any(|open| open == id)
+    }
+
+    pub fn toggle(&mut self, id: &str) {
+        self.notice = None;
+        if self.is_unfolded(id) {
+            self.unfolded.retain(|open| open != id);
+        } else {
+            self.unfolded.push(id.to_owned());
+        }
+    }
 }
 
 /// The form of a review agent.
@@ -166,7 +186,8 @@ fn proof_text(proof: &[Proof]) -> String {
     let count = |result: ProofResult| proof.iter().filter(|item| item.result == result).count();
     match (count(ProofResult::Failed), count(ProofResult::Blocked)) {
         (0, 0) => format!("{} passed", proof.len()),
-        (0, blocked) => format!("{blocked} of {} not run", proof.len()),
+        (0, blocked) if blocked == proof.len() => format!("{blocked} not run"),
+        (0, blocked) => format!("{} passed, {blocked} not run", proof.len() - blocked),
         (failed, _) => format!("{failed} of {} failed", proof.len()),
     }
 }

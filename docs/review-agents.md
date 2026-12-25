@@ -16,6 +16,10 @@ An agent that is off does nothing: it starts no review, also not for a fix that 
 and nobody can ask it for one. The change's card shows **Run a review** and **Check that it works**
 only when an agent for it is on.
 
+On the card, each review is one line with its result, as the checks are. Folded, it shows only what
+stops the merge: failed scenarios and open findings of high severity. A press shows the rest, with the
+buttons to check again and to open the reviewer's thread.
+
 While a review runs, a chip over the thread's message box says which agent works on the change. It
 opens the reviewer's thread, and its gear opens the setting.
 
@@ -67,7 +71,8 @@ base came in, keeps its result and starts no review.
 ## The reviewer is a thread
 
 Each (thread, agent) pair has one thread of kind `reviewer`, kept over all rounds, so it knows
-what it said before. It is in no list. The agent's name on the change's card opens it.
+what it said before. It is in no list. **Open its thread**, under
+the agent's opened line on the change's card, opens it.
 
 The thread shows its task as a card with one line, which opens to the whole text (`briefOf` in the
 contract, `brief_of` in the Mac app). When the reviewer gives its result, the server also writes it

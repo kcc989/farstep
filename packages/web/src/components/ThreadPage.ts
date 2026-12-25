@@ -1,7 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
-import type { CheckSummary } from "@farstep/contract/Checks";
+import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { briefOf } from "@farstep/contract/ReviewAgent";
 import { EMPTY_MERGES } from "@farstep/contract/Merge";
@@ -2072,31 +2072,33 @@ const prStatus: Record<ThreadSummary["state"], string> = {
 const changeWord = (summary: ThreadSummary, change: ThreadChange) =>
   ({ merged: "Merged", closed: "Closed", open: prStatus[summary.state] })[change.state];
 
-const checkGlyph: Record<PullRequestCheck["state"], "check" | "close" | "clock" | "forward"> = {
+const checkGlyph: Record<PullRequestCheck["state"], IconName> = {
   success: "check",
   failure: "close",
   pending: "clock",
-  neutral: "forward",
+  neutral: "arrowRight",
 };
 
-const checkNote = (check: PullRequestCheck) =>
-  check.state === "pending"
-    ? "Running"
-    : check.state === "failure"
-      ? "Failed"
-      : check.seconds === null
-        ? ""
-        : check.seconds < 60
-          ? `${check.seconds}s`
-          : `${Math.round(check.seconds / 60)}m`;
+const checkNote = (check: PullRequestCheck) => {
+  if (check.state === "pending") return "Running";
 
-const checkList = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
+  if (check.state === "failure") return "Failed";
+
+  if (check.state === "neutral") return "Skipped";
+
+  if (check.seconds === null) return "";
+
+  return check.seconds < 60 ? `${check.seconds}s` : `${Math.round(check.seconds / 60)}m`;
+};
+
+const checkRows = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
   checks.length === 0
     ? null
     : h.ul.class("pr-checks").children(
-        checks.map((check) =>
+        checks.map((check, index) =>
           h.li
-            .key(check.name)
+            // Two workflows can have a check of the same name.
+            .key(`${check.name}-${index}`)
             .class("pr-check", `pr-check-${check.state}`)
             .children(
               icon(h, checkGlyph[check.state], 13, 2),
@@ -2105,6 +2107,40 @@ const checkList = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
             ),
         ),
       );
+
+/** The checks of a change in one line that opens. Those that failed are always on show. */
+const checkList = (h: H, key: string, checks: ReadonlyArray<PullRequestCheck>) => {
+  if (checks.length === 0) return null;
+
+  const { state, label } = checksResult(checks);
+  const failed = checks.filter((check) => check.state === "failure");
+  const others = checks.filter((check) => check.state !== "failure");
+
+  const line = [
+    icon(h, state === "failure" ? "failed" : checkGlyph[state], 13, 2),
+    h.span.class("fold-name").children("Checks"),
+    h.span.class("spacer"),
+    h.span.class("review-agent-state").children(label),
+  ];
+
+  return h.div
+    .key(key)
+    .class("review-agent", state === "failure" && "review-agent-bad")
+    .children(
+      others.length === 0
+        ? h.div.class("review-agent-head").children(line)
+        : h.details
+            .class("checks-all")
+            .children(
+              h.summary
+                .class("review-agent-head fold-line")
+                .children(line, icon(h, "chevronRight", 12, 2)),
+              checkRows(h, [...failed, ...others]),
+            ),
+      // The styles take this copy away while the whole list is open.
+      checkRows(h, failed),
+    );
+};
 
 /** Auto-fix switch: the thread fixes failing CI and answers review comments by itself. */
 const autoFixRow = (h: H, summary: ThreadSummary) => {
@@ -2116,11 +2152,7 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
       .class("pr-autofix-text")
       .children(
         h.span.class("pr-autofix-label").children("Auto-fix"),
-        h.span
-          .class("pr-autofix-hint")
-          .children(
-            on ? (stored ? "Fixes failing checks" : "Fixes CI and review comments") : "Off",
-          ),
+        h.span.class("pr-autofix-hint").children(stored ? "Failing checks" : "CI and comments"),
       ),
     h.button
       .class("switch", on && "on")
@@ -2195,26 +2227,23 @@ const changeCard = (
     .key(change.repository)
     .class("pr-card")
     .children(
-      h.div
-        .class("pr-card-head")
-        .children(
-          icon(h, "pullRequest", 14, 2),
-          h.span
-            .class("pr-card-name")
-            .children(
-              url === null
-                ? `Change ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}`
-                : alone
-                  ? `Pull request #${prNumber(url)}`
-                  : `${change.repository} #${prNumber(url)}`,
-            ),
-          h.span.class("spacer"),
-          h.span.children(changeWord(summary, change)),
-        ),
+      h.div.class("pr-card-head").children(
+        icon(h, "pullRequest", 14, 2),
+        h.span
+          .class("pr-card-name")
+          // The branch itself is one of the facts under the card.
+          .attr("title", change.base === "" ? change.branch : `${change.branch} → ${change.base}`)
+          .children(
+            url === null
+              ? `Change ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}`
+              : alone
+                ? `Pull request #${prNumber(url)}`
+                : `${change.repository} #${prNumber(url)}`,
+          ),
+        h.span.class("spacer"),
+        h.span.children(changeWord(summary, change)),
+      ),
       alone ? h.div.class("pr-card-title").children(summary.title) : null,
-      h.div
-        .class("pr-card-branch")
-        .children(change.base === "" ? change.branch : `${change.branch} → ${change.base}`),
       // A pull request from before these numbers were kept has none.
       change.commits === 0
         ? null
@@ -2226,40 +2255,6 @@ const changeCard = (
               h.span.class("change-add").children(`+${change.insertions}`),
               h.span.class("change-del").children(`−${change.deletions}`),
             ),
-      note === null
-        ? null
-        : h.div
-            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
-            .children(note),
-      checkList(h, own),
-      open && summary.state !== "Resolved"
-        ? ChangePreview(h, {
-            key: `preview-${summary.id}-${change.repository}`,
-            props: { threadId: summary.id, repository: change.repository },
-          })
-        : null,
-      alone && open ? autoFixRow(h, summary) : null,
-      ChangeExplanation(h, {
-        key: `explanation-${summary.id}-${change.repository}`,
-        props: {
-          projectId: summary.projectId,
-          threadId: summary.id,
-          repository: alone ? null : change.repository,
-          head: change.head ?? null,
-          open: open && change.head !== undefined && summary.state !== "Resolved",
-        },
-        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
-      }),
-      ReviewFindings(h, {
-        key: `findings-${summary.id}-${change.repository}`,
-        props: {
-          projectId: summary.projectId,
-          threadId: summary.id,
-          repository: alone ? null : change.repository,
-          head: change.head ?? null,
-          open: open && change.head !== undefined && summary.state !== "Resolved",
-        },
-      }),
       h.div.class("pr-card-actions").children(
         alone && open ? mergeButton(h, summary, "rail") : null,
         h.button
@@ -2273,6 +2268,40 @@ const changeCard = (
           )
           .children("Review changes"),
       ),
+      note === null
+        ? null
+        : h.div
+            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
+            .children(note),
+      checkList(h, `checks-${summary.id}`, own),
+      ReviewFindings(h, {
+        key: `findings-${summary.id}-${change.repository}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+      }),
+      ChangeExplanation(h, {
+        key: `explanation-${summary.id}-${change.repository}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
+      }),
+      open && summary.state !== "Resolved"
+        ? ChangePreview(h, {
+            key: `preview-${summary.id}-${change.repository}`,
+            props: { threadId: summary.id, repository: change.repository },
+          })
+        : null,
+      alone && open ? autoFixRow(h, summary) : null,
       url === null
         ? own.length === 0
           ? null

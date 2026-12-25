@@ -32,6 +32,8 @@ const FLOWS = {
   routine: { scene: "automations", shows: "Not run yet" },
   // The arguments of a server's event come from the server.
   "server-event": { scene: "automations", shows: "warning" },
+  // The verifier's line opens, then one of its scenarios.
+  "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },

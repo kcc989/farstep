@@ -2147,13 +2147,14 @@ button.model-picker {
 
 .pr-autofix-text {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
 }
 
 .pr-autofix-label {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .pr-autofix-hint {
@@ -13024,9 +13025,53 @@ button.ask-choice:hover {
 .review-agents {
   display: flex;
   flex-direction: column;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
   gap: 10px;
+}
+
+/* A line of a change's card that opens: its result, then a mark that turns. */
+.fold-line {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  list-style: none;
+  text-align: left;
+}
+
+.fold-line::-webkit-details-marker {
+  display: none;
+}
+
+.fold-line:hover .fold-name,
+.fold-line:hover .review-agent-state {
+  color: var(--ink);
+}
+
+.fold-line .icon-chevronRight {
+  color: var(--ink-3);
+}
+
+.fold-line[aria-expanded="true"] .icon-chevronRight,
+[open] > .fold-line .icon-chevronRight {
+  transform: rotate(90deg);
+}
+
+.fold-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checks-all .pr-checks {
+  margin-top: 8px;
+}
+
+.checks-all[open] + .pr-checks {
+  display: none;
 }
 
 .review-agents-none,
@@ -13067,30 +13112,37 @@ button.ask-choice:hover {
 .review-agent {
   display: flex;
   flex-direction: column;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
   gap: 6px;
+}
+
+.review-agent-bad > .review-agent-head > .icon:first-child,
+.review-agent-bad > .checks-all > .review-agent-head > .icon:first-child,
+.review-agent-bad > .review-agent-head > .review-agent-state,
+.review-agent-bad > .checks-all > .review-agent-head > .review-agent-state {
+  color: var(--danger);
 }
 
 .review-agent-head {
   display: flex;
   align-items: center;
   color: var(--ink-2);
-  font-size: var(--text-meta);
-  gap: 6px;
+  font-size: 13px;
+  gap: 8px;
 }
 
-.review-agent-head a {
-  color: inherit;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.review-agent-head a:hover {
-  color: var(--ink);
-  text-decoration: underline;
+.review-agent-head > .icon {
+  flex: none;
 }
 
 .review-agent-state {
+  overflow: hidden;
+  flex: 0 1 auto;
   color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review-agent-note {
@@ -13098,6 +13150,7 @@ button.ask-choice:hover {
   color: var(--ink-2);
   font-size: var(--text-meta);
   line-height: 1.45;
+  white-space: pre-line;
 }
 
 .review-agent-note.danger {

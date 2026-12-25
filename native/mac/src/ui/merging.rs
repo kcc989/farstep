@@ -252,15 +252,20 @@ fn merge_parts(s: &State, p: &Palette, thread: &ThreadSummary, key: String) -> O
     Some((waiting.map(|entry| entry.note.clone()), act))
 }
 
-/// Merge on the card of a change.
-pub fn merge_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned())?;
+/// `.pr-card-actions`: Merge and "Review changes" on the card of a change.
+pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, "merge-change".to_owned()).unzip();
+    let openers = super::review::openers(p, thread);
+    if act.is_none() && openers.is_empty() {
+        return None;
+    }
     Some(
         col()
             .w_full()
+            .pt(4.0)
             .gap(6.0)
-            .children(note.map(|note| flat::note(p, note)))
-            .child(row().child(act))
+            .children(note.flatten().map(|note| flat::note(p, note)))
+            .child(row().w_full().gap(8.0).flex_wrap().children(act.map(|act| act.grow(1.0))).children(openers))
             .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text))),
     )
 }

@@ -25,7 +25,7 @@ While a review runs, a chip over the thread's message box says so. Press it to w
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
-When a review ends, its result is on the change's card, in the panel at the right of the thread. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
+When a review ends, its result is on the change's card, in the panel at the right of the thread. Each agent has one line there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Where the window has no room for that panel, a chip over the message box says how the review ended. Press the chip, or the panel button at the top right of the thread, to open the panel over the chat.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
