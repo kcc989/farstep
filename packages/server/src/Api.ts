@@ -2490,6 +2490,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          mergeAfterReviews: (id, repository) =>
+            project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed) =>
             project.queueMerge(ThreadId.make(id), repository, allowed),
@@ -5548,7 +5550,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.on) {
                 const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
-                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                const problem = yield* stub.queueMerge(
+                  summary.id,
+                  null,
+                  allowed,
+                  payload.afterReviews === true,
+                );
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 

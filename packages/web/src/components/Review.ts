@@ -29,6 +29,7 @@ import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { FocusText } from "./Focus.ts";
+import { AFTER_REVIEW_TITLE, MergeNow } from "./Merging.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { severityMark } from "./ReviewAgents.ts";
@@ -50,7 +51,7 @@ const Message = UiSchema.TaggedEnum({
   PickedScope: { scope: DiffScope },
   ClickedRefresh: {},
   ClickedSend: {},
-  ClickedMerge: {},
+  ClickedMerge: { now: Schema.Boolean },
   Sent: {},
   Failed: { reason: Schema.String },
   Noop: {},
@@ -62,7 +63,8 @@ const Message = UiSchema.TaggedEnum({
 const Events = UiSchema.TaggedEnum({
   Closed: {},
   Sent: {},
-  Merged: {},
+  /** `now`: without the review that runs. */
+  Merged: { now: Schema.Boolean },
   OpenedPage: { artifactId: Schema.String, version: Schema.Number },
   /** Show another change of the thread. */
   Picked: { repository: Schema.NullOr(Schema.String), change: Schema.NullOr(Schema.String) },
@@ -398,7 +400,14 @@ export const ReviewPanel = Html.component({
     open: Schema.Boolean,
     head: Schema.NullOr(Schema.String),
     /** The words of the merge button, and what it does; null: the change cannot merge now. */
-    merge: Schema.NullOr(Schema.Struct({ label: Schema.String, title: Schema.String })),
+    merge: Schema.NullOr(
+      Schema.Struct({
+        label: Schema.String,
+        title: Schema.String,
+        /** A review of the change runs, and the merge waits for it. */
+        reviewing: Schema.Boolean,
+      }),
+    ),
   }),
   model: Schema.Struct({
     scope: DiffScope,
@@ -524,7 +533,7 @@ export const ReviewPanel = Html.component({
           .emit(Events.Sent()),
       Failed: ($, { reason }) => $.evolve({ notice: reason }),
       Noop: ($) => $.model,
-      ClickedMerge: ($) => $.emit(Events.Merged()),
+      ClickedMerge: ($, { now }) => $.emit(Events.Merged({ now })),
       ClickedClose: ($) => $.emit(Events.Closed()),
       OpenedPage: ($, { artifactId, version }) =>
         $.emit(Events.OpenedPage({ artifactId, version })),
@@ -753,13 +762,29 @@ export const ReviewPanel = Html.component({
               .children(sending ? "Sending" : "Send review"),
             merge === null
               ? null
-              : h.button
-                  .key("merge")
-                  .class("button button-primary")
-                  .attr("type", "button")
-                  .attr("title", merge.title)
-                  .on("click", Message.ClickedMerge())
-                  .children(merge.label),
+              : merge.reviewing
+                ? h.span
+                    .key("merge-verified")
+                    .class("merge-split")
+                    .children(
+                      h.button
+                        .class("button")
+                        .attr("type", "button")
+                        .attr("title", AFTER_REVIEW_TITLE)
+                        .on("click", Message.ClickedMerge({ now: false }))
+                        .children(`${merge.label} when verified`),
+                      MergeNow(h, {
+                        props: { label: `${merge.label} now` },
+                        onEmit: { Picked: () => Message.ClickedMerge({ now: true }) },
+                      }),
+                    )
+                : h.button
+                    .key("merge")
+                    .class("button button-primary")
+                    .attr("type", "button")
+                    .attr("title", merge.title)
+                    .on("click", Message.ClickedMerge({ now: true }))
+                    .children(merge.label),
           ),
         ),
       );

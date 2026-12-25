@@ -347,7 +347,8 @@ can follow the plan, not how often a plan misses something.
 ## Merge
 
 `change_merge` refuses while a scenario failed or a high finding is open (`mergeProblem`). While a review runs, the merge queue waits for it. The
-owner's Merge button always works; the card says what is open. The merge queue waits for a review
+owner's Merge button always works; the card says what is open. While a review runs it says **Merge when
+verified** and waits too, with **Merge now** in a menu ([merging.md](merging.md#merge-when-verified)). The merge queue waits for a review
 that runs, and leaves a change with a failed scenario or an open high finding to the owner. A merge
 rule can also need proof ([merging.md](merging.md)).
 
