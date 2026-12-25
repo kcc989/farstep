@@ -328,7 +328,7 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
         .w_full()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(header(s, p, project, thread, title_at, details).h(55.0))
+        .child(header(s, p, project, thread, room, title_at, details).h(55.0))
         .children(tabs);
     col().w_full().h_full().child(bar).child(
         row()
@@ -387,8 +387,17 @@ fn reviewer_name(s: &State, review: &Review) -> String {
 }
 
 /// `.thread-head`: a path, then state pill and Resolve. The path is the project, the thread and, on
-/// the tab of a reviewer, that reviewer; each part before the last one leads up to it. `details`: the thread's own panel is on show.
-fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_at: f32, details: bool) -> El {
+/// the tab of a reviewer, that reviewer; each part before the last one leads up to it. `room`: the
+/// width of the bar. `details`: the thread's own panel is on show.
+fn header(
+    s: &State,
+    p: &Palette,
+    project: &str,
+    thread: &ThreadSummary,
+    room: f32,
+    title_at: f32,
+    details: bool,
+) -> El {
     let project_id = &thread.project_id;
     let glyph = match thread.state {
         ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
@@ -427,7 +436,10 @@ fn header(s: &State, p: &Palette, project: &str, thread: &ThreadSummary, title_a
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
             el().w(10.0),
-            label(name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate().help(name),
+            // The title before it gives way first. Only a name that is long itself is cut.
+            row()
+                .max_w(room * 0.3)
+                .child(label(name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate().help(name)),
         ]
     });
     let title = |weight: f32, ink: rune::Color| {
