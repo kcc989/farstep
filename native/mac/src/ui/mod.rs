@@ -185,7 +185,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at),
-        Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
+        Route::Plugins(None, part) => plugins::view(s, p, None, *part),
         // These stand over the page (`window.rs`).
         Route::General
         | Route::Preferences
@@ -203,6 +203,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::ProjectAdvanced(_)
         | Route::ReviewAgents(_)
         | Route::Deploys(_)
+        | Route::Plugins(Some(_), _)
         | Route::Automations(_) => col(),
     };
 

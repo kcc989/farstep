@@ -86,7 +86,7 @@ pub enum Route {
     /// `/p/:projectId/environment`: the container template.
     Environment(String),
     /// `/plugins/:tab` and `/p/:projectId/plugins/:tab`: MCP connections, skills, plugins and
-    /// hooks, of the person or as one project uses them.
+    /// hooks, of the person on a page, or as one project uses them in its settings.
     Plugins(Option<String>, Part),
     /// `/settings/models`: the accounts that run agents, and the models the pickers offer.
     Models,
@@ -145,6 +145,7 @@ impl Route {
                     | Route::Automations(_)
                     | Route::ReviewAgents(_)
                     | Route::Deploys(_)
+                    | Route::Plugins(Some(_), _)
             )
     }
 

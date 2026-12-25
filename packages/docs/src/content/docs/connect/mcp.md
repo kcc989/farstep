@@ -24,7 +24,7 @@ The names `memory`, `files`, `cards`, `artifacts`, `project`, `farstep` and `lin
 
 ## Choose what a project uses
 
-On **Plugins**, choose the project at the top right.
+Open **Project settings > Plugins**.
 
 - **All of mine**: agents in the project use every connection you have, also ones you add later. New projects start this way.
 - **Only what I choose**: the project gets a gateway. Turn on the connections it may use, and choose the tools of each one. Agents do not see the other tools, and Farstep refuses calls to them. A connection you add later starts off.

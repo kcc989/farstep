@@ -4,13 +4,20 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetProject } from "../client/Rpc.ts";
-import { ADVANCED_SECTIONS, AppRoute, PROJECT_TABS, ProjectSection } from "../routes.ts";
+import {
+  ADVANCED_SECTIONS,
+  AppRoute,
+  PluginsTab,
+  PROJECT_TABS,
+  ProjectSection,
+} from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { AutomationsPage } from "./Automations.ts";
 import { DeploysPage } from "./Cloudflare.ts";
 import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
+import { PluginsPage } from "./Plugins.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
 import { ReviewAgentsPage } from "./ReviewAgents.ts";
@@ -37,6 +44,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   reviewAgents: { label: "Review agents", glyph: "search" },
   deploys: { label: "Deploys", glyph: "rocket" },
   automations: { label: "Automations", glyph: "bolt" },
+  plugins: { label: "Plugins", glyph: "plug" },
 };
 
 const advancedSubs: Record<(typeof ADVANCED_SECTIONS)[number], string> = {
@@ -110,13 +118,20 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.Deploys.replace(to);
     case "automations":
       return Navigation.Automations.replace(to);
+    case "plugins":
+      return Navigation.ProjectPlugins.replace(to);
   }
 };
 
 /** A project's settings: one window over the page, with its sections at the left. */
 export const ProjectSettingsWindow = Html.component({
   name: "ProjectSettingsWindow",
-  props: Schema.Struct({ projectId: Schema.String, section: ProjectSection }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    section: ProjectSection,
+    /** The part of Plugins, when that is the section. */
+    pluginsTab: PluginsTab,
+  }),
   model: Schema.Struct({}),
   message: Message,
   events: Events,
@@ -156,6 +171,8 @@ export const ProjectSettingsWindow = Html.component({
         reviewAgents: () => ReviewAgentsPage(h, options),
         deploys: () => DeploysPage(h, options),
         automations: () => AutomationsPage(h, options),
+        plugins: () =>
+          PluginsPage(h, { ...options, props: { projectId, tab: h.props.pluginsTab } }),
       };
 
       const tab = (item: ProjectSection) => {
@@ -170,6 +187,12 @@ export const ProjectSettingsWindow = Html.component({
           .children(
             h.span.class("side-icon").children(icon(h, sections[item].glyph)),
             h.span.class("side-label").children(sections[item].label),
+            item === "plugins" && expired > 0
+              ? h.span
+                  .class("dot-signal")
+                  .attr("role", "img")
+                  .attr("aria-label", `${expired} needs you`)
+              : null,
           );
       };
 
@@ -198,25 +221,7 @@ export const ProjectSettingsWindow = Html.component({
             h.nav
               .class("ps-nav")
               .attr("aria-label", "Project settings")
-              .children(
-                PROJECT_TABS.map(tab),
-                // A page of its own, with this project chosen.
-                h.a
-                  .key("plugins")
-                  .class("side-row ps-tab")
-                  .attr("href", AppRoute.ProjectPlugins.href({ params: { projectId } }))
-                  .children(
-                    h.span.class("side-icon").children(icon(h, "plug")),
-                    h.span.class("side-label").children("Plugins"),
-                    expired > 0
-                      ? h.span
-                          .class("dot-signal")
-                          .attr("role", "img")
-                          .attr("aria-label", `${expired} needs you`)
-                      : null,
-                  ),
-                tab("projectAdvanced"),
-              ),
+              .children(PROJECT_TABS.map(tab)),
             h.div
               .key(section)
               .class("ps-body")

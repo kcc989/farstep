@@ -191,10 +191,10 @@ const SCENES: &[Scene] = &[
     ("plugins", |s| open(s, Route::Plugins(None, Part::Connections))),
     ("plugins-skills", |s| open(s, Route::Plugins(None, Part::Skills))),
     ("plugins-hooks", |s| open(s, Route::Plugins(None, Part::Plugins))),
-    ("project-plugins", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Connections))),
-    ("project-skills", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Skills))),
+    ("project-plugins", |s| open_window(s, Route::Plugins(Some("proj_farstep".into()), Part::Connections))),
+    ("project-skills", |s| open_window(s, Route::Plugins(Some("proj_farstep".into()), Part::Skills))),
     ("project-changes", |s| {
-        open(s, Route::Plugins(Some("proj_farstep".into()), Part::Changes));
+        open_window(s, Route::Plugins(Some("proj_farstep".into()), Part::Changes));
         edits::toggle_lines(s, "edt_rule");
     }),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
