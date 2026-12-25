@@ -1538,6 +1538,34 @@ button.side-row {
   pointer-events: auto;
 }
 
+/* In place of the message box, in a thread that takes no messages. */
+.reviewer-bar {
+  display: flex;
+  max-width: var(--composer-width);
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px;
+  border-radius: var(--radius-composer);
+  margin: 0 auto;
+  background: var(--raised);
+  box-shadow: var(--shadow-composer);
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.reviewer-bar-text {
+  min-width: 0;
+  flex: 1 1 160px;
+  padding: 0 6px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+}
+
+.reviewer-bar-text.danger {
+  color: var(--danger);
+}
+
 .composer-input {
   min-height: 0;
   max-height: 220px;
@@ -7214,6 +7242,10 @@ input.search-input:focus {
   .composer-dock {
     --dock-side: 12px;
     --dock-foot: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .reviewer-bar .button-primary {
+    flex: 1 0 auto;
   }
 
   .composer-hint {

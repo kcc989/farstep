@@ -12,6 +12,12 @@ export const ThreadKind = Schema.Literals(["orchestrator", "worker", "reviewer"]
 
 export type ThreadKind = typeof ThreadKind.Type;
 
+/**
+ * Whether a person can write in this thread. A reviewer checks a change without anyone's help, and
+ * the agent that can change the work does not read its thread: a person writes to that one.
+ */
+export const takesMessages = (kind: ThreadKind) => kind !== "reviewer";
+
 /** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),

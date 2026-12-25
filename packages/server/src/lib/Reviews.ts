@@ -629,10 +629,14 @@ export const make = (deps: Deps) => {
         stuck: 0,
       }),
 
+    /** The reviews of a thread's changes, or of the project. For a reviewer: the one it works on. */
     list: (thread: ThreadId | null) =>
-      storedOf(thread).pipe(
-        Effect.map((all) => all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt)),
-      ),
+      Effect.gen(function* () {
+        const own = thread === null ? null : yield* ofReviewer(thread);
+        const all = own === null ? yield* storedOf(thread) : [own];
+
+        return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
+      }),
 
     advance,
 
@@ -895,7 +899,7 @@ export const make = (deps: Deps) => {
         yield* deps.later(stored.threadId);
       }),
 
-    /** What a message from the owner to a reviewer needs: its agent and the commit it reads. */
+    /** What the context of a reviewer needs: its agent and the commit it reads. */
     contextOf: (reviewer: string) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);
