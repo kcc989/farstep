@@ -78,6 +78,5 @@ pub fn ask(s: &mut State, thread_id: String, repository: Option<String>) {
 
 /// Opens the page beside the chat, where the diff may be on show.
 pub fn open(s: &mut State, artifact_id: String) {
-    crate::review::close(s);
     crate::page::show_listed(s, artifact_id);
 }

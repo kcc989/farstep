@@ -2298,6 +2298,14 @@ addThread(
       at: now - 29 * MINUTE,
       text: "Safari 18 starts a download only from a link that is in the document. A `click()` on a detached anchor does nothing, so append the link first ([WebKit](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/)).",
     }),
+    Entry.cases.Artifact.make({
+      id: "cs7",
+      at: now - 29 * MINUTE,
+      artifactId: "sync-plan",
+      title: "Offline notes plan",
+      version: 2,
+      format: "markdown",
+    }),
   ],
 );
 
