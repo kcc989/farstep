@@ -272,6 +272,12 @@ const SCENES: &[Scene] = &[
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
+    // Two subagents, with their steps open, and the list of what runs in the background.
+    ("subagents", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_subagents".into()));
+        s.open_steps.extend(["h2", "step-h2", "step-h6"].map(str::to_owned));
+        s.background_open = true;
+    }),
     // A thread that restarted and then failed, with the technical text open.
     ("fault", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));

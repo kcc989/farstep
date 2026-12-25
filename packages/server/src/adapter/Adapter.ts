@@ -1,7 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import type { Provider } from "@farstep/contract/Credential";
-import type { Attachment } from "@farstep/contract/Thread";
+import { type Attachment, BackgroundTask } from "@farstep/contract/Thread";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -19,7 +19,13 @@ export const AgentEvent = Schema.TaggedUnion({
   Making: { title: Schema.NullOr(Schema.String) },
   Text: { text: Schema.String },
   Thinking: { text: Schema.String },
-  ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
+  ToolCall: {
+    callId: Schema.String,
+    name: Schema.String,
+    input: Schema.String,
+    /** The call that started the subagent which made this one. */
+    parent: Schema.optionalKey(Schema.String),
+  },
   /** `whole`: all of the output, when `output` has only a part of it. */
   ToolResult: {
     callId: Schema.String,
@@ -27,6 +33,8 @@ export const AgentEvent = Schema.TaggedUnion({
     isError: Schema.Boolean,
     whole: Schema.optionalKey(Schema.String),
   },
+  /** All that runs in the background now. */
+  Background: { tasks: Schema.Array(BackgroundTask) },
   /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
   Session: { sessionId: Schema.String, at: Schema.optionalKey(Schema.String) },
   /** Tokens and cost of one model call or one CLI turn. */

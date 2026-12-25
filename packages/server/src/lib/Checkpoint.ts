@@ -469,7 +469,9 @@ const ANSWERS = {
 } as const;
 
 const stepped = (state: Checkpoint, entry: Entry): Checkpoint => {
-  if (Entry.guards.ToolCall(entry)) return onCall(state, entry);
+  if (Entry.guards.ToolCall(entry))
+    // A subagent has a task list of its own; what it does to the files counts as the thread's.
+    return entry.parent !== undefined && Doing.isAbout(entry.name) ? state : onCall(state, entry);
 
   if (Entry.guards.ToolResult(entry)) return onResult(state, entry);
 

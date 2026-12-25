@@ -96,6 +96,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         })
         .collect();
     let results = results_of(entries);
+    // What a subagent does is in the row of the call that started it.
+    let inside = steps::inside_of(entries);
+    let nested: std::collections::HashSet<&str> = inside.values().flatten().map(|call| call.call_id).collect();
     let read_at: std::collections::HashMap<&str, f64> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -105,6 +108,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         .collect();
     for entry in entries {
         let id = steady_id(entry);
+        if matches!(entry, Entry::ToolCall { call_id, .. } if nested.contains(call_id.as_str())) {
+            continue;
+        }
         // A card tool that answered is its card, not a step (`blocksOf`).
         if let Entry::ToolCall { call_id, name, input, .. } = entry
             && is_card_tool(name)
@@ -193,6 +199,11 @@ fn results_of(entries: &[Entry]) -> Results<'_> {
         .collect()
 }
 
+fn facts_of<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
+    let background = s.data.thread.as_ref().and_then(|thread| thread.background.as_deref());
+    steps::Facts::new(entries, results_of(entries), background)
+}
+
 /// The cards of the transcript on show: the id of each one's block, the card as the agent's
 /// tool read it, when, and the input of that call.
 pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
@@ -277,11 +288,11 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
 
 /// The hosts whose favicons the transcript shows now.
 pub fn favicon_hosts(s: &State) -> Vec<String> {
-    let results = results_of(&s.data.entries);
+    let facts = facts_of(s, &s.data.entries);
     blocks_of(&s.data.entries)
         .iter()
         .filter_map(|(id, block)| match block {
-            Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &results)),
+            Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &facts)),
             Block::Card { card, .. } => Some(cards::images_of(s.cards.get(*id).map_or(card, |(fresh, _)| fresh))),
             _ => None,
         })
@@ -827,6 +838,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let entries = &entries[part.start.min(entries.len())..part.end.min(entries.len())];
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
+    let facts = facts_of(s, entries);
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let open: std::collections::HashSet<&str> =
@@ -942,7 +954,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
-            Block::Steps(calls) => steps::view(s, p, id, &calls, &results),
+            Block::Steps(calls) => steps::view(s, p, id, &calls, &facts),
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(tokens::TYPE_META, 18.75, 400.0);

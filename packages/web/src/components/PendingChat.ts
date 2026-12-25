@@ -34,7 +34,7 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
     );
 
 /** How long the turn has run. Hidden from screen readers, which would read it out each second. */
-const workingTime = <M>(h: Html.H<M>, since: number) =>
+export const workingTime = <M>(h: Html.H<M>, since: number) =>
   h.span
     .key(String(since))
     .class("working-time")

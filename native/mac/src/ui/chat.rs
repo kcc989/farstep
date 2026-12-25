@@ -383,6 +383,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let activity = match entries.last() {
         _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live => "Writing",
+        Some(Entry::ToolCall { parent: Some(_), .. }) => steps_live(Some("Agent")),
         Some(Entry::ToolCall { name, .. }) => steps_live(Some(name)),
         _ => steps_live(None),
     };

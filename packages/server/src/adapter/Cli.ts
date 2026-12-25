@@ -12,6 +12,7 @@ import type { EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
 import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
 import * as AgyHook from "../lib/AgyHook.ts";
+import * as BackgroundWork from "../lib/BackgroundWork.ts";
 import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as ShellText from "../lib/ShellText.ts";
@@ -187,6 +188,11 @@ const Line = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
   code: Schema.optional(Schema.Number),
+  /** `farstep_background`: all that runs in the background, from `chat-turn`. */
+  tasks: Schema.optional(Schema.Array(Schema.Json)),
+  /** `farstep_background_end`: the call that started what ended, and what came of it. */
+  call: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
   /** `chat-turn` puts this on a result that is not the turn's last one. */
   farstep_more: Schema.optional(Schema.Boolean),
   num_turns: Schema.optional(Schema.Number),
@@ -213,6 +219,8 @@ const Line = Schema.Struct({
       post_tokens: Schema.optional(Schema.Number),
     }),
   ),
+  /** Claude Code: a tool's result in fields. */
+  tool_use_result: Schema.optional(Schema.Json),
   /** Set on a subagent's messages; their usage is not the main context. */
   parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude Code result: per model, with its context window. */
@@ -305,6 +313,35 @@ const keptResultOf = (value: Schema.Json | undefined) => {
     }),
   );
 };
+
+const decodeHandBack = Schema.decodeUnknownOption(
+  Schema.Struct({
+    agentId: Schema.String,
+    status: Schema.String,
+    content: Schema.optional(Schema.Array(Schema.Json)),
+  }),
+);
+
+/**
+ * What a subagent gave back, or null for the result of another tool. The text that the model gets
+ * has notes for the model around it.
+ */
+const handBackOf = (result: Schema.Json | undefined) =>
+  Option.match(decodeHandBack(result), {
+    onNone: () => null,
+    onSome: ({ content, status }) => {
+      if (status === "async_launched") return { output: "It works in the background." };
+
+      return content === undefined
+        ? null
+        : Abbreviate.keptOf(
+            content
+              .flatMap((block) => Option.toArray(decodeBlock(block)))
+              .flatMap(({ text }) => (text === undefined ? [] : [text]))
+              .join("\n\n"),
+          );
+    },
+  });
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
@@ -450,6 +487,19 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
     onNone: () => eventsOfNamedLine(raw),
     onSome: (line: Line): ReadonlyArray<AgentEvent> => {
       const events: Array<AgentEvent> = [];
+      const parent = line.parent_tool_use_id ?? null;
+
+      if (line.type === "farstep_background")
+        return [AgentEvent.cases.Background.make({ tasks: BackgroundWork.tasksIn(line.tasks) })];
+
+      if (line.type === "farstep_background_end" && line.call !== undefined)
+        return [
+          AgentEvent.cases.ToolResult.make({
+            callId: line.call,
+            output: Abbreviate.transcriptOf(line.text ?? ""),
+            isError: line.is_error ?? false,
+          }),
+        ];
 
       if (line.session_id !== undefined && (line.type === "system" || line.type === "init")) {
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
@@ -460,14 +510,14 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         (line.type === "assistant" || line.type === "user") &&
         line.session_id !== undefined &&
         line.uuid !== undefined &&
-        (line.parent_tool_use_id ?? null) === null
+        parent === null
       )
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id, at: line.uuid }));
 
       // Text as the model writes it. A subagent's text is not part of the answer.
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
-        const main = (line.parent_tool_use_id ?? null) === null;
+        const main = parent === null;
 
         if (main && line.event?.type === "content_block_start")
           return writesArtifact(line.event.content_block?.name)
@@ -491,7 +541,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
             (callUsage.output_tokens ?? 0);
 
       // Synthetic messages (such as a command's answer) report zero; they say nothing of the context.
-      if (line.type === "assistant" && used > 0 && (line.parent_tool_use_id ?? null) === null)
+      if (line.type === "assistant" && used > 0 && parent === null)
         events.push(AgentEvent.cases.Context.make({ usedTokens: used, windowTokens: null }));
 
       if (line.subtype === "compact_boundary")
@@ -518,10 +568,13 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         if (block.type === "text" && block.text !== undefined) {
           // Claude Code writes notes to the model as user messages: the size of an image it
           // read, the text of a skill. Only an assistant message is the agent's own words.
-          if (line.type === "user") continue;
+          // What a subagent says goes to the agent, as the result of the call that started it.
+          if (line.type === "user" || parent !== null) continue;
 
           events.push(AgentEvent.cases.Text.make({ text: block.text }));
         } else if (block.type === "thinking" && block.thinking !== undefined) {
+          if (parent !== null) continue;
+
           events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
         } else if (block.type === "tool_use") {
           events.push(
@@ -529,13 +582,14 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
               callId: block.id ?? "",
               name: block.name ?? "tool",
               input: JSON.stringify(block.input ?? {}),
+              ...(parent !== null && { parent }),
             }),
           );
         } else if (block.type === "tool_result") {
           events.push(
             AgentEvent.cases.ToolResult.make({
               callId: block.tool_use_id ?? "",
-              ...keptResultOf(block.content),
+              ...(handBackOf(line.tool_use_result) ?? keptResultOf(block.content)),
               isError: block.is_error ?? false,
             }),
           );

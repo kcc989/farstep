@@ -155,6 +155,7 @@ mod tests {
                 call_id: "c".into(),
                 name: "bash".into(),
                 input: "a ``` b".into(),
+                parent: None,
             },
         ];
         let short = markdown("T", 0.0, &entries, Detail::Messages);
