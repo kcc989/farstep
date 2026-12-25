@@ -147,7 +147,8 @@ impl Inline {
             return None;
         }
         let linked = !run.links.is_empty();
-        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap().text_highlights(run.boxes);
+        // A long address breaks where the line ends, or it covers the next column of a table.
+        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap_anywhere().text_highlights(run.boxes);
         let mut text = run.links.into_iter().fold(text, El::link);
         if linked {
             text = text.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
@@ -377,4 +378,34 @@ fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
         .help(if done { "Copied" } else { "Copy" })
         .pin(None, Some(6.0), Some(6.0), None);
     block.child(button)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet(s: &State, live: bool) -> El {
+        let look = Look { p: &tokens::LIGHT, size: SIZE, live, copied: None };
+        col().w_full().child(view(&s.draft.text, look))
+    }
+
+    /// A long address in a table takes more lines and stays in its column.
+    #[test]
+    fn a_long_address_breaks_in_its_column() {
+        let address = "https://example.com/".to_owned() + &"nospaces".repeat(20);
+        let markdown = format!("| Command | What it does |\n| --- | --- |\n| `{address}` | Gets it |");
+        let views: [fn(&State, &mut rune::Cx<State>) -> El; 2] = [|s, _| sheet(s, false), |s, _| sheet(s, true)];
+        for view in views {
+            let mut s = State::default();
+            s.set_draft(markdown.clone());
+            let mut app = rune::Runtime::new(s, view, (500.0, 600.0), rune::Env::new(true, 1.0));
+            for _ in 0..10 {
+                app.frame(1.0 / 60.0);
+            }
+            let all = app.elements();
+            let cell = all.iter().find(|at| at.text.as_deref().is_some_and(|text| text.contains("nospaces")));
+            let [.., height] = cell.expect("the address").rect;
+            assert!(height > 60.0, "{height}");
+        }
+    }
 }
