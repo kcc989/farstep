@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const APP = "native/mac/target/debug/farstep-mac";
 const OUT = "test-results/mac";
 const FIRST_PORT = 9300;
-const AT_ONCE = 4;
+const AT_ONCE = 8;
 
 interface Flow {
   /** Where the app starts: a name from `--list-scenes`. */
@@ -180,6 +180,26 @@ const waitFor = async (address: string) => {
   throw new Error(`${address} does not answer.`);
 };
 
+/**
+ * The script of a flow, where each step waits until its element is there. The window has a clock
+ * of its own, which runs faster than the one of the sample server: without the wait, a step can
+ * come before the answer that it needs.
+ */
+const patient = (name: string) => {
+  const steps: ReadonlyArray<Readonly<Record<string, unknown>>> = JSON.parse(
+    readFileSync(`native/mac/parity/flows/${name}.json`, "utf8"),
+  );
+
+  const path = `${OUT}/${name}.script.json`;
+
+  writeFileSync(
+    path,
+    JSON.stringify(steps.map((step) => ("key" in step ? { wait_s: 5, ...step } : step))),
+  );
+
+  return path;
+};
+
 const play = async (
   name: string,
   { scene, shows, size = "1280x1000", data }: Flow,
@@ -201,9 +221,10 @@ const play = async (
       [
         APP,
         "--scene", scene,
-        "--script", `native/mac/parity/flows/${name}.json`,
+        "--script", patient(name),
         "--size", size,
         "--scale", "1",
+        "--realtime",
         "--at", "mark:end",
         "--snap", `${OUT}/${name}.png`,
         "--tree", `${OUT}/${name}.json`,

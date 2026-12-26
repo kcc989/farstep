@@ -78,11 +78,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
+      # No cache of the packages: to restore it takes longer than to download them again.
       - run: bun install --frozen-lockfile
       - name: Find the Cloudflare account
         if: env.FARSTEP_TEST_GUARD == ''

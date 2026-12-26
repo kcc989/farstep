@@ -43,6 +43,10 @@ concurrency:
   group: native-mac-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# No debug information: it is most of the size of the Rust caches, and GitHub drops caches over 10 GB.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -64,9 +68,10 @@ jobs:
           workspaces: native/mac
       - run: bun install --frozen-lockfile
         working-directory: .
-      # The microphone crate (voice input) builds against ALSA on Linux.
+      # The microphone crate (voice input) builds against ALSA on Linux. The update of the package
+      # list can take a minute, so it runs only when the list of the runner is too old.
       - name: Audio headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get install -y libasound2-dev || (sudo apt-get update && sudo apt-get install -y libasound2-dev)
       - name: Generated contract and tokens are current
         run: bun scripts/native-gen.ts --check
         working-directory: .
@@ -93,19 +98,37 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/mac
       - run: bun install --frozen-lockfile
         working-directory: .
       - name: Audio headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      # The flows draw some 20,000 frames, and Rune draws them. Optimized it does that much faster,
-      # and the cache keeps it built, so only the app itself compiles here.
+        run: sudo apt-get install -y libasound2-dev || (sudo apt-get update && sudo apt-get install -y libasound2-dev)
+      # The app from an earlier run, when nothing that it is built from is different: newer work of
+      # main often changes only other parts. The flows run always. A pull request can read only its
+      # own caches and those of main.
+      - name: Look for the built app
+        id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: native/mac/target/debug/farstep-mac
+          key: mac-app-${{ runner.os }}-${{ hashFiles('native/mac/**', '!native/mac/parity/**', '!native/mac/**/*.md', 'packages/web/public/logos/**', '.github/workflows/native-mac.yml') }}
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        if: steps.app.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          workspaces: native/mac
+          # The libraries are good also when a flow fails.
+          cache-on-failure: true
       - name: Build
-        run: cargo build --locked --config 'profile.dev.package."*".opt-level=2'
+        if: steps.app.outputs.cache-hit != 'true'
+        run: cargo build --locked
+      - name: Keep the built app
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/mac/target/debug/farstep-mac
+          key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Scripted flows
         run: bun scripts/mac-flows.ts
         working-directory: .
