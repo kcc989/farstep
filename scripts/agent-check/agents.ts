@@ -231,6 +231,9 @@ const cliHost = (grant: AccessGrant, sh: ReturnType<typeof shell>): CliHost => {
   };
 };
 
+/** A subagent that the project defines. */
+const HELPER = "---\nname: helper\ndescription: Helps.\n---\nYou help.";
+
 const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: Approver): PiHost => {
   const cursors = new Map<string, PiEntryId | null>();
   let stopped: StoppedAnswer | undefined;
@@ -265,7 +268,7 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
     gate: approvals.gate,
     threadId: "thr_check",
     hooks: [],
-    agents: [],
+    agents: [{ name: "helper", description: "Helps.", path: ".claude/agents/helper.md" }],
     mcp: {
       servers: [],
       list: () => Effect.succeed([]),
@@ -278,7 +281,7 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
     sandbox: undefined as never,
     web: { search: () => Effect.succeed(""), fetch: () => Effect.succeed("") },
     runPromise: run,
-    readFile: () => Effect.succeed(null),
+    readFile: () => Effect.succeed(new TextEncoder().encode(HELPER)),
   };
 };
 

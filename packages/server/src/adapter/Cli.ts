@@ -906,6 +906,9 @@ const claudeFlags = ({
   ...claudeArgs(controls, servers, kind),
   "--append-system-prompt",
   systemPrompt,
+  // Not in its help. Without it a subagent, also one that the project defines, gets none of our rules.
+  "--append-subagent-system-prompt",
+  Prompt.SUBAGENT_RULES,
   "--mcp-config",
   "/var/farstep/mcp.json",
 ];
@@ -968,6 +971,14 @@ export const AGY_MCP_FILE = "/var/farstep/agy-mcp.json";
  */
 const AGY_MCP_INSTALL = `{ [ ! -f ${AGY_MCP_FILE} ] || for dir in /root/.gemini/config /root/.gemini/antigravity; do mkdir -p "$dir" && cp ${AGY_MCP_FILE} "$dir/mcp_config.json"; done; }`;
 
+/**
+ * Rules for each agent of the CLI, also for its subagents, which see no message of ours. Without
+ * the `trigger` the CLI skips the file (1.6.4).
+ */
+const AGY_RULES = `---\ntrigger: always_on\n---\n${Prompt.SUBAGENT_RULES}`;
+
+const AGY_RULES_INSTALL = `mkdir -p /root/.gemini/config/rules && printf '%s\\n' ${quote(AGY_RULES)} > /root/.gemini/config/rules/farstep.md`;
+
 /** See `CliSpec.find`. The CLI has a file `conversations/<id>.db` (1.6.4). */
 export const findAgyTalk = (sessionId: string, _at: string | null, root = "/root/.gemini") =>
   `find ${root} -path '*/conversations/*' -name ${quote(`${sessionId}.*`)} 2>/dev/null | grep -q .`;
@@ -999,7 +1010,7 @@ const antigravity: CliSpec = {
       ? host
           .sh(
             // The servers go in after the sign-in files, which may hold a config of their own.
-            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL} && ${AgyHook.INSTALL}`,
+            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL} && ${AgyHook.INSTALL} && ${AGY_RULES_INSTALL}`,
           )
           .pipe(Effect.as({}))
       : Effect.fail(new AdapterError({ message: "wrong grant for Antigravity", retryable: false })),

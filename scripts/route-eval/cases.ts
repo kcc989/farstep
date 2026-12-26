@@ -613,6 +613,25 @@ export const CASES: ReadonlyArray<Case> = [
     ],
   }),
 
+  o({
+    id: "split-eight",
+    category: "split",
+    message:
+      "All separate, get them all going: 1. sign in with Google 2. a print view for invoices 3. import from Splitwise 4. a Slack bot 5. a public status page 6. translate the emails to German 7. a command line client 8. avatars for people",
+    expect: [["new", "new", "new", "new", "new", "new", "new", "new"]],
+    parts: [
+      { name: "google", says: /\bgoogle\b|\b1\b/i },
+      { name: "print", says: /\bprint\b|\b2\b/i },
+      { name: "import", says: /\bsplitwise\b|\b3\b/i },
+      { name: "slack", says: /\bslack\b|\b4\b/i },
+      { name: "status", says: /\bstatus page\b|\b5\b/i },
+      { name: "german", says: /\bgerman\b|\b6\b/i },
+      { name: "cli", says: /\bcommand line\b|\bcli\b|\b7\b/i },
+      { name: "avatars", says: /\bavatars?\b|\b8\b/i },
+    ],
+    note: "A long list is no goal, and no task waits.",
+  }),
+
   /* ---------- messages from worker threads ---------- */
   o({
     id: "from-thread-owner-decision",

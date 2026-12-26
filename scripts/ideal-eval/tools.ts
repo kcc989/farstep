@@ -16,7 +16,8 @@ import * as Report from "../../packages/server/src/lib/Report.ts";
 import {
   forwardedText,
   noteProblem,
-  ROUTE_LIMIT,
+  routeLimit,
+  routesFull,
   threadPage,
 } from "../../packages/server/src/lib/Routing.ts";
 import { CARD } from "../route-eval/merging.ts";
@@ -296,13 +297,13 @@ const HANDOFFS = new Set(["start_thread", "message_thread"]);
 const handedOff = (turn: Turn) =>
   turn.calls.filter(({ isError, name }) => HANDOFFS.has(name) && !isError).length;
 
-const TOO_MANY = `one message may start or continue ${ROUTE_LIMIT} threads, which is the limit.`;
-
 type Text = (key: string) => string;
 
 /** What a thread gets with this call. A string is why the call fails. */
 const given = (turn: Turn, text: Text, own: string) => {
-  if (handedOff(turn) >= ROUTE_LIMIT) return { problem: TOO_MANY };
+  const limit = routeLimit(turn.words !== "");
+
+  if (handedOff(turn) >= limit) return { problem: routesFull(limit) };
 
   if (turn.kind === "worker")
     return text(own) === "" ? { problem: `Give ${own}.` } : { message: text(own) };

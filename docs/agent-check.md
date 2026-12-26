@@ -1,7 +1,7 @@
 # The same checks on each agent
 
 Farstep runs four sign-ins in three ways: Claude Code, the Antigravity CLI, and its own agent for
-ChatGPT and OpenRouter. This plays streaming, Stop, approvals and cost on each one, and compares the
+ChatGPT and OpenRouter. This plays streaming, Stop, approvals, subagents and cost on each one, and compares the
 result with what Farstep tells people. No sign-in, no key, no cost.
 
 ```sh
@@ -44,6 +44,7 @@ correct the docs and `not` together.
 | The message after a stopped first answer goes on in the conversation | yes    | yes     | yes            | yes        |
 | A message sent just after Stop, while a command runs, gets an answer | yes    | yes     | yes            | yes        |
 | Ask, Off and Auto for a command                                      | yes    | yes     | yes            | yes        |
+| A subagent gets Farstep's rules                                      | yes    | yes     | yes            | yes        |
 | The tokens of a turn are those of its model calls                    | yes    | yes     | yes            | yes        |
 | Each turn has its own cost in dollars                                | yes    | yes     | no, as it says | yes        |
 
