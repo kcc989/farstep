@@ -87,7 +87,7 @@ const endTurn = (command: string) =>
     hooks: {
       PostToolUse: [
         {
-          matcher: "mcp__project__(work_report|start_thread|message_thread)",
+          matcher: "mcp__project__(work_report|stay_quiet|start_thread|message_thread)",
           hooks: [{ type: "command", command, timeout: 5 }],
         },
       ],

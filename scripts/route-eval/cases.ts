@@ -711,6 +711,21 @@ export const CASES: ReadonlyArray<Case> = [
     news: API_MERGED,
     expect: [["thr_web"]],
     mustMention: ["api"],
+    habit: { maxWords: 0 },
+    note: "The rows of the two threads show the merge and the message, so the owner reads nothing more.",
+  }),
+  o({
+    id: "later-nothing-to-say",
+    category: "coordinate",
+    history: [
+      { role: "user", text: "Merge the dark mode change when it passes." },
+      { role: "assistant", text: "It merges when its checks pass." },
+    ],
+    message: "",
+    news: 'Thread "Add dark mode to settings" (thr_dark)\n- Its change merged.',
+    expect: [[]],
+    habit: { uses: [["stay_quiet"]], maxWords: 0 },
+    note: "Nothing needs the owner, and that is no message.",
   }),
   o({
     id: "later-canceled",

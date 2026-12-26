@@ -12,7 +12,7 @@ import * as Learn from "../../packages/server/src/lib/Learn.ts";
 import * as Memory from "../../packages/server/src/lib/Memory.ts";
 import * as MemoryMcp from "../../packages/server/src/lib/MemoryMcp.ts";
 import * as OwnerTools from "../../packages/server/src/lib/OwnerTools.ts";
-import { PROJECT_SERVER, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
+import { PROJECT_SERVER, QUIET_TOOL, toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
 import * as RareTools from "../../packages/server/src/lib/RareTools.ts";
 import * as Report from "../../packages/server/src/lib/Report.ts";
 import {
@@ -620,6 +620,8 @@ const projectTool = async (
       return ok("The report is saved.");
     }
 
+    case QUIET_TOOL:
+      return ok("The owner sees nothing of this turn.");
     case "issue_list":
       return ok("No issues.");
     default:

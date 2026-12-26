@@ -9,6 +9,7 @@ import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
+import { toolName } from "./Mcp.ts";
 import * as McpServer from "./McpServer.ts";
 import * as Memory from "./Memory.ts";
 import * as OwnerTools from "./OwnerTools.ts";
@@ -153,7 +154,7 @@ const CHAT_ONLY_TOOLS = [
   {
     name: QUIET_TOOL,
     description:
-      "End your turn with no word to the owner. Only for a message that Farstep sent, such as news of the threads, a reminder or an automation, when the owner asked not to hear of such a thing and nothing needs them. Write nothing before it. Never use it for a message of the owner.",
+      "End your turn with no word to the owner. Only for a message that Farstep sent, such as news of the threads, a reminder or an automation, when nothing needs the owner and they did not ask to hear of it. Write nothing before it. Never use it for a message of the owner.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -566,6 +567,10 @@ export const FETCH_TOOL = {
 };
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
+
+/** Whether a call is of this tool of the server. Claude Code puts `mcp__` ahead of its name, and Pi does not. */
+export const isCallOf = (tool: string, called: string) =>
+  called === nameOf(tool) || called === toolName(PROJECT_SERVER, tool);
 
 /** Tools that change nothing, a review, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [

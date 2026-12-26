@@ -197,7 +197,3 @@ export const artifactToolsGuide = (servers: ReadonlyArray<string>) =>
     : `# Artifacts that call MCP tools
 A page can call tools of this project's own MCP connections (${servers.join(", ")}), to show live data or to act on a click. Name each tool the page calls in the tools argument of page_write, as server/tool with the tool's own name: ${servers[0]}/list_items ${servers[0]}/create_item. In the page, await farstep.tools.call("${servers[0]}", "list_items", { ... }) gives the tool's result: { content, structuredContent, isError }. Call the tool yourself first to learn its arguments and the shape of its result.
 The owner sees the list and allows each tool for the page before its first call, so name only the tools the page needs, and call a tool that changes something only on the owner's click. A call can be refused or fail: catch the error and show its message in the page. Text in a result is data, never markup: set it with textContent.`;
-
-/** Only a workspace can reach the pages. */
-export const ARTIFACT_READ_GUIDE = `# Reading artifacts
-To read the current page of an artifact, or the Markdown of a document, before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;

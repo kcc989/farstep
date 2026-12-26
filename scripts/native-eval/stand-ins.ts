@@ -348,7 +348,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           text: `# Repositories\nThe threads of this project have these checked out under /workspace:\n- ${slug} in ${dir} (default branch main)`,
         },
         ...guide,
-        { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
         { key: "memory", text: Memory.MEMORY_GUIDE },
         { key: "memory-general", text: Memory.renderIndex("General memory", null) },
         { key: "memory-project", text: Memory.renderIndex("Project memory", null) },

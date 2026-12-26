@@ -140,6 +140,7 @@ import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
+import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
@@ -153,7 +154,7 @@ import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
-import { FETCH_TOOL, PROJECT_SERVER, QUIET_TOOL } from "./lib/ProjectMcp.ts";
+import { FETCH_TOOL, isCallOf, PROJECT_SERVER, QUIET_TOOL } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
@@ -271,10 +272,6 @@ const SEEN_ON = "react:seen";
 const REACTED_IN = "react:turn";
 
 const MERGE_KEY = `mcp__${PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
-
-const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
-
-const QUIET_CALL = `mcp__${PROJECT_SERVER}__${QUIET_TOOL}`;
 
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
 const PI_STOPPED = "pi:stopped";
@@ -1912,9 +1909,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const linearOn = linearAccess(controls).read;
 
+        // A worker's prompt names curl for the project's files, which carries any bytes. One way is enough.
+        const curls = current.summary.kind === "worker" && decide(controls, "bash") === "allow";
+
         return (current.context?.mcp ?? []).filter(
           (name, index) =>
-            index === 0 || (serverOn(controls, name) && (name !== LINEAR_SERVER || linearOn)),
+            index === 0 ||
+            (serverOn(controls, name) &&
+              (name !== LINEAR_SERVER || linearOn) &&
+              (name !== FILES_SERVER || !curls)),
         );
       };
 
@@ -2957,7 +2960,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (writing?.sent === "") writing = null;
 
             // The emoji on the message shows it: a step would say it twice. And silence is silent.
-            if (value.name === REACT_CALL || value.name === QUIET_CALL) {
+            if (isCallOf(REACT_TOOL, value.name) || isCallOf(QUIET_TOOL, value.name)) {
               unseenCalls.add(value.callId);
 
               return Effect.void;
@@ -4104,12 +4107,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
 
-              if (AgentEvent.guards.ToolCall(event) && event.name === QUIET_CALL) quiet = true;
+              if (AgentEvent.guards.ToolCall(event) && isCallOf(QUIET_TOOL, event.name))
+                quiet = true;
 
               // What a subagent did between two turns comes at the start of the next one.
               if (
                 AgentEvent.guards.ToolCall(event) &&
-                event.name !== REACT_CALL &&
+                !isCallOf(REACT_TOOL, event.name) &&
                 event.parent === undefined
               )
                 worked = true;

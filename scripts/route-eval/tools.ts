@@ -1,6 +1,7 @@
 import type * as Schema from "effect/Schema";
 import {
   goesOn,
+  QUIET_TOOL,
   ROW_SHOWS_MESSAGE,
   ROW_SHOWS_START,
   toolsFor,
@@ -332,6 +333,8 @@ export const answer = (
     return said(
       "The owner sees the question. End your turn; the answer comes as your next message.",
     );
+
+  if (name === QUIET_TOOL) return said("The owner sees nothing of this turn.");
 
   const fixed = caller.answers?.[name];
 

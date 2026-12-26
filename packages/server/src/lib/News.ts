@@ -161,7 +161,7 @@ export const newsText = (items: ReadonlyArray<string>) =>
   [
     "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see each thread's report in this chat.",
     ...items,
-    "Take the next step that the owner asked for already. Then tell them in one or two sentences what needs them, or what is ready. When they asked not to hear of news like this and nothing needs them, call `stay_quiet` in place of that.",
+    "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. Then write only when something needs the owner (a question, a failure, a finished change that waits for their yes), or when they asked to hear of it: one or two sentences, with the thread's title and your question, such as 'Shall I merge it?'. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
   ].join("\n\n");
 
 export const make = (deps: Deps) => {
