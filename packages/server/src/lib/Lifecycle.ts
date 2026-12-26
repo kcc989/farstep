@@ -1,4 +1,5 @@
 import { CI_FILE, type Pipeline } from "@farstep/contract/Checks";
+import type { ThreadChange } from "@farstep/contract/Thread";
 import { afterChecks, Decision, type Seen } from "./AutoFix.ts";
 
 /**
@@ -15,7 +16,7 @@ export default {
   deploy: { on: "merge", run: async (ci) => { const installed = await ci.runner({ name: "install", command: "npm ci" }); await installed.runner({ name: "ship", command: "npx wrangler deploy", deploy: true }); } },
 };
 
-The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too). Actions run in the order of the file and stop at the first one that fails. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare. On the default branch it deploys to production.
+The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too). Other events, such as \`issue.opened\`, run code with no sandbox: \`settings_read\` says how. Actions run in the order of the file and stop at the first one that fails. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare. On the default branch it deploys to production.
 
 For a thread's change or a pull request, the action named \`deploy\` runs too, after the checks, and deploys a preview: the same code at an address of its own, with its own empty storage and test keys, and never production's data. \`preview_read\` gives the address. Open it and try the change before you say that it works, then look at \`app_errors\`. A preview needs a database's tables like production does: run the migrations in the deploy command. There the variable \`FARSTEP_PREVIEW\` is \`true\`, in the command and in the Worker, so a script can add test data (never data from production). The preview goes away when the change closes.
 
@@ -30,6 +31,46 @@ export interface Ended {
   /** The end of the failed step's output. */
   readonly output: string;
 }
+
+/**
+ * The news that the project's own code is done with a commit, in the form of a pipeline's end: the
+ * thread then acts on a failed check in the one way it has. With nothing failed it only looks again.
+ */
+export const ofAction = (
+  change: ThreadChange,
+  failed: { readonly name: string; readonly text: string } | null,
+  now: number,
+): Ended => ({
+  pipeline: {
+    id: `action:${change.head ?? ""}`,
+    repository: change.repository,
+    sha: change.head ?? "",
+    branch: change.branch,
+    trigger: "push",
+    state: failed === null ? "cancelled" : "failure",
+    steps:
+      failed === null
+        ? []
+        : [
+            {
+              name: failed.name,
+              kind: "check",
+              command: CI_FILE,
+              state: "failure",
+              startedAt: now,
+              endedAt: now,
+              exitCode: null,
+            },
+          ],
+    note: null,
+    createdAt: now,
+    startedAt: now,
+    endedAt: now,
+  },
+  defaultBranch: "",
+  fork: null,
+  output: failed?.text ?? "",
+});
 
 /** The part of a failed step's output that a message carries. The whole log stays in the app. */
 export const OUTPUT_LIMIT = 4000;

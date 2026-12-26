@@ -91,6 +91,31 @@ from the CI file as the last pipeline of the default branch read it.
 To add an event: `LifecycleEvent` in the contract, the place that emits it (a `start` on the
 `Pipeline` object), and which `on` values it matches in `ci/CiFile.ts`.
 
+### Actions on other events
+
+An action can also listen to the events of the project ([automations.md](automations.md)), on each
+host. It gets no `runner`: its code runs alone and answers with calls (`agent`, `check`, `issue`).
+
+1. `lib/AgentFiles.ts` reads the file of the default branch, with the agent files.
+2. `refresh` in `lib/EventActions.ts` asks the Ci Worker which actions listen (`/listeners`), and makes one
+   automation for each action and event (`Automation.file`). So the log, the switch, the chain and the
+   limits are those of automations. A file that cannot be used keeps its old actions and holds changes.
+3. `runCode` in `lib/Automations.ts` runs the code (`/react`) and then does the calls. The code itself
+   can do nothing, so a second try of the same event does the same calls with the same request ids.
+   Only agents and issues count for the limits.
+
+**A check only makes a merge stricter.** `withActions` adds the checks to those of a commit. A passed one
+does not turn "no checks" into "passed". `standing` asks for them again before a merge with no person,
+because the queue can look at a merged commit that is not the change's own.
+
+- A check belongs to the change, not to the commit, until the code sets it again. Else a new commit would
+  take away what an action on `change.opened` found.
+- An action on `change.opened` or `change.updated` that did not run for the change yet is a pending check.
+  `checksOn` starts it when no event did, for a change that was open before the action came.
+- The end of an action goes to the thread as the end of a pipeline (`Lifecycle.ofAction`), so auto-fix
+  counts its tries together with those of the other checks.
+- When Farstep itself cannot run the code, the check stays pending and the next look tries again.
+
 A push from your own machine with the Clone command goes to Cloudflare
 Artifacts directly, so Farstep does not see it. Run an action by hand after it.
 

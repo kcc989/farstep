@@ -4,6 +4,7 @@ import {
   type EventDraft,
   Trigger,
 } from "@farstep/contract/Automation";
+import { CI_FILE } from "@farstep/contract/Checks";
 import { AutomationId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -11,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
 import { type Deps, type Job, listens, make, type Work } from "./Automations.ts";
+import { Call, type ListAnswer, type RunAnswer } from "./ActionCalls.ts";
+import * as EventActions from "./EventActions.ts";
 import * as Events from "./Events.ts";
 
 const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
@@ -63,6 +66,13 @@ const happened = (
   ...over,
 });
 
+/** What `.farstep/ci.ts` says, and what its code answers. */
+interface CiFile {
+  hash: string;
+  listed: ListAnswer;
+  answer: RunAnswer | null;
+}
+
 /** A project with no presets, where each job runs at once. `threads`: how a thread is now. */
 const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map()) => {
   const stored = new Map<string, unknown>([["automations-ready", true]]);
@@ -70,6 +80,8 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
   const started: Array<Work> = [];
   const told: Array<Work> = [];
   const armed = new Map<string, string | null>();
+  const issues: Array<string> = [];
+  const settled: Array<string | null> = [];
   let clock = 1_800_000_000_000;
   let made = 0;
 
@@ -131,6 +143,39 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
       problems: Effect.succeed(new Map()),
       adopt: Effect.succeed([]),
     },
+    code: {
+      hears: (automation, event) => actions.hears(automation, event),
+      run: (automation, event) => actions.run(automation, event),
+      setCheck: (automation, event, call) => actions.setCheck(automation, event, call),
+      ended: (automation, event, error) => actions.ended(automation, event, error),
+      openIssue: ({ title }) => Effect.sync(() => void issues.push(title)),
+    },
+  });
+
+  const file: CiFile = {
+    hash: "1",
+    listed: { actions: [], problem: null },
+    answer: { calls: [], problem: null },
+  };
+
+  const actions: EventActions.EventActions = EventActions.make({
+    kv,
+    now: () => clock,
+    repositories: Effect.succeed([{ slug: "shop", defaultBranch: "main" }]),
+    files: {
+      refresh: Effect.void,
+      code: () => Effect.succeed({ path: CI_FILE, hash: file.hash, text: "code" }),
+    },
+    threads: Effect.sync(() => [...threads].map(([id, over]) => summaryOf(id, over))),
+    read: () => Effect.sync(() => file.listed),
+    run: () => Effect.sync(() => file.answer),
+    automations: {
+      list: automations.list,
+      ofFile: automations.ofFile,
+      ask: (id, thread, change) => automations.ask(id, Events.newCommit(thread, change)),
+    },
+    settled: (_thread, _change, failed) =>
+      Effect.sync(() => void settled.push(failed?.name ?? null)),
   });
 
   const add = async (draft: Partial<AutomationDraft>) => {
@@ -140,14 +185,30 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
     return saved as Automation;
   };
 
-  const emit = async (draft: EventDraft) => {
-    clock += 1000;
-    await run(automations.emit(draft));
-
+  const work = async () => {
     for (const job of jobs.splice(0)) await run(automations.fire(job));
   };
 
-  return { automations, add, emit, stored, started, told, armed };
+  const emit = async (draft: EventDraft) => {
+    clock += 1000;
+    await run(automations.emit(draft));
+    await work();
+  };
+
+  return {
+    automations,
+    add,
+    emit,
+    stored,
+    started,
+    told,
+    armed,
+    actions,
+    file,
+    work,
+    issues,
+    settled,
+  };
 };
 
 describe("automations", () => {
@@ -241,6 +302,98 @@ describe("automations", () => {
     for (let index = 0; index < 25; index += 1) await emit(happened("issue.opened", String(index)));
 
     expect(started).toHaveLength(20);
+  });
+
+  it("holds a change for the code of its repository, and does what the code asks for", async () => {
+    const change = {
+      repository: "shop",
+      branch: "farstep/add",
+      base: "main",
+      commits: 1,
+      files: 1,
+      insertions: 1,
+      deletions: 0,
+      url: null,
+      state: "open" as const,
+      head: "a",
+    };
+
+    const threads = new Map<string, Partial<ThreadSummary>>([["thr_a", { changes: [change] }]]);
+    const { actions, automations, emit, file, work, started, issues, settled } = project(threads);
+    const id = ThreadId.make("thr_a");
+    const standing = () => run(actions.standing(id, "shop"));
+
+    const happenedTo = (sha: string) =>
+      emit(
+        happened("change.updated", sha, {
+          threadId: id,
+          facts: { repository: "shop", branch: change.branch, commit: sha },
+        }),
+      );
+
+    file.listed = {
+      actions: [{ name: "size", on: ["change.updated", "issue.opened"], outside: false }],
+      problem: null,
+    };
+
+    file.answer = {
+      calls: [
+        Call.cases.Check.make({ name: "Size", state: "failed", text: "Too large." }),
+        Call.cases.Agent.make({ title: "Make it small", prompt: "Split it." }),
+        Call.cases.Issue.make({ title: "Large change" }),
+      ],
+      problem: null,
+    };
+
+    // The change was open before the file came: it waits, and the code runs for it.
+    expect(await standing()).toEqual({ running: true, problem: null });
+    await work();
+    expect(await standing()).toMatchObject({
+      running: false,
+      problem: expect.stringContaining("Too large."),
+    });
+    expect(settled).toEqual(["Size"]);
+    expect(started.map(({ title }) => title)).toEqual(["Make it small"]);
+    expect(issues).toEqual(["Large change"]);
+
+    // The event of the same commit comes later.
+    await happenedTo("a");
+    expect(started).toHaveLength(1);
+
+    // A new commit waits again, also when Farstep could not run the code.
+    threads.set("thr_a", { changes: [{ ...change, head: "b" }] });
+    file.answer = null;
+    await happenedTo("b");
+    expect((await standing()).running).toBe(true);
+
+    file.answer = {
+      calls: [Call.cases.Check.make({ name: "Size", state: "passed" })],
+      problem: null,
+    };
+    await work();
+    expect(await standing()).toEqual({ running: false, problem: null });
+
+    // A passed one does not say that the checks of the repository passed.
+    expect(
+      EventActions.withActions(
+        { state: "none", checks: [] },
+        await run(actions.checks("shop", "b")),
+      ).state,
+    ).toBe("none");
+
+    // Another repository's event is not for this file, and an agent cannot change what the file says.
+    await emit(happened("issue.opened", "1", { facts: { repository: "site" } }));
+
+    const [first] = (await run(automations.list)).filter((item) => item.file !== undefined);
+
+    expect(first?.runs).toBe(2);
+    expect(await run(automations.remove(AutomationId.make(first?.id ?? "")))).toContain("file");
+
+    // A file that cannot be read holds changes, and its actions stay.
+    file.hash = "2";
+    file.listed = { actions: [], problem: "Unexpected token" };
+    expect((await standing()).problem).toContain("Unexpected token");
+    expect((await run(automations.list)).filter((item) => item.file !== undefined)).toHaveLength(2);
   });
 
   it("listens to people outside the team only when it says so", () => {

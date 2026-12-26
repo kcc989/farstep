@@ -67,11 +67,60 @@ The file cannot import other files or packages. A step has Node, npm, bun and gi
 | `push`  | A thread pushes its branch at the end of a turn, or you merge a change          |
 | `merge` | You merge a change into the default branch. Actions on `push` run then as well. |
 
+These two events run steps. For all other events, see [React to other events](#react-to-other-events).
+
 For a change that is not merged, the action named `deploy` runs too, and deploys a [preview](/connect/cloudflare/#previews).
 
 For code on GitHub, Farstep acts on merges and previews only, and only if [deploys are on](/connect/cloudflare/) for the project.
 
 You can also run any action yourself: press its **Run** button on the checks page.
+
+## React to other events
+
+An action can also listen to what happens in your project: an opened issue, a new commit on a change, a finished review, an error in production. Your code then sets a check, starts an agent or opens an issue. This works for each repository of a project, also for one on GitHub.
+
+```ts
+export default {
+  // A change that touches the database needs a note about the migration.
+  migration: {
+    on: ["change.opened", "change.updated"],
+    run: async (e) => {
+      const ok = !/database/i.test(e.title) || /migration/i.test(e.text);
+
+      await e.check({
+        name: "Migration note",
+        state: ok ? "passed" : "failed",
+        text: "Say in the report how the data moves.",
+      });
+    },
+  },
+  triage: {
+    on: "production.error",
+    run: async (e) => {
+      await e.agent({ title: `Find the cause: ${e.title}`, prompt: "Reproduce the error first." });
+    },
+  },
+};
+```
+
+| Call                             | What it does                                                                                                                      |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `e.check({ name, state, text })` | Sets a check on the change that the event is about. `state` is `pending`, `passed` or `failed`.                                   |
+| `e.agent({ title, prompt, to })` | Gives an agent work. `to` is `thread` (a new thread), `chat` (the project chat) or `author` (the thread that the event is about). |
+| `e.issue({ title, body })`       | Opens an issue in the project.                                                                                                    |
+
+`e.event`, `e.title`, `e.text`, `e.url`, `e.thread`, `e.repository`, `e.defaultBranch` and `e.facts` say what happened. `e.facts` can have the branch, the commit and more.
+
+The events are `issue.opened`, `issue.closed`, `thread.started`, `thread.finished`, `thread.waiting`, `change.opened`, `change.updated`, `change.conflict`, `change.merged`, `change.closed`, `checks.passed`, `checks.failed`, `review.finished`, `deploy.finished`, `deploy.failed`, `preview.ready`, `preview.failed` and `production.error`. [Automations](/use/automations/#events) says when each one happens.
+
+- **Checks.** A failed or pending check holds a merge, and a failed one goes to the thread that made the change. A check stays until your code sets it again. A passed check never takes the place of your other checks.
+- **New commits.** When an action listens to `change.updated`, a change waits until the action ran for its newest commit. An action that throws an error counts as a failed check.
+- **The default branch counts.** Farstep reads the file there, so a change cannot loosen its own check. A new file works about a minute after its merge.
+- **What the code can reach.** It has no network, no files and no secrets. It can make 10 calls and run for 10 seconds.
+- **People outside your team.** Their issues and pull requests start nothing, unless the action has `outside: true` beside `on`.
+- **Limits.** Agents and issues that your code starts have the [limits of automations](/use/automations/#limits).
+
+**Project settings > General** lists each action with its last run, and a switch to turn it off. Do not mix these events with `push` or `merge` in one action.
 
 Farstep does not see a push from your own machine, so run the action yourself after one. To open the checks page, go to **Project settings > General**, find the repository and press **Checks**.
 

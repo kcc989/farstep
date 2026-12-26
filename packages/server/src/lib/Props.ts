@@ -119,6 +119,8 @@ export const UpcallBody = Schema.TaggedUnion({
   },
   /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
   CommitChecks: { repository: Schema.String, sha: Schema.String },
+  /** What the project's own code says about a change on a Git host (EventActions.ts). */
+  ActionChecks: { repository: Schema.String, sha: Schema.String },
   /** The next free number for a change stored in Farstep; the answer is the number. */
   ChangeNumber: {},
   /** A try to merge a change ended. */

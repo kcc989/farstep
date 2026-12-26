@@ -606,7 +606,7 @@ const draftOf = (deps: Deps, args: Args, now: Automation | null, zone: string) =
   });
 
 const automationLine = (automation: Automation) =>
-  `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}`;
+  `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}${automation.file === undefined ? "" : `, the code in ${automation.file} of ${automation.repository ?? ""}`}`;
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {

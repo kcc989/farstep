@@ -25,8 +25,10 @@ import type { McpEventSubscription } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { Call } from "./ActionCalls.ts";
 import type * as Kv from "./Kv.ts";
 import * as Routines from "./Routines.ts";
 
@@ -59,6 +61,39 @@ export interface Deps {
     id: AutomationId,
     schedule: { readonly cron: string; readonly timeZone: string } | null,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  /** The code of those that a file makes (EventActions.ts). */
+  readonly code: {
+    readonly hears: (automation: Automation, event: ProjectEvent) => boolean;
+    /** Null: there is nothing to do for this event. */
+    readonly run: (
+      automation: Automation,
+      event: ProjectEvent,
+    ) => Effect.Effect<
+      {
+        readonly calls: ReadonlyArray<Call>;
+        readonly problem: string | null;
+        readonly again: boolean;
+      } | null,
+      never,
+      RuntimeContext
+    >;
+    readonly setCheck: (
+      automation: Automation,
+      event: ProjectEvent,
+      call: Extract<Call, { _tag: "Check" }>,
+    ) => Effect.Effect<string | null, never, RuntimeContext>;
+    /** The same request id is the same issue. */
+    readonly openIssue: (
+      draft: { readonly title: string; readonly body: string },
+      requestId: string,
+      chain: ReadonlyArray<string>,
+    ) => Effect.Effect<void, never, RuntimeContext>;
+    readonly ended: (
+      automation: Automation,
+      event: ProjectEvent,
+      error: string | null,
+    ) => Effect.Effect<void, never, RuntimeContext>;
+  };
   /** The subscriptions to events of MCP servers (`McpEvents.ts`). */
   readonly mcp: {
     /** A string is why the project cannot listen to it. */
@@ -93,6 +128,10 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
 const EVENTS_KEPT = 200;
+
+/** Characters of what code gives to an agent or an issue. */
+const PROMPT_LIMIT = 20_000;
+
 const RUNS_KEPT = 50;
 
 const Times = Schema.Array(Schema.Number);
@@ -238,6 +277,12 @@ const eventWords = (event: ProjectEvent) =>
     ...(event.text === "" ? [] : ["", event.text]),
   ].join("\n");
 
+/** Who gets the work that code gives to an agent. */
+const TARGETS = { thread: "thread", chat: "chat", author: "same" } as const;
+
+const FROM_FILE =
+  "A file in the repository makes this automation. Change the file, not the automation.";
+
 export const make = (deps: Deps) => {
   const { kv, now } = deps;
 
@@ -282,6 +327,9 @@ export const make = (deps: Deps) => {
       .map(([, automation]) => automation)
       .toSorted((a, b) => a.createdAt - b.createdAt);
   });
+
+  /** Those that no file makes: a file has a limit of its own. */
+  const made = Effect.map(list, (all) => all.filter(({ file }) => file === undefined));
 
   const read = (id: string) =>
     Effect.andThen(ready, kv.get(Automation, autoKey(id))).pipe(Effect.map(Option.getOrNull));
@@ -473,6 +521,116 @@ export const make = (deps: Deps) => {
     );
   };
 
+  /** Give an agent the work that the code asked for. The thread, or why not. */
+  const startFrom = (
+    automation: Automation,
+    event: ProjectEvent,
+    call: Extract<Call, { _tag: "Agent" }>,
+    requestId: string,
+  ) =>
+    Effect.gen(function* () {
+      const target = TARGETS[call.to ?? "thread"];
+      const thread = event.threadId === null ? null : yield* deps.thread(event.threadId);
+
+      if (target === "same" && (thread === null || thread.state === "Resolved"))
+        return { threadId: null, problem: "The event is about no open thread." };
+
+      if (call.title.trim() === "" || call.prompt.trim() === "")
+        return { threadId: null, problem: "An agent needs a title and a prompt." };
+
+      const problem = chainProblem(automation.id, event) ?? (yield* count(automation));
+
+      if (problem !== null) return { threadId: null, problem };
+
+      const title = call.title.trim().slice(0, 120);
+
+      const sent = yield* Effect.exit(
+        send(
+          { ...automation, target },
+          {
+            source: "event",
+            requestId,
+            title,
+            text: `The action "${automation.title}" of ${automation.file} started this work on an event.\n\n${call.prompt.slice(0, PROMPT_LIMIT)}\n\n${eventText(event)}`,
+            notice: `${event.title}. Action: ${automation.title}.`,
+            chain: [...event.chain, automation.id],
+          },
+          thread?.id ?? null,
+        ),
+      );
+
+      if (Exit.isSuccess(sent)) return { threadId: sent.value, problem: null };
+
+      yield* Effect.logError("action: no agent started", sent.cause);
+
+      return { threadId: null, problem: "Could not start the agent." };
+    });
+
+  /** Run the code of a file for an event, then do what it asked for. */
+  const runCode = (automation: Automation, event: ProjectEvent) =>
+    Effect.gen(function* () {
+      const answer = yield* deps.code.run(automation, event);
+
+      if (answer === null) return;
+
+      const problems = answer.problem === null ? [] : [answer.problem];
+      let threadId: ThreadId | null = null;
+
+      for (const [index, call] of answer.calls.entries()) {
+        const requestId = `auto:${automation.id}:${event.id}:${index}`;
+
+        const problem = yield* Match.valueTags(call, {
+          Check: (check) => deps.code.setCheck(automation, event, check),
+          Issue: ({ title, body = "" }) =>
+            Effect.gen(function* () {
+              if (title.trim() === "") return "An issue needs a title.";
+
+              const limit = chainProblem(automation.id, event) ?? (yield* count(automation));
+
+              if (limit !== null) return limit;
+
+              yield* deps.code.openIssue(
+                { title: title.trim().slice(0, 200), body: body.slice(0, PROMPT_LIMIT) },
+                requestId,
+                [...event.chain, automation.id],
+              );
+
+              return null;
+            }),
+          Agent: (agent) =>
+            Effect.gen(function* () {
+              const done = yield* startFrom(automation, event, agent, requestId);
+
+              threadId = done.threadId ?? threadId;
+
+              return done.problem;
+            }),
+        });
+
+        if (problem !== null) problems.push(problem);
+      }
+
+      yield* record(automation, {
+        // Farstep's own failure does not count as this event's run, so that it can run again.
+        id: answer.again ? `${event.id}#${now()}` : event.id,
+        at: now(),
+        cause: event.title,
+        outcome: problems.length === 0 ? "started" : "failed",
+        reason: problems.length === 0 ? null : problems.join(" "),
+        threadId,
+      });
+
+      // Only the code itself holds a change: a limit on its agents does not.
+      if (!answer.again) yield* deps.code.ended(automation, event, answer.problem);
+    });
+
+  const drop = (id: string) =>
+    Effect.gen(function* () {
+      yield* kv.remove(autoKey(id));
+      yield* kv.remove(`auto-times:${id}`);
+      yield* Effect.forEach(yield* runsOf(id), ({ key }) => kv.remove(key), { discard: true });
+    });
+
   const recent = kv
     .list(ProjectEvent, "event:", { reverse: true })
     .pipe(Effect.map((rows) => rows.map(([key, event]) => ({ key, event }))));
@@ -507,7 +665,9 @@ export const make = (deps: Deps) => {
 
         if (id !== null && existing === null) return null;
 
-        if (existing === null && (yield* list).length >= MAX_AUTOMATIONS)
+        if (existing?.file !== undefined) return FROM_FILE;
+
+        if (existing === null && (yield* made).length >= MAX_AUTOMATIONS)
           return `A project has at most ${MAX_AUTOMATIONS} automations.`;
 
         if (
@@ -541,7 +701,9 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         const existing = yield* read(id);
 
-        if (existing === null && (yield* list).length >= MAX_AUTOMATIONS)
+        if (existing?.file !== undefined) return FROM_FILE;
+
+        if (existing === null && (yield* made).length >= MAX_AUTOMATIONS)
           return `A project has at most ${MAX_AUTOMATIONS} automations.`;
 
         const problem = yield* listen(draft.on, enabled);
@@ -580,13 +742,46 @@ export const make = (deps: Deps) => {
         return automation;
       }),
 
+    /** A string is why not. */
     remove: (id: AutomationId) =>
       Effect.gen(function* () {
+        if ((yield* read(id))?.file !== undefined) return FROM_FILE;
+
         yield* deps.arm(id, null);
-        yield* kv.remove(autoKey(id));
-        yield* kv.remove(`auto-times:${id}`);
-        yield* Effect.forEach(yield* runsOf(id), ({ key }) => kv.remove(key), { discard: true });
+        yield* drop(id);
         yield* tidy;
+
+        return null;
+      }),
+
+    /** Make the automations of a repository's file these. One that was there keeps its switch and runs. */
+    ofFile: (repository: string, wanted: ReadonlyArray<Automation>) =>
+      Effect.gen(function* () {
+        const before = (yield* list).filter(
+          (item) => item.repository?.toLowerCase() === repository.toLowerCase(),
+        );
+
+        for (const { id } of before) if (!wanted.some((item) => item.id === id)) yield* drop(id);
+
+        for (const item of wanted) {
+          const known = before.find(({ id }) => id === item.id);
+
+          yield* write(known === undefined ? item : { ...known, on: item.on });
+        }
+      }),
+
+    /** Run one for something that no event told it of. The others hear of it from the event. */
+    ask: (id: AutomationId, { key, ...said }: EventDraft) =>
+      Effect.gen(function* () {
+        const eventId = `${timeKey(now())}:${said.name}:${key}`;
+
+        yield* kv.put(ProjectEvent, eventKey(eventId), {
+          ...said,
+          id: eventId,
+          at: now(),
+          chain: said.threadId === null ? [] : yield* chainOf(said.threadId),
+        });
+        yield* deps.later({ automationId: id, eventId });
       }),
 
     /** Newest first. */
@@ -599,7 +794,10 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         const automation = yield* read(id);
 
-        return automation === null ? null : yield* runNow(automation, true);
+        // Code runs for an event, and by hand there is none.
+        return automation === null || automation.file !== undefined
+          ? null
+          : yield* runNow(automation, true);
       }),
 
     /** The timer of a schedule rang. */
@@ -656,7 +854,10 @@ export const make = (deps: Deps) => {
         yield* kv.put(ProjectEvent, eventKey(event.id), event);
 
         const listening = (yield* list).filter(
-          (automation) => automation.enabled && listens(automation.on, event),
+          (automation) =>
+            automation.enabled &&
+            listens(automation.on, event) &&
+            deps.code.hears(automation, event),
         );
 
         yield* Effect.forEach(
@@ -686,6 +887,8 @@ export const make = (deps: Deps) => {
 
         // Told twice: the run is there already.
         if ((yield* runsOf(automationId)).some(({ run: item }) => item.id === event.id)) return;
+
+        if (automation.file !== undefined) return yield* runCode(automation, event);
 
         const thread = event.threadId === null ? null : yield* deps.thread(event.threadId);
         const target = automation.target === "same" ? (thread?.id ?? null) : null;

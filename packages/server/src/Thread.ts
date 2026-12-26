@@ -141,7 +141,7 @@ import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { AGENT_DIR } from "@farstep/contract/AgentFile";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
-import { CheckSummary } from "@farstep/contract/Checks";
+import { CI_FILE, CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
@@ -151,6 +151,7 @@ import * as Turns from "./lib/Turns.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
+import * as EventActions from "./lib/EventActions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -5936,13 +5937,28 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (news.state === "open") yield* autoFixArm.run;
         });
 
+      /** The checks that the project's own code sets. With no answer, the merge asks the project again. */
+      const actionChecks = (projectId: string, repository: string, sha: string) =>
+        upcallAsk(projectId, UpcallBody.cases.ActionChecks.make({ repository, sha })).pipe(
+          Effect.map((text) =>
+            Option.getOrElse(
+              Schema.decodeUnknownOption(Schema.fromJsonString(EventActions.ActionChecks))(text),
+              () => [],
+            ),
+          ),
+        );
+
       /**
        * The checks of a pull request's commit. All that asks its host reads them here, so what
        * one reader sees is on the change for the others, and for the lists of threads.
        */
       const readChecks = (at: PullAt, url: string | null, sha: string) =>
         Effect.gen(function* () {
-          const ci = yield* at.host.ci(at.slug, sha);
+          const ci = EventActions.withActions(
+            yield* at.host.ci(at.slug, sha),
+            yield* actionChecks((yield* meta).summary.projectId, at.slug, sha),
+          );
+
           const checks = { sha, state: ci.state, at: Date.now() };
           const change = openAt((yield* meta).summary, url);
 
@@ -8939,7 +8955,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             .pipe(Effect.catch(() => Effect.succeed(null))),
 
         /**
-         * The agent files on a repository's default branch. The project asks, not an agent, so the
+         * The agent files and the CI file on a repository's default branch. The project asks, not an agent, so the
          * chat's controls do not count. Null: they cannot be read now.
          */
         agentFiles: (repo: Repository, known: ReadonlyArray<AgentFiles.AgentText>) =>
@@ -8958,7 +8974,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const host = hostOf("system", repo);
 
             return yield* AgentFiles.readAll(
-              host.folder(repo.slug, "HEAD", AGENT_DIR),
+              Effect.all(
+                [AGENT_DIR, CI_FILE.slice(0, CI_FILE.lastIndexOf("/"))].map((path) =>
+                  host.folder(repo.slug, "HEAD", path),
+                ),
+                { concurrency: 2 },
+              ).pipe(Effect.map((folders) => folders.flat())),
               ({ path }) => host.text(repo.slug, "HEAD", path),
               known,
             );

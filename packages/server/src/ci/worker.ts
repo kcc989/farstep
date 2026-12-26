@@ -18,6 +18,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { EGRESS_CA } from "../lib/Box.ts";
+import * as ActionCalls from "../lib/ActionCalls.ts";
 import * as Checks from "../lib/Checks.ts";
 import { workerName, workerOf } from "./CiFile.ts";
 import { githubFiles, isGithub, type Source, sourceOf, storeOf } from "./Source.ts";
@@ -323,6 +324,10 @@ class RemotePipeline extends RpcTarget {
 }
 
 interface CiFileEntry extends Rpc.WorkerEntrypointBranded {
+  /** The actions that listen to events of the project. */
+  listeners(): Promise<ActionCalls.EventActions>;
+  /** Run one of them. The answer is what it asks for. */
+  react(name: string, happened: ActionCalls.Happened): Promise<ReadonlyArray<ActionCalls.Call>>;
   run(facts: Facts, asked: string | null, pipeline: RemotePipeline): Promise<void>;
 }
 
@@ -658,6 +663,56 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
   return Checks.Started.cases.Running.make({ sha });
 };
 
+/** An action on an event waits for nothing outside, so a longer one hangs. */
+const REACT_MS = 10_000;
+
+const load = async (env: Env, source: string) => {
+  const code = workerOf(source);
+
+  return env.LOADER.get(await workerName(source), () => code).getEntrypoint<CiFileEntry>();
+};
+
+/** Wait for the code of a file. What is wrong with it is an answer, not a failure of this Worker. */
+const answerOf = async <A>(call: () => Promise<A>) => {
+  try {
+    const late = scheduler.wait(REACT_MS).then(() => {
+      throw new Error(`it ran for more than ${REACT_MS / 1000} seconds`);
+    });
+
+    return { answer: await Promise.race([call(), late]), problem: null };
+  } catch (cause) {
+    return { answer: null, problem: messageOf(cause).slice(0, 1000) };
+  }
+};
+
+// The code can answer anything.
+const decodeListeners = Schema.decodeUnknownSync(ActionCalls.EventActions);
+
+const decodeCalls = Schema.decodeUnknownSync(ActionCalls.Calls);
+
+const decodeList = Schema.decodeUnknownSync(Schema.fromJsonString(ActionCalls.ListRequest));
+
+const decodeRun = Schema.decodeUnknownSync(Schema.fromJsonString(ActionCalls.RunRequest));
+
+const listeners = async (env: Env, source: string): Promise<ActionCalls.ListAnswer> => {
+  const { answer, problem } = await answerOf(async () =>
+    decodeListeners(await (await load(env, source)).listeners()),
+  );
+
+  return { actions: answer ?? [], problem };
+};
+
+const react = async (
+  env: Env,
+  { source, action, happened }: ActionCalls.RunRequest,
+): Promise<ActionCalls.RunAnswer> => {
+  const { answer, problem } = await answerOf(async () =>
+    decodeCalls(await (await load(env, source)).react(action, happened)),
+  );
+
+  return { calls: answer ?? [], problem };
+};
+
 const ENDED = new Set<InstanceStatus["status"]>(["complete", "errored", "terminated", "unknown"]);
 
 const alive = async (env: Env, instance: string) => {
@@ -680,6 +735,12 @@ export default {
 
     if (url.pathname === "/start")
       return Response.json(await start(env, decodeRequest(await request.text())));
+
+    if (url.pathname === "/listeners")
+      return Response.json(await listeners(env, decodeList(await request.text()).source));
+
+    if (url.pathname === "/react")
+      return Response.json(await react(env, decodeRun(await request.text())));
 
     if (url.pathname === "/alive") return Response.json({ alive: await alive(env, instance) });
 

@@ -106,6 +106,23 @@ const ofChange = (
   return out;
 };
 
+/** The newest commit of an open change, for what was not there when it came. */
+export const newCommit = (thread: ThreadSummary, change: ThreadChange): EventDraft => ({
+  name: "change.updated",
+  key: `${stateOf(change).line}@${change.head ?? ""}`,
+  title: `New commits on: ${thread.title}`,
+  text: cut(thread.report?.summary ?? ""),
+  url: change.url,
+  threadId: thread.id,
+  facts: {
+    title: thread.title,
+    repository: change.repository,
+    branch: change.branch,
+    commit: change.head ?? "",
+    from: "team",
+  },
+});
+
 /** What a thread's new summary says has happened since the one before it. */
 export const ofThread = (
   previous: ThreadSummary | null,

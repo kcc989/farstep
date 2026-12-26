@@ -15,8 +15,9 @@ get a trigger setting of its own.
 | The list in Project settings, General     | `web/src/components/InForce.ts`, `native/mac` `in_force.rs`        |
 | Ready-made routines                       | `packages/server/src/lib/Routines.ts`                              |
 
-Actions with no agent (checks, deploys) stay in `.farstep/ci.ts`, on `push` and `merge`
-([checks.md](checks.md)). Their ends are events here.
+Actions with no agent stay in `.farstep/ci.ts` ([checks.md](checks.md)): checks and deploys on `push` and
+`merge`, and code on the events of this page. For such code each event makes an automation with a
+`file`, which only its switch and the file can change. Their ends are events here.
 
 People make, change and delete automations by words in the project chat. The apps have no form for
 it: General lists what a person or an agent made, with a switch, and the address for errors.

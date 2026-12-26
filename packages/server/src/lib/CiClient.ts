@@ -2,9 +2,10 @@ import { WorkerEnvironment } from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as ActionCalls from "./ActionCalls.ts";
 import * as Checks from "./Checks.ts";
 
-/** The Api's way to the Ci Worker, which runs the pipelines. */
+/** The Api's way to the Ci Worker, which runs the pipelines and the code of `.farstep/ci.ts`. */
 
 /** The name of the binding in the Api Worker. */
 export const BINDING = "CI";
@@ -43,6 +44,18 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
       encodeRequest(request).pipe(
         Effect.flatMap((body) => call("/start", body)),
         Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Checks.Started))),
+      ),
+    /** The actions of a CI file that listen to events of the project. */
+    listeners: (source: string) =>
+      Schema.encodeEffect(Schema.fromJsonString(ActionCalls.ListRequest))({ source }).pipe(
+        Effect.flatMap((body) => call("/listeners", body)),
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ActionCalls.ListAnswer))),
+      ),
+    /** Run one of them. */
+    react: (request: ActionCalls.RunRequest) =>
+      Schema.encodeEffect(Schema.fromJsonString(ActionCalls.RunRequest))(request).pipe(
+        Effect.flatMap((body) => call("/react", body)),
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ActionCalls.RunAnswer))),
       ),
     /** Whether the Workflow still works on the pipeline. */
     alive: (instance: string) =>

@@ -244,6 +244,13 @@ const setUp = (options: { readonly webhook?: boolean } = {}) => {
     later: (job) => Effect.sync(() => void jobs.push(job)),
     arm: () => Effect.void,
     mcp: events,
+    code: {
+      hears: () => true,
+      run: () => Effect.succeed(null),
+      setCheck: () => Effect.succeed(null),
+      openIssue: () => Effect.void,
+      ended: () => Effect.void,
+    },
   });
 
   const settle = async () => {

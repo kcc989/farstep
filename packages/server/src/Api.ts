@@ -221,6 +221,7 @@ import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
+import * as EventActions from "./lib/EventActions.ts";
 import * as Events from "./lib/Events.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
@@ -2522,10 +2523,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
           reviewAgents,
           requestReview: (id) => project.requestReview(ThreadId.make(id)),
           checks: (repository, sha) =>
-            pipelinesOf(repository).pipe(
-              Effect.flatMap((found) => found.stub.checks(repository, [sha])),
-              Effect.map((list) => list[0] ?? Checks.noChecks(repository, sha)),
-            ),
+            Effect.gen(function* () {
+              const { stub: pipeline } = yield* pipelinesOf(repository);
+              const [found] = yield* pipeline.checks(repository, [sha]);
+
+              return EventActions.withActions(
+                found ?? Checks.noChecks(repository, sha),
+                yield* project.actionChecks(repository, sha),
+              );
+            }),
           pipeline: (repository, id) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
           pipelineLog: (repository, id, step) =>
@@ -3508,6 +3514,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
         }
 
+        if (UpcallBody.guards.ActionChecks(body))
+          return HttpServerResponse.text(
+            JSON.stringify(yield* project.actionChecks(body.repository, body.sha)),
+          );
+
         if (UpcallBody.guards.ChangeNumber(body))
           return HttpServerResponse.text(String(yield* project.nextNumber()));
 
@@ -3531,6 +3542,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
           CommitChecks: () => Effect.void,
+          ActionChecks: () => Effect.void,
           ChangeNumber: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
           MergeEnded: (value) =>
@@ -4140,7 +4152,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.catchTag("NotFound", () => Effect.succeed([])),
               );
 
-              for (const item of list) found.set(`${name}\n${item.sha}`, item);
+              const own = projects.getByName(projectId);
+
+              for (const item of list)
+                found.set(
+                  `${name}\n${item.sha}`,
+                  EventActions.withActions(item, yield* own.actionChecks(name, item.sha)),
+                );
             }),
           { concurrency: 4 },
         );
@@ -5778,7 +5796,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetChecks: (payload) =>
             pipelineOf(payload.projectId, payload.repository).pipe(
-              Effect.flatMap(({ stub }) => stub.checks(payload.repository, [payload.sha])),
+              Effect.andThen(
+                checksOf(payload.projectId, [{ repository: payload.repository, sha: payload.sha }]),
+              ),
               Effect.map((list) => list[0] ?? Checks.noChecks(payload.repository, payload.sha)),
               asApiError,
             ),

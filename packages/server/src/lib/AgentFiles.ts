@@ -4,6 +4,7 @@ import {
   agentOfFile,
   MAX_AGENT_FILES,
 } from "@farstep/contract/AgentFile";
+import { CI_FILE } from "@farstep/contract/Checks";
 import type { Repository } from "@farstep/contract/Project";
 import type { ReviewAgent } from "@farstep/contract/ReviewAgent";
 import type { RuntimeContext } from "alchemy";
@@ -14,7 +15,8 @@ import type * as Kv from "./Kv.ts";
 
 /**
  * The agents that the files in `.farstep/agents` of a project's repositories make. The files are
- * read from the default branch only: a change must not write the check that it has to pass.
+ * read from the default branch only: a change must not write the check that it has to pass. The CI
+ * file is read with them, for its actions on events (EventActions.ts).
  */
 
 export const AgentText = Schema.Struct({
@@ -44,20 +46,28 @@ export const isAgentFile = (path: string) =>
   /^[^/]+\.md$/.test(path.slice(AGENT_DIR.length + 1)) &&
   !path.endsWith("/README.md");
 
+/** The longest CI file whose actions hear of events. */
+const CODE_BYTES = 60_000;
+
 type Place = Pick<AgentText, "path" | "hash">;
 
-/** The agent files among `places`, with the text of those that are not in `known` as they are. */
+/** The agent files and the CI file among `places`, with the text of those that are not in `known` as they are. */
 export const readAll = <E, R>(
   places: Effect.Effect<ReadonlyArray<Place>, E, R>,
   textOf: (place: Place) => Effect.Effect<string, E, R>,
   known: ReadonlyArray<AgentText>,
 ) =>
   Effect.gen(function* () {
-    const files = (yield* places)
-      .filter(({ path }) => isAgentFile(path))
-      .toSorted((a, b) => (a.path < b.path ? -1 : 1))
-      // One more than may be there, so that the owner sees that there are too many.
-      .slice(0, MAX_AGENT_FILES + 1);
+    const all = yield* places;
+
+    const files = [
+      ...all
+        .filter(({ path }) => isAgentFile(path))
+        .toSorted((a, b) => (a.path < b.path ? -1 : 1))
+        // One more than may be there, so that the owner sees that there are too many.
+        .slice(0, MAX_AGENT_FILES + 1),
+      ...all.filter(({ path }) => path === CI_FILE),
+    ];
 
     return yield* Effect.forEach(files, ({ hash, path }) => {
       const same = known.find((item) => item.path === path && item.hash === hash);
@@ -67,7 +77,11 @@ export const readAll = <E, R>(
             Effect.map((text): AgentText => ({
               path,
               hash,
-              text: new TextEncoder().encode(text).length > AGENT_FILE_BYTES ? null : text,
+              text:
+                new TextEncoder().encode(text).length >
+                (path === CI_FILE ? CODE_BYTES : AGENT_FILE_BYTES)
+                  ? null
+                  : text,
             })),
           )
         : Effect.succeed(same);
@@ -99,17 +113,19 @@ export const make = ({ kv, read, repositories }: Deps) => {
     const all = yield* Effect.forEach(yield* repositories, ({ slug }) =>
       textsOf(slug).pipe(
         Effect.map((texts) =>
-          texts.map(({ path, text }, index): ReviewAgent => {
-            const agent = agentOfFile(slug, path, text);
+          texts
+            .filter(({ path }) => isAgentFile(path))
+            .map(({ path, text }, index): ReviewAgent => {
+              const agent = agentOfFile(slug, path, text);
 
-            return {
-              ...agent,
-              enabled: !isOff.includes(agent.id),
-              ...(index < MAX_AGENT_FILES
-                ? undefined
-                : { problem: `A repository can have ${MAX_AGENT_FILES} agent files.` }),
-            };
-          }),
+              return {
+                ...agent,
+                enabled: !isOff.includes(agent.id),
+                ...(index < MAX_AGENT_FILES
+                  ? undefined
+                  : { problem: `A repository can have ${MAX_AGENT_FILES} agent files.` }),
+              };
+            }),
         ),
       ),
     );
@@ -119,6 +135,10 @@ export const make = ({ kv, read, repositories }: Deps) => {
 
   return {
     list,
+
+    /** The CI file of a repository as it was read last; null: it has none. */
+    code: (slug: string) =>
+      textsOf(slug).pipe(Effect.map((texts) => texts.find(({ path }) => path === CI_FILE) ?? null)),
 
     /**
      * Read the files again, at most once a minute. When a host does not answer, the files from
