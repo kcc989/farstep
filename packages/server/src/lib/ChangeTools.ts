@@ -592,6 +592,34 @@ const review = (deps: Deps, target: Target) =>
     );
   });
 
+/** Whether an open change of a thread still needs the owner's yes. */
+const describeMerge = (deps: Deps, target: Target, ci: Ci) =>
+  Effect.gen(function* () {
+    const { thread } = target;
+
+    if (thread === undefined) return [];
+
+    const repository = repositoryOf(target);
+
+    if (yield* deps.mergeAllowed(thread.id, repository)) {
+      const waits = (yield* deps.mergeAfterReviews(thread.id, repository)) !== null;
+
+      return [
+        `Merge: the owner said yes, and it is in the merge queue. It waits for its checks${waits ? " and its reviews" : ""}.`,
+      ];
+    }
+
+    const problem = yield* deps.mergeProblem(thread.id, repository, ci.state !== "none");
+
+    return problem === null || problem === NOT_DONE
+      ? [
+          "Merge: it needs no yes from the owner. It merges by itself when its thread reported it as done and its checks and reviews passed.",
+        ]
+      : [
+          `Merge: not by itself now. The owner reads this reason, so "you" is the owner: ${problem}`,
+        ];
+  });
+
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
@@ -599,12 +627,14 @@ const read = (deps: Deps, target: Target) =>
 
     if (target.host === null) {
       const { change: item, thread } = target;
+      const ci = yield* ciOf(deps, target);
 
       return ok(
         [
           `${thread.title} (change request${item.number === undefined ? "" : ` #${item.number}`}, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
           thread.report?.summary ?? "No report yet.",
-          describeCi(target, yield* ciOf(deps, target)),
+          describeCi(target, ci),
+          ...(item.state === "open" ? yield* describeMerge(deps, target, ci) : []),
           ...agents,
         ].join("\n\n"),
       );
@@ -626,6 +656,7 @@ const read = (deps: Deps, target: Target) =>
         `${pull.title} (${host.noun}, ${pull.state})\n${pull.url}\n${pull.branch} into ${pull.base}, by ${pull.author}`,
         pull.body.trim() || "(no description)",
         describeCi(target, ci),
+        ...(pull.state === "open" ? yield* describeMerge(deps, target, ci) : []),
         ...agents,
         ...remarks.map(describeRemark),
       ].join("\n\n"),

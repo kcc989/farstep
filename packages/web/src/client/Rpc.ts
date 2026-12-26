@@ -455,6 +455,17 @@ export class ReadThread extends UiRpc.CommandService<ReadThread>()("farstep/Read
   invalidates: () => [ThreadsTag, InboxTag],
 }) {}
 
+/** The person saw every answer, in all projects. */
+export class ReadAllThreads extends UiRpc.CommandService<ReadAllThreads>()(
+  "farstep/ReadAllThreads",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ReadAllThreads",
+    invalidates: () => [ThreadsTag, InboxTag],
+  },
+) {}
+
 export class RemindThread extends UiRpc.CommandService<RemindThread>()("farstep/RemindThread", {
   group: Api,
   client: ApiClient,

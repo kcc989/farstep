@@ -254,6 +254,12 @@ const ListAllThreads = Rpc.make("ListAllThreads", {
 /** What needs the caller, of every project that they can open. */
 const GetInbox = Rpc.make("GetInbox", { success: Inbox, error: ApiError });
 
+/**
+ * The caller has seen every answer up to now, in every project that they can open: also those that
+ * the inbox does not list, such as one of a thread that works again.
+ */
+const ReadAllThreads = Rpc.make("ReadAllThreads", { success: Schema.Void, error: ApiError });
+
 /** Put an item of the inbox away until it changes or a day passed, or take it back. */
 const SetInboxLater = Rpc.make("SetInboxLater", {
   payload: {
@@ -272,7 +278,11 @@ const ListInboxHistory = Rpc.make("ListInboxHistory", { success: InboxHistory, e
 
 /** The transcript so far, then live events, until the client stops reading. */
 const WatchThread = Rpc.make("WatchThread", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** The client knows `Beat` events and wants them. */
+    beats: Schema.optionalKey(Schema.Boolean),
+  },
   success: RpcSchema.Stream(ThreadEvent, ApiError),
   error: ApiError,
 });
@@ -2170,6 +2180,7 @@ export class Api extends RpcGroup.make(
   ListThreads,
   ListAllThreads,
   GetInbox,
+  ReadAllThreads,
   SetInboxLater,
   ListInboxHistory,
   WatchThread,

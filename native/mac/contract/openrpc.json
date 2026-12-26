@@ -7777,6 +7777,21 @@
                   "unread": {
                     "type": "boolean"
                   },
+                  "unreadAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "dismissed": {
                     "type": "object",
                     "properties": {
@@ -7929,6 +7944,17 @@
             "workingProjects"
           ],
           "additionalProperties": false
+        }
+      }
+    },
+    {
+      "name": "ReadAllThreads",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
         }
       }
     },
@@ -8486,6 +8512,21 @@
                       "unread": {
                         "type": "boolean"
                       },
+                      "unreadAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
                       "dismissed": {
                         "type": "object",
                         "properties": {
@@ -8596,6 +8637,13 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "beats",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": false
         }
       ],
       "result": {
@@ -8609,6 +8657,9 @@
         "properties": {
           "threadId": {
             "type": "string"
+          },
+          "beats": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -8763,6 +8814,9 @@
                             "text"
                           ],
                           "additionalProperties": false
+                        },
+                        "requestId": {
+                          "type": "string"
                         },
                         "reactions": {
                           "type": "array",
@@ -11512,6 +11566,21 @@
                 "from"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Beat"
+                  ]
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -11664,6 +11733,9 @@
                                 "text"
                               ],
                               "additionalProperties": false
+                            },
+                            "requestId": {
+                              "type": "string"
                             },
                             "reactions": {
                               "type": "array",
@@ -14413,6 +14485,21 @@
                     "from"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "Beat"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -14562,6 +14649,9 @@
                               "text"
                             ],
                             "additionalProperties": false
+                          },
+                          "requestId": {
+                            "type": "string"
                           },
                           "reactions": {
                             "type": "array",
@@ -17309,6 +17399,21 @@
                 "required": [
                   "_tag",
                   "from"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "_tag": {
+                    "type": "string",
+                    "enum": [
+                      "Beat"
+                    ]
+                  }
+                },
+                "required": [
+                  "_tag"
                 ],
                 "additionalProperties": false
               }

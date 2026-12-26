@@ -88,6 +88,8 @@ export const InboxItem = Schema.Struct({
   later: Schema.Boolean,
   /** Nobody has read the answer of its thread yet. Missing: it is read. */
   unread: Schema.optionalKey(Schema.Boolean),
+  /** With `unread`: when that answer came, to mark it as read. Missing on an older deployment. */
+  unreadAt: Schema.optionalKey(Schema.Number),
   /** The person dismissed it, and it is in the history. What waited for them still waits. */
   dismissed: Schema.optionalKey(
     Schema.Struct({

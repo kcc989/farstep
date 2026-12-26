@@ -155,6 +155,7 @@ import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contra
 import {
   asRead,
   type Attachment,
+  BEAT_EVERY_MS,
   Entry,
   RESUMED_NOTICE,
   type Notification,
@@ -176,6 +177,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -2801,7 +2803,7 @@ unreadThread(
   "thr_fonts",
   "Compare two ways to load fonts",
   52,
-  "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
+  "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
 /** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
@@ -3064,6 +3066,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         at: Date.now(),
         text: message.text,
         attachments: [...message.attachments],
+        requestId: message.requestId,
         ...(message.author && { author: message.author }),
         ...Replies.kept(message.replyTo),
         ...(!answers && { unanswered: true }),
@@ -4555,6 +4558,22 @@ const handlers = Api.toLayer({
         workingProjects: busy.length,
       };
     }),
+  ReadAllThreads: (_, { headers }) =>
+    Effect.gen(function* () {
+      const open = new Set(
+        projects.flatMap((project) => (seenBy(project, callerId(headers)) ? [project.id] : [])),
+      );
+
+      for (const thread of threads.values()) {
+        if (thread.summary.unread === undefined || !open.has(thread.summary.projectId)) continue;
+
+        thread.summary = asRead(thread.summary, Date.now());
+        yield* publish(
+          thread.summary.id,
+          ThreadEvent.cases.Summary.make({ thread: thread.summary }),
+        );
+      }
+    }),
   SetInboxLater: ({ dismiss, id: item, version, later }) =>
     Effect.sync(() => {
       if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now(), dismiss));
@@ -4581,16 +4600,26 @@ const handlers = Api.toLayer({
         ]),
       ),
     })),
-  WatchThread: ({ threadId }) =>
+  WatchThread: ({ beats, threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
+      const beat: ThreadEvent = ThreadEvent.cases.Beat.make({});
 
-      const live = Stream.fromPubSub(hub).pipe(
+      const events = Stream.fromPubSub(hub).pipe(
         Stream.filter((item) => item.threadId === threadId),
         Stream.map((item) => item.event),
       );
 
+      const live =
+        beats === true
+          ? Stream.merge(
+              events,
+              Stream.fromSchedule(Schedule.spaced(BEAT_EVERY_MS)).pipe(Stream.map(() => beat)),
+            )
+          : events;
+
       const replay: Array<ThreadEvent> = [
+        ...(beats === true ? [beat] : []),
         ThreadEvent.cases.Summary.make({ thread: thread.summary }),
         ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
       ];

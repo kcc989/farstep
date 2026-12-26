@@ -17,6 +17,7 @@ use crate::generated::tokens::{self, Palette};
 use crate::review::{self, MAX_TEXT, Pane, Place, Row, RowKind, Shown};
 use crate::select::Options;
 use crate::theme::{mono, sans};
+use crate::web::one_line;
 
 /// `--text-meta` in the pane.
 const META: rune::tok::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -391,7 +392,7 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(label(at, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-                .child(label(&comment.text, META, p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+                .child(label(one_line(&comment.text), META, p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
                 .child(
                     quiet_button(p, "Remove")
                         .key(s.at(&format!("review-orphan-{index}")))
