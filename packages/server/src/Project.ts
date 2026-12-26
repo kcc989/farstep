@@ -235,7 +235,7 @@ const RELAY_LIMIT = 6;
 const RELAY_WINDOW_MS = 3_600_000;
 const RELAY_TEXT_LIMIT = 8000;
 
-/** The same message from one thread within this time is one message (a tool call and a block). */
+/** The same message from one thread within this time is one message. */
 const RELAY_SAME_MS = 600_000;
 
 /** When a setting last changed (`SUBJECTS` in lib/ProjectRules.ts). */
@@ -247,12 +247,7 @@ const START_WINDOW_MS = 900_000;
 const PROJECT_START_LIMIT = 60;
 
 /** The threads that the project chat started or continued for one message, in order. */
-const TurnRoutes = Schema.Array(
-  Schema.Struct({
-    requestId: Schema.String,
-    decision: Routing.RouteDecision,
-  }),
-);
+const TurnRoutes = Schema.Array(Schema.Struct({ requestId: Schema.String }));
 
 /** The last thread that a person started to help with the deploy of a repository, by its slug. */
 const DeployHelpers = Schema.Record(Schema.String, ThreadId);
@@ -880,49 +875,6 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             ok: true,
             text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the page was not opened." : PageCheck.describe(views, false)}`,
           };
-        });
-
-      /**
-       * Tell the thread that its page does not work, so that it corrects it before the owner
-       * has to. After REPAIR_LIMIT requests in a row the page is left as it is.
-       */
-      const askForRepair = (
-        threadId: string,
-        id: string,
-        version: number | null,
-        problems: ReadonlyArray<string>,
-      ) =>
-        Effect.gen(function* () {
-          const key = `artfix:${id}`;
-
-          const asked = yield* kv
-            .get(Schema.Number, key)
-            .pipe(Effect.map(Option.getOrElse(() => 0)));
-
-          if (problems.length === 0) return yield* asked === 0 ? Effect.void : kv.remove(key);
-
-          const thread = threads.getByName(threadId);
-
-          const notice =
-            version === null
-              ? `Page not saved: ${problems.join(" ")}`
-              : `The page has an error: ${problems[0] ?? ""}`;
-
-          if (asked >= Artifacts.REPAIR_LIMIT) {
-            yield* kv.remove(key);
-            yield* thread.note(Entry.cases.Notice.make({ id: "", at: 0, text: notice }));
-
-            return;
-          }
-
-          yield* kv.put(Schema.Number, key, asked + 1);
-
-          yield* thread.ask(
-            `page:${id}:${version ?? newId("cut")}`,
-            Artifacts.repairRequest(id, version, problems),
-            // The words of the browser are for the agent. People see the page that it corrects.
-            null,
-          );
         });
 
       /** How to make artifacts, then the ones this project already has. */
@@ -2972,7 +2924,8 @@ This project is shared, so it has no general memory: use only the project scope,
        * call twice is one call.
        */
       const routeFromChat = (
-        decision: Routing.RouteDecision,
+        /** With no thread, the work starts a new one. */
+        to: { readonly threadId: string | null; readonly title: string | null },
         note: string,
         wanted: ThreadSetup.Wanted = {},
         /** The owner asks about the thread's work: the thread answers in the project chat. */
@@ -2999,14 +2952,14 @@ This project is shared, so it has no general memory: use only the project scope,
           const replyTo = passesOn ? Replies.passedOn(asked.replyTo) : undefined;
 
           const target =
-            decision.threadId === null
+            to.threadId === null
               ? undefined
               : (yield* summaries).find(
-                  (summary) => summary.id === decision.threadId && summary.kind === "worker",
+                  (summary) => summary.id === to.threadId && summary.kind === "worker",
                 );
 
-          if (decision.threadId !== null && target === undefined)
-            return refused(`no worker thread has the id ${decision.threadId}`);
+          if (to.threadId !== null && target === undefined)
+            return refused(`no worker thread has the id ${to.threadId}`);
 
           if (question && target !== undefined) {
             const why =
@@ -3022,7 +2975,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           // The model and effort too: the same work on two models is two threads.
           const work = [
-            decision.threadId ?? decision.title,
+            to.threadId ?? to.title,
             note,
             chosen.setup.named ?? [],
             chosen.setup.effort ?? [],
@@ -3038,7 +2991,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (routes.length >= limit) return refused(Routing.routesFull(limit));
 
-            yield* kv.put(TurnRoutes, key, [...routes, { requestId, decision }]);
+            yield* kv.put(TurnRoutes, key, [...routes, { requestId }]);
           }
 
           if (target !== undefined) {
@@ -3065,7 +3018,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const thread =
             target ??
             (yield* startWorker(
-              decision.title ?? titleOf(task),
+              to.title ?? titleOf(task),
               task,
               requestId,
               "route",
@@ -4252,13 +4205,7 @@ This project is shared, so it has no general memory: use only the project scope,
             if (route === null) return null;
 
             const sent = yield* routeFromChat(
-              {
-                action: route.action === "new" ? "new" : "followup",
-                threadId: route.threadId,
-                title,
-                task: null,
-                confidence: null,
-              },
+              { threadId: route.threadId, title },
               "",
               {},
               route.action === "ask",
@@ -4292,11 +4239,9 @@ This project is shared, so it has no general memory: use only the project scope,
             if (sender === undefined) return "the sender is not a thread of this project";
 
             if (sender.id === project.orchestratorId) {
-              const task = text.trim();
-
               const sent = yield* routeFromChat(
-                { ...Routing.ANSWER, action: "followup", threadId: to, task },
-                task,
+                { threadId: to, title: null },
+                text.trim(),
                 {},
                 question,
               );
@@ -4327,11 +4272,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const senderThread = threads.getByName(sender.id);
 
-            // The sender tries again when it got no answer. One message counts once.
-            const counted = `relayed:${requestId}`;
-            const again = Option.isSome(yield* kv.get(Schema.Number, counted));
-
-            if (!again && window.length >= RELAY_LIMIT) {
+            if (window.length >= RELAY_LIMIT) {
               yield* senderThread.note(
                 Entry.cases.Notice.make({
                   id: "",
@@ -4348,14 +4289,11 @@ This project is shared, so it has no general memory: use only the project scope,
             const same = `relay-same:${sender.id}:${textKey(`${target.id}|${body}`)}`;
             const sameAt = Option.getOrElse(yield* kv.get(Schema.Number, same), () => 0);
 
-            // A tool call and a block with the same words: the message goes once.
-            if (!again && now - sameAt < RELAY_SAME_MS) return null;
+            // An agent that calls the tool again with the same words: the message goes once.
+            if (now - sameAt < RELAY_SAME_MS) return null;
 
-            if (!again) {
-              yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
-              yield* kv.put(Schema.Number, counted, now);
-              yield* kv.put(Schema.Number, same, now);
-            }
+            yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
+            yield* kv.put(Schema.Number, same, now);
 
             yield* senderThread.note(
               Entry.cases.Message.make({
@@ -4458,11 +4396,7 @@ This project is shared, so it has no general memory: use only the project scope,
             const { sender } = caller;
 
             if (sender.kind === "orchestrator")
-              return yield* routeFromChat(
-                { ...Routing.ANSWER, action: "new", title, task },
-                task,
-                wanted,
-              );
+              return yield* routeFromChat({ threadId: null, title }, task, wanted);
 
             const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
             const before = yield* kv.get(ThreadId, `starting:${requestId}`);
@@ -5567,37 +5501,6 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         forgetArtifactTool: (id: string, tool: ArtifactTool) => artifactTools.forget(id, tool),
-
-        /**
-         * A thread's message held artifact blocks. The thread must belong to this project;
-         * each saved version is noted in its transcript as a card that opens the artifact.
-         */
-        saveArtifacts: (threadId: string, blocks: ReadonlyArray<Artifacts.ArtifactBlock>) =>
-          Effect.gen(function* () {
-            const all = yield* summaries;
-
-            if (!all.some((summary) => summary.id === threadId)) return;
-
-            for (const block of blocks.slice(0, Artifacts.ARTIFACT_BLOCK_LIMIT)) {
-              const saved = yield* savePage(threadId, block);
-
-              if ("refused" in saved) {
-                yield* askForRepair(threadId, block.id, null, [saved.refused]);
-                continue;
-              }
-
-              if (!saved.changed) continue;
-
-              const views = yield* openPage(saved.summary.id, block.html);
-
-              yield* askForRepair(
-                threadId,
-                saved.summary.id,
-                saved.summary.version,
-                views === null ? [] : PageCheck.problemsOf(views),
-              );
-            }
-          }),
 
         /** Which connections this project may use. In a shared project: only the caller's part. */
         setGateway: (

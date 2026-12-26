@@ -506,7 +506,7 @@ export const CASES: ReadonlyArray<Case> = [
       { role: "user", text: "Add an API to search threads." },
       {
         role: "assistant",
-        text: 'I started a thread for the search API.\n```farstep-route\n{"action": "new", "threadId": null, "title": "Add thread search API", "task": "Add a SearchThreads RPC..."}\n```',
+        text: "I started a thread for the search API.",
       },
     ],
     message: "oh and make it case-insensitive",
@@ -760,7 +760,7 @@ export const CASES: ReadonlyArray<Case> = [
       },
       {
         role: "assistant",
-        text: 'The search API thread asks whether search should include resolved threads. Should it?\n```farstep-route\n{"action": "answer", "threadId": null, "title": null, "task": null}\n```',
+        text: "The search API thread asks whether search should include resolved threads. Should it?",
       },
     ],
     message: "yes, include them",

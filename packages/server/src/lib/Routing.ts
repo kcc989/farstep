@@ -4,8 +4,6 @@ import {
   type Forwarded,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 /**
  * The most threads the project chat may start or write to for one message of a person. No real
@@ -29,8 +27,7 @@ export const NOTE_LIMIT = 200;
 /**
  * Orchestrator routing: the prompt and the thread list it reads. It starts and
  * continues threads with the tools of the `project` server (lib/ProjectMcp.ts).
- * Workers write to each other with fenced blocks, read here. Pure, so the server
- * and the routing eval (scripts/route-eval.ts) use the same text and parser.
+ * Pure, so the server and the routing eval (scripts/route-eval.ts) use the same text.
  */
 
 export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project. The owner writes to you. You do not write code yourself: worker threads do the work, each in its own workspace, branch and pull request. You see each thread's last report below. When you need more about a thread's work than its report says, read that thread with \`thread_read\`; this chat you have already.
@@ -69,9 +66,7 @@ A message that starts with "News of your threads" is that wake: a thread finishe
 - First take the next step that the owner's messages in this chat already ask for, such as "merge it when it passes" (\`change_merge\`), "then do the second part" (\`start_thread\`) or "tell the other thread". No message of the owner goes with these calls, so \`note\` is the whole task: give the owner's own words in it. Start nothing that they did not ask for.
 - When a thread waits for something that you can answer from the reports, the code or what the owner said, answer it with \`message_thread\`.
 - Then write to the owner, in one or two sentences: what is ready, what you did next that no thread's row shows, such as a merge, and the one thing that you need from them, such as "The export fix passed its checks and review. Shall I merge it?". Name each thread by its title. They see the reports already, so do not repeat them.
-- When the owner said how often or about what they want to hear, do that. When that leaves nothing to tell them, end the turn with \`stay_quiet\` and write no words, also no "✓". A question, a failure or a finished change that waits for their yes needs them, so tell them of it.
-
-Earlier replies in this chat may end with farstep-route blocks: those do nothing now, so never write one.`;
+- When the owner said how often or about what they want to hear, do that. When that leaves nothing to tell them, end the turn with \`stay_quiet\` and write no words, also no "✓". A question, a failure or a finished change that waits for their yes needs them, so tell them of it.`;
 
 export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. When the change is small, join the commit to the last test run in one command, so that it commits only when the tests pass (\`<test command> && git add -A && git commit -m ...\`). Work in progress is pushed after each turn. When you report "done", Farstep opens your change for review, and it wakes you if a check of the change fails. So call \`change_open\` or \`ci_wait\` only when the rest of your task depends on the open pull request or on its checks. When the task is research, a plan, a spec or other text to read, the result is a document (see Artifacts) and no commit.
 
@@ -270,89 +265,3 @@ export const threadPage = (
     ...(page < pages ? [`(More on page ${page + 1}.)`] : []),
   ].join("\n");
 };
-
-export const RouteAction = Schema.Literals(["new", "followup", "answer"]);
-
-export type RouteAction = typeof RouteAction.Type;
-
-export const RouteDecision = Schema.Struct({
-  action: RouteAction,
-  threadId: Schema.NullOr(Schema.String),
-  title: Schema.NullOr(Schema.String),
-  task: Schema.NullOr(Schema.String),
-  confidence: Schema.NullOr(Schema.Number),
-});
-
-export type RouteDecision = typeof RouteDecision.Type;
-
-/**
- * The top-level JSON objects in a fenced block. A model sometimes puts two
- * objects in one fence, or wraps them in an array: each object counts.
- */
-export const jsonObjects = (body: string): ReadonlyArray<string> => {
-  const objects: Array<string> = [];
-  let depth = 0;
-  let start = -1;
-  let inString = false;
-  let escaped = false;
-
-  for (let index = 0; index < body.length; index += 1) {
-    const char = body[index];
-
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') inString = false;
-
-      continue;
-    }
-
-    if (char === '"') inString = true;
-    else if (char === "{") {
-      if (depth === 0) start = index;
-
-      depth += 1;
-    } else if (char === "}" && depth > 0) {
-      depth -= 1;
-
-      if (depth === 0) objects.push(body.slice(start, index + 1));
-    }
-  }
-
-  return objects;
-};
-
-/** The route of a reply that only answers the owner. */
-export const ANSWER: RouteDecision = {
-  action: "answer",
-  threadId: null,
-  title: null,
-  task: null,
-  confidence: null,
-};
-
-const MessageBlock = Schema.Struct({ to: Schema.String, text: Schema.String });
-
-const MESSAGE_FENCE = /```farstep-message\s*([\s\S]*?)```/g;
-
-/** The most messages one turn may send to other threads. */
-export const MESSAGE_LIMIT = 3;
-
-/** Messages a thread's final output sends to other threads of its project. */
-export const parseMessageBlocks = (text: string) => {
-  const messages: Array<typeof MessageBlock.Type> = [];
-
-  const bodies = [...text.matchAll(MESSAGE_FENCE)].flatMap((match) => jsonObjects(match[1] ?? ""));
-
-  for (const json of bodies) {
-    const block = Schema.decodeUnknownOption(Schema.fromJsonString(MessageBlock))(json);
-
-    if (Option.isSome(block) && block.value.text.trim() !== "") messages.push(block.value);
-
-    if (messages.length === MESSAGE_LIMIT) break;
-  }
-
-  return messages;
-};
-
-export const withoutMessageBlocks = (text: string) => text.replace(MESSAGE_FENCE, "").trim();

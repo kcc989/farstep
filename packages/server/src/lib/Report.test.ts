@@ -48,17 +48,6 @@ describe("reportOf", () => {
       missing: true,
       summary: "I looked at the code.",
     });
-    expect(reportOf(null, 'Done.\n```farstep-report\n{"outcome": \n```').missing).toBe(true);
-  });
-
-  it("reads the block of an agent that has the older prompt", () => {
-    const report = reportOf(
-      null,
-      'Fixed.\n```farstep-report\n{"outcome": "done", "testsPassed": 4}\n```',
-    );
-
-    expect(report).toMatchObject({ outcome: "done", summary: "Fixed.", testsPassed: 4 });
-    expect(report.missing).toBeUndefined();
   });
 
   it("takes the tool call first, and the pull request from the text when the call has no address", () => {
