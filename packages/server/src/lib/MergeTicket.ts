@@ -95,14 +95,23 @@ export interface Deps {
     change: ThreadChange,
     commit: string,
   ) => Effect.Effect<After | null, never, RuntimeContext>;
-  /** The project's last word. Null: go on. A string is why not; undefined: no answer. */
+  /**
+   * The project's word. Null: go on. A string is why not; undefined: no answer. `last`: the merge
+   * goes to the host after this yes.
+   */
   readonly mayMerge: (
     ticket: Ticket,
+    last: boolean,
   ) => Effect.Effect<string | null | undefined, never, RuntimeContext>;
   readonly merge: (
     change: ThreadChange,
     ticket: Ticket,
   ) => Effect.Effect<Merging, never, RuntimeContext>;
+  /**
+   * The host must not merge it by itself later: `merge` can have asked for that when the ticket is
+   * `asIs`. A string is why the host still can.
+   */
+  readonly notLater: (ticket: Ticket) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Tell the project how it ended. False: it did not take it. */
   readonly ended: (
     ticket: Ticket,
@@ -143,6 +152,9 @@ export const make = (deps: Deps) => {
 
   const end = (now: Held, head: string, result: MergeResult) =>
     Effect.gen(function* () {
+      // Every end that comes here is one with no merge.
+      const stillLater = now.ticket.asIs === true ? yield* deps.notLater(now.ticket) : null;
+
       if (!(yield* deps.ended(now.ticket, head, result))) return AGAIN;
 
       if ((yield* held)?.ticket.id !== now.ticket.id) return result;
@@ -154,7 +166,12 @@ export const make = (deps: Deps) => {
 
       yield* kv.remove(TICKET);
 
-      if (MergeResult.guards.Refused(result)) yield* deps.refused(result.reason);
+      const reasons = [
+        ...(MergeResult.guards.Refused(result) ? [result.reason] : []),
+        ...(stillLater === null ? [] : [stillLater]),
+      ];
+
+      if (reasons.length > 0) yield* deps.refused(reasons.join(" "));
 
       return result;
     });
@@ -201,7 +218,7 @@ export const make = (deps: Deps) => {
         );
 
       // It can be out of the queue, or the grant can be over: then no more work goes into it.
-      const wanted = yield* deps.mayMerge(ticket);
+      const wanted = yield* deps.mayMerge(ticket, false);
 
       if (wanted === undefined) return AGAIN;
 
@@ -280,7 +297,7 @@ export const make = (deps: Deps) => {
         if (ended !== null) return ended;
       }
 
-      const last = yield* deps.mayMerge(ticket);
+      const last = yield* deps.mayMerge(ticket, true);
 
       if (last === undefined) return AGAIN;
 

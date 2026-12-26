@@ -120,6 +120,26 @@ describe("GitLab", () => {
     expect(moved.asked.filter(({ at }) => at === MERGE)).toHaveLength(1);
   });
 
+  it("ends a merge that waits for its pipeline, and only such a one", async () => {
+    const CANCEL = "POST /merge_requests/7/cancel_merge_when_pipeline_succeeds";
+
+    const waits = lab({
+      [READ]: [
+        [200, { ...request, merge_when_pipeline_succeeds: true }],
+        [200, request],
+      ],
+      [CANCEL]: [[201, request]],
+    });
+
+    await run(waits.host.notLater("group/app", 7));
+    expect(waits.asked.map(({ at }) => at)).toEqual([READ, CANCEL, READ]);
+
+    const rests = lab({ [READ]: [[200, request]] });
+
+    await run(rests.host.notLater("group/app", 7));
+    expect(rests.asked.map(({ at }) => at)).toEqual([READ]);
+  });
+
   it("reads jobs and other services as checks, and a job that may fail as neutral", async () => {
     const job = "https://gitlab.example.com/group/app/-/jobs/91";
 

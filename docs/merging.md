@@ -79,6 +79,20 @@ Both hold until the change is merged or is substantially different (see [A yes l
 When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
 change out of the queue. New words put it back.
 
+### Taken out
+
+What a person takes out, or their agent for them, stays out until they ask for its merge again or the
+change has a new commit. A new rule, a grant or the end of one does not put it back, and with an agent's
+`change_merge` it is a card or new words.
+
+- **On its way.** After the last question (`MayMerge` with `last`) the merge goes to the host, and nothing
+  takes it back. The queue keeps that last yes (`merge-sent:`). Who takes the change out then hears that it
+  can still go in. The record of the merge says what allowed it, also when the change left the queue.
+- **Auto-merge of the host.** A ticket `asIs` can leave the merge to the host. When such a ticket ends with
+  no merge, the thread turns that off (`notLater`). If the host refuses, the thread says so.
+- **Between two calls.** The queue waits for other objects: the files, the diff, the start in a thread.
+  A person can act in that time. So after each such call it reads the entry again before it saves.
+
 A yes and the queue are one thing, wherever the person says it:
 
 - A yes on a card puts the change in the queue at once (`AnswerApproval` calls `approveMerge`). The
@@ -133,7 +147,8 @@ of the newest base:
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
-3. Ask the project once more (`MayMerge`). A rule that asks again now stops the merge here, as a grant
+3. Ask the project once more (`MayMerge`). A review can have found a problem since the start: that stops
+   the merge too. A rule that asks again now stops the merge here, as a grant
    that ended does above.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
 

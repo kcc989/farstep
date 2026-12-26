@@ -235,7 +235,12 @@ const setup = (
 
         return null;
       }),
-    stopMerge: (id) => Effect.sync(() => (landed.includes(`${id} acme/app ${SHA}`) ? 1 : 0)),
+    stopMerge: (id) =>
+      Effect.sync(() =>
+        landed.includes(`${id} acme/app ${SHA}`)
+          ? { count: 1, sent: false }
+          : { count: 0, sent: false },
+      ),
     mergePull: () => unused,
     reviews: () => Effect.sync(() => ran),
     reviewAgents: Effect.succeed(caller.reviews === true ? [VERIFIER] : []),

@@ -3443,7 +3443,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // These two wait for an answer. Here "" is yes, and else it is why not.
         if (UpcallBody.guards.MayMerge(body))
           return HttpServerResponse.text(
-            (yield* project.mayMerge(body.threadId, body.repository, body.ticket)) ?? "",
+            (yield* project.mayMerge(body.threadId, body.repository, body.ticket, body.last)) ?? "",
           );
 
         if (UpcallBody.guards.CommitChecks(body)) {
@@ -5575,7 +5575,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 yield* dealtWith(thread);
                 yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
-              } else yield* stub.leaveQueue(summary.id);
+              } else {
+                const { sent } = yield* stub.leaveQueue(summary.id);
+
+                if (sent)
+                  return yield* new Invalid({
+                    message:
+                      "The merge was on its way already, so it can still go in. If it does not, the change stays out of the queue.",
+                  });
+              }
 
               return yield* stub.merges();
             }),

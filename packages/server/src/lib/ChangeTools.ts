@@ -122,8 +122,13 @@ export interface Deps {
     /** It waits for its reviews too, not only for its checks. */
     afterReviews: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
-  /** Take a thread's changes out of the merge queue. Gives how many were in it. */
-  readonly stopMerge: (threadId: string) => Effect.Effect<number, never, RuntimeContext>;
+  /**
+   * Take a thread's changes out of the merge queue. Gives how many were in it. `sent`: the merge
+   * of one is on its way to the host already.
+   */
+  readonly stopMerge: (
+    threadId: string,
+  ) => Effect.Effect<{ readonly count: number; readonly sent: boolean }, never, RuntimeContext>;
   /** Merge a change that no thread made, at this commit. The owner approved it. */
   readonly mergePull: (
     slug: string,
@@ -679,9 +684,17 @@ const comment = (target: Target, text: string) =>
 
 const stopMerge = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
-    const taken = target.thread === undefined ? 0 : yield* deps.stopMerge(target.thread.id);
+    const { count, sent } =
+      target.thread === undefined
+        ? { count: 0, sent: false }
+        : yield* deps.stopMerge(target.thread.id);
 
-    return taken === 0
+    if (sent)
+      return ok(
+        `The merge of ${refOf(target)} was on its way already, so it can still go in. If it does not, it stays out of the merge queue until the owner asks again. Tell the owner, and read the change again to see how it ended.`,
+      );
+
+    return count === 0
       ? fail(
           `${refOf(target)} is not in the merge queue, and no card asks for its merge. The rule for merges, or a permission for a time, can still merge it when it is ready: settings_read says what holds now.`,
         )

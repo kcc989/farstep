@@ -600,5 +600,24 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
           message: `${problemOf(now)}${stands === "" ? "" : ` (${stands.replaceAll("_", " ")})`}${later === null ? "" : ` It cannot merge later by itself either: ${problemOf(later)}`}`,
         });
       }),
+
+    notLater: (slug, number) =>
+      Effect.gen(function* () {
+        const found = yield* read(slug, number);
+
+        if (found.state !== "opened" || found.merge_when_pipeline_succeeds !== true) return;
+
+        // GitLab has a newer name for this, which older servers do not know.
+        const answer = yield* call(
+          "POST",
+          `${at(slug, number)}/cancel_merge_when_pipeline_succeeds`,
+          null,
+        );
+
+        const after = yield* read(slug, number);
+
+        if (after.state === "opened" && after.merge_when_pipeline_succeeds === true)
+          return yield* new HostRefused({ message: problemOf(answer) });
+      }),
   };
 };

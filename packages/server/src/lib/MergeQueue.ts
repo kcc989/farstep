@@ -244,6 +244,14 @@ const yesKey = (id: string) => `merge-yes:${id}`;
 /** What the change was at the yes. It is large, so it is not in the list of the yeses. */
 const seenKey = (id: string) => `merge-seen:${id}`;
 
+/**
+ * The last yes to a ticket (`mayMerge`). Its merge is on its way then, also when the change leaves
+ * the queue before the end is told.
+ */
+const Sent = Schema.Struct({ ticket: Schema.String, allowed: MergeAllowed });
+
+const sentKey = (id: string) => `merge-sent:${id}`;
+
 /** What failed on the default branch after a merge: its checks on the Git host, or its pipeline here. */
 const FailedIn = Schema.Literals(["checks", "pipeline"]);
 
@@ -266,6 +274,9 @@ const RECORDS_KEPT = 30;
 const TAKEN_OUT = "You took it out of the merge queue.";
 
 const CALLED_OFF = "Your agent took it out of the merge queue, because you asked to wait.";
+
+/** A person wanted it out. Only they put it back, no rule and no grant. */
+const isOut = (reason: string) => reason === TAKEN_OUT || reason === CALLED_OFF;
 
 const AFTER_REVIEWS = "Merges when its review passes";
 
@@ -529,13 +540,19 @@ export const make = (deps: Deps) => {
       }
     });
 
-  /** The rule or the grant changed: look at every finished change again. */
+  /**
+   * The rule or the grant changed: look at every finished change again. What a person took out of
+   * the queue stays out.
+   */
   const again = Effect.gen(function* () {
-    for (const { threadId, repository } of yield* held)
-      yield* kv.remove(heldKey(idOf(threadId, repository)));
+    for (const { threadId, repository, reason } of yield* held)
+      if (!isOut(reason)) yield* kv.remove(heldKey(idOf(threadId, repository)));
 
-    for (const item of yield* items) {
-      if (!byItself(item.allowed) || item.state !== "merging") continue;
+    for (const { id } of yield* items) {
+      // The look at the one before took a call: a person can have taken this one out.
+      const item = yield* itemAt(id);
+
+      if (item === null || !byItself(item.allowed) || item.state !== "merging") continue;
 
       yield* save({ ...item, state: "waiting", note: "Waits for its place", ticket: null });
       yield* deps.look(item.threadId);
@@ -553,6 +570,8 @@ export const make = (deps: Deps) => {
         now !== null &&
         now.ticket === item.ticket &&
         now.state === item.state &&
+        now.asIs === item.asIs &&
+        now.afterReviews === item.afterReviews &&
         JSON.stringify(now.allowed) === JSON.stringify(item.allowed),
     );
 
@@ -567,7 +586,10 @@ export const make = (deps: Deps) => {
       return false;
     });
 
-  /** Look at the first change of one repository that can go on. */
+  /**
+   * Look at the first change of one repository that can go on. `item` is as it is now. After each
+   * call to another object it can be old: look (`unchanged`) before the next save.
+   */
   const next = (item: Item, broken: MergeRecord | undefined, isBusy: boolean) =>
     Effect.gen(function* () {
       const note = (text: string) =>
@@ -627,7 +649,12 @@ export const make = (deps: Deps) => {
           return false;
         }
 
-        if (yes === null) yield* keepYes(thread.id, change);
+        if (yes === null) {
+          yield* keepYes(thread.id, change);
+
+          // The diff took a call too.
+          if (!(yield* unchanged(item))) return false;
+        }
       }
 
       if (byItself(item.allowed) && !isDone(thread)) {
@@ -668,10 +695,9 @@ export const make = (deps: Deps) => {
 
       if (byItself(allowed)) {
         const files = yield* deps.filesOf(item.threadId, item.repository);
-        const now = yield* itemAt(item.id);
 
         // The files took a call: a person can have taken it out, or pressed Merge.
-        if (now === null || !byItself(now.allowed)) return false;
+        if (!(yield* unchanged(item))) return false;
 
         const verdict = Rule.decide(
           mergeRuleOf(yield* rules, item.repository),
@@ -727,8 +753,11 @@ export const make = (deps: Deps) => {
 
       if (yield* deps.start(item.threadId, ticket)) return true;
 
-      if ((yield* itemAt(item.id))?.ticket === ticket.id)
-        yield* save({ ...item, note: "Waits for its thread" });
+      const now = yield* itemAt(item.id);
+
+      // Only the ticket goes back: a person can have said yes in the meantime.
+      if (now?.ticket === ticket.id)
+        yield* save({ ...now, state: "waiting", note: "Waits for its thread", ticket: null });
 
       return false;
     });
@@ -900,6 +929,12 @@ export const make = (deps: Deps) => {
 
         if (thread === null || change === undefined) return "That thread has nothing to merge.";
 
+        const kept = Option.getOrNull(
+          yield* kv.get(HeldMerge, heldKey(idOf(threadId, repository))),
+        );
+
+        if (kept?.head === change.head && isOut(kept.reason)) return kept.reason;
+
         const files = yield* deps.filesOf(threadId, repository);
         const { proved } = yield* deps.reviews(threadId, repository);
         const rule = mergeRuleOf(yield* rules, repository);
@@ -1048,20 +1083,27 @@ export const make = (deps: Deps) => {
 
     /**
      * A person takes a thread out of the queue, or their agent does when they ask it to wait. A
-     * rule does not put these commits back. Gives how many changes were in the queue.
+     * rule does not put these commits back. Gives how many changes were in the queue, and if the
+     * merge of one is on its way: nothing can take that back.
      */
     leave: (threadId: ThreadId, byAgent = false) =>
       Effect.gen(function* () {
         const thread = yield* deps.thread(threadId);
         const mine = (yield* items).filter((item) => item.threadId === threadId);
+        let sent = false;
 
-        for (const item of mine)
+        for (const item of mine) {
+          const last = Option.getOrNull(yield* kv.get(Sent, sentKey(item.id)));
+
+          if (last !== null && last.ticket === item.ticket) sent = true;
+
           yield* hold(
             item,
             changeOf(thread, item.repository)?.head ?? "",
             byAgent ? CALLED_OFF : TAKEN_OUT,
             { known: true },
           );
+        }
 
         // Also for one that is not in the queue now: the yes was taken back.
         if (thread !== null)
@@ -1072,7 +1114,7 @@ export const make = (deps: Deps) => {
 
         yield* deps.later(0);
 
-        return mine.length;
+        return { count: mine.length, sent };
       }),
 
     /**
@@ -1114,46 +1156,58 @@ export const make = (deps: Deps) => {
         return null;
       }),
 
-    /** The last question before the merge. A string is why it must not go on. */
-    mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
+    /**
+     * Whether the merge may go on. A string is why not. `last`: after a yes the thread sends the
+     * merge to the host.
+     */
+    mayMerge: (threadId: ThreadId, repository: string, ticket: string, last: boolean) =>
       Effect.gen(function* () {
-        const item = yield* itemAt(idOf(threadId, repository));
+        const id = idOf(threadId, repository);
+        const item = yield* itemAt(id);
+
+        // The thread looks again, so what it sent before did not merge.
+        if (!last) yield* kv.remove(sentKey(id));
 
         if (item === null || item.ticket !== ticket) return "It is not in the merge queue now.";
 
-        if (!byItself(item.allowed)) {
-          if (item.asIs === true) return null;
+        if (byItself(item.allowed)) {
+          const rule = mergeRuleOf(yield* rules, repository);
+          const given = yield* grant;
 
-          const { finding } = yield* deps.reviews(threadId, repository);
+          const stands = MergeAllowed.guards.Grant(item.allowed)
+            ? given !== null
+            : rule.mode === "auto";
 
-          if (finding === null) return null;
+          if (!stands) {
+            const thread = yield* deps.thread(threadId);
 
-          yield* forFinding(item);
-          yield* deps.later(0);
+            yield* hold(
+              item,
+              changeOf(thread, repository)?.head ?? "",
+              MergeAllowed.guards.Rule(item.allowed)
+                ? "The merge rule asks you each time."
+                : "The time to merge without a question ended before it was ready.",
+            );
 
-          return "A review found a problem in it.";
+            return "Nothing allows this merge any more.";
+          }
         }
 
-        const rule = mergeRuleOf(yield* rules, repository);
-        const given = yield* grant;
+        // A person can start a review while the change merges, so this is also for a rule.
+        if (item.asIs !== true) {
+          const { finding } = yield* deps.reviews(threadId, repository);
 
-        const stands = MergeAllowed.guards.Grant(item.allowed)
-          ? given !== null
-          : rule.mode === "auto";
+          if (finding !== null) {
+            yield* forFinding(item);
+            yield* deps.later(0);
 
-        if (stands) return null;
+            return "A review found a problem in it.";
+          }
+        }
 
-        const thread = yield* deps.thread(threadId);
+        if (last) yield* kv.put(Sent, sentKey(id), { ticket, allowed: item.allowed });
 
-        yield* hold(
-          item,
-          changeOf(thread, repository)?.head ?? "",
-          MergeAllowed.guards.Rule(item.allowed)
-            ? "The merge rule asks you each time."
-            : "The time to merge without a question ended before it was ready.",
-        );
-
-        return "Nothing allows this merge any more.";
+        return null;
       }),
 
     /** A try to merge ended. */
@@ -1169,6 +1223,9 @@ export const make = (deps: Deps) => {
         const id = idOf(threadId, repository);
         const found = yield* itemAt(id);
         const item = found?.ticket === ticket ? found : null;
+        const last = Option.getOrNull(yield* kv.get(Sent, sentKey(id)));
+
+        yield* kv.remove(sentKey(id));
 
         if (MergeResult.guards.Merged(result)) {
           // The same end can be told twice.
@@ -1189,7 +1246,12 @@ export const make = (deps: Deps) => {
               repository,
               ...(change !== undefined && { change: changeKey(change) }),
               commit: result.commit,
-              allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by: null }),
+              // It can have left the queue while the host merged it.
+              allowed:
+                item?.allowed ??
+                (last?.ticket === ticket
+                  ? last.allowed
+                  : MergeAllowed.cases.Person.make({ by: null })),
               at: deps.now(),
               after: result.commit === null ? "unknown" : "pending",
               problem: null,
@@ -1395,6 +1457,8 @@ export const make = (deps: Deps) => {
         for (const [key] of yield* kv.list(Yes, yesKey(`${threadId}:`)))
           yield* dropYes(key.slice(yesKey("").length));
 
+        for (const [key] of yield* kv.list(Sent, sentKey(`${threadId}:`))) yield* kv.remove(key);
+
         yield* deps.later(0);
       }),
 
@@ -1404,9 +1468,13 @@ export const make = (deps: Deps) => {
 
       const all = yield* items;
 
-      for (const item of all)
-        if (item.state === "merging" && deps.now() - item.startedAt > LOST_MS)
+      // Each of these loops waits for other objects, so it reads the next item when it gets there.
+      for (const { id } of all) {
+        const item = yield* itemAt(id);
+
+        if (item?.state === "merging" && deps.now() - item.startedAt > LOST_MS)
           yield* hold(item, "", "Its merge did not end. Look at its thread, then merge it.");
+      }
 
       for (const repository of new Set(all.map((item) => item.repository))) {
         const here = (yield* items).filter((item) => item.repository === repository);
@@ -1419,8 +1487,10 @@ export const make = (deps: Deps) => {
 
         // One that cannot start now holds nobody up, and what a yes or a grant of a person allows
         // waits for no other.
-        for (const item of here) {
-          if (item.state !== "waiting") continue;
+        for (const { id } of here) {
+          const item = yield* itemAt(id);
+
+          if (item?.state !== "waiting") continue;
 
           if (isBusy && byItself(item.allowed) && (yield* grant) === null) continue;
 

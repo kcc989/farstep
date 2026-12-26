@@ -110,7 +110,13 @@ export const UpcallBody = Schema.TaggedUnion({
   Pages: { urls: Schema.Array(Schema.String) },
   Changed: { summary: ThreadSummary },
   /** May this thread's change merge now? The answer's text is why not, or empty. */
-  MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },
+  MayMerge: {
+    threadId: ThreadId,
+    repository: Schema.String,
+    ticket: Schema.String,
+    /** After a yes the merge goes to the host. */
+    last: Schema.Boolean,
+  },
   /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
   CommitChecks: { repository: Schema.String, sha: Schema.String },
   /** The next free number for a change stored in Farstep; the answer is the number. */
