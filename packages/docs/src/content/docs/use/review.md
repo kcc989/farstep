@@ -123,7 +123,7 @@ If you see on the card that a check failed or a review found a problem, **Merge*
 
 At first, you say yes to each merge. To change that, tell the project chat. There is no setting for it.
 
-**For a time**, write for example "you are free to merge for the next 6 hours", for at most 24 hours. It ends by itself. To end it sooner, say so, or press **End now** over the list of threads.
+**For a time**, write for example "you are free to merge for the next 6 hours", for at most 24 hours. It ends by itself. To end it sooner, or to know until when it holds, say so in the project chat.
 
 **From now on**, write for example "merge finished changes by yourself". A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
 

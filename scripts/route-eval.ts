@@ -72,9 +72,10 @@ const systemOf = (
   threads: ReadonlyArray<ThreadFixture>,
   timeZone: string | null,
   memory: string | undefined,
+  now: Date,
 ) =>
   Prompts.render(
-    Prompts.sections({ kind, model, workspace: kind === "worker", now: new Date(), timeZone }, [
+    Prompts.sections({ kind, model, workspace: kind === "worker", now, timeZone }, [
       {
         key: "role",
         text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
@@ -84,7 +85,14 @@ const systemOf = (
         ? []
         : [
             { key: "memory", text: Memory.MEMORY_GUIDE },
-            { key: "memory-project", text: Memory.renderIndex("Project memory", memory) },
+            {
+              key: "memory-project",
+              text: Memory.withoutEnded(
+                Memory.renderIndex("Project memory", memory),
+                now,
+                timeZone,
+              ),
+            },
           ]),
       {
         key: "threads",
@@ -109,7 +117,9 @@ const ONLY_TOOLS =
 const promptOf = (testCase: Case): Prompt => {
   const { merges } = testCase;
   const all = [...THREADS, ...(testCase.threads ?? [])];
-  const zone = merges === undefined ? null : ZONE;
+  const zone = merges === undefined && testCase.at === undefined ? null : ZONE;
+  const now = testCase.at === undefined ? new Date() : new Date(testCase.at);
+  const clock = Prompts.clock({ now, timeZone: zone });
 
   if (testCase.kind === "orchestrator") {
     const from = all.find((thread) => thread.id === testCase.from);
@@ -122,8 +132,8 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: systemOf("orchestrator", all, zone, testCase.memory),
-      turns: [...(testCase.history ?? []), { role: "user", text }],
+      system: systemOf("orchestrator", all, zone, testCase.memory, now),
+      turns: [...(testCase.history ?? []), { role: "user", text: `${clock}${text}` }],
       caller: {
         kind: "orchestrator",
         words: from === undefined ? testCase.message : "",
@@ -139,7 +149,7 @@ const promptOf = (testCase: Case): Prompt => {
   const others = all.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: systemOf("worker", others, zone, testCase.memory),
+    system: systemOf("worker", others, zone, testCase.memory, now),
     caller: {
       kind: "worker",
       words: "",
@@ -153,7 +163,7 @@ const promptOf = (testCase: Case): Prompt => {
       ...(testCase.history ?? []),
       {
         role: "user",
-        text: `${testCase.task}\n\n${
+        text: `${clock}${testCase.task}\n\n${
           testCase.waits !== undefined
             ? `(You are in the middle of this work. So far: ${testCase.work}\nStill to come: ${testCase.waits}\nYou have no workspace in this turn, only Farstep's tools.)`
             : testCase.goesOn === true

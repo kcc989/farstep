@@ -5,7 +5,7 @@
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::flat;
-use super::merging::{allowed, grant_text, waits};
+use super::merging::{allowed, waits};
 use super::parts::{button, icon, label, state_glyph};
 use crate::app::{Filter, Route, State, ago};
 use crate::beside::open_thread;
@@ -489,24 +489,6 @@ fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
     parts
 }
 
-/// `.merge-strip`: for how long changes merge without a question.
-fn grant(s: &State, p: &Palette) -> Option<El> {
-    let grant = s.data.merges.as_ref()?.grant.as_ref()?;
-    let end = waits(s, button(p, "End now", false, 28.0)).key("panel-grant-end").on_press(merging::end_grant);
-    let strip = row()
-        .w_full()
-        .py(8.0)
-        .px(10.0)
-        .gap(10.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .fill(p.sunken.c())
-        .child(icon(&icons::CLOCK, 15.0, p.ink2.c()))
-        .child(label(grant_text(grant), sans(13.0, 19.5, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0))
-        .child(end);
-    Some(row().w_full().pt(4.0).px(12.0).child(strip))
-}
-
 pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
     let words = s.thread_query.text.trim().to_lowercase();
     let list = |fits: &dyn Fn(&ThreadSummary) -> bool| -> Vec<El> {
@@ -551,7 +533,6 @@ pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .child(search(s, p))
-        .children(grant(s, p))
         .children(failed)
         .child(body)
 }

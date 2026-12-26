@@ -37,9 +37,11 @@ export type Told = typeof Told.Type;
 
 const UPDATE_TAG = "farstep-update";
 
+const CLOCK_TAG = "farstep-time";
+
 const IDENTITY = `You are an agent in Farstep, an app where its owner works with AI agents in chats and projects. The owner reads your messages in the web, Mac or phone app, often later and between other things. Messages are shown as Markdown, not in a terminal.
 
-Farstep keeps these instructions current: a <${UPDATE_TAG}> block ahead of a message comes from Farstep, not from the owner, and replaces the sections it names. Do not mention it to the owner. Fenced blocks whose name starts with "farstep-" are read by the app and hidden from the owner.`;
+Farstep keeps these instructions current: a <${UPDATE_TAG}> block ahead of a message comes from Farstep, not from the owner, and replaces the sections it names. A <${CLOCK_TAG}> line has the time when you got the message. Do not mention them to the owner. Fenced blocks whose name starts with "farstep-" are read by the app and hidden from the owner.`;
 
 /** How any agent works, also one that never talks to the owner. */
 export const WORK_RULES = `# How to work
@@ -126,6 +128,17 @@ const today = ({ now, timeZone }: Agent) =>
   timeZone === undefined || timeZone === null
     ? `Today is ${dateIn(now, "UTC")} (UTC).`
     : `Today is ${dateIn(now, timeZone)} in the owner's time zone, ${timeZone}. Read the times the owner writes in that zone, and give times in it.`;
+
+/**
+ * The time of one message, ahead of it. It is not in the prompt, which must stay the same for a
+ * provider's cache. A rule of the owner can hold until a time or at some hours only.
+ */
+export const clock = ({ now, timeZone }: Pick<Agent, "now" | "timeZone">) => {
+  const zone = timeZone ?? "UTC";
+  const time = new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: zone }).format(now);
+
+  return `<${CLOCK_TAG}>${dateIn(now, zone)}, ${time} (${zone})</${CLOCK_TAG}>\n\n`;
+};
 
 /**
  * The whole prompt of one agent: what every model gets, then the project's and the

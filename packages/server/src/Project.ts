@@ -136,7 +136,7 @@ import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
-import type * as Prompt from "./lib/Prompt.ts";
+import * as Prompt from "./lib/Prompt.ts";
 import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
@@ -1316,7 +1316,7 @@ This project is shared, so it has no general memory: use only the project scope,
           // together: a message waits for the slowest one, not for their sum.
           const [
             environment,
-            mem,
+            remembered,
             preferences,
             fast,
             art,
@@ -1356,6 +1356,11 @@ This project is shared, so it has no general memory: use only the project scope,
             ],
             { concurrency: "unbounded" },
           );
+
+          const mem = remembered.map((section) => ({
+            ...section,
+            text: Memory.withoutEnded(section.text, new Date(), person?.timeZone ?? null),
+          }));
 
           const prefs = preferencesPrompt(preferences);
           const refusing = { key: "refusing", text: Pages.refusalGuide(refusals, Date.now()) };
@@ -2688,7 +2693,10 @@ This project is shared, so it has no general memory: use only the project scope,
           : MemoryRepo.open(memoryRepos, project.id, memory);
 
         const known = yield* repo.files;
-        const prompt = Learn.promptOf(scope, known, exchanges);
+        const person = yield* personOf(undefined);
+
+        const clock = Prompt.clock({ now: new Date(), timeZone: person?.timeZone ?? null });
+        const prompt = Learn.promptOf(scope, known, exchanges, clock);
 
         if (prompt === null) return { lessons: [], repeats: [] };
 

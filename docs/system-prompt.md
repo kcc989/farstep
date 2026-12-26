@@ -51,6 +51,10 @@ message, in a `<farstep-update>` block. For lists (threads, files, artifacts) it
 changed lines. After a compaction it sends again all that differs from the first prompt. A
 message that starts with `/` carries no update: a command must open the message.
 
+The time is not in the prompt either, because it would change with each message. In every chat, also
+the project chat, a `<farstep-time>` line with the owner's day, time and zone goes ahead of the message
+(`clock` in `lib/Prompt.ts`). So a rule such as "after 3 PM on Tuesdays" can work.
+
 Before this, a chat kept the prompt of its first message: a project chat did not see threads,
 reports or settings that came later.
 

@@ -644,7 +644,9 @@ the few lines worth keeping; usually there are none. Farstep checks the lines (p
 secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
 and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
 "Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
-seldom opens another file for a rule. The thread shows a notice with
+seldom opens another file for a rule. A rule with an end starts with it ("Until 2026-12-29: ..."), and
+`withoutEnded` in `lib/Memory.ts` leaves it out of the prompts after that, by the owner's clock: a
+model that still saw such a rule followed it in 1 of 8 runs. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".

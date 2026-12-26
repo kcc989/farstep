@@ -19,7 +19,8 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 - The owner's own words in a chat ("merge it when it passes") allow a merge too, see
   [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.
 - Project settings show the rule only while something merges by itself, with a button that ends it.
-  There is nothing to set there. The Threads panel shows a grant, with **End now**.
+  There is nothing to set there. No screen shows a grant: the owner asks about it or ends it in the chat.
+  Only older apps still call `GrantMerges`, for their **End now**.
 - `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
   requests, releases, runs of checks, and branches other than the default one, in the project's own
   repositories. A merge, a push to the default branch and every request that is not on the
@@ -105,7 +106,7 @@ polite request in the form of a question ("could you merge on your own for 2 hou
 
 Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
 also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after
-the owner pressed **End now**. A no on a card ends the words before it too, also when the agent then
+the owner ended the grant. A no on a card ends the words before it too, also when the agent then
 asks for another end.
 
 "Ask me again before each merge" ends the project's rule and the rules of its repositories in one
