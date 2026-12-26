@@ -12,6 +12,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
+use crate::web::one_line;
 
 /// `full`: the page has the place of all chats, and its title starts this far from the left.
 pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option<f32>) -> El {
@@ -94,7 +95,7 @@ fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(says, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
-        .child(label(fault, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
+        .child(label(one_line(fault), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate());
     row()
         .key("page-fault")
         .w_full()
