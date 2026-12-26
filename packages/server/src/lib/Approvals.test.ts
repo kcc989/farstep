@@ -256,6 +256,22 @@ describe("a merge that the person allowed", () => {
   });
 });
 
+it("lets a call that had a yes reach its server one time, and for a minute", () => {
+  let now = 0;
+  const permits = Approvals.permits(() => now);
+
+  permits.add("mcp__docs__page_read", '{"a":1,"b":{"c":2,"d":3}}');
+
+  expect(permits.take("mcp__docs__page.read", '{"a":2}')).toBe(false);
+  expect(permits.take("mcp__docs__page.read", '{"b":{"d":3,"c":2},"a":1}')).toBe(true);
+  expect(permits.take("mcp__docs__page.read", '{"a":1,"b":{"c":2,"d":3}}')).toBe(false);
+
+  permits.add("mcp__docs__page_read", "{}");
+  now = 60_001;
+
+  expect(permits.take("mcp__docs__page_read", "{}")).toBe(false);
+});
+
 describe("a question that something else answered", () => {
   it("closes once, and gives no permission", async () => {
     const { approvals, asked, done, turns } = setup({ rules: { bash: "ask" } });

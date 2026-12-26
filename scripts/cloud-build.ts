@@ -148,7 +148,8 @@ export const buildImages = async (target: Target): Promise<Images> => {
       "The workspace image of this change is not in the account, and a test cannot make it. Start a test deployment on main after the merge, or from a machine with a token (docs/test-deployments.md).",
     );
 
-  const name = `${RESOURCE_PREFIX}-image-builder-${target.stage.toLowerCase()}`;
+  // With `-temp`, it is a name that a deploy step cannot touch (lib/VaultGuard.ts).
+  const name = `${RESOURCE_PREFIX}-image-builder-${target.stage.toLowerCase()}-temp`;
 
   // One removal at a time, whoever asks first: the end of the build or Ctrl+C.
   let removal: Promise<void> | undefined;

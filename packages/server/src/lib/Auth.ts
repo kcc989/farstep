@@ -218,16 +218,25 @@ export const spaceOf = (sql: SqlLike, userId: string) => {
   return row === undefined ? null : text(row, "space");
 };
 
-/** The space of the person with this email address, or null when nobody here has it. */
+/** Set for a person who wrote their own address: an admin gave the others theirs. */
+const ownEmailKey = (userId: string) => `own-email:${userId}`;
+
+/**
+ * The space of the person with this email address, or null when nobody here has it. An address
+ * that a person wrote counts only after a sign-in with it: it can be the address of another one.
+ */
 export const spaceOfEmail = (sql: SqlLike, email: string) => {
   const row = sql
     .exec(
-      `select "member"."space" as "space" from "member" join "user" on "user"."id" = "member"."userId" where "user"."email" = ?`,
+      `select "member"."userId", "member"."space", "user"."emailVerified" from "member" join "user" on "user"."id" = "member"."userId" where "user"."email" = ?`,
       email.trim().toLowerCase(),
     )
     .toArray()[0];
 
-  return row === undefined ? null : text(row, "space");
+  const proven =
+    num(row, "emailVerified") === 1 || getSetting(sql, ownEmailKey(text(row, "userId"))) === null;
+
+  return row === undefined || !proven ? null : text(row, "space");
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -314,6 +323,7 @@ export const removeMember = (sql: SqlLike, userId: string) => {
     sql.exec(`delete from "${table}" where "userId" = ?`, userId);
 
   sql.exec(`delete from "user" where "id" = ?`, userId);
+  putSetting(sql, ownEmailKey(userId), null);
 
   return null;
 };
@@ -348,7 +358,10 @@ export const updateProfile = (
   );
 
   // A changed address unlinks OAuth accounts made for the old one.
-  if (before !== email) sql.exec(`delete from "account" where "userId" = ?`, userId);
+  if (before !== email) {
+    sql.exec(`delete from "account" where "userId" = ?`, userId);
+    putSetting(sql, ownEmailKey(userId), "1");
+  }
 
   return null;
 };

@@ -24,6 +24,7 @@ import type { ApiClient } from "../client/ApiClient.ts";
 import { icon } from "../ui/Icons.ts";
 import { settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
+import { pictureLinks } from "./Picture.ts";
 
 /**
  * Memory of one scope: general memory (projectId null) or one project's. Each scope
@@ -186,7 +187,9 @@ const matches = (file: MemoryFile, topic: Topic, query: string) => {
 };
 
 const markdown = <M>(h: Html.H<M>, text: string) =>
-  Markdown.view(h, MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document);
+  Markdown.view(h, MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document, {
+    views: pictureLinks(),
+  });
 
 /* ---------- The browser: topics, reader, editor, activity ---------- */
 

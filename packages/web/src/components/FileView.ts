@@ -11,6 +11,7 @@ import { codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
+import { pictureLinks } from "./Picture.ts";
 
 /**
  * One file: Markdown, text, an image, or a link to a PDF. The Context panel shows project files, whose text
@@ -37,7 +38,7 @@ const kindOf = (file: ProjectFile): Kind => {
 };
 
 /**
- * A file's text, or an object URL for an image or a PDF. `updatedAt` makes a changed file load
+ * A file's text, or a URL of its content for an image or a PDF. `updatedAt` makes a changed file load
  * again.
  */
 class FileContent extends Query.Service<FileContent>()("farstep/FileContent", {
@@ -57,12 +58,22 @@ class FileContent extends Query.Service<FileContent>()("farstep/FileContent", {
         Effect.flatMap((blob) =>
           kind === "text" || kind === "markdown"
             ? Effect.tryPromise(() => blob.text())
-            : Effect.sync(() =>
-                URL.createObjectURL(
-                  // The tab of a PDF has this page's origin: nothing else may load in it.
-                  kind === "pdf" ? new Blob([blob], { type: "application/pdf" }) : blob,
+            : kind === "image" && /xml/i.test(blob.type)
+              ? // An SVG can hold a script, and a tab with an object URL has this page's origin. A
+                // tab with a data URL has none.
+                Effect.tryPromise(() => blob.text()).pipe(
+                  Effect.map((text) => `data:image/svg+xml,${encodeURIComponent(text)}`),
+                )
+              : Effect.sync(() =>
+                  URL.createObjectURL(
+                    // The tab has this page's origin: nothing else than a PDF or a picture may load.
+                    kind === "pdf" || !blob.type.startsWith("image/")
+                      ? new Blob([blob], {
+                          type: kind === "pdf" ? "application/pdf" : "application/octet-stream",
+                        })
+                      : blob,
+                  ),
                 ),
-              ),
         ),
         Effect.mapError(() => "not loaded"),
       ),
@@ -177,6 +188,7 @@ const content = Html.component({
               ? Markdown.view(
                   h,
                   MarkdownParser.parseMarkdownLenient(value, { islands: {} }).document,
+                  { views: pictureLinks() },
                 ).class("prose file-prose")
               : h.pre
                   .class("file-code")

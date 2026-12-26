@@ -47,7 +47,8 @@ export const KEPT = 100;
 /** Edits by all agents of a project in one hour. */
 export const HOUR_LIMIT = 20;
 
-const PATCH_LIMIT = 40_000;
+/** The longest patch that a record keeps, and so the longest that the owner can read on a card. */
+export const PATCH_LIMIT = 40_000;
 
 const SKILL_FILE = /^\.claude\/skills\/([^/]+)\/(.+)$/;
 
@@ -385,7 +386,7 @@ export const patchOf = (before: string | null, after: string | null): string => 
     );
   }
 
-  return out.join("\n").slice(0, PATCH_LIMIT);
+  return out.join("\n");
 };
 
 /* ---------- the tools ---------- */

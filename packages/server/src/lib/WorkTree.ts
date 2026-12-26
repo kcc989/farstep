@@ -281,7 +281,8 @@ export const push = (place: Place, branch: string) => {
     ...(stored
       ? [
           'if git merge-base --is-ancestor "$B/$D" HEAD; then echo base:current; elif git merge-tree --write-tree HEAD "$B/$D" >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi',
-          'echo "patch:$(git diff "$B/$D...HEAD" | git patch-id --stable | cut -d" " -f1)"',
+          // With every space: in some languages a change of only spaces changes what the code does.
+          'echo "patch:$(git diff --no-ext-diff --no-textconv "$B/$D...HEAD" | git patch-id --verbatim | cut -d" " -f1)"',
           `echo ${DIFF_MARK}`,
           `git diff "$B/$D...HEAD" | head -c ${DIFF_LIMIT + 1}`,
         ]

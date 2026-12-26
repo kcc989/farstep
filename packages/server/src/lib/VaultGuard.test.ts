@@ -39,6 +39,8 @@ describe("what a deploy step may ask Cloudflare for", () => {
     ["PUT", `${ACCOUNT}/workers/scripts/shop/subdomain`],
     ["GET", `${ACCOUNT}/workers/subdomain`],
     ["GET", "https://api.cloudflare.com/client/v4/user/tokens/verify"],
+    // The name of a stored file can have slashes in it.
+    ["PUT", `${ACCOUNT}/r2/buckets/shop-files/objects/a%2F%2Fb/tokens`],
   ])("lets %s %s through", async (method, url) => {
     expect(await ask(method, url)).toBeNull();
   });
@@ -48,6 +50,10 @@ describe("what a deploy step may ask Cloudflare for", () => {
     ["GET", `${ACCOUNT}/workers/scripts/${API}/content`],
     ["PUT", `${ACCOUNT}/workers/scripts/farstep%2Dapi%2Dprod%2Dx1y2`],
     ["PUT", `${ACCOUNT}/workers/scripts/x/../${API}`],
+    ["PUT", `${ACCOUNT}/workers/scripts/x%2F..%2F${API}`],
+    ["PUT", `${ACCOUNT}/workers//subdomain`],
+    ["PUT", `${ACCOUNT}/workers/%73ubdomain`],
+    ["POST", `${ACCOUNT}/%74okens`],
     ["PATCH", `${ACCOUNT}/workers/services/${API}/environments/production/settings`],
     ["GET", `${ACCOUNT}/r2/buckets/farstep-projectfiles-prod-x1/objects/a`],
     ["PUT", `${ACCOUNT}/workers/scripts/alchemy-state-store`],
@@ -84,9 +90,55 @@ describe("what a deploy step may ask Cloudflare for", () => {
     JSON.stringify({ migrations: { transferred_classes: [{ from_script: API, from: "Owner" }] } }),
     `{"bindings":[{"type":"service","service":"\\u0066arstep-api-prod-x1y2"}]}`,
     `{"bindings":[{"type":"service","service":"${API}","service":"shop"}]}`,
+    `{"bindings":[{"type":"kv_namespace","type":"durable_object_namespace","namespace_id":"1"}]}`,
+    JSON.stringify({ bindings: [{ type: "artifacts", name: "A", namespace: "farstep-code" }] }),
+    JSON.stringify({
+      bindings: [{ type: "secrets_store_secret", secret_name: "AlchemyStateStoreToken" }],
+    }),
     "not json",
   ])("refuses an upload with the settings %s", async (metadata) => {
     expect(await ask("PUT", `${ACCOUNT}/workers/scripts/shop`, upload(metadata))).not.toBeNull();
+  });
+
+  it("lets a deploy bind the storage of the project's own Durable Objects only", async () => {
+    const all = JSON.stringify({
+      result: [
+        { id: "ours", script: API },
+        { id: "theirs", script: "shop" },
+      ],
+    });
+
+    const bind = (id: string, found = all) =>
+      ask(
+        "PUT",
+        `${ACCOUNT}/workers/scripts/shop`,
+        upload(
+          JSON.stringify({ bindings: [{ type: "durable_object_namespace", namespace_id: id }] }),
+        ),
+        found,
+      );
+
+    const pages = (id: string) =>
+      ask(
+        "PATCH",
+        `${ACCOUNT}/pages/projects/shop`,
+        JSON.stringify({
+          deployment_configs: {
+            production: {
+              durable_object_namespaces: { A: { namespace_id: id } },
+              kv_namespaces: { B: { namespace_id: "a-store" } },
+            },
+          },
+        }),
+        all,
+      );
+
+    expect(await bind("theirs")).toBeNull();
+    expect(await bind("ours")).not.toBeNull();
+    expect(await bind("unknown")).not.toBeNull();
+    expect(await bind("theirs", "no answer")).not.toBeNull();
+    expect(await pages("theirs")).toBeNull();
+    expect(await pages("ours")).not.toBeNull();
   });
 
   it("keeps routes and domains off Farstep's own address", async () => {

@@ -1,10 +1,14 @@
 import { shellCommand } from "@farstep/contract/Thread";
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { codeBlock } from "./Code.ts";
+import { pictureLinks } from "./Picture.ts";
 
 const written = <Msg>(h: Html.H<Msg>, id: string, text: string) =>
   Markdown.view(h, MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document, {
-    views: { CodeBlock: (inner, block, index) => codeBlock(inner, block, `${id}-${index}`) },
+    views: {
+      ...pictureLinks(),
+      CodeBlock: (inner, block, index) => codeBlock(inner, block, `${id}-${index}`),
+    },
   }).class("bubble prose");
 
 /**

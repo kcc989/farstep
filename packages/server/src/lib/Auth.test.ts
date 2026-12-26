@@ -95,6 +95,13 @@ describe("Auth", () => {
     const caller = Auth.resolve(sql, await Auth.sha256(token ?? ""));
 
     expect(caller).toMatchObject({ role: "member", space: `u_${second.userId}` });
+
+    // Linear's requests go by address, and this one can be another person's.
+    Auth.updateProfile(sql, second.userId, { name: "Ana", email: "boss@example.com" });
+    expect(Auth.spaceOfEmail(sql, "boss@example.com")).toBeNull();
+    sql.exec(`update "user" set "emailVerified" = 1 where "id" = ?`, second.userId);
+    expect(Auth.spaceOfEmail(sql, "boss@example.com")).toBe(`u_${second.userId}`);
+
     expect(Auth.removeMember(sql, first.userId)).toBe("Someone must stay an admin.");
     expect(Auth.removeMember(sql, second.userId)).toBeNull();
     expect(Auth.resolve(sql, await Auth.sha256(token ?? ""))).toBeNull();

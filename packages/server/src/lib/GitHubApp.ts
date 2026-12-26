@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { mutationsOf } from "./GraphQl.ts";
+import { pushedRepo } from "./MergeGuard.ts";
 
 /**
  * The GitHub App side of the GitHub integration: the manifest that makes the App,
@@ -554,8 +555,7 @@ export const classify = (
 
   if (url.hostname === "github.com") {
     const write =
-      url.pathname.endsWith("/git-receive-pack") ||
-      url.searchParams.get("service") === "git-receive-pack";
+      pushedRepo("POST", url) !== null || url.searchParams.get("service") === "git-receive-pack";
 
     return { owner: parts[0] ?? null, write };
   }

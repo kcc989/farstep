@@ -133,6 +133,15 @@ flowchart LR
 
 20. In auto mode, a second model checks each call that is not plainly safe, against what the person
     asked for ([auto mode](auto-mode.md)). It can be wrong, so no rule above depends on it.
+21. The web app loads no address that an agent or a repository wrote before the person presses
+    it. So a picture in Markdown is a link (`components/Picture.ts`): each `Markdown.view` takes
+    `pictureLinks()`.
+22. Any program in a container can call the addresses that its agent can. So the controls of the
+    chat are applied behind those addresses (`mcpBridge` in `Thread.ts`), and not only in the CLI. A reviewer
+    runs the code of a change, so its container reaches only the few servers in `REVIEWER_SERVERS`.
+23. A guard refuses a request that it cannot read as the host will read it: an address with codes
+    in place of letters, a packed body, or settings with a key given twice.
+24. A stored secret goes only to the host that it was written for. Another host needs the value again.
 
 ## Canary
 

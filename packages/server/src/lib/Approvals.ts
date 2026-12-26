@@ -14,6 +14,7 @@ import type { ThreadId } from "@farstep/contract/Ids";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
@@ -247,6 +248,56 @@ export interface Deps {
     shown: Entry,
   ) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** The same text for the same input, whatever the order of its fields. */
+const inOrder = (input: string) =>
+  Option.match(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(input), {
+    onNone: () => input,
+    onSome: (value) =>
+      JSON.stringify(value, (_key, part: Schema.Json) =>
+        Predicate.isObject(part)
+          ? Object.fromEntries(Object.entries(part).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+          : part,
+      ),
+  });
+
+/** Claude Code writes `_` for each other character in the name of a tool, such as a dot. */
+const callOf = (tool: string, input: string) =>
+  `${tool.replaceAll(/[^\w-]/g, "_")}|${inOrder(input)}`;
+
+/** How long a call may take from the yes to the server, and how many may be on their way. */
+const PERMIT_MS = 60_000;
+const PERMITS_KEPT = 50;
+
+/**
+ * Calls that a CLI asked about and may make now, each one time. The CLI calls the server after
+ * the yes, and the server must know that call from one that nobody asked about.
+ */
+export const permits = (now: () => number = Date.now) => {
+  let open: ReadonlyArray<{ readonly call: string; readonly until: number }> = [];
+
+  return {
+    add: (tool: string, input: string) => {
+      open = [...open, { call: callOf(tool, input), until: now() + PERMIT_MS }].slice(
+        -PERMITS_KEPT,
+      );
+    },
+    /** Whether this call had a yes, which is then used up. */
+    take: (tool: string, input: string) => {
+      const call = callOf(tool, input);
+
+      open = open.filter((item) => item.until > now());
+
+      const at = open.findIndex((item) => item.call === call);
+
+      if (at === -1) return false;
+
+      open = open.toSpliced(at, 1);
+
+      return true;
+    },
+  };
+};
 
 const key = (approvalId: string) => `appr:${approvalId}`;
 

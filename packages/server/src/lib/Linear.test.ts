@@ -37,6 +37,10 @@ describe("which Linear calls change something", () => {
         "mutation { agentActivityCreate(input: {}) { success } issueDelete(id: 1) { success } }",
       ),
     ).toBe(true);
+    expect(
+      graphqlWrites("query A { viewer { id } } mutation B { issueDelete(id: 1) { success } }"),
+    ).toBe(true);
+    expect(calledTools('[{"method":"tools/call","params":{"name":1}}]')).toBeNull();
     expect(graphqlWrites("mutation { x }")).toBe(true);
     expect(graphqlWrites(null)).toBe(true);
   });

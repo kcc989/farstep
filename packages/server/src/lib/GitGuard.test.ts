@@ -60,6 +60,27 @@ it("gives the key of a step nothing on an API", async () => {
   expect(comment).toMatchObject({ problem: null, own: false });
 });
 
+it("refuses a write that it cannot read as the host does", async () => {
+  const api = "https://api.github.com/repos/acme/app";
+
+  const merge = await send(agent, `${api}/pulls/1/%6Derge`, { method: "PUT" });
+
+  const packed = await send(agent, `${api}/contents/a.txt`, {
+    method: "PUT",
+    headers: { "content-encoding": "gzip" },
+    body: '{"branch":"farstep/x"}',
+  });
+
+  const plain = await send(agent, `${api}/contents/a%20file.txt`, {
+    method: "PUT",
+    body: '{"branch":"farstep/x"}',
+  });
+
+  expect(merge.problem).not.toBeNull();
+  expect(packed.problem).not.toBeNull();
+  expect(plain.problem).toBeNull();
+});
+
 it("lets workflow files through for the approved commit only", async () => {
   const ref = "refs/heads/farstep/x";
 

@@ -6,7 +6,25 @@
  * Everything else in the account is the project's to change.
  */
 
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+
 const HOST = "api.cloudflare.com";
+
+/** The account's storage of Durable Objects, with the Worker that each one is of. */
+const decodeNamespaces = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          script: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    }),
+  ),
+);
 
 /** Alchemy keeps the state of its deploys here, with the secrets of Farstep's Workers in it. */
 const STATE_STORE = "alchemy-state-store";
@@ -14,13 +32,33 @@ const STATE_STORE = "alchemy-state-store";
 /** The parts of an upload that Cloudflare reads settings from. The others are the project's code. */
 const SETTINGS_PARTS = new Set(["metadata", "settings"]);
 
+/** Its sign-in and its key, in the account's Secrets Store. */
+const STATE_SECRETS = new Set(["alchemystatestoretoken", "alchemystatestoreencryptionkey"]);
+
 /** Resources with an id in their address, whose name only Cloudflare can tell. */
 const BY_ID =
-  /^\/client\/v4\/accounts\/[^/]+\/(?:workers\/workers|workers\/domains|containers\/applications)\/[^/]+/;
+  /^\/client\/v4\/accounts\/[^/]+\/(?:workers\/workers|workers\/domains|containers\/applications|secrets_store\/stores\/[^/]+\/secrets)\/[^/]+/;
 
 /** Questions that reach what every Worker of the account stored or logged. */
 const ACCOUNT_WIDE =
   /^\/client\/v4\/accounts\/[^/]+\/workers\/(?:durable_objects|observability\/telemetry)\//;
+
+/**
+ * Where the key starts in the address of something that a project stores, in a bucket or in KV.
+ * The key can have slashes, and the body is the project's data.
+ */
+const keyAt = (segments: ReadonlyArray<string>) => {
+  const [, , , , , product, kind, sort, id, values] = segments;
+
+  if (product === "r2" && kind === "buckets" && id === "objects") return 9;
+
+  return product === "storage" && kind === "kv" && sort === "namespaces" && values === "values"
+    ? 10
+    : null;
+};
+
+/** An upload of a Worker that is only its code, from before there were settings. */
+const CODE = /^(?:application|text)\/javascript\b/i;
 
 export interface Own {
   /** The start of every resource name (FARSTEP_NAME). */
@@ -66,30 +104,96 @@ const covers = (route: string, domains: ReadonlyArray<string>) => {
   return domains.some((domain) => pattern.test(domain.toLowerCase()));
 };
 
+const textsIn = (json: string) =>
+  [...json.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1] ?? "");
+
 /**
  * Every string in a JSON text, as written and as read: a name with escapes in it, or a
  * key given twice, must not pass. Null when the text is not JSON.
  */
 const stringsIn = (text: string) => {
   try {
-    const both = `${text}\n${JSON.stringify(JSON.parse(text))}`;
-
-    return [...both.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1] ?? "");
+    return [...textsIn(text), ...textsIn(JSON.stringify(JSON.parse(text)))];
   } catch {
     return null;
   }
 };
 
-/** The strings of a request's settings. Null when they cannot be read. */
-const settingsOf = async ({ headers, body }: Asked) => {
-  if (body === null || body.byteLength === 0) return [];
+interface Settings {
+  readonly strings: ReadonlyArray<string>;
+  /** Storage of Durable Objects, which has only an id here. */
+  readonly namespaces: ReadonlyArray<string>;
+  /** Namespaces of Artifacts, where Farstep's own have no stage in their name. */
+  readonly artifacts: ReadonlyArray<string>;
+}
+
+const NOTHING: Settings = { strings: [], namespaces: [], artifacts: [] };
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+interface Binding {
+  readonly type: "storage" | "artifacts";
+  readonly name: string;
+}
+
+/** The bindings with no name of a resource in them. `storage`: a list of Durable Objects. */
+const bindingsIn = (value: Schema.Json, storage = false): ReadonlyArray<Binding> => {
+  if (
+    value === null ||
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value)
+  )
+    return [];
+
+  const fields = new Map<string, Schema.Json>(Object.entries(value));
+  const type = fields.get("type");
+  const id = fields.get("namespace_id") ?? null;
+  const own: Array<Binding> = [];
+
+  if ((storage || type === "durable_object_namespace") && id !== null)
+    own.push({ type: "storage", name: String(id) });
+
+  if (type === "artifacts") own.push({ type, name: String(fields.get("namespace")) });
+
+  return [
+    ...own,
+    ...fields
+      .entries()
+      .flatMap(([key, item]) => bindingsIn(item, storage || key.startsWith("durable_object"))),
+  ];
+};
+
+/** What settings name. Null when they cannot be read, or when a key is given twice. */
+const readSettings = (text: string): Settings | null => {
+  const strings = stringsIn(text);
+  const value = Option.getOrUndefined(decodeJson(text));
+
+  if (strings === null || value === undefined) return null;
+
+  // Only one of the two values is left after reading, and Cloudflare could take the other.
+  if (textsIn(JSON.stringify(value)).length !== textsIn(text).length) return null;
+
+  const bindings = bindingsIn(value);
+
+  const named = (type: Binding["type"]) =>
+    bindings.filter((binding) => binding.type === type).map(({ name }) => name);
+
+  return { strings, namespaces: named("storage"), artifacts: named("artifacts") };
+};
+
+/** The settings of a request. Null when they cannot be read. `code`: it can be a bare script. */
+const settingsOf = async ({ headers, body }: Asked, code: boolean): Promise<Settings | null> => {
+  if (body === null || body.byteLength === 0) return NOTHING;
 
   const type = headers.get("content-type") ?? "";
 
   // Only what can be read here goes on.
   if ((headers.get("content-encoding") ?? "identity") !== "identity") return null;
 
-  if (!/^multipart\/form-data/i.test(type)) return stringsIn(new TextDecoder().decode(body)) ?? [];
+  if (code && CODE.test(type)) return NOTHING;
+
+  if (!/^multipart\/form-data/i.test(type)) return readSettings(new TextDecoder().decode(body));
 
   const form = await new Response(body, { headers: { "content-type": type } })
     .formData()
@@ -97,19 +201,23 @@ const settingsOf = async ({ headers, body }: Asked) => {
 
   if (form === null) return null;
 
-  const found: Array<string> = [];
+  const found: Array<Settings> = [];
 
   for (const [name, part] of form.entries()) {
     if (!SETTINGS_PARTS.has(name.toLowerCase())) continue;
 
-    const strings = stringsIn(await new Response(part).text());
+    const settings = readSettings(await new Response(part).text());
 
-    if (strings === null) return null;
+    if (settings === null) return null;
 
-    found.push(...strings);
+    found.push(settings);
   }
 
-  return found;
+  return {
+    strings: found.flatMap(({ strings }) => strings),
+    namespaces: found.flatMap(({ namespaces }) => namespaces),
+    artifacts: found.flatMap(({ artifacts }) => artifacts),
+  };
 };
 
 const OWN = "a deploy cannot change or read Farstep's own resources";
@@ -138,9 +246,18 @@ export const refusal = async (
     return "the address cannot be read";
   }
 
-  // A decoded slash would make this read another address than Cloudflare does.
-  if (segments.some((segment) => /[/\\]/.test(segment) && isOwn(segment.split(/[/\\]/)[0] ?? "")))
-    return OWN;
+  // Cloudflare could read each of these as another address than this does.
+  const key = keyAt(segments);
+  const address = key === null ? segments : segments.slice(0, key);
+
+  if (
+    segments.some((segment) => segment.split(/[/\\]/).some((part) => /^\.{1,2}$/.test(part))) ||
+    address.some(
+      (segment, index) =>
+        /[/\\]/.test(segment) || (segment === "" && index > 0 && index < segments.length - 1),
+    )
+  )
+    return "the address cannot be read";
 
   if (segments.some(isOwn) || [...url.searchParams.values()].some(isOwn)) return OWN;
 
@@ -152,34 +269,65 @@ export const refusal = async (
   )
     return OWN;
 
-  if (!changes) return null;
+  // What a project stores is its own data: the bucket's name was checked above.
+  if (key !== null && segments.length > key) return null;
 
-  if (segments.includes("tokens")) return "a deploy cannot make or change API tokens";
-
-  // Farstep's own address is on it.
-  if (/^\/client\/v4\/accounts\/[^/]+\/workers\/subdomain\/?$/.test(url.pathname))
-    return "a deploy cannot change the account's workers.dev subdomain";
-
-  if (ACCOUNT_WIDE.test(url.pathname)) return OWN;
-
-  const strings = await settingsOf(asked);
-
-  if (strings === null) return "the settings in the request cannot be read";
-
-  if (strings.some(isOwn)) return OWN;
-
+  const path = segments.join("/");
   const routes = segments.includes("routes") || segments.includes("domains");
 
-  if (routes && strings.some((text) => covers(text, own.domains))) return OWN;
+  if (changes) {
+    if (segments.includes("tokens")) return "a deploy cannot make or change API tokens";
 
-  const byId = BY_ID.exec(url.pathname)?.[0];
+    // Farstep's own address is on it.
+    if (/^\/client\/v4\/accounts\/[^/]+\/workers\/subdomain\/?$/.test(path))
+      return "a deploy cannot change the account's workers.dev subdomain";
+
+    if (ACCOUNT_WIDE.test(path)) return OWN;
+
+    const settings = await settingsOf(
+      asked,
+      /^\/client\/v4\/accounts\/[^/]+\/workers\/scripts\/[^/]+$/.test(path),
+    );
+
+    if (settings === null) return "the settings in the request cannot be read";
+
+    const { strings, namespaces, artifacts } = settings;
+
+    if (
+      strings.some((text) => isOwn(text) || STATE_SECRETS.has(text.toLowerCase())) ||
+      artifacts.some((name) => name.toLowerCase().startsWith(prefix))
+    )
+      return OWN;
+
+    if (routes && strings.some((text) => covers(text, own.domains))) return OWN;
+
+    if (namespaces.length > 0) {
+      const all = await lookup(
+        `https://${HOST}/client/v4/accounts/${segments[4]}/workers/durable_objects/namespaces?per_page=1000`,
+      );
+
+      const { result } = Option.getOrElse(decodeNamespaces(all ?? ""), () => ({ result: [] }));
+
+      const ofProject = (id: string) =>
+        result.some((item) => item.id === id && !isOwn(item.script ?? ""));
+
+      if (!namespaces.every(ofProject)) return OWN;
+    }
+  }
+
+  const byId = BY_ID.exec(path)?.[0];
 
   if (byId === undefined) return null;
 
   const found = await lookup(`https://${HOST}${byId}`);
   const names = found === null ? [] : stringsIn(found);
 
-  if (names === null) return "Cloudflare did not say what the request changes";
+  if (names === null) return "Cloudflare did not say what the request is about";
 
-  return names.some((text) => isOwn(text) || (routes && covers(text, own.domains))) ? OWN : null;
+  return names.some(
+    (text) =>
+      isOwn(text) || STATE_SECRETS.has(text.toLowerCase()) || (routes && covers(text, own.domains)),
+  )
+    ? OWN
+    : null;
 };
