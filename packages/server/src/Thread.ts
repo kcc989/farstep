@@ -7564,7 +7564,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* dropBox;
           }),
 
-        reopen: () => setState("Idle").pipe(Effect.asVoid),
+        /** `forMerge`: finished work is ready again, because the merge queue takes only that. */
+        reopen: (forMerge = false) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            yield* setState(forMerge ? PullNews.restOf(summary) : "Idle");
+          }),
 
         /** A new title or pin; the project's list follows through the upcall. */
         relabel: (patch: { readonly title?: string; readonly starred?: boolean }) =>

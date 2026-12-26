@@ -1641,6 +1641,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
+          // Opened again for its merge (`reopenForMerge`): nothing new is ready.
+          if (next.state === "ReadyForReview" && previous?.state === "Resolved") return;
+
           const openPulls = changesOf(next).flatMap((change) =>
             change.state === "open" && change.url !== null ? [change.url] : [],
           );
@@ -2126,6 +2129,15 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       mergeRunner.run = merges.advance;
+
+      /** The queue takes nothing from a resolved thread, and its change can still be open. */
+      const reopenForMerge = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const found = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+
+          if (found?.state === "Resolved" && MergeQueue.openChanges(found).length > 0)
+            yield* threads.getByName(threadId).reopen(true);
+        });
 
       /**
        * A person said yes to a merge: every chat with an open card about it has its answer.
@@ -3928,6 +3940,8 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             if (forGoal !== null) yield* goals.allowMerges(asked.threadId, forGoal.by);
 
+            yield* reopenForMerge(asked.threadId);
+
             const problem = yield* merges.approve(asked);
 
             if (problem === null)
@@ -3938,6 +3952,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return problem;
           }),
+
+        reopenForMerge,
 
         mergeAllowed: (threadId: ThreadId, repository: string) =>
           merges.allowed(threadId, repository),

@@ -93,6 +93,8 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** Open a resolved thread again, so that the merge queue takes its change. */
+  readonly reopenForMerge: (threadId: string) => Effect.Effect<void, never, RuntimeContext>;
   /** Why the merge rule, or a grant, does not let this change in; null when it does. */
   readonly mergeProblem: (
     threadId: string,
@@ -730,6 +732,8 @@ const merge = (deps: Deps, target: Target) =>
         : undefined),
       commit: ci.sha,
     });
+
+    if (thread?.state === "Resolved") yield* deps.reopenForMerge(thread.id);
 
     // The owner pressed Merge in the app: no second question about it.
     if (thread !== undefined && (yield* deps.mergeAllowed(thread.id, repository))) {
