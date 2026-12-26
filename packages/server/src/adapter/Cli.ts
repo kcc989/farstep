@@ -414,6 +414,19 @@ const usageOf = (usage: typeof NamedUsage.Type | undefined) =>
     costUsd: 0,
   });
 
+/** Marks an answer that `agy-mail` wrote into the log. The CLI's own lines of it come later. */
+const SAID = "farstep_said";
+
+/** The step of an answer's line, or null. */
+const answerStepOf = (raw: string) =>
+  Option.match(decodeNamedLine(raw), {
+    onNone: () => null,
+    onSome: ({ event, step_update: step }) =>
+      step?.step_type === "agent_response"
+        ? { said: event === SAID, id: `${step.conversation_id ?? ""}:${step.step_index ?? ""}` }
+        : null,
+  });
+
 const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArray<AgentEvent> => {
   const text = step.text_delta ?? "";
 
@@ -458,6 +471,10 @@ const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
         return [AgentEvent.cases.Session.make({ sessionId: conversation_id ?? "" })];
 
       if (event === "step_update" && step_update !== undefined) return eventsOfStep(step_update);
+
+      // `agy-mail` read it from the CLI's own file, before the CLI wrote its line.
+      if (event === SAID && step_update?.text_delta !== undefined)
+        return [AgentEvent.cases.Text.make({ text: step_update.text_delta })];
 
       if (event !== "result" || result === undefined) return [];
 
@@ -686,6 +703,8 @@ export const turnReader = (joins: boolean) => {
   let counted = false;
   /** The calls with no result yet. */
   const open = new Set<string>();
+  /** The answers that came before the CLI's own lines of them. */
+  const said = new Set<string>();
 
   const whole = (): ReadonlyArray<AgentEvent> => {
     const text = pieces;
@@ -747,9 +766,23 @@ export const turnReader = (joins: boolean) => {
 
   return {
     read: (raw: string): ReadonlyArray<AgentEvent> => {
-      const events = eventsOfLine(raw);
+      const all = eventsOfLine(raw);
 
-      if (!joins) return events;
+      if (!joins) return all;
+
+      const answer = answerStepOf(raw);
+
+      if (answer?.said === true) {
+        said.add(answer.id);
+        joined = true;
+
+        return [...whole(), ...all];
+      }
+
+      const events =
+        answer !== null && said.has(answer.id)
+          ? all.filter((event) => !AgentEvent.guards.TextDelta(event))
+          : all;
 
       const ends = events.some(AgentEvent.guards.TurnEnded);
       const read = events.flatMap((event) => next(event, ends));
@@ -1281,7 +1314,7 @@ const cliAdapter =
         );
 
         /**
-         * Only a turn on the open process takes a message. A container from an older image
+         * Claude Code takes a message only in a turn on its open process. A container from an older image
          * answers with its usage and an error, and the message then waits for a turn of its own.
          */
         const join = (input: TurnInput) =>
@@ -1292,7 +1325,9 @@ const cliAdapter =
             const prompt = `${input.text}${attachmentNote(files)}`;
 
             const given = yield* host.sh(
-              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}${input.patience === undefined ? "" : ` ${input.patience}`}`,
+              spec.chat === null
+                ? AgyHook.joinCommand(turnId, input.requestId, prompt)
+                : `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}${input.patience === undefined ? "" : ` ${input.patience}`}`,
             );
 
             return given.exitCode === 0;
@@ -1342,6 +1377,7 @@ const cliAdapter =
               yield* launch(began ? { ...input, text: textAfterRestart(input, talk) } : input);
             }),
           stream,
+          join,
           // `stop-turn` ends the CLI and what it started, and marks the turn as over. A
           // container from an older image has only the wrapper to end.
           stop: Effect.suspend(() =>
@@ -1354,7 +1390,7 @@ const cliAdapter =
           answer: Effect.sync(() => lastText),
         };
 
-        return spec.chat === null ? session : { ...session, join };
+        return session;
       }),
   });
 

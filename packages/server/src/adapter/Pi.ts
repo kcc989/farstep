@@ -96,6 +96,7 @@ import {
   type SessionContext,
   type TurnInput,
 } from "./Adapter.ts";
+import * as PiCommands from "./PiCommands.ts";
 import { copyAt } from "./PiCopy.ts";
 
 export type PiConversationId = Conversation["id"];
@@ -143,6 +144,13 @@ export interface PiHost {
   readonly stopped: {
     readonly get: Effect.Effect<StoppedAnswer | undefined, never, RuntimeContext>;
     readonly put: (answer: StoppedAnswer | null) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /** The commands that went on in the background, so that a message did not wait for them. */
+  readonly moved: {
+    readonly get: Effect.Effect<ReadonlyArray<PiCommands.MovedCommand>, never, RuntimeContext>;
+    readonly put: (
+      commands: ReadonlyArray<PiCommands.MovedCommand>,
+    ) => Effect.Effect<void, never, RuntimeContext>;
   };
   /** The DO's native SQLite storage, for the Pi Durable harness. */
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
@@ -772,6 +780,7 @@ const codingTools = (
   host: PiHost,
   controls: EffectiveControls,
   sees: boolean,
+  commands: PiCommands.Commands,
   only: ReadonlyArray<string> | null = null,
 ) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
@@ -814,10 +823,11 @@ const codingTools = (
           JSON.stringify(args),
           async () =>
             text(
-              WorkspaceTools.commandText(
-                await shell(WorkspaceTools.commandScript(id, args.command, args.timeout_seconds)),
-                args.timeout_seconds,
-              ),
+              await commands.run(api, {
+                id,
+                text: args.command,
+                seconds: args.timeout_seconds,
+              }),
             ),
           async () => void (await shell(WorkspaceTools.endCommandScript(id))),
         );
@@ -972,6 +982,7 @@ const mcpTools = (
   deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
   lastCalls: LastCalls,
+  commands: PiCommands.Commands,
 ) =>
   defineExtension({
     name: "farstep.mcp",
@@ -1026,6 +1037,8 @@ const mcpTools = (
                         !result.startsWith("error: ") &&
                         // A Stop hook of the project runs only when the model ends the turn.
                         !host.hooks.includes("Stop") &&
+                        // The agent still gets the result of a command in the background.
+                        !(await commands.wait()) &&
                         (lastCalls.has(api.callId) ||
                           endsTurn({ server, tool: tool.name, last: args["last"] === true })),
                     },
@@ -1438,12 +1451,23 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const registry = createRegistry();
       const model = models.getModel(providerId, context.model);
       const sees = model?.input.includes("image") === true;
-      const workspace = codingTools(host, context.controls, sees);
+      /** Known when the conversation is open, further down. */
+      let conversationId: PiConversationId | undefined;
+
+      const commands = PiCommands.make({
+        generation: context.generation,
+        conversationId: () => conversationId,
+        sh: (script) => host.runPromise(host.sh(script)),
+        get: () => host.runPromise(host.moved.get),
+        put: (moved) => host.runPromise(host.moved.put(moved)),
+      });
+
+      const workspace = codingTools(host, context.controls, sees, commands);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
       const deferred = ToolSearch.deferredTools(groups, window, context.kind);
       const code = codeMode(host, context.controls, groups, context.kind);
-      const mcp = mcpTools(host, groups, deferred, code !== null, new Set());
+      const mcp = mcpTools(host, groups, deferred, code !== null, new Set(), commands);
       const search = deferred.length === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
@@ -1464,15 +1488,16 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 ...(search === null ? [] : [{ extension: search, mcp: false }]),
                 ...(code === null ? [] : [{ extension: code, mcp: false }]),
               ],
-              [hooks],
+              [hooks, commands.extension],
             )
           : null;
 
       const extensions = [
-        ...(worker ? [workspace, planTools] : []),
-        ...(context.kind === "reviewer" ? [workspace, searchTools(host)] : []),
+        // Before the Stop hooks: the work is not over while a command runs.
+        ...(worker ? [workspace, planTools, commands.extension] : []),
+        ...(context.kind === "reviewer" ? [workspace, searchTools(host), commands.extension] : []),
         ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
-          ? [codingTools(host, context.controls, sees, ["read"]), searchTools(host)]
+          ? [codingTools(host, context.controls, sees, commands, ["read"]), searchTools(host)]
           : []),
         mcp,
         ...(search === null ? [] : [search]),
@@ -1528,6 +1553,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         catch: (cause) =>
           new AdapterError({ message: `conversation: ${String(cause)}`, retryable: true }),
       });
+
+      conversationId = conversation.id;
 
       if (context.generation > 0 && known !== conversation.id)
         yield* host.conversations.put(context.generation, conversation.id);
@@ -1759,7 +1786,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               host.stopped.put({ generation: context.generation, text: partial }),
             );
 
-          await conversation.abort(ctx);
+          await Promise.all([conversation.abort(ctx), commands.stop()]);
         } catch {
           // The next message goes on also when the stop failed.
         }
@@ -1856,16 +1883,22 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         worker && host.hooks.includes("UserPromptSubmit")
           ? Effect.succeed(false)
           : Effect.tryPromise(async () => {
-              const expanded = await host.runPromise(host.mcp.expand(input.text));
+              const submission = await commands.join(
+                async () => {
+                  const expanded = await host.runPromise(host.mcp.expand(input.text));
 
-              const submission = await conversation.submit(
-                {
-                  type: "input",
-                  content: userContent(expanded, await filesOf(input)),
-                  requestId: input.requestId,
-                  whenBusy: "steer",
-                  whenIdle: "reject",
+                  return conversation.submit(
+                    {
+                      type: "input",
+                      content: userContent(expanded, await filesOf(input)),
+                      requestId: input.requestId,
+                      whenBusy: "steer",
+                      whenIdle: "reject",
+                    },
+                    ctx,
+                  );
                 },
+                input.patience,
                 ctx,
               );
 
@@ -1950,6 +1983,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                     at: String(lastEntryId),
                   }),
                 ]),
+            // After the entries: the end of a command comes after the note that it goes on.
+            ...commands.takeEvents(),
             ...partialEvents(written.some(AgentEvent.guards.Text)),
             ...pageEvents(),
           ];
@@ -2017,6 +2052,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
             lastText = "";
 
             yield* host.cursor.put(input.requestId, lastEntryId ?? null);
+            yield* Effect.promise(commands.forget);
             yield* submit(input, true);
           }),
         // `requestId` makes a resubmit after eviction return the same submission; hooks ran already.

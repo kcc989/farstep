@@ -37,7 +37,8 @@ correct the docs and `not` together.
 | The answer shows while the model writes it                           | yes    | yes     | yes            | yes        |
 | The whole answer stays in the chat, once                             | yes    | yes     | yes            | yes        |
 | A command shows while it runs, and then its output                   | yes    | yes     | yes            | yes        |
-| A message reaches the agent while a long command runs                | yes    | no      | no             | no         |
+| A message reaches the agent while a long command runs                | yes    | yes     | yes            | yes        |
+| Stop also ends a command that went on in the background for it       | yes    | yes     | yes            | yes        |
 | Stop ends an answer, and the model stops too                         | yes    | yes     | yes            | yes        |
 | Stop ends the command that runs                                      | yes    | yes     | yes            | yes        |
 | The message after a stopped first answer goes on in the conversation | yes    | yes     | yes            | yes        |
@@ -48,6 +49,8 @@ correct the docs and `not` together.
 
 ## Limits
 
+- The turn of Claude Code ends with its answer while the command goes on, so "Stop also ends a command
+  that went on" has nothing to stop there. The check then ends early and says yes.
 - ChatGPT answers here over HTTP. Its WebSocket is not played.
 - OpenRouter is played with its chat format. Its Claude models use Anthropic's format.
 - The stand-in sends what each service documents, not all that a real one sends. The turn driver in
