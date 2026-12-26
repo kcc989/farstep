@@ -20,6 +20,7 @@ use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
+use crate::web::one_line;
 
 const META: rune::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
 /// `.doc-text`'s widest line.
@@ -648,7 +649,7 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
     let answers = pane.writing.as_ref().is_some_and(|(about, _)| *about == About::Comment(comment.id.clone()));
     frame(p)
         .key(format!("doc-card-{}", comment.id))
-        .children(names.then(|| label(quote, META, p.ink3.c()).truncate().w_full().mb(4.0)))
+        .children(names.then(|| label(one_line(quote), META, p.ink3.c()).truncate().w_full().mb(4.0)))
         .child(said(p, author, &comment.text, ink))
         .children(replies)
         .child(if answers { field_of(s, p, pane).mt(10.0) } else { foot })
