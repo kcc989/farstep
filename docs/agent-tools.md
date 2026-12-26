@@ -112,7 +112,6 @@ has other MCP calls and none failed (`lastCallsIn`). In Claude Code, the hook `w
 
 A turn with no report never counts as done: the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
-An agent whose prompt is from before the tool may still write a `farstep-report` block.
 
 ## Questions to a thread
 
@@ -177,7 +176,7 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 | Threads started by one worker's agent                               | 3 an hour                                                        |
 | Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted)      |
 | Threads the project chat starts or continues                        | 20 for one message of a person, 4 for news or a thread's message |
-| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks                |
+| Messages from one worker                                            | 6 an hour                                                        |
 | Issues created by one thread                                        | 20 an hour                                                       |
 | Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                           |
 | Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept                 |

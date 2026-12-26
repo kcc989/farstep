@@ -165,7 +165,6 @@ import * as Mcp from "./lib/Mcp.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
-import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
 import {
   GITHUB_PLACEHOLDER,
@@ -193,7 +192,6 @@ import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
-import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
@@ -541,6 +539,13 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** An entry before the thread gives it an id and a time. */
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
+
+/** An answer in progress: all the model wrote, and what the watchers have of it. */
+interface Writing {
+  readonly entryId: string;
+  readonly raw: string;
+  readonly sent: string;
+}
 
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
@@ -1197,7 +1202,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       let compacted = false;
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
-      let writing: Draft.Draft | null = null;
+      let writing: Writing | null = null;
       // The title of the page in it that is not whole yet, as the watchers know it.
       let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
@@ -2826,22 +2831,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return opened;
         });
 
-      /** Hand a message's farstep-artifact blocks to the project, which stores and notes them. */
-      const saveArtifacts = (output: string) => {
-        const blocks = Artifacts.parseArtifactBlocks(output);
-
-        return blocks.length === 0
-          ? Effect.void
-          : meta.pipe(
-              Effect.flatMap((current) =>
-                upcall(
-                  current.summary.projectId,
-                  UpcallBody.cases.Artifact.make({ threadId: current.summary.id, blocks }),
-                ),
-              ),
-            );
-      };
-
       /** The run in progress, opened when a turn is taken from the queue. */
       const openRun = (turn: Turn) =>
         Effect.gen(function* () {
@@ -2950,24 +2939,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
-            const text = Draft.shown(value.text);
+            const text = value.text.trim();
 
             writing = null;
             makingPage = null;
 
-            return Effect.andThen(
-              text === ""
-                ? Effect.void
-                : append(
-                    Entry.cases.Assistant.make({
-                      id: "",
-                      at: 0,
-                      text,
-                      ...(value.note === true && { note: true }),
-                    }),
-                  ),
-              saveArtifacts(value.text),
-            );
+            return text === ""
+              ? Effect.void
+              : append(
+                  Entry.cases.Assistant.make({
+                    id: "",
+                    at: 0,
+                    text,
+                    ...(value.note === true && { note: true }),
+                  }),
+                );
           },
           Thinking: (value) =>
             append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
@@ -3101,14 +3087,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Show partial text to the watchers. Nothing is stored. */
-      const recordDelta = (text: string, inTool?: string | null) =>
+      const recordDelta = (text: string, page: string | null = null) =>
         Effect.gen(function* () {
           const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
-          const [next, send] = Draft.grow(before, text);
+          const raw = before.raw + text;
+          // The finished entry has no space at its ends, so what is sent stays a start of it.
+          const next = { ...before, raw, sent: raw.trim() };
+          const send = next.sent.slice(before.sent.length);
 
           writing = next;
-
-          const page = inTool ?? Draft.making(next.raw);
 
           if (send === "" && page === makingPage) return;
 
@@ -3386,36 +3373,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           };
         });
 
-      /** Hand the turn's farstep-message blocks to the project, which delivers them. */
-      const relayMessages = (current: Meta, output: string, turn: Turn) =>
-        Effect.forEach(
-          Routing.parseMessageBlocks(output),
-          (message, index) =>
-            upcallChecked(
-              current.summary.projectId,
-              "relay upcall",
-              UpcallBody.cases.Relay.make({
-                from: current.summary.id,
-                to: message.to,
-                text: message.text,
-                requestId: `relay:${turn.requestId}:${index}`,
-              }),
-            ).pipe(
-              Effect.flatMap((sent) =>
-                sent
-                  ? Effect.void
-                  : append(
-                      Entry.cases.Notice.make({
-                        id: "",
-                        at: 0,
-                        text: `Message to ${message.to} was not sent: the project did not answer.`,
-                      }),
-                    ),
-              ),
-            ),
-          { discard: true },
-        );
-
       /** Hand the finished turn to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) =>
         upcall(
@@ -3426,7 +3383,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             person: [turn, ...(turn.joined ?? [])]
               .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
               .join("\n\n"),
-            assistant: Routing.withoutMessageBlocks(Report.withoutReportBlock(answer)),
+            assistant: answer.trim(),
           }),
         );
 
@@ -3815,7 +3772,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
-          yield* relayMessages(current, answer, turn);
           yield* learnTurn(current, turn, answer);
         });
 
@@ -8235,9 +8191,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.gen(function* () {
             const { seq } = yield* meta;
             const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
-            const last = Report.lastWordsIn(recent);
 
-            return last === null ? null : Routing.withoutMessageBlocks(last);
+            return Report.lastWordsIn(recent);
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */

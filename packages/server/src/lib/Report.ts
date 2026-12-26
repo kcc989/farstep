@@ -1,12 +1,10 @@
 import { Entry, type ThreadSummary, type WorkerReport } from "@farstep/contract/Thread";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
  * A worker's report on its turn. The agent gives it with the tool `work_report` of the
  * `project` server, so the server checks its form and the agent hears of a mistake while it
- * can still correct it. An agent whose prompt is from before the tool writes a
- * `farstep-report` block. A turn with neither has no report, and never counts as done.
+ * can still correct it. A turn without the call has no report, and never counts as done.
  */
 export const REPORT_TOOL = "work_report";
 
@@ -114,24 +112,11 @@ export const TOOL = {
   annotations: { readOnlyHint: false },
 };
 
-const REPORT_FENCE = /```farstep-report\s*([\s\S]*?)```/;
-
 const PR_URL = /https:\/\/[^\s)]+\/(?:pull|-\/merge_requests)\/\d+/;
 
-/** The text a worker shows, without its report block. */
-export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
-
-/** The block of an agent whose prompt is from before the tool. */
-const blockOf = (text: string) =>
-  Option.fromNullishOr(REPORT_FENCE.exec(text)?.[1]).pipe(
-    Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(Submitted))(json)),
-    Option.getOrNull,
-  );
-
 /** The report of a turn, from the tool call that reported it and the turn's last text. */
-export const reportOf = (submitted: Complete | null, text: string): WorkerReport => {
-  const given = submitted ?? blockOf(text);
-  const prose = withoutReportBlock(text);
+export const reportOf = (given: Complete | null, text: string): WorkerReport => {
+  const prose = text.trim();
   const linked = PR_URL.exec(prose)?.[0] ?? null;
 
   if (given === null)
@@ -148,7 +133,7 @@ export const reportOf = (submitted: Complete | null, text: string): WorkerReport
 
   return {
     outcome: given.outcome,
-    summary: given.summary ?? prose,
+    summary: given.summary,
     // A model also writes a branch here.
     prUrl: PR_URL.exec(given.prUrl ?? "")?.[0] ?? linked,
     branch: null,
@@ -204,7 +189,7 @@ export const lastWordsIn = (entries: ReadonlyArray<Entry>) => {
     .slice(asked + 1)
     .findLast((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
 
-  return last !== undefined && Entry.guards.Assistant(last) ? withoutReportBlock(last.text) : null;
+  return last !== undefined && Entry.guards.Assistant(last) ? last.text : null;
 };
 
 /** Why a thread waits for the owner after this report, or null. */

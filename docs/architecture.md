@@ -728,14 +728,11 @@ versions, opens in a panel beside the chat, and has its own link
   change a part of one (each edit replaces text that is there exactly once). The `Project` DO
   checks the id, size (100,000 characters) and count (200 per project), stores the page, and
   notes an `Artifact` entry in the transcript, which clients show as a card that opens the
-  panel. A page equal to the latest version is not saved again. A `farstep-artifact` block in
-  a message still saves a page. When such a message ends inside the page, nothing is saved, the
-  chat shows none of the HTML, and the thread is asked to write it again.
+  panel. A page equal to the latest version is not saved again.
 - **Checking one.** Each saved page is opened in Chromium on Browser Run (`lib/PageCheck.ts`),
   framed as the app frames it, at 400 and 1,000 pixels wide, with a copy of its saved data.
   Script errors, files that did not load, an empty page and content wider than the screen go
-  back in the tool's result. For a block they come as a message to the thread, at most two in a
-  row. With no browser the page is saved and not checked.
+  back in the tool's result. With no browser the page is saved and not checked.
 - **Using one.** `page_open` gives an agent what the page shows and the names of its buttons
   and fields. `page_use` clicks, types and chooses by those names, runs a script when asked,
   and then keeps what the page saved, or with `try` keeps nothing. The page runs in the same

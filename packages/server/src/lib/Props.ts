@@ -2,7 +2,6 @@ import { Run } from "@farstep/contract/Run";
 import { Author, ThreadSummary } from "@farstep/contract/Thread";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
-import { ArtifactBlock } from "./Artifacts.ts";
 import { MergeResult } from "./MergeQueue.ts";
 
 /**
@@ -141,13 +140,6 @@ export const UpcallBody = Schema.TaggedUnion({
     threadId: Schema.String,
     requestId: Schema.String,
   },
-  /** A thread sent a message to another thread of its project. */
-  Relay: {
-    from: Schema.String,
-    to: Schema.String,
-    text: Schema.String,
-    requestId: Schema.String,
-  },
   /** A turn finished: its prompt and final answer, for memory to learn from. */
   Turn: {
     threadId: Schema.String,
@@ -174,11 +166,6 @@ export const UpcallBody = Schema.TaggedUnion({
   },
   /** A run ended: its record, for the project's run history. */
   Run: { run: Run },
-  /** A thread's message held artifact pages to save. */
-  Artifact: {
-    threadId: Schema.String,
-    blocks: Schema.Array(ArtifactBlock),
-  },
 });
 
 export type UpcallBody = typeof UpcallBody.Type;

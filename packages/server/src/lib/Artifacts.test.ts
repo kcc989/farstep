@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sandboxDocument } from "@farstep/contract/Artifact";
-import { editPage, parseArtifactBlocks, refusal, withoutArtifactBlocks } from "./Artifacts.ts";
+import { editPage } from "./Artifacts.ts";
 
 const page = "<!DOCTYPE html>\n<p>Hi</p>\n<script>const a = `x`;</script>";
 
@@ -11,21 +11,6 @@ describe("artifacts", () => {
     expect(bridged).toContain('"farstep", { value');
     expect(bridged).toContain("img-src data: blob:;");
     expect(sandboxDocument(page)).not.toContain('"farstep", { value');
-  });
-
-  it("never shows a page that has no end, and saves one that lost only its fence", () => {
-    const open = 'Here it is.\n```farstep-artifact id="a" title="A"\n<html><p>x</p>';
-
-    expect(withoutArtifactBlocks(open)).toBe("Here it is.");
-    expect(parseArtifactBlocks(open)).toEqual([
-      { id: "a", title: "A", html: "", tools: [], cut: true },
-    ]);
-    expect(refusal([], { id: "a", title: "A", html: "", tools: [], cut: true })).toContain("ended");
-
-    const whole = `${open}</html>\`\`\`\nDone.`;
-
-    expect(withoutArtifactBlocks(whole)).toBe("Here it is.\n\nDone.");
-    expect(parseArtifactBlocks(whole)[0]?.html).toBe("<html><p>x</p></html>");
   });
 
   it("edits a page only when each text is there once", () => {

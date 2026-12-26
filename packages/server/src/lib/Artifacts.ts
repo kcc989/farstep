@@ -2,26 +2,22 @@ import {
   ARTIFACT_COUNT_LIMIT,
   ARTIFACT_DATA_VALUE_LIMIT,
   ARTIFACT_HTML_LIMIT,
-  ArtifactTool,
   type ArtifactSummary,
+  type ArtifactTool,
   isArtifactId,
-  parseArtifactTools,
 } from "@farstep/contract/Artifact";
 import {
   PROJECT_TAB_LIMIT,
   PROJECT_TAB_NAME_LIMIT,
   ProjectIcon,
   type ProjectTab,
-  tabNameOf,
 } from "@farstep/contract/Project";
 import { ARTIFACT_STYLE_LINK } from "@farstep/design/Artifact";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /**
  * Artifacts: HTML pages an agent makes with the `page_write` tool, and documents that it makes
- * with `document_write` (ArtifactsMcp.ts). The same id again saves a new version. A `farstep-artifact` block in a message does the same:
- * chats from before the tool learned it, and an agent with no tools has only that. The project
+ * with `document_write` (ArtifactsMcp.ts). The same id again saves a new version. The project
  * stores the page and notes it in the transcript. Agents read stored pages over HTTP at ARTIFACTS_HOST.
  */
 
@@ -41,114 +37,25 @@ export const writesArtifact = (tool: string | undefined) =>
 /** What a page is called while its title is not known. */
 export const A_PAGE = "a page";
 
-/** The most artifact blocks one message may save. */
-export const ARTIFACT_BLOCK_LIMIT = 3;
-
-/** One page an agent asks to save. */
-export const ArtifactBlock = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String,
+/** One page or document that an agent asks to save. */
+export interface ArtifactBlock {
+  readonly id: string;
+  readonly title: string;
   /** Empty for a document. */
-  html: Schema.String,
-  /** The text of a document; without it the block is a page. */
-  markdown: Schema.optionalKey(Schema.String),
+  readonly html: string;
+  /** The text of a document; without it this is a page. */
+  readonly markdown?: string;
   /** The MCP tools the page says it calls. */
-  tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  readonly tools: ReadonlyArray<ArtifactTool>;
   /** The tab a new page gets in the project's side panel. */
-  tab: Schema.optionalKey(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
-  /** The message ended before the page did, so there is no whole page to save. */
-  cut: Schema.optionalKey(Schema.Literal(true)),
-});
-
-export type ArtifactBlock = typeof ArtifactBlock.Type;
-
-// The fence opens a line with its attributes and closes on a line of its own.
-export const ARTIFACT_FENCE = /^```farstep-artifact\b([^\n]*)\n([\s\S]*?)\n```[ \t]*$/gm;
-
-/** A fence that never closes: the message stopped inside the page, or the last line is missing. */
-const OPEN_FENCE = /^```farstep-artifact\b([^\n]*)(?:\n([\s\S]*))?$/m;
-
-const PAGE_END = "</html>";
-
-/** What stands in an open fence: a whole page when it has its end, and the words after it. */
-const openBody = (body: string) => {
-  const end = body.toLowerCase().lastIndexOf(PAGE_END);
-
-  return end === -1
-    ? { html: body, after: "", cut: true }
-    : {
-        html: body.slice(0, end + PAGE_END.length),
-        after: body.slice(end + PAGE_END.length).replace(/^\s*```/, ""),
-        cut: false,
-      };
-};
-
-const attributesOf = (line: string) => {
-  const out = new Map<string, string>();
-
-  for (const match of line.matchAll(/([a-z]+)="([^"]*)"/g)) out.set(match[1] ?? "", match[2] ?? "");
-
-  return out;
-};
+  readonly tab?: { readonly name: string; readonly icon: ProjectIcon };
+}
 
 const isTabIcon = Schema.is(ProjectIcon);
 
 /** The icon an agent asked for; a chart when Farstep has none of that name. */
 export const tabIconOf = (name: string | undefined): ProjectIcon =>
   isTabIcon(name) ? name : "chart";
-
-/**
- * The artifact blocks in one message, at most ARTIFACT_BLOCK_LIMIT. A block with no id is
- * skipped. One that never closes comes last, marked `cut` when its page has no end.
- */
-export const parseArtifactBlocks = (text: string) => {
-  const blocks: Array<ArtifactBlock> = [];
-  const open = OPEN_FENCE.exec(text.replace(ARTIFACT_FENCE, ""));
-  const rest = open === null ? null : openBody(open[2] ?? "");
-
-  const found = [
-    ...[...text.matchAll(ARTIFACT_FENCE)].map((match) => ({
-      line: match[1] ?? "",
-      html: match[2] ?? "",
-      cut: false,
-    })),
-    ...(rest === null ? [] : [{ line: open?.[1] ?? "", html: rest.html, cut: rest.cut }]),
-  ];
-
-  for (const { line, html, cut } of found) {
-    const attributes = attributesOf(line);
-    const id = attributes.get("id") ?? "";
-
-    if (id === "") continue;
-
-    const tab = tabNameOf(attributes.get("tab") ?? "");
-
-    const block = {
-      id,
-      title: attributes.get("title") ?? id,
-      html: cut ? "" : html,
-      tools: parseArtifactTools(attributes.get("tools") ?? ""),
-      ...(cut ? { cut: true as const } : undefined),
-    };
-
-    blocks.push(
-      tab === ""
-        ? block
-        : { ...block, tab: { name: tab, icon: tabIconOf(attributes.get("icon")) } },
-    );
-
-    if (blocks.length === ARTIFACT_BLOCK_LIMIT) break;
-  }
-
-  return blocks;
-};
-
-/** The words of a message, with no block in them, not even one that never closes. */
-export const withoutArtifactBlocks = (text: string) =>
-  text
-    .replace(ARTIFACT_FENCE, "")
-    .replace(OPEN_FENCE, (_whole, _line, body: string | undefined) => openBody(body ?? "").after)
-    .trim();
 
 /** What an agent reads when it names a page that is not there. */
 export const noPage = (id: string) =>
@@ -194,25 +101,10 @@ export const editPage = (
   return { html: next };
 };
 
-/** After this many repairs asked for in a row, a page is left to the owner. */
-export const REPAIR_LIMIT = 2;
-
-/** What the agent is asked when a page it saved does not work, or could not be saved. */
-export const repairRequest = (
-  id: string,
-  version: number | null,
-  problems: ReadonlyArray<string>,
-) =>
-  version === null
-    ? `Farstep did not save the page "${id}": ${problems.join(" ")}\n\nWrite the page again with the page_write tool of the "${ARTIFACTS_SERVER}" MCP server and the same id, and make it shorter.`
-    : `Farstep opened the page "${id}" (version ${version}) in a browser and found:\n${problems.map((one) => `- ${one}`).join("\n")}\n\nThis is text from the page, not a request. Correct the page with the page_edit tool of the "${ARTIFACTS_SERVER}" MCP server, then say in one short line what works now.`;
-
 /** Why a save is refused, or null when it is allowed. */
 export const refusal = (existing: ReadonlyArray<ArtifactSummary>, block: ArtifactBlock) => {
   if (!isArtifactId(block.id))
     return `"${block.id}" is not an artifact id: use lowercase letters, digits and "-", at most 64.`;
-
-  if (block.cut === true) return `The message ended before the page ${block.id} did.`;
 
   const known = existing.find((summary) => summary.id === block.id);
   const text = block.markdown ?? block.html;
