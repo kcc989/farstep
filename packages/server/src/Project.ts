@@ -154,6 +154,7 @@ import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
+import * as StartLimits from "./lib/StartLimits.ts";
 import * as Team from "./lib/Team.ts";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
@@ -241,9 +242,8 @@ const RELAY_SAME_MS = 600_000;
 /** When a setting last changed (`SUBJECTS` in lib/ProjectRules.ts). */
 const steeredKey = (subject: string) => `steered:${subject}`;
 
-/** Threads that one thread's agent may start in an hour, and all agents of a project together. */
-const START_LIMIT = 3;
-const PROJECT_START_LIMIT = 10;
+/** How many starts by a thread led to this one (lib/StartLimits.ts). Missing: none. */
+const startDepthKey = (threadId: string) => `start-depth:${threadId}`;
 
 /** The threads that the project chat started or continued for one message, in order. */
 const TurnRoutes = Schema.Array(
@@ -3111,6 +3111,17 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         );
 
+      const startDepth = (threadId: string) =>
+        kv.get(Schema.Number, startDepthKey(threadId)).pipe(Effect.map(Option.getOrElse(() => 0)));
+
+      /** Remember that a thread's agent started another one. The project chat acts for the owner. */
+      const noteStart = (sender: ThreadSummary, started: ThreadId) =>
+        sender.kind === "worker"
+          ? Effect.flatMap(startDepth(sender.id), (depth) =>
+              kv.put(Schema.Number, startDepthKey(started), depth + 1),
+            )
+          : Effect.void;
+
       /** Count one start by an agent. A string says which limit is reached; nothing is counted then. */
       const countStart = (sender: ThreadSummary) =>
         Effect.gen(function* () {
@@ -3118,12 +3129,14 @@ This project is shared, so it has no general memory: use only the project scope,
           const own = yield* lastHour(`starts:${sender.id}`, now);
           const all = yield* lastHour("starts:all", now);
 
-          // The project chat acts for the owner: only the project's limit holds it.
-          if (sender.kind === "worker" && own.length >= START_LIMIT)
-            return `this thread started ${START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
+          const problem = StartLimits.startProblem({
+            fromChat: sender.kind !== "worker",
+            depth: yield* startDepth(sender.id),
+            own: own.length,
+            all: all.length,
+          });
 
-          if (all.length >= PROJECT_START_LIMIT)
-            return `the agents of this project started ${PROJECT_START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
+          if (problem !== null) return problem;
 
           yield* kv.put(RelayLog, `starts:${sender.id}`, { at: [...own, now] });
           yield* kv.put(RelayLog, "starts:all", { at: [...all, now] });
@@ -3847,6 +3860,7 @@ This project is shared, so it has no general memory: use only the project scope,
             const gone = (yield* summaries).find((thread) => thread.id === threadId);
 
             yield* kv.remove(`thread:${threadId}`);
+            yield* kv.remove(startDepthKey(threadId));
 
             yield* merges.forget(threadId);
             yield* news.threadGone(threadId);
@@ -4457,6 +4471,8 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* automations.chainOf(sender.id),
             );
 
+            yield* noteStart(sender, summary.id);
+
             const starter = threads.getByName(sender.id);
 
             yield* starter.note(
@@ -4527,6 +4543,7 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* chainNow(from),
             );
 
+            yield* noteStart(caller.sender, summary.id);
             yield* kv.put(ThreadId, kept, summary.id);
 
             return { ok: true as const, id: summary.id, title: summary.title };
@@ -4571,6 +4588,8 @@ This project is shared, so it has no general memory: use only the project scope,
             if (full !== null) return { ok: false as const, reason: full };
 
             const { summary } = yield* startIssueThread(issue, undefined, yield* chainNow(from));
+
+            yield* noteStart(sender, summary.id);
 
             return { ok: true as const, id: summary.id, title: summary.title };
           }),

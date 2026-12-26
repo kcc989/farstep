@@ -460,7 +460,7 @@ const WORK_TOOLS = [
   {
     name: "start_thread",
     description:
-      "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started. Starts are limited per hour.",
+      "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started.",
     inputSchema: {
       type: "object",
       properties: {
