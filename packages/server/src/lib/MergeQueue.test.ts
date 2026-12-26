@@ -73,6 +73,7 @@ const project = () => {
   let own: After = { state: "success", text: "" };
   let after: After = { state: "pending", text: "" };
   let tip = false;
+  let takes = true;
   let now = 1_000_000;
   let ids = 0;
 
@@ -91,6 +92,17 @@ const project = () => {
     remove: (key) => Effect.sync(() => void stored.delete(key)),
   };
 
+  /** What else happens while the queue waits for another object, once. */
+  const meanwhile = new Map<string, () => Promise<void>>();
+
+  const wait = (call: "files" | "diff" | "start" | "look", id: string) =>
+    Effect.promise(async () => {
+      const happens = meanwhile.get(`${call}:${id}`);
+
+      meanwhile.delete(`${call}:${id}`);
+      await happens?.();
+    });
+
   const queue = make({
     kv,
     now: () => now,
@@ -108,7 +120,7 @@ const project = () => {
               lines: change.insertions + change.deletions,
             },
           ],
-    filesOf: (id) => Effect.sync(() => files.get(id) ?? ["src/app.ts"]),
+    filesOf: (id) => Effect.map(wait("files", id), () => files.get(id) ?? ["src/app.ts"]),
     reviews: () =>
       Effect.sync(() => ({
         running: reviewing,
@@ -117,7 +129,7 @@ const project = () => {
         proved,
       })),
     diffOf: (id) =>
-      Effect.sync(() =>
+      Effect.map(wait("diff", id), () =>
         hidden
           ? null
           : (files.get(id) ?? ["src/app.ts"]).map((path) => ({
@@ -138,12 +150,12 @@ const project = () => {
       }),
     stopped: (id) => Effect.sync(() => void stopped.push(id)),
     start: (thread, ticket) =>
-      Effect.sync(() => {
-        tickets.push({ thread, ticket });
+      Effect.map(wait("start", thread), () => {
+        if (takes) tickets.push({ thread, ticket });
 
-        return true;
+        return takes;
       }),
-    look: () => Effect.void,
+    look: (id) => wait("look", id),
     ask: (id, _request, text) => Effect.sync(() => void asked.push(`${id}: ${text}`)),
     waitForOwner: (id) => Effect.sync(() => void waits.push(id)),
     checks: () => Effect.sync(() => own),
@@ -239,6 +251,27 @@ const project = () => {
     press: (id: string) => run(queue.press(ThreadId.make(id), null)),
     checks: (next: After) => (after = next),
     fixTip: () => (tip = true),
+    /** Whether a thread takes a ticket: not while a turn runs in it. */
+    free: (on: boolean) => (takes = on),
+    meanwhile,
+    /** The thread is done with this commit, and the queue did not look yet. */
+    ready: async (id: string, head: string) => {
+      const thread = threadOf(id, head);
+
+      threads.set(id, thread);
+      await run(queue.threadChanged(thread));
+    },
+    leave: (id: string) => run(queue.leave(ThreadId.make(id))),
+    /** The thread asks about its newest ticket. */
+    may: (last = false) =>
+      run(
+        queue.mayMerge(
+          ThreadId.make(tickets.at(-1)?.thread ?? ""),
+          "notes",
+          tickets.at(-1)?.ticket.id ?? "",
+          last,
+        ),
+      ),
   };
 };
 
@@ -319,7 +352,7 @@ it("stops a merge that is not ready when its grant ends", async () => {
   await flow.finish("a", "h1");
 
   const ticket = flow.tickets[0]?.ticket.id ?? "";
-  const may = () => run(flow.queue.mayMerge(ThreadId.make("a"), "notes", ticket));
+  const may = () => run(flow.queue.mayMerge(ThreadId.make("a"), "notes", ticket, true));
 
   // The agent asks for the merge that runs already: the grant still allows it.
   await run(flow.queue.queue(ThreadId.make("a"), null, MergeAllowed.cases.Rule.make({})));
@@ -453,12 +486,9 @@ it("does not wait for a review after a yes, but stops for what it found", async 
   await flow.approve("a", "h1");
   expect(flow.tickets).toHaveLength(1);
 
-  const may = () =>
-    run(flow.queue.mayMerge(ThreadId.make("a"), "notes", flow.tickets.at(-1)?.ticket.id ?? ""));
-
-  expect(await may()).toBeNull();
+  expect(await flow.may()).toBeNull();
   flow.find("It deletes all notes.");
-  expect(await may()).not.toBeNull();
+  expect(await flow.may()).not.toBeNull();
   await flow.end(MergeResult.cases.Stopped.make({}));
   expect(flow.tickets).toHaveLength(1);
 
@@ -625,4 +655,120 @@ it("lets a person merge a change with a problem that they saw, and no other", as
   await refused.press("a");
   await run(refused.queue.advance);
   expect(refused.tickets.at(-1)?.ticket.asIs).toBe(true);
+});
+
+const waiting = async (flow: ReturnType<typeof project>) =>
+  (await flow.state()).queue.map((item) => item.threadId);
+
+it("keeps out what a person took out, whatever rule or grant changes", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+
+  await run(flow.queue.saveRule(null, AUTO));
+  flow.review(true);
+  await flow.finish("a", "h1");
+  await flow.leave("a");
+  await run(flow.queue.saveRule("another", AUTO));
+  await run(
+    flow.queue.giveGrant({ until: flow.now() + 60_000, allPaths: true, by: null, at: flow.now() }),
+  );
+  await run(flow.queue.giveGrant(null));
+  flow.review(false);
+  await run(flow.queue.advance);
+  expect(await waiting(flow)).toEqual([]);
+  // Nor does an agent that asks, with no new words of the person.
+  expect(await run(flow.queue.problemOf(id, "notes", true))).not.toBeNull();
+
+  await flow.press("a");
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(1);
+});
+
+it("keeps out what a person took out while the queue waited for another object", async () => {
+  // The files of the change before it.
+  const files = project();
+
+  await run(files.queue.saveRule(null, AUTO));
+  files.files.set("a", [".github/workflows/ci.yml"]);
+  await files.ready("a", "h1");
+  await files.ready("b", "h2");
+  files.meanwhile.set("files:a", async () => {
+    await files.leave("b");
+    files.review(true);
+  });
+  await run(files.queue.advance);
+  expect(files.meanwhile.size).toBe(0);
+  expect(await waiting(files)).toEqual([]);
+
+  // Its own diff, which the queue keeps for a yes from while the thread worked.
+  const diff = project();
+
+  await diff.stop("a", "h1", "Working");
+  await diff.press("a");
+  diff.meanwhile.set("diff:a", async () => void (await diff.leave("a")));
+  await diff.finish("a", "h1");
+  expect(diff.meanwhile.size).toBe(0);
+  expect(await waiting(diff)).toEqual([]);
+  expect(diff.tickets).toEqual([]);
+
+  // The thread before it, when a grant ends.
+  const look = project();
+
+  await run(
+    look.queue.giveGrant({ until: look.now() + 60_000, allPaths: true, by: null, at: look.now() }),
+  );
+  await look.finish("a", "h1");
+  await look.finish("b", "h2");
+  expect(look.tickets).toHaveLength(2);
+  look.meanwhile.set("look:a", async () => void (await look.leave("b")));
+  await run(look.queue.giveGrant(null));
+  expect(look.meanwhile.size).toBe(0);
+  expect(await waiting(look)).toEqual(["a"]);
+});
+
+it("keeps a yes that comes while the thread refuses the ticket", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  flow.free(false);
+  flow.meanwhile.set("start:a", async () => void (await flow.press("a")));
+  await flow.finish("a", "h1");
+  expect((await flow.state()).queue).toMatchObject([
+    { state: "waiting", allowed: MergeAllowed.cases.Person.make({ by: null }) },
+  ]);
+});
+
+it("stops a merge of the rule for what a review found meanwhile", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  expect(await flow.may()).toBeNull();
+  flow.find("It deletes all notes.");
+  expect(await flow.may(true)).not.toBeNull();
+  await flow.end(MergeResult.cases.Stopped.make({}));
+  expect((await flow.state()).held).toHaveLength(1);
+});
+
+it("says that a merge is on its way, and keeps what allowed it", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  await flow.may(true);
+  // The host did not take it, so the thread looks again.
+  await flow.may();
+  expect(await flow.leave("a")).toEqual({ count: 1, sent: false });
+
+  await flow.finish("b", "h2");
+  await flow.may(true);
+  expect(await flow.leave("b")).toEqual({ count: 1, sent: true });
+  await flow.end(merged);
+  expect((await flow.state()).records).toMatchObject([
+    { allowed: MergeAllowed.cases.Rule.make({}) },
+  ]);
+
+  // So its revert starts by itself.
+  await run(flow.queue.mainEnded("notes", "c1", false, "test failed", flow.now()));
+  expect(flow.started).toHaveLength(1);
 });

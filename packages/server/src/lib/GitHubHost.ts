@@ -96,6 +96,10 @@ const AUTO_MERGE = `mutation($pull: ID!, $method: PullRequestMergeMethod!, $head
   enablePullRequestAutoMerge(input: { pullRequestId: $pull, mergeMethod: $method, expectedHeadOid: $head }) { clientMutationId }
 }`;
 
+const NO_AUTO_MERGE = `mutation($pull: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $pull }) { clientMutationId }
+}`;
+
 const remarkOf = (
   kind: Remark["kind"],
   user: typeof Person.Type,
@@ -158,13 +162,10 @@ export const make = (
       ),
     );
 
-  /** GitHub merges it when its checks and reviews allow. A string is why it does not. */
-  const mergeLater = (id: string, way: string, head: string | null) =>
+  /** Null when GitHub did it. A string is why it did not. */
+  const mutate = (query: string, variables: Schema.JsonObject) =>
     Effect.gen(function* () {
-      const answer = yield* call("POST", "/graphql", {
-        query: AUTO_MERGE,
-        variables: { pull: id, method: way.toUpperCase(), head },
-      });
+      const answer = yield* call("POST", "/graphql", { query, variables });
 
       const said = yield* Schema.decodeUnknownEffect(Mutation)(answer.text).pipe(
         Effect.orElseSucceed(() => ({
@@ -176,6 +177,10 @@ export const make = (
         ? null
         : said.errors.map((error) => error.message).join(" ");
     });
+
+  /** GitHub merges it when its checks and reviews allow. A string is why it does not. */
+  const mergeLater = (id: string, way: string, head: string | null) =>
+    mutate(AUTO_MERGE, { pull: id, method: way.toUpperCase(), head });
 
   return {
     name: "GitHub",
@@ -405,6 +410,17 @@ export const make = (
         return yield* new HostRefused({
           message: `${GitHubWork.problemOf(merged)}${problem === "" ? "" : ` It cannot merge later by itself either: ${problem}`}`,
         });
+      }),
+
+    notLater: (slug, number) =>
+      Effect.gen(function* () {
+        const found = yield* answerOf(slug, number);
+
+        if (found.state !== "open" || found.auto_merge == null) return;
+
+        const problem = yield* mutate(NO_AUTO_MERGE, { pull: found.node_id });
+
+        if (problem !== null) return yield* new HostRefused({ message: problem });
       }),
   };
 };

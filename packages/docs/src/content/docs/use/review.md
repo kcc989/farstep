@@ -109,7 +109,7 @@ The change merges at once when its checks passed, else as soon as they pass. It 
 
 Changes that merge by a rule go one at a time. Each is brought up to date and checked again first. Changes that you allow for a time merge as soon as their reviews and checks pass.
 
-If there is a conflict or a check fails, the thread fixes it and the change goes on. The button of the change over the message box says how the merge goes. Press it to see the change's card, which says what the merge waits for. Press **Take out of the queue** there to stop it.
+If there is a conflict or a check fails, the thread fixes it and the change goes on. The button of the change over the message box says how the merge goes. Press it to see the change's card, which says what the merge waits for. Press **Take out of the queue** there to stop it. The change stays out until you ask for its merge again or it has new commits. If the merge was on its way already, Farstep tells you.
 
 After **Merge now**, `/land` or a yes in a chat, the change does not wait for a review that still runs. To wait for it, say so: "merge it when the Verifier passes". If a review finds a serious problem before the merge, the thread fixes that first. When the change merges, a Verifier that still runs stops. An agent that reads the change goes on, and if it finds a serious problem, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 

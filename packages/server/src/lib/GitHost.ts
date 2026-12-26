@@ -115,6 +115,8 @@ export interface Host {
     head: string | null,
     now?: boolean,
   ) => Answer<"merged" | "waiting">;
+  /** Take back "waiting": the host does not merge this change by itself any more. */
+  readonly notLater: (slug: string, number: number) => Answer<void>;
 }
 
 /** A repository of the project that is on a host. */

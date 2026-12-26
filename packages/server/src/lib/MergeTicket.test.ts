@@ -58,6 +58,8 @@ interface World {
   may: string | null | undefined;
   merge: Merging;
   told: boolean;
+  /** Why the host still merges it by itself, when it does not stop. */
+  stays: string | null;
 }
 
 const nameOf = MergeResult.match({
@@ -76,6 +78,8 @@ const setup = () => {
   const stored = new Map<string, unknown>();
   const merged: Array<string> = [];
   const ended: Array<string> = [];
+  const refused: Array<string> = [];
+  let hostWaits = false;
 
   const world: World = {
     now: 1_000_000,
@@ -86,6 +90,7 @@ const setup = () => {
     may: null,
     merge: { state: "merged", commit: "m1" },
     told: true,
+    stays: null,
   };
 
   const deps: Deps = {
@@ -112,7 +117,15 @@ const setup = () => {
       Effect.sync(() => {
         if (world.merge.state === "merged") merged.push(head);
 
+        hostWaits = world.merge.state === "waiting";
+
         return world.merge;
+      }),
+    notLater: () =>
+      Effect.sync(() => {
+        if (world.stays === null) hostWaits = false;
+
+        return world.stays;
       }),
     ended: (_ticket, _head, result) =>
       Effect.sync(() => {
@@ -128,8 +141,9 @@ const setup = () => {
       Effect.sync(() => {
         world.thread = { ...world.thread, state: "Resolved" };
       }),
-    refused: () =>
+    refused: (reason) =>
       Effect.sync(() => {
+        refused.push(reason);
         world.thread = { ...world.thread, state: "WaitingOnYou" };
       }),
     later: () => Effect.void,
@@ -141,6 +155,8 @@ const setup = () => {
     world,
     merged,
     ended,
+    refused,
+    hostWaits: () => hostWaits,
     take: (asIs = false) => run(queued.take({ ...TICKET, asIs })),
     takeDirect: () => run(queued.take({ ...TICKET, needsChecks: false, direct: true })),
     look: () => run(queued.look),
@@ -264,4 +280,27 @@ it("merges what a person said yes to when its checks pass, without newer work of
   world.checks = { state: "success", text: "" };
   await look();
   expect(merged).toEqual(["a1"]);
+});
+
+it("ends the host's own later merge when the change leaves the queue", async () => {
+  const out = setup();
+
+  await out.take(true);
+  out.world.merge = { state: "waiting" };
+  await out.look();
+  expect(out.hostWaits()).toBe(true);
+  out.world.may = "It is not in the merge queue now.";
+  await out.look();
+  expect(out.hostWaits()).toBe(false);
+  expect(out).toMatchObject({ ended: ["Stopped"], refused: [] });
+
+  const stays = setup();
+
+  await stays.take(true);
+  stays.world.merge = { state: "waiting" };
+  await stays.look();
+  stays.world.stays = "GitHub can still merge it.";
+  stays.world.busy = true;
+  await stays.look();
+  expect(stays).toMatchObject({ ended: ["Busy"], refused: ["GitHub can still merge it."] });
 });

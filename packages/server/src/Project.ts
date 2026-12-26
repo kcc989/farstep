@@ -3725,10 +3725,13 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeChanged: (threadId: ThreadId, repository: string) =>
           merges.changedSince(threadId, repository),
 
-        /** Gives how many changes were in the queue, or on a card. */
+        /**
+         * Gives how many changes were in the queue, or on a card. `sent`: the merge of one is on
+         * its way to the host, and can still go in.
+         */
         leaveQueue: (threadId: ThreadId, byAgent = false) =>
           Effect.gen(function* () {
-            const taken = yield* merges.leave(threadId, byAgent);
+            const { count, sent } = yield* merges.leave(threadId, byAgent);
             const { orchestratorId } = yield* info;
 
             const chats = (yield* summaries).filter(
@@ -3746,7 +3749,7 @@ This project is shared, so it has no general memory: use only the project scope,
               { concurrency: 4 },
             );
 
-            return taken + closed.reduce((sum, count) => sum + count, 0);
+            return { count: closed.reduce((sum, cards) => sum + cards, count), sent };
           }),
 
         pressMerge: (threadId: ThreadId, by: Author | null) =>
@@ -3758,8 +3761,8 @@ This project is shared, so it has no general memory: use only the project scope,
             return problem;
           }),
 
-        mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
-          merges.mayMerge(threadId, repository, ticket),
+        mayMerge: (threadId: ThreadId, repository: string, ticket: string, last: boolean) =>
+          merges.mayMerge(threadId, repository, ticket, last),
 
         mergeEnded: (
           threadId: ThreadId,

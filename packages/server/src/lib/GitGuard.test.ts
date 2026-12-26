@@ -1,7 +1,7 @@
 import { GITHUB, type Repository } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vitest";
-import { guard } from "./GitGuard.ts";
+import { graphqlQuery, guard } from "./GitGuard.ts";
 import type { GitCaller } from "./Props.ts";
 
 const APP: Repository = { slug: "acme/app", defaultBranch: "main" };
@@ -73,4 +73,21 @@ it("sends on a push with every byte", async () => {
   const { body } = await push(step, "acme/app", "refs/heads/farstep/x");
 
   expect((await new Response(body).text()).endsWith("0000PACK")).toBe(true);
+});
+
+it("leaves the body of a GraphQL request to send on", async () => {
+  const address = "https://api.github.com/graphql";
+  const text = JSON.stringify({ query: "query { viewer { login } }" });
+
+  for (const caller of [null, agent]) {
+    const request = new Request(address, { method: "POST", body: text });
+    const url = new URL(address);
+    const { body, problem } = await Effect.runPromise(guard(caller, request, url, GITHUB, [APP]));
+
+    // The proxy reads it once more, to pick the token.
+    await Effect.runPromise(graphqlQuery(request, url));
+
+    expect(problem).toBeNull();
+    expect(await new Response(body ?? request.body).text()).toBe(text);
+  }
 });

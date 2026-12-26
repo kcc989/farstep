@@ -6085,6 +6085,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
         );
 
+      const notLater: MergeTicket.Deps["notLater"] = ({ repository }) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const change = changesOf(current.summary).find((item) =>
+            sameRepo(item.repository, repository),
+          );
+
+          const found = pullAt(hostsFor("system", current), change?.url ?? null);
+
+          if (found === null) return null;
+
+          const stays = (why: string) =>
+            `${found.host.name} can still merge ${change?.url} by itself. Turn off its auto-merge there. Farstep could not: ${why}`;
+
+          return yield* found.host.notLater(found.slug, found.number).pipe(
+            Effect.as(null),
+            Effect.catchTag("HostRefused", (refused) => Effect.succeed(stays(refused.message))),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("thread: auto-merge not turned off", cause).pipe(
+                Effect.as(stays(`${found.host.name} did not answer.`)),
+              ),
+            ),
+          );
+        });
+
       const queued = MergeTicket.make({
         kv,
         now: () => Date.now(),
@@ -6095,7 +6121,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
         follow: followFor,
         checks: (change, commit) => checksOf(change.repository, change.url, commit),
-        mayMerge: (ticket) =>
+        mayMerge: (ticket, last) =>
           Effect.gen(function* () {
             const { summary } = yield* meta;
 
@@ -6105,12 +6131,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 threadId: summary.id,
                 repository: ticket.repository,
                 ticket: ticket.id,
+                last,
               }),
             );
 
             return answer === "" ? null : answer;
           }),
         merge: mergeQueued,
+        notLater,
         ended: (ticket, head, result) =>
           Effect.gen(function* () {
             const { summary } = yield* meta;
