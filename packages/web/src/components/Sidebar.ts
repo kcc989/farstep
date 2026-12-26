@@ -29,7 +29,6 @@ import { AppRoute, Section } from "../routes.ts";
 import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
-import { unreadDot } from "../ui/View.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
@@ -265,7 +264,7 @@ const projectRow = (
     .class("side-chat", open && "side-chat-open")
     .children(
       h.a
-        .class("side-row", selected && "selected", unread && "side-unread")
+        .class("side-row", selected && "selected")
         .attr("href", chat ? AppRoute.Chat.href({ params }) : AppRoute.Project.href({ params }))
         .attr("aria-current", selected ? here : undefined)
         .on("click", SidebarMessage.ClickedLink())
@@ -286,7 +285,10 @@ const projectRow = (
                 .attr("title", "Shared with people")
                 .children(icon(h, "people", 13)),
           draft ? h.span.class("side-meta").children("Draft") : null,
-          rowMark(h, project) ?? (unread ? unreadDot(h) : null),
+          rowMark(h, project) ??
+            (unread
+              ? h.span.class("dot-signal").attr("role", "img").attr("aria-label", "Unread")
+              : null),
         ),
       h.button
         .class("side-more")

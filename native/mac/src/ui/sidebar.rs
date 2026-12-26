@@ -3,7 +3,7 @@
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::look::project_icon;
-use super::parts::{icon, label, link, state_glyph, unread_dot};
+use super::parts::{dot, icon, label, link, state_glyph};
 use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState, UpdateState};
 use crate::generated::icons;
@@ -63,15 +63,13 @@ pub fn toggle(p: &Palette, help: &'static str) -> El {
 }
 
 /// `.side-row`: 34px, an optional 18px icon, a label, and trailing text.
-/// An unread chat has a bold name (`.side-unread`).
-fn side_row(p: &Palette, glyph: Option<El>, (text, unread): (&str, bool), selected: bool, trailing: Option<El>) -> El {
+fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing: Option<El>) -> El {
     let mut r = row().h(ROW_H).px(10.0).gap(11.0).items_center().radius(tokens::RADIUS_BUTTON);
     r = if selected { r.fill(p.side_selected.c()) } else { r.hover_fill(p.side_hover.c()) };
     if let Some(glyph) = glyph {
         r = r.child(el().size(18.0, 18.0).center().child(glyph));
     }
-    let style = if unread { sans(tokens::TYPE_UI, 21.0, 600.0) } else { UI };
-    r = r.child(label(text, style, p.ink.c()).grow(1.0).shrink().truncate());
+    r = r.child(label(text, UI, p.ink.c()).grow(1.0).shrink().truncate());
     if let Some(trailing) = trailing {
         r = r.child(trailing);
     }
@@ -82,7 +80,7 @@ fn nav_row(p: &Palette, glyph: &'static Icon, text: &str, selected: bool, hint: 
     let hint = hint.map(|hint| label(hint, sans(13.0, 19.5, 400.0), p.side_ink3.c()));
     // Over the row and not in it, so that a narrow sidebar has room for the label.
     let hint = hint.map(|hint| hint.group_opacity(0.0, 1.0).pin(None, Some(7.25), Some(10.0), None));
-    side_row(p, Some(icon(glyph, 18.0, p.ink.c())), (text, false), selected, hint).hover_group()
+    side_row(p, Some(icon(glyph, 18.0, p.ink.c())), text, selected, hint).hover_group()
 }
 
 fn meta(text: &str, color: Color) -> El {
@@ -196,7 +194,7 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     let unread = is_chat(project)
         && !selected
         && crate::inbox::unread(s).iter().any(|one| one.thread_id == project.orchestrator_id);
-    let mark = row_mark(p, project).or_else(|| unread.then(|| unread_dot(p)));
+    let mark = row_mark(p, project).or_else(|| unread.then(|| dot(p.signal.c()).help("Unread")));
     let trailing =
         (draft.is_some() || mark.is_some()).then(|| row().gap(8.0).items_center().children(draft).children(mark));
     // A chat is its name alone: the same mark on every row says nothing.
@@ -206,7 +204,7 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     let more = row_button(p, &icons::MORE, selected, "More")
         .key(anchor.clone())
         .on_press(move |_: &mut State, tx: &mut Tx| row_menu(tx, &anchor, &of));
-    let line = side_row(p, glyph, (&project.name, unread), selected, trailing);
+    let line = side_row(p, glyph, &project.name, selected, trailing);
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
@@ -228,8 +226,7 @@ fn inbox_row(s: &State, p: &Palette) -> Option<El> {
     let unread = pill(crate::inbox::unread_count(s), p.sunken.c(), p.ink2.c());
     let count =
         (needs.is_some() || unread.is_some()).then(|| row().gap(4.0).items_center().children(needs).children(unread));
-    let line =
-        side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), ("Inbox", false), s.route == Route::Inbox, count);
+    let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
     Some(link(line, Route::Inbox).key("side-inbox"))
 }
 

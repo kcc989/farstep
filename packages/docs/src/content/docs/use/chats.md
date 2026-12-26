@@ -5,7 +5,7 @@ description: Use a chat for questions and one-off work, with files, voice, comma
 
 A chat is one conversation with an agent, with no project around it. Use it to ask a question, search the web, write a script or make a page. Press **New chat**, or ⇧⌘O.
 
-A chat with an answer that you have not seen has a bold name and a gray dot in the sidebar, and is under **Unread messages** in the **Inbox**. Open the chat to mark it as read.
+A chat with an answer that you have not seen has a blue dot in the sidebar, and is under **Unread messages** in the **Inbox**. Open the chat to mark it as read.
 
 For work on a codebase, make a [project](/start/first-project/) instead. It can run many threads and remembers more about the work.
 
