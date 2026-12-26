@@ -12,7 +12,7 @@ New project > **In Farstep** makes new code with the project. Its name follows t
 project's name until you change it. A name that Farstep already stores is refused
 there, so two projects do not share code by accident.
 
-For a project that exists: Context > Repositories > +, or Project settings > Repositories > Add repository.
+For a project that exists: Context > Repositories > +, or Project settings > General > Repositories > Add repository.
 Pick **Store in Farstep** and give a name (lower-case letters, digits, `.`, `_`,
 `-`). Optional: a public https git URL to import. Without an import the
 repository starts with one commit (a README) on `main`.
@@ -57,14 +57,15 @@ lifecycle). The project's repository changes only when you merge.
   or a change request. `ThreadSummary.changes` lists them; read it with
   `changesOf`. The copy of a repository beside the first one is made at the first
   push, so a repository that the thread only reads costs nothing.
-- The thread shows a change card with its checks. The panel with the card can be
-  closed, as beside a chat: the chip over the message box has the number and one status, and **Merge** is
-  next to it while you can press it. The chip opens the card. **View changes** opens the diff. **Merge**
+- The thread's tab **Pull requests** has a card for the change, with its checks. The chip over the
+  message box has the number and one status, and **Merge** is next to it while you can press it. The chip
+  opens that tab. **Review changes** opens the diff. **Merge**
   (or `/land`) makes a fresh clone of the repository, fetches the branch from
-  the copy, puts it into the default branch (as one commit, or the way that the project's
-  **Merge method** says), pushes, removes the copy and
-  resolves the thread. A change that does not merge cleanly goes back to the
-  agent, once, to fix the conflicts; you look at the result and merge again.
+  the copy, puts it into the default branch (as one commit, or by the project's merge method, which
+  the owner sets in the project chat), pushes, removes the copy and
+  resolves the thread. A change that does not merge cleanly goes back to its
+  agent, up to three times, and then merges by itself. You are asked again only when it is
+  substantially different ([merging.md](merging.md)).
   Nothing reaches the repository before that.
 - A push to a copy starts a pipeline that reads the commit from the copy. It
   never deploys; only the default branch of the repository deploys. A merge or a
@@ -84,7 +85,7 @@ the repository, and the merge takes the branch from wherever it is.
 
 ## Use it from your machine
 
-Project settings > Repositories > **Clone** gives a `git clone` command with a
+Project settings > General > Repositories > **Clone** gives a `git clone` command with a
 token that reads and pushes for one hour. You can push to the default branch.
 
 ## Limits
@@ -98,5 +99,5 @@ token that reads and pushes for one hour. You can push to the default branch.
 - No repository browser in the app yet.
 
 Code: `packages/server/src/lib/CodeRepo.ts`, the `codeHost` handler in
-`packages/server/src/Api.ts`, `readChange` and `landChange` in
+`packages/server/src/Api.ts`, `readDiff` and `mergeStored` in
 `packages/server/src/Thread.ts`.

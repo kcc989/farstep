@@ -44,7 +44,7 @@ Linear has no API to change them for you.
   `api.linear.app` is reachable from every network policy while Linear is connected.
 - Agent controls: **Read Linear** (`linear`) off hides the server and sends API
   requests without a token. **Change Linear** (`linear_write`) not allowed refuses
-  MCP tools that are not `get_`/`list_`/`search_` (as a tool error) and GraphQL
+  MCP tools that are not `get_`/`list_`/`search_`/`fetch_`/`read_`/`find_` (as a tool error) and GraphQL
   mutations (403), except `agentActivityCreate`/`agentSessionUpdate`, which only
   report on the agent's own session. Without a rule, both are allowed;
   an "ask" rule refuses writes, as for GitHub.

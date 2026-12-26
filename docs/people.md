@@ -3,15 +3,16 @@
 A deployment can have several people. Each person has a space of their own:
 projects, chats, memory, model sign-ins (Credentials), environments,
 preferences, skills and notifications. Nobody sees another person's space,
-admins included. What the deployment shares stays with the admins: who can
-sign in, GitHub, and Linear.
+admins included. A shared project is in the organization's space, for the people
+in it. What the deployment shares stays with the admins: who can sign in, the Git
+hosts, Linear, Cloudflare, updates and the organization's keys.
 
 ## Roles
 
-| Role   | Can                                                                                                               |
-| ------ | ----------------------------------------------------------------------------------------------------------------- |
-| Admin  | Everything a member can, plus: invite and remove people, change roles, set up sign-in methods, GitHub and Linear. |
-| Member | Use their own space.                                                                                              |
+| Role   | Can                                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin  | Everything a member can, plus: invite and remove people, change roles, set up sign-in methods, Git hosts, Linear and Cloudflare, update Farstep, and manage the organization's keys and limit. |
+| Member | Use their own space, and share projects.                                                                                                                                                       |
 
 The person who claims a deployment is its first admin. Their space is the
 data the deployment already had, so a one-person deployment that upgrades
@@ -27,24 +28,24 @@ token, like the old owner token. The Mac app, the desktop and mobile shells
 and the CLI use device tokens too. Settings > Account lists every
 device and can remove one, which signs it out at once.
 
-| Method       | Needs                                                                                                                                        |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Passkey      | Nothing. Added on Settings > Account by a device that is signed in. The passkey belongs to the web app's address (its hostname).             |
-| Magic link   | `FARSTEP_EMAIL_FROM` (see below). Only sent to addresses of people here.                                                                     |
-| GitHub       | An OAuth app; the admin pastes its client ID and secret on People > Sign-in methods. Signs in the person whose email matches the GitHub one. |
-| Google       | An OAuth client (Web application), the same way.                                                                                             |
-| Device token | Made on Settings > Account > Signed in on, for an app or the CLI, or pasted on the sign-in page.                                             |
+| Method       | Needs                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Passkey      | Nothing. Added on Settings > Account by a device that is signed in. The passkey belongs to the web app's address (its hostname).                                    |
+| Magic link   | `FARSTEP_EMAIL_FROM` (see below). Only sent to addresses of people here.                                                                                            |
+| GitHub       | An OAuth app; the admin pastes its client ID and secret on Settings > Team > Sign-in methods and addresses. Signs in the person whose email matches the GitHub one. |
+| Google       | An OAuth client (Web application), the same way.                                                                                                                    |
+| Device token | Made on Settings > Account > Signed in on, for an app or the CLI, or pasted on the sign-in page.                                                                    |
 
 Nobody can sign up: better-auth's sign-up is off for every method. A person
 exists only once an admin invites them.
 
 ## Inviting someone
 
-People > Invite someone: their email, a name and a role. The admin gets a
+Settings > Team > Invite someone: their email, a name and a role. The admin gets a
 link (`<web>/#invite=<code>`), single use, valid for 7 days; with email on,
 the person also gets it by email. Opening the link signs that browser in as
 the person and opens Settings > Account, which asks them to add a passkey.
-People > Sign-in link makes a new link for someone who lost their devices.
+Manage > New sign-in link, beside a person there, makes a new link for someone who lost their devices.
 
 ## Email (magic links and invite emails)
 
@@ -60,7 +61,7 @@ Through the web Worker, the browser's address reaches the Api in the
 `x-farstep-origin` header. Sign-in builds passkey, OAuth and magic-link URLs
 from it, so the Users object only trusts addresses it knows: the one the
 claim came from, each one an admin opens the app on, and the domain set at
-deploy time (`FARSTEP_DOMAIN`). People > Addresses lists the first two. A
+deploy time (`FARSTEP_DOMAIN`). "Web addresses" in Settings > Team lists the first two. A
 request naming another address cannot start a sign-in.
 
 A browser keeps its device token per address, and a passkey belongs to one
@@ -83,9 +84,11 @@ who pass Access.
 ## What is shared, and what is not
 
 - Shared (first space, admin-managed): the GitHub App and its installations,
-  the Linear app and workspace, share links, provider model lists, the System
+  other Git hosts, the Linear app and workspace, the Cloudflare connection, share links, provider model lists, the System
   One log. Every member's agents can use the repositories the GitHub App is
   installed on, so install it only on repositories everyone may use.
+- The organization's space: shared projects, and the API keys that they run on. A shared project
+  is open to everyone, or to the people that it names.
 - Per person: everything else, also the project where Linear requests start
   their threads. A request goes to the person with the Linear user's email address,
   else to the first space.

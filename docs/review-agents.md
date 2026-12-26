@@ -8,8 +8,8 @@ One of them, the **Verifier**, does not read the change but runs it: see
 [Proof that a change works](#proof-that-a-change-works). It is on at first.
 
 A project also starts with three that read, all off: **Code review**, **Slop** and **Security**.
-The owner turns them on, edits them and adds more in the project chat (`settings_update`), up to 8 in
-all. There is no page for them. Project settings > General lists the ones that differ from a new
+The owner turns them on, edits them and adds more in the project chat (`settings_update`), up to 8
+besides the Verifier. There is no page for them. Project settings > General lists the ones that differ from a new
 project, with a button to turn each one off or on (`InForce.ts`, `ui/in_force.rs`). Each has
 instructions, optional path patterns, a model, and a switch that says whether open high findings go
 back for a fix.
@@ -197,7 +197,7 @@ and whose vendor is not the one of the model that the author's thread runs on no
 - With no such model, or when the id does not name a vendor, the agent runs on the model of the
   project's threads. One sign-in is enough for all reviews.
 - It is read again for each round, because the author's model or the sign-ins can change.
-- It can use a paid key while the author runs on a plan. The setting says so.
+- It can use a paid key while the author runs on a plan.
 
 **What it finds.** `scripts/review-eval.ts` gives a reviewer ten merged changes of this repository
 whose fault a later change corrected. On 2026-12-25 it ran the code reviewer twice on Claude
@@ -355,7 +355,7 @@ repository's 24 acceptance checks for a change to one field. A run before those 
 15 faults in the small apps. A model with a higher price for each token costs more in the same
 proportion.
 
-It runs on the model of the project's threads. Pick another one in its settings.
+It runs on the model of the project's threads. Ask for another one in the project chat.
 
 ## How much it checks
 

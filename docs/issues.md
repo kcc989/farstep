@@ -21,15 +21,13 @@ not copied here. Agents can read and write both kinds with their tools
 A change belongs to its thread, so it shows in the **Threads** tab, on the line
 under the thread's title: the number of the pull request, or of the change
 request on a repository stored in Farstep, and its size. The line also says when the change is
-ready to merge. For a change request, checks that run or failed show in place of
-that; a failed check does not stop a merge. Threads that are ready to merge are
+ready to merge. Checks that run or failed show in place of that. **Merge** there waits for the checks, and
+a failed one goes back to the thread ([merging.md](merging.md)). Threads that are ready to merge are
 listed first, after those that need you.
 
 ## Limits
 
 - No labels, comments or people on issues.
-- The Threads tab does not show the checks of a pull request on GitHub. The
-  thread itself shows them.
 
 Code: `packages/contract/src/Issue.ts`, the issue methods in
 `packages/server/src/Project.ts`, `packages/web/src/components/Issues.ts`,
