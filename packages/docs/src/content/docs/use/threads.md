@@ -31,6 +31,12 @@ Right-click a thread in the list for its menu. You can open it in a new window, 
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
+A subagent that Claude Code starts has one row among the steps. Open it to see what it was asked, its own steps and its answer.
+
+An agent can leave a command or a subagent running in the background. A button over the message box then says how many run, also when the agent itself has stopped. Press it to see what each one does and for how long. What a subagent does while the agent rests shows when the agent goes on.
+
+A thread that only waits for such a command, for checks or for another thread shows as working. It goes on by itself, so you need not write to it.
+
 ## Let the project chat keep you up to date
 
 You do not need to ask how the work stands. When a thread finishes, gets stuck or needs you, the project chat writes to you. For a finished change it waits until the checks and reviews ended, and then says what is ready.
@@ -79,4 +85,10 @@ The project chat can also stop, resolve, reopen and rename threads. Tell it, for
 
 ## Get notified
 
-Open **Settings > General** and turn on notifications. You hear about threads that wait on you or are ready for review.
+Open **Settings > General** and turn on notifications on each device. You hear about threads that wait on you or are ready for review, also while Farstep is closed.
+
+- **Browser**: they come through your browser's push service, which cannot read them. On a laptop or desktop, the browser itself must run.
+- **iPhone and iPad**: first press **Share**, then **Add to Home Screen**. Open Farstep from there, sign in, and turn notifications on.
+- **Mac app**: they come from every deployment that you are signed in to, also while the window is closed. After you quit the app, none come.
+
+A device that you sign out gets no more notifications.

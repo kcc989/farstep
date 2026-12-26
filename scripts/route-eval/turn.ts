@@ -13,14 +13,19 @@ export interface Step {
 /** What a model wrote in one turn, and its calls with their answers. */
 export interface Reply {
   readonly text: string;
+  /** What it wrote before or beside its first call. */
+  readonly first: string;
   readonly calls: ReadonlyArray<Call>;
 }
 
 /**
- * How a harness ends a turn after a call. Pi (`every`) does it when each call of the step asks
- * for it. For Claude Code (`any`) one is enough: its hook runs after each call (bin/end-turn).
+ * How a harness ends a turn after a call that asks for it. Pi (`every`) does it when no call of
+ * the step failed. Claude Code (`any`) always does: its hook runs after each call (bin/end-turn).
  */
 export type Ending = "every" | "any";
+
+const ends = ({ args, isError, name }: Call) =>
+  !isError && endsTurn({ server: PROJECT_SERVER, tool: name, last: args["last"] === true });
 
 /**
  * One turn over the eval's tools. `take` answers a step and says whether Farstep ends the turn
@@ -31,12 +36,17 @@ export type Ending = "every" | "any";
 export const turnOf = (caller: Caller, ending: Ending) => {
   const texts: Array<string> = [];
   const calls: Array<Call> = [];
+  /** The step of the first call. A reaction is no work. */
+  let called = Infinity;
 
   return {
     take: (step: Step) => {
       const answered: Array<Call> = [];
 
       texts.push(step.text);
+
+      if (step.calls.some(({ name }) => name !== "react"))
+        called = Math.min(called, texts.length - 1);
 
       for (const { args, name } of step.calls) {
         const call = { name, args, ...answer(caller, name, args, calls) };
@@ -45,23 +55,15 @@ export const turnOf = (caller: Caller, ending: Ending) => {
         calls.push(call);
       }
 
-      const ends = ({ args, isError, name }: Call) =>
-        !isError &&
-        endsTurn({
-          server: PROJECT_SERVER,
-          tool: name,
-          last: args["last"] === true,
-          spoke: step.text.trim() !== "",
-          asks: args["question"] === true,
-        });
-
       const ended =
-        answered.length === 0 || (ending === "every" ? answered.every(ends) : answered.some(ends));
+        answered.length === 0 ||
+        (answered.some(ends) && (ending === "any" || !answered.some(({ isError }) => isError)));
 
       return { answered, ended };
     },
     reply: (): Reply => ({
       text: texts.filter((text) => text.trim() !== "").join("\n\n"),
+      first: texts.slice(0, called + 1).join("\n\n"),
       calls,
     }),
   };

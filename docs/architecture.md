@@ -41,7 +41,7 @@ file is silent, the Claude Code Projects design applies.
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.
-- Threads message each other directly with the `thread_message` tool, and read each other's
+- Threads message each other directly with the `message_thread` tool, and read each other's
   messages with `thread_read`. The Project DO checks both threads belong to it, notes the
   message in both transcripts, and queues it as the receiver's next turn. One thread can send
   6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
@@ -158,11 +158,9 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
-Context: every chat and thread keeps its history, tool results too, and compacts when it is
+Context: every chat and thread but the project chat keeps its history, tool results too, and compacts when it is
 long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claude Code by itself.
-The project chat compacts sooner, at 150,000 tokens in both. Antigravity cannot compact, so
-there the project chat starts each turn in a new context with the recent conversation
-(`lib/Recent.ts`). Another model on the same Claude subscription goes on with the same CLI
+The project chat never compacts, and a full thread starts a new session (both below). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
 conversation as text. When that text is too long, it has the first and the last request of a person,
 the last answer, the last result, the message that started the thread and then the newest messages
@@ -201,6 +199,55 @@ Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh 
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
 would still be too long; `chat-turn --stdin` takes a prompt of any length.
 
+### Context of the project chat
+
+Each turn of the project chat is a new model session (`startsFresh` in `Thread.ts`). It gets, in this
+order: the project's instructions, memory, the recent turns, the thread list, and the message or
+report. The first two are in the system prompt; the others stand ahead of the message (`contextOf` in
+`lib/Turns.ts`). Two kinds of turn go on in the last session: a message that starts with `/`, and work
+that Claude Code began by itself. `/compact` has nothing to do here and says so.
+
+The recent turns are whole turns with their tool steps. A tool result is cut at 4,000 characters, with
+the number of its event. Above 60,000 tokens the oldest turns are cut until at most 25,000 stay. The
+newest turn always stays. Both numbers are settings ([self-host.md](self-host.md)), and tokens are an
+estimate (`tokensOf`). Antigravity takes the whole prompt as one argument, at most 128 KiB, so there
+the numbers are 20,000 and 10,000.
+
+Before a cut, a small model saves the decisions and reasons of those turns to memory
+(`keepDecisions` in `Project.ts`, `keepPromptOf` in `lib/Learn.ts`), in parts of 20,000 tokens. When it
+fails, or would leave out a line, nothing is cut: the chat says so once, and the next turn tries
+again. This also runs with "Learn from threads" off. A cut runs after a turn when nothing waits, so
+that the next message does not wait for it.
+
+Each turn goes to Claude Code as a block of its own (`recentParts` in `lib/Recent.ts`), and `chat-turn`
+marks the last one for the provider's cache. So a new session pays in full only for what came since
+the one before it. The mark lasts one hour, and so do Claude Code's own marks, because the API refuses
+a longer mark after a shorter one. After a cut, or a change of memory or instructions, one turn pays
+for all of it again. Mode A and Antigravity get the same text without blocks.
+
+A chat from before this rule first counts all but its newest 150,000 tokens as cut: its session had
+compacted them already. A rewind to a point before the cut brings those turns back.
+
+`remember` saves one line at once, and `search_history` reads the events below. `bun
+scripts/decision-check.ts` asks a real model for a decision after 500 events, with both off and on.
+
+### A full thread
+
+A worker thread starts with its goal and the notes of project and general memory that fit it: at most three
+files, found by the words of the goal (`relatedTo` in `lib/Memory.ts`). It does not get the project chat's
+conversation. A shared project leaves general memory out.
+
+When its context is 75% full, or has 350,000 tokens, the agent gets a request in the middle of its turn to
+bring its step to a safe point and report (`lib/Handover.ts`). When the report says that work is left
+(`left` in `work_report`), the work is pushed and the thread goes on in a new session. That one gets the goal,
+the related notes, the last report and the checkpoint ([checkpoints.md](checkpoints.md)), and not the
+conversation. A thread that is full when its next message comes starts a new session in the same way. The
+thread shows a line about it.
+
+Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity takes no
+message in the middle of a turn and does not say how full it is, so it compacts by itself. Reviewers and
+chats without a project do not change.
+
 ### Code in the project chat
 
 A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container
@@ -222,6 +269,10 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 
 ## Durability
 
+- `events` in the SQLite of each `Thread` DO has every message, reply, tool result and report, whole
+  (`lib/History.ts`). It is append-only: triggers refuse a change or a removal. A rewind adds a row
+  that hides what it took back. The entries under `e:` are what the clients show; there a rewind
+  removes them and a long result is cut. A thread from before the table copies its entries into it.
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
   SQLite. The DO alarm resumes interrupted work after eviction.
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
@@ -231,8 +282,27 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
   (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread
   has it takes the work into its own turn. While something runs in the background, an unused workspace
-  stays up: 2 hours at most when it uses the processor, else 30 minutes. A stop ends the command, and
-  Claude Code tells the agent so with the next message.
+  stays up: 6 hours at most when the agent waits for it. After work that was reported as done nobody
+  waits, so then it is 2 hours when it uses the processor, else 30 minutes. The platform forgets a
+  container's idle time when its Durable Object restarts, so the thread sets it again each time it
+  starts (`Box.keepUp`). Claude Code has its own limit for one command in the background: 10 minutes,
+  or the `timeout` that the agent sets, up to 2 hours. A stop ends the command,
+  whatever caused it. The thread noted at the end of the turn that something still ran, so it then
+  starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
+  the agent reported its work as done: what still runs then is a server that nobody waits for.
+- The owner's message joins a turn that runs (`joinWaiting`), and Claude Code reads it between two
+  steps. A step can be a command of 20 minutes. So after 5 seconds `bin/chat-turn` asks the CLI to
+  move its commands to the background (the control request `background_tasks`, which is Ctrl+B in its
+  own screen), and again every 2 seconds until the message is read: the CLI knows a command only some
+  seconds after its start. The command goes on and its end comes to the agent as above. **Send now**
+  asks at once, and ends the turn only when the agent cannot take the message.
+- `bin/chat-turn` also says what runs in the background, with lines of its own in the log
+  (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
+  and both apps show it over the message box. What came of such work is a second result of the call
+  that started it. A stop of the workspace or of the turn clears the list.
+- A call that a subagent of Claude Code made has the `parent` that started the subagent, so the apps
+  show it in the row of that call. The words of a subagent never go into the answer. What it does
+  between two turns comes to the thread at the start of the next one.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
@@ -346,6 +416,22 @@ the `git diff` text the thread keeps with its change request. `@farstep/contract
 holds the shapes (`BranchDiff`, `ReviewComment`) and names no host; `lib/Diff.ts` maps both
 sources to them.
 Comments are not posted to the pull request on GitHub.
+
+## Comments on the running app
+
+"Comment" in the browser panel lets a person click an element of the page in the workspace browser.
+The app asks `GetBrowser` with a point (`at`), and `browserd.mjs` answers with the element there.
+This only reads the page, so it works while the agent drives. For the outline under the pointer
+nothing is kept. For a comment (`keep`) the browser server writes the element's HTML, look, component
+and picture to `/tmp/farstep-comments/<id>.md` and `.png` in the workspace.
+
+The comments go out through `SendReview` (`page`) as one message with a short name of each element
+and the path of its file. The HTML is not in the message: auto mode takes a person's message as
+permission, and the text of a page must not give any. The file of a component comes from what React,
+Vue, Svelte and Astro put in the page in development; a production build has only the selector.
+
+A browser server that started before an update does not know the path `/element`, and the app says so.
+Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
 
 ## MCP
 
@@ -516,8 +602,19 @@ All state is on the server. Web, desktop, mobile and CLI use one contract
 (`packages/contract`, Effect Schema + Effect RPC). View logic is Effect UI programs.
 One Tauri shell (desktop and mobile) loads the same web app. The Mac app is the exception:
 native Rust with Rune (`native/mac`), speaking the same RPC contract through types generated
-from it (`scripts/native-gen.ts`), and matched to the web app screen for screen. Notification events
-for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push delivery.
+from it (`scripts/native-gen.ts`), and matched to the web app screen for screen.
+
+Notifications for `WaitingOnYou` and `ReadyForReview` go to the `Owner` object of each person:
+
+- **Web Push** (`lib/WebPush.ts`, `lib/PushStore.ts`): the web app subscribes its browser and saves the
+  address at `/push`. `Owner.notify` encrypts the text for that browser and sends it, and the service
+  worker (`packages/web/public/sw.js`) shows it with no page open. Each person has one signing key, sealed
+  at rest. Only the push services of the browser makers are called. A subscription belongs to a signed-in
+  device: it goes when the device is signed out, when the person is removed, or when the push service
+  says that it ended.
+- **A page with no push** shows them itself from the stream `WatchNotifications`, while it is open.
+- **The Mac app** (`native/mac/src/notices.rs`) asks each of its deployments every 15 seconds. It has no
+  Apple push, so it must run.
 
 ## System One
 
@@ -567,7 +664,8 @@ Agents use memory on demand through the built-in `memory` MCP server, served by 
 `mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
 `memory_view`, `memory_search`, `memory_recall`, `memory_create`, `memory_str_replace`,
 `memory_append`, `memory_delete`, `memory_history`. The prompt carries only a memory guide
-and the two `MEMORY.md` indexes.
+and the two `MEMORY.md` indexes. The project chat saves with `remember`, so there the tools that add or
+change a line load on search.
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait

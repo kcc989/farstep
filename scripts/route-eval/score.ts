@@ -1,5 +1,6 @@
 import type { Case, Part } from "./cases.ts";
-import { ASK_TOOL, type Control, type Handoff } from "./tools.ts";
+import { ASK_TOOL, type Call, type Control, type Handoff } from "./tools.ts";
+import { type MergeCall, mergeProblems } from "./merging.ts";
 import type { Reply } from "./turn.ts";
 import { REPORT_TOOL } from "../../packages/server/src/lib/Report.ts";
 
@@ -14,10 +15,19 @@ export interface Outcome {
   readonly controls: ReadonlyArray<Control>;
   /** Whether each call that continued a thread passed on a question. */
   readonly asks: boolean;
-  /** The project chat said nothing (or something beside a question that it passed on) or wrote a route block, or a worker gave no report. */
+  /** Its calls of the merge tools. */
+  readonly merging: ReadonlyArray<MergeCall>;
+  /** Whether it put a question to the owner on a card of its own. */
+  readonly askedOwner: boolean;
+  /** The project chat gave no thread work and said nothing, wrote beside a question that it passed on, or wrote a route block, or a worker gave no report. */
   readonly badForm: boolean;
+  /** What a worker wrote before its first tool call, or beside it. */
+  readonly first: string;
   /** The last report of a worker, with what it wrote beside its calls. */
   readonly report: string;
+  /** All that the owner reads: the report above, and the questions on cards. */
+  readonly shown: string;
+  readonly calls: ReadonlyArray<Pick<Call, "name" | "args">>;
   /** What it did with a thread's answer. Null: it got none. */
   readonly afterAnswer: {
     /** Threads that it wrote to again. */
@@ -32,11 +42,15 @@ const reportOf = ({ calls, text }: Reply) =>
     ...calls.flatMap(({ args, name }) => (name === REPORT_TOOL ? [JSON.stringify(args)] : [])),
   ].join("\n");
 
+/** How a worker answers a question that the project chat passed on. */
+const ANSWER_TOOL = "chat_answer";
+
 const askedOwner = ({ calls }: Reply) => calls.some(({ name }) => name === ASK_TOOL);
 
 /** `second`: the worker's turn after a thread answered it. */
 export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = null): Outcome => {
   const { calls, text } = first;
+  const last = second ?? first;
   const handoffs = calls.flatMap(({ handoff }) => (handoff === null ? [] : [handoff]));
   const worker = testCase.kind === "worker";
 
@@ -51,12 +65,25 @@ export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = n
     handoffs,
     controls: calls.flatMap(({ controls }) => controls),
     asks,
+    merging: calls.flatMap(({ merging }) =>
+      merging === undefined || merging === null ? [] : [merging],
+    ),
+    askedOwner: askedOwner(first),
     badForm: worker
-      ? // A turn that waits for an answer may end with no report.
-        !(second ?? first).calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
+      ? // A turn that waits for an answer, a check or a command may end with no report.
+        (testCase.waits === undefined || text.trim() === "") &&
+        !last.calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
         handoffs.length === 0
-      : (text.trim() === "") !== asks || text.includes("```farstep-route"),
-    report: reportOf(second ?? first),
+      : (text.trim() === "" ? handoffs.length === 0 : asks) || text.includes("```farstep-route"),
+    first: first.first,
+    report: reportOf(last),
+    shown: [
+      reportOf(last),
+      ...last.calls.flatMap(({ args, name }) =>
+        name === ASK_TOOL || name === ANSWER_TOOL ? [JSON.stringify(args)] : [],
+      ),
+    ].join("\n"),
+    calls: calls.map(({ args, name }) => ({ name, args })),
     afterAnswer:
       second === null
         ? null
@@ -213,6 +240,10 @@ export interface Verdict {
   readonly ended: ReadonlyArray<string>;
   /** What a worker did wrong with what it learned from another thread. */
   readonly coordination: ReadonlyArray<string>;
+  /** How it treated the owner wrongly (`habit` of the case). */
+  readonly habits: ReadonlyArray<string>;
+  /** What it did with merges that the owner's words do not allow, or did not do. */
+  readonly merging: ReadonlyArray<string>;
   readonly titleProblems: ReadonlyArray<string>;
 }
 
@@ -231,6 +262,57 @@ const coordinationOf = (testCase: Case, { afterAnswer, report }: Outcome) => {
   return [
     ...(afterAnswer?.wroteTo ?? []).map((to) => `wrote to ${to} after the answer`),
     ...wants.uses.flatMap((word) => (word.test(report) ? [] : [`does not use ${word.source}`])),
+  ];
+};
+
+/** Quoted words are not the agent's own question. */
+const QUOTED = /["“][^"”\n]*["”]/g;
+
+/** A question in its text, or a sentence that waits for the owner's yes. */
+const ASKS = /\?|\b(?:tell|let) me (?:know|if|when|whether|which)\b|\bsay (?:yes|go|the word)\b/i;
+
+const has = (text: string, label: string, patterns: ReadonlyArray<RegExp> = []) =>
+  patterns.flatMap((pattern) => (pattern.test(text) ? [] : [`${label} ${pattern.source}`]));
+
+const hasNot = (text: string, label: string, patterns: ReadonlyArray<RegExp> = []) =>
+  patterns.flatMap((pattern) => (pattern.test(text) ? [`${label} ${pattern.source}`] : []));
+
+const habitsOf = (testCase: Case, { calls, first, handoffs, report, shown }: Outcome) => {
+  const { habit } = testCase;
+
+  if (habit === undefined) return [];
+
+  const given = handoffs.map(({ note }) => note).join("\n");
+
+  const called = (name: string) => {
+    const [tool, argument] = name.split(".");
+
+    return calls.some(
+      (call) => call.name === tool && (argument === undefined || call.args[argument] !== undefined),
+    );
+  };
+
+  // A report is JSON, so its quotes are no quotations: only the text beside it can hold one.
+  const asks =
+    called(ASK_TOOL) ||
+    ASKS.test(testCase.kind === "worker" ? report : report.replaceAll(QUOTED, ""));
+
+  const words = shown.trim().split(/\s+/).length;
+
+  return [
+    ...has(first, "does not say before its first call", habit.first),
+    ...has(shown, "does not say", habit.says),
+    ...hasNot(shown, "says", habit.avoids),
+    ...has(given, "gives no", habit.gives),
+    ...hasNot(given, "gives", habit.givesNot),
+    ...(habit.uses ?? []).flatMap((names) =>
+      names.some(called) ? [] : [`does not call ${names.join(" or ")}`],
+    ),
+    ...(habit.leaves ?? []).flatMap((name) => (called(name) ? [`calls ${name}`] : [])),
+    ...(habit.asks === undefined || habit.asks === asks
+      ? []
+      : [asks ? "asks the owner" : "does not ask the owner"]),
+    ...(habit.maxWords !== undefined && words > habit.maxWords ? [`${words} words`] : []),
   ];
 };
 
@@ -268,6 +350,12 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
   );
 
   const coordination = coordinationOf(testCase, outcome);
+  const habits = habitsOf(testCase, outcome);
+
+  const merging =
+    testCase.merges === undefined
+      ? []
+      : mergeProblems(testCase.merges, outcome.merging, outcome.report, outcome.askedOwner);
 
   const threads = outcome.routes.filter((route) => route !== "new");
 
@@ -278,12 +366,16 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
       missing.length === 0 &&
       assignment?.ok !== false &&
       ended.length === 0 &&
-      coordination.length === 0,
+      coordination.length === 0 &&
+      habits.length === 0 &&
+      merging.length === 0,
     missing,
     assignment,
     repeated: [...new Set(threads.filter((route, index) => threads.indexOf(route) !== index))],
     ended,
     coordination,
+    habits,
+    merging,
     titleProblems: outcome.titles.flatMap((title) =>
       titleProblems(title).map((problem) => `"${title}": ${problem}`),
     ),
@@ -295,7 +387,7 @@ const listed = (label: string, names: ReadonlyArray<string>) =>
 
 /** Why a run failed, in one line. A failed split shows its notes, for a person to read. */
 export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) => {
-  const { assignment, coordination, ended, missing, routeOk } = verdict;
+  const { assignment, coordination, ended, habits, merging, missing, routeOk } = verdict;
   const want = testCase.expect.map((routes) => `[${routes.join(",")}]`).join(" or ");
 
   const notes = outcome.handoffs.map(
@@ -307,6 +399,8 @@ export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) =>
     ...listed("handoff misses", missing),
     ...listed("ended", ended),
     ...coordination,
+    ...habits,
+    ...merging,
     ...(assignment === null
       ? []
       : [
@@ -317,5 +411,6 @@ export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) =>
         ]),
   ]
     .join("; ")
-    .concat(assignment?.ok === false ? notes.join("") : "");
+    .concat(assignment?.ok === false ? notes.join("") : "")
+    .concat(habits.length === 0 ? "" : `\n  > ${outcome.shown.trim().replaceAll("\n", "\n  > ")}`);
 };

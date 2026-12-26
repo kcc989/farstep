@@ -290,6 +290,19 @@ export const ThreadReminder = Schema.Struct({ at: Schema.Number, due: Schema.Boo
 
 export type ThreadReminder = typeof ThreadReminder.Type;
 
+/** Something that the agent started and that goes on while the agent does other things, or nothing. */
+export const BackgroundTask = Schema.Struct({
+  id: Schema.String,
+  /** The tool call that started it, when that is known. */
+  callId: Schema.optionalKey(Schema.String),
+  kind: Schema.Literals(["command", "subagent", "other"]),
+  /** What it does, in the agent's words. */
+  title: Schema.String,
+  startedAt: Schema.Number,
+});
+
+export type BackgroundTask = typeof BackgroundTask.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -343,6 +356,8 @@ export const ThreadSummary = Schema.Struct({
   retry: Schema.optionalKey(Schema.Boolean),
   /** The task that the agent works on now, from its own task list. */
   doing: Schema.optionalKey(Schema.String),
+  /** What runs in the background now, oldest first; missing when nothing does. */
+  background: Schema.optionalKey(Schema.Array(BackgroundTask)),
 });
 
 /** Longest thread title the owner can set. */
@@ -666,6 +681,8 @@ export const Entry = Schema.TaggedUnion({
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     /** The output of a person's own command (`!`), which is not the agent's words. */
     shell: Schema.optionalKey(Schema.Boolean),
+    /** Written on the way to the next step, so it does not stand for the words of a report. */
+    note: Schema.optionalKey(Schema.Boolean),
     reactions,
   },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
@@ -675,7 +692,10 @@ export const Entry = Schema.TaggedUnion({
     callId: Schema.String,
     name: Schema.String,
     input: Schema.String,
+    /** A subagent made this call: the `callId` of the call that started the subagent. */
+    parent: Schema.optionalKey(Schema.String),
   },
+  /** Work in the background has two: what the call answered at once, and what came of the work. */
   ToolResult: {
     id: Schema.String,
     at: Schema.Number,
@@ -828,6 +848,23 @@ export const Notification = Schema.Struct({
 
 export type Notification = typeof Notification.Type;
 
+/**
+ * Notifications while Farstep is closed. GET answers the key that a browser or phone subscribes
+ * with, POST saves where this one gets them. A route and not a call of the `Api` group: only the web
+ * app uses it, and the group has as many calls as TypeScript can check.
+ */
+export const PUSH_PATH = "/push";
+
+export const PushKeyAnswer = Schema.Struct({ publicKey: Schema.String });
+
+/** What the browser's `PushSubscription` holds, and what this device wants to hear of. */
+export const PushSubscriptionBody = Schema.Struct({
+  endpoint: Schema.String,
+  p256dh: Schema.String,
+  auth: Schema.String,
+  kinds: Schema.Array(Notification.fields.kind),
+});
+
 /** A read-only link to one thread. Anyone with the link sees the thread up to `upTo`. */
 export const ThreadShare = Schema.Struct({
   token: Schema.String,
@@ -868,9 +905,11 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
         value.shell === true
           ? []
           : [SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text })],
-      ToolCall: (value) => [
-        SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
-      ],
+      // The call that started a subagent stands for the subagent's own calls.
+      ToolCall: (value) =>
+        value.parent === undefined
+          ? [SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name })]
+          : [],
       Artifact: (value) => [
         SharedEntry.cases.Artifact.make({ id: value.id, at: value.at, title: value.title }),
       ],

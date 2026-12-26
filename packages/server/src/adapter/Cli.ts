@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
 import * as Abbreviate from "../lib/Abbreviate.ts";
+import { withoutParts } from "../lib/Recent.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,6 +12,7 @@ import type { EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
 import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
 import * as AgyHook from "../lib/AgyHook.ts";
+import * as BackgroundWork from "../lib/BackgroundWork.ts";
 import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as ShellText from "../lib/ShellText.ts";
@@ -186,6 +188,11 @@ const Line = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
   code: Schema.optional(Schema.Number),
+  /** `farstep_background`: all that runs in the background, from `chat-turn`. */
+  tasks: Schema.optional(Schema.Array(Schema.Json)),
+  /** `farstep_background_end`: the call that started what ended, and what came of it. */
+  call: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
   /** `chat-turn` puts this on a result that is not the turn's last one. */
   farstep_more: Schema.optional(Schema.Boolean),
   num_turns: Schema.optional(Schema.Number),
@@ -212,6 +219,8 @@ const Line = Schema.Struct({
       post_tokens: Schema.optional(Schema.Number),
     }),
   ),
+  /** Claude Code: a tool's result in fields. */
+  tool_use_result: Schema.optional(Schema.Json),
   /** Set on a subagent's messages; their usage is not the main context. */
   parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude Code result: per model, with its context window. */
@@ -282,12 +291,12 @@ const decodeBlock = Schema.decodeUnknownOption(
  * A tool's result for the transcript. A long list of blocks gives its text: as JSON, the data of a
  * picture at its end would take the place of the last words.
  */
-const resultTextOf = (value: Schema.Json | undefined) => {
+const keptResultOf = (value: Schema.Json | undefined) => {
   const text = stringOf(value);
 
-  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return text;
+  if (text.length <= Abbreviate.TRANSCRIPT_LIMIT) return { output: text };
 
-  return Abbreviate.transcriptOf(
+  return Abbreviate.keptOf(
     Option.match(decodeBlocks(value), {
       onNone: () => text,
       onSome: (blocks) =>
@@ -304,6 +313,35 @@ const resultTextOf = (value: Schema.Json | undefined) => {
     }),
   );
 };
+
+const decodeHandBack = Schema.decodeUnknownOption(
+  Schema.Struct({
+    agentId: Schema.String,
+    status: Schema.String,
+    content: Schema.optional(Schema.Array(Schema.Json)),
+  }),
+);
+
+/**
+ * What a subagent gave back, or null for the result of another tool. The text that the model gets
+ * has notes for the model around it.
+ */
+const handBackOf = (result: Schema.Json | undefined) =>
+  Option.match(decodeHandBack(result), {
+    onNone: () => null,
+    onSome: ({ content, status }) => {
+      if (status === "async_launched") return { output: "It works in the background." };
+
+      return content === undefined
+        ? null
+        : Abbreviate.keptOf(
+            content
+              .flatMap((block) => Option.toArray(decodeBlock(block)))
+              .flatMap(({ text }) => (text === undefined ? [] : [text]))
+              .join("\n\n"),
+          );
+    },
+  });
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
@@ -402,7 +440,7 @@ const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArra
   return [
     AgentEvent.cases.ToolResult.make({
       callId,
-      output: resultTextOf(
+      ...keptResultOf(
         info?.error?.message ?? AgyHook.outputOf(step.tool_name, stringOf(info?.output)),
       ),
       isError: step.state === "ERROR",
@@ -449,6 +487,19 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
     onNone: () => eventsOfNamedLine(raw),
     onSome: (line: Line): ReadonlyArray<AgentEvent> => {
       const events: Array<AgentEvent> = [];
+      const parent = line.parent_tool_use_id ?? null;
+
+      if (line.type === "farstep_background")
+        return [AgentEvent.cases.Background.make({ tasks: BackgroundWork.tasksIn(line.tasks) })];
+
+      if (line.type === "farstep_background_end" && line.call !== undefined)
+        return [
+          AgentEvent.cases.ToolResult.make({
+            callId: line.call,
+            output: Abbreviate.transcriptOf(line.text ?? ""),
+            isError: line.is_error ?? false,
+          }),
+        ];
 
       if (line.session_id !== undefined && (line.type === "system" || line.type === "init")) {
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
@@ -459,14 +510,14 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         (line.type === "assistant" || line.type === "user") &&
         line.session_id !== undefined &&
         line.uuid !== undefined &&
-        (line.parent_tool_use_id ?? null) === null
+        parent === null
       )
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id, at: line.uuid }));
 
       // Text as the model writes it. A subagent's text is not part of the answer.
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
-        const main = (line.parent_tool_use_id ?? null) === null;
+        const main = parent === null;
 
         if (main && line.event?.type === "content_block_start")
           return writesArtifact(line.event.content_block?.name)
@@ -490,7 +541,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
             (callUsage.output_tokens ?? 0);
 
       // Synthetic messages (such as a command's answer) report zero; they say nothing of the context.
-      if (line.type === "assistant" && used > 0 && (line.parent_tool_use_id ?? null) === null)
+      if (line.type === "assistant" && used > 0 && parent === null)
         events.push(AgentEvent.cases.Context.make({ usedTokens: used, windowTokens: null }));
 
       if (line.subtype === "compact_boundary")
@@ -517,24 +568,34 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         if (block.type === "text" && block.text !== undefined) {
           // Claude Code writes notes to the model as user messages: the size of an image it
           // read, the text of a skill. Only an assistant message is the agent's own words.
-          if (line.type === "user") continue;
+          // What a subagent says goes to the agent, as the result of the call that started it.
+          if (line.type === "user" || parent !== null) continue;
 
           events.push(AgentEvent.cases.Text.make({ text: block.text }));
         } else if (block.type === "thinking" && block.thinking !== undefined) {
-          events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
+          if (parent !== null) continue;
+
+          // Claude Code asks for `display: "updates"`: a block with text is what the model writes
+          // to the person between two steps. Its reasoning comes as a block with no text.
+          events.push(
+            block.thinking.trim() === ""
+              ? AgentEvent.cases.Thinking.make({ text: "" })
+              : AgentEvent.cases.Text.make({ text: block.thinking, note: true }),
+          );
         } else if (block.type === "tool_use") {
           events.push(
             AgentEvent.cases.ToolCall.make({
               callId: block.id ?? "",
               name: block.name ?? "tool",
               input: JSON.stringify(block.input ?? {}),
+              ...(parent !== null && { parent }),
             }),
           );
         } else if (block.type === "tool_result") {
           events.push(
             AgentEvent.cases.ToolResult.make({
               callId: block.tool_use_id ?? "",
-              output: resultTextOf(block.content),
+              ...(handBackOf(line.tool_use_result) ?? keptResultOf(block.content)),
               isError: block.is_error ?? false,
             }),
           );
@@ -565,7 +626,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.ToolResult.make({
             callId: line.tool_id ?? "",
-            output: resultTextOf(line.output ?? line.error),
+            ...keptResultOf(line.output ?? line.error),
             isError: line.status === "error",
           }),
         );
@@ -741,7 +802,7 @@ interface CliSpec {
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
   readonly compacts: boolean;
   /** What makes the CLI compact a chat of this kind sooner than it would by itself. */
-  readonly compactsAt: (kind: SessionContext["kind"]) => Readonly<Record<string, string>>;
+  readonly compactsAt: (context: SessionContext) => Readonly<Record<string, string>>;
   /** Build the CLI command for one turn. */
   readonly command: (input: CommandInput) => ReadonlyArray<string>;
   /**
@@ -775,7 +836,8 @@ const END_TURN = JSON.stringify({
   hooks: {
     PostToolUse: [
       {
-        matcher: "mcp__project__(work_report|thread_start|thread_message)",
+        matcher:
+          "mcp__project__(work_report|stay_quiet|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",
@@ -831,8 +893,13 @@ const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
   // The same size as in Mode A. A variable and not a flag: an older CLI ignores it.
-  compactsAt: (kind) =>
-    kind === "orchestrator" ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) } : {},
+  compactsAt: ({ fresh, kind }) =>
+    fresh === true
+      ? // `chat-turn` marks the recent turns for the cache with this TTL too.
+        { DISABLE_AUTO_COMPACT: "1", CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
+      : kind === "orchestrator"
+        ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(ORCHESTRATOR_CAP) }
+        : {},
   joinsPieces: false,
   find: findTalk,
   command: ({ prompt, sessionId, at, ...rest }) => [
@@ -853,6 +920,8 @@ const claude: CliSpec = {
           IS_SANDBOX: "1",
           // Farstep's memory is the agent's memory; the CLI's own would be lost with the container.
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          // The newest models get no task list by default, and then the owner sees no progress.
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
         })
       : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
 };
@@ -1024,7 +1093,7 @@ const cliAdapter =
                 : "";
 
             const grant = yield* host.grant;
-            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context.kind) };
+            const env = { ...(yield* spec.prepare(host, grant)), ...spec.compactsAt(context) };
 
             const files = yield* fetchAttachments(host, input);
 
@@ -1043,7 +1112,7 @@ const cliAdapter =
             const texts = ShellText.make(`/var/farstep/text-${turnId.replaceAll(/[^\w.-]/g, "_")}`);
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
-              .command({ ...settings, prompt, sessionId, at })
+              .command({ ...settings, prompt: withoutParts(prompt), sessionId, at })
               .map(texts.word)
               .join(" ")}`;
 
@@ -1223,7 +1292,7 @@ const cliAdapter =
             const prompt = `${input.text}${attachmentNote(files)}`;
 
             const given = yield* host.sh(
-              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}`,
+              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}${input.patience === undefined ? "" : ` ${input.patience}`}`,
             );
 
             return given.exitCode === 0;

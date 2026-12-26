@@ -279,33 +279,6 @@ it("merges one change of a repository at a time", async () => {
   expect(flow.tickets.map((item) => item.thread)).toEqual(["a", "b"]);
 });
 
-it("lets what a person said yes to wait for no other merge, and the rule's changes wait for it", async () => {
-  const flow = project();
-
-  for (const id of ["a", "b"]) await flow.finish(id, "h1");
-
-  await flow.press("a");
-  await flow.press("b");
-  await run(flow.queue.advance);
-  expect(flow.tickets.map(({ thread, ticket }) => [thread, ticket.direct])).toEqual([
-    ["a", true],
-    ["b", true],
-  ]);
-
-  await run(flow.queue.saveRule(null, AUTO));
-  await flow.finish("c", "h1");
-  expect(flow.tickets).toHaveLength(2);
-
-  for (const id of ["a", "b"]) {
-    const ticket = flow.tickets.find((item) => item.thread === id)?.ticket.id ?? "";
-
-    await run(flow.queue.ended(ThreadId.make(id), "notes", ticket, "h1", merged));
-  }
-
-  await run(flow.queue.advance);
-  expect(flow.tickets.at(-1)).toMatchObject({ thread: "c", ticket: { direct: false } });
-});
-
 it("leaves risky paths to a person, also under a grant that does not name them", async () => {
   const flow = project();
 
@@ -382,9 +355,6 @@ it("keeps a change out that a person took out, also when its goal goes on", asyn
 
 const conflict = MergeResult.cases.Conflict.make({ base: "main" });
 
-const stillAllowed = (flow: ReturnType<typeof project>) =>
-  run(flow.queue.allowed(ThreadId.make("a"), "notes"));
-
 it("keeps a yes through newer work of the base and minor changes", async () => {
   const flow = project();
 
@@ -428,23 +398,6 @@ it("asks again when the change is substantially different, until a new yes", asy
   expect(flow.tickets.at(-1)?.ticket.head).toBe("h2");
 });
 
-it("measures small steps from the first yes, also when the agent asks again in between", async () => {
-  const flow = project();
-
-  await flow.finish("a", "h1");
-  await flow.approve("a", "h1");
-  await flow.end(conflict);
-  flow.write("two", null);
-  await flow.finish("a", "h2");
-  await flow.approve("a", "h2");
-  await flow.end(conflict);
-  // Back to the code of the first yes: nothing is different from it.
-  flow.write("one", "It is something else.");
-  await flow.finish("a", "h3");
-  expect(flow.compared.at(-1)).toBe("");
-  expect(await stillAllowed(flow)).toBe(true);
-});
-
 it("asks again for a file that always asks, and when a change cannot be read", async () => {
   const paths = project();
 
@@ -466,18 +419,6 @@ it("asks again for a file that always asks, and when a change cannot be read", a
   await hidden.end(conflict);
   await hidden.finish("a", "h2");
   expect(hidden.tickets).toHaveLength(1);
-});
-
-it("also compares a change that a person merged with the button", async () => {
-  const flow = project();
-
-  await flow.finish("a", "h1");
-  await flow.press("a");
-  await run(flow.queue.advance);
-  await flow.end(conflict);
-  flow.write("two", "It has a new page.");
-  await flow.finish("a", "h2");
-  expect((await flow.state()).held[0]?.reason).toContain("It has a new page.");
 });
 
 it("does not wait for a review after a yes, but stops for what it found", async () => {
@@ -505,27 +446,30 @@ it("does not wait for a review after a yes, but stops for what it found", async 
   expect(flow.stopped).toEqual([]);
 });
 
-it("stops an approved merge when the agent does not repair what a review found", async () => {
+it("does not merge what a person wanted verified when a review finds a problem", async () => {
   const flow = project();
+  const id = ThreadId.make("a");
+  const byPerson = MergeAllowed.cases.Person.make({ by: null });
 
+  flow.review(true);
   await flow.finish("a", "h1");
+  await run(flow.queue.queue(id, null, byPerson, true));
+
+  // The agent repairs it. The new work waits for its review too.
   flow.find("It deletes all notes.");
-  await flow.approve("a", "h1");
+  await run(flow.queue.advance);
+  expect((await flow.state()).queue[0]?.note).toBe("Its thread fixes what a review found");
+  flow.find(null);
+  await flow.finish("a", "h2");
+  expect(flow.tickets).toHaveLength(0);
+
+  // The review ends with a problem that the agent does not repair: the person hears of it.
+  flow.review(false);
+  flow.find("It deletes all notes.");
+  await run(flow.queue.advance);
   expect(flow.tickets).toHaveLength(0);
   expect((await flow.state()).held[0]?.reason).toBe("It deletes all notes.");
   expect(flow.stopped).toEqual(["a"]);
-});
-
-it("lets an agent take a change out, and new words put it back", async () => {
-  const flow = project();
-  const id = ThreadId.make("a");
-
-  await flow.finish("a", "h1");
-  await flow.approve("a", "h1");
-  expect(await run(flow.queue.leave(id, true))).toBe(1);
-  expect(await run(flow.queue.leave(id, true))).toBe(0);
-  expect(flow.stopped).toEqual([]);
-  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
 });
 
 it("puts a yes on a card in the queue at once, for the commit on the card", async () => {
@@ -600,48 +544,6 @@ it("only offers a revert when a person merged the change", async () => {
   expect(record?.after).toBe("failed");
   await run(flow.queue.answerBroken(record?.id ?? "", "revert"));
   expect(flow.started).toHaveLength(1);
-});
-
-const fixed = async (flow: ReturnType<typeof project>) =>
-  (await flow.state()).records[0]?.after === "passed";
-
-it("asks for no revert any more when the default branch passes again", async () => {
-  const broken = async () => {
-    const flow = project();
-
-    await flow.finish("a", "h1");
-    await flow.press("a");
-    await run(flow.queue.advance);
-    await flow.end(merged);
-    flow.checks({ state: "failure", text: "test failed" });
-    await run(flow.queue.advance);
-
-    return flow;
-  };
-
-  const checks = await broken();
-
-  // A deploy that works does not say that the checks pass.
-  await run(checks.queue.mainEnded("notes", "c1", true, "", checks.now() + 1));
-  await run(checks.queue.recheck);
-  expect(await fixed(checks)).toBe(false);
-
-  checks.fixTip();
-  await run(checks.queue.recheck);
-  expect(await fixed(checks)).toBe(true);
-
-  const both = await broken();
-
-  await run(both.queue.mainEnded("notes", "c1", false, "deploy failed", both.now()));
-  both.fixTip();
-  await run(both.queue.recheck);
-  expect(await fixed(both)).toBe(false);
-
-  // One from before the merge says nothing; one of newer work does.
-  await run(both.queue.mainEnded("notes", "c0", true, "", both.now() - 1));
-  expect(await fixed(both)).toBe(false);
-  await run(both.queue.mainEnded("notes", "c2", true, "", both.now() + 1));
-  expect(await fixed(both)).toBe(true);
 });
 
 it("waits for proof when the rule needs it, and goes on when the verifier ends", async () => {

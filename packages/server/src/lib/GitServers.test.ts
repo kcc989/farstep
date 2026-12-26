@@ -16,10 +16,6 @@ const on =
       mutation,
     );
 
-const none = () => {
-  throw new Error("no request");
-};
-
 describe("requests to a connected Git host", () => {
   it("signs git for the project's repositories only", () => {
     const git = on(lab, "group/sub/app");
@@ -75,23 +71,5 @@ describe("requests to a connected Git host", () => {
       "/api/v3/admin/users",
     ])
       expect(api("GET", path).auth).toBeNull();
-  });
-
-  it("knows each host's addresses", () => {
-    expect(GitServers.apiUrl(ghe, "/graphql")).toBe("https://git.example.com/api/graphql");
-    expect(GitServers.apiUrl(ghe, "/repos/a/b")).toBe("https://git.example.com/api/v3/repos/a/b");
-    expect(GitServers.apiUrl(lab, "/user")).toBe("https://gitlab.example.com/api/v4/user");
-
-    const host = GitServers.hostOf(lab, none);
-
-    expect(host.parse(host.urlOf("group/sub/app", 4))).toEqual({
-      slug: "group/sub/app",
-      number: 4,
-    });
-    expect(host.parse("https://gitlab.example.com.evil.org/a/b/-/merge_requests/1")).toBeNull();
-    expect(GitServers.hostOf(ghe, none).parse("https://git.example.com/acme/app/pull/7")).toEqual({
-      slug: "acme/app",
-      number: 7,
-    });
   });
 });

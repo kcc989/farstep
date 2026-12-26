@@ -28,6 +28,15 @@ change gets ready), a thread that somebody stopped, a thread that works again, a
 open goal, which has a planner of its own (`goals.md`). One end of theirs is news all the same: a
 finished change that waits for the owner's merge, because only the owner moves it on.
 
+## Silence
+
+The owner can say that they want to hear only what needs them. The agent then ends such a turn with
+the tool `stay_quiet`, and the chat shows nothing of the turn. A tool and not an empty answer: Claude Code asks a
+model that wrote nothing for an answer once more, and the owner got a "✓". The tool ends the turn
+(`lib/EndTurn.ts`). A project with Stop hooks or plugins of its own keeps the usual end, so there the
+model can still add a word. In a turn with a message from a person the tool does not count: with no
+words, the chat shows that the model did not reply.
+
 ## Limits
 
 News can start work, and that work ends in news. So there are at most 12 such turns in an hour (the
@@ -38,7 +47,7 @@ In a shared project the turn runs for the person whose work the thread does.
 
 ## A worker that waits for a thread
 
-A worker that needs the result of a thread it starts says so with `wait` in `thread_start`. Its turn
+A worker that needs the result of a thread it starts says so with `wait` in `start_thread`. Its turn
 then ends with no report, and its state stays Working. When the other thread ends,
 `Project.handBack` gives the worker a turn with the result (`lib/HandBack.ts`), which its chat shows
 as a message from that thread.
@@ -49,3 +58,9 @@ as a message from that thread.
 - Stop ends all waits of the stopped worker, so a stopped thread does not start again. The result is
   then news for the project chat.
 - Without `wait`, a worker hears nothing: most threads that a worker starts are work it hands off.
+
+The same holds for a worker that ends its turn with no report while `ci_wait` watches checks, or while
+a command that it left in the background still runs (`waitsByItself` in `Thread.ts`). Before, it showed
+as waiting for the owner, who then wrote "go on" for nothing. An open question or approval comes
+first: then it does wait for the owner. When nothing is left that can start its next turn, `endWait`
+ends the state, so that no thread looks busy for ever. Stop ends these waits too.

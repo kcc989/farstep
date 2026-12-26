@@ -1,7 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import type { Provider } from "@farstep/contract/Credential";
-import type { Attachment } from "@farstep/contract/Thread";
+import { type Attachment, BackgroundTask } from "@farstep/contract/Thread";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -17,10 +17,25 @@ export const AgentEvent = Schema.TaggedUnion({
   TextDelta: { text: Schema.String },
   /** The agent writes a page now, in a tool call that is not whole yet. Null: no longer. */
   Making: { title: Schema.NullOr(Schema.String) },
-  Text: { text: Schema.String },
+  /** `note`: words for the person on the way to the next step, not an answer. */
+  Text: { text: Schema.String, note: Schema.optionalKey(Schema.Boolean) },
   Thinking: { text: Schema.String },
-  ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
-  ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
+  ToolCall: {
+    callId: Schema.String,
+    name: Schema.String,
+    input: Schema.String,
+    /** The call that started the subagent which made this one. */
+    parent: Schema.optionalKey(Schema.String),
+  },
+  /** `whole`: all of the output, when `output` has only a part of it. */
+  ToolResult: {
+    callId: Schema.String,
+    output: Schema.String,
+    isError: Schema.Boolean,
+    whole: Schema.optionalKey(Schema.String),
+  },
+  /** All that runs in the background now. */
+  Background: { tasks: Schema.Array(BackgroundTask) },
   /** The provider's own session ID, and its last message when that is known (`SessionPoints`). */
   Session: { sessionId: Schema.String, at: Schema.optionalKey(Schema.String) },
   /** Tokens and cost of one model call or one CLI turn. */
@@ -80,6 +95,11 @@ export interface TurnInput {
    * start. `text` is for an agent whose workspace stopped meanwhile.
    */
   readonly follow?: boolean;
+  /**
+   * For `join`: how long the message may wait for a command that runs. After that, an adapter that
+   * can do it lets the command go on in the background, so that the agent reads the message.
+   */
+  readonly patience?: number;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */
@@ -113,6 +133,8 @@ export interface SessionContext {
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
+  /** The project chat: each turn is a new session, so nothing compacts. */
+  readonly fresh?: boolean;
   /** Provider session ID saved from an earlier run. */
   readonly sessionId: string | null;
   /** Rises on each rewind or fork; a new generation has a provider session of its own. */

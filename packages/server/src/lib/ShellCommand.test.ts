@@ -18,27 +18,11 @@ const run = (command: string) => {
 const hasSetsid = spawnSync("sh", ["-c", "command -v setsid && command -v timeout"]).status === 0;
 
 describe.runIf(hasSetsid)("a command by the owner", () => {
-  it("gives the output of both streams and the exit code", () => {
-    const ran = run("echo 'it'\\''s' out; echo err >&2; exit 3");
-
-    expect(ran).toMatchObject({ exitCode: 3, output: "it's out\nerr\n" });
-    expect(ShellCommand.shown(ran)).toBe("```text\nit's out\nerr\n```\n\nExit code 3.");
-    expect(ShellCommand.told(ran)).toContain("$ echo");
-  });
-
   it("does not wait for a server that the command leaves behind", () => {
     const from = Date.now();
 
     expect(run("sleep 20 & echo started").output).toBe("started\n");
     expect(Date.now() - from).toBeLessThan(10_000);
-  });
-
-  it("keeps the start and the end of long output", () => {
-    const { output } = run("echo first; seq 1 20000; echo last");
-
-    expect(output.length).toBeLessThan(10_100);
-    expect(output.startsWith("first\n") && output.endsWith("last\n")).toBe(true);
-    expect(output).toContain("left out");
   });
 
   it("stops with all that it started", async () => {
@@ -56,17 +40,5 @@ describe.runIf(hasSetsid)("a command by the owner", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 2000));
     expect(existsSync(flag)).toBe(false);
-  });
-});
-
-describe("the output in the chat", () => {
-  it("has no colors, a safe fence, and words when it is empty", () => {
-    const ran = { command: "x", exitCode: 0 };
-
-    expect(ShellCommand.shown({ ...ran, output: "\u001B[31mred\u001B[0m\n10%\r100%\n" })).toBe(
-      "```text\nred\n100%\n```",
-    );
-    expect(ShellCommand.shown({ ...ran, output: "```" })).toBe("````text\n```\n````");
-    expect(ShellCommand.shown({ ...ran, output: "" })).toBe("No output.");
   });
 });

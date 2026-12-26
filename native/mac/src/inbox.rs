@@ -208,7 +208,7 @@ pub fn decide(s: &mut State, item: &InboxItem, decision: EntryApprovalDoneDecisi
 
 pub fn merge(s: &mut State, item: &InboxItem) {
     let Some(thread_id) = item.thread_id.clone() else { return };
-    let payload = QueueMergePayload { thread_id, on: true };
+    let payload = QueueMergePayload { thread_id, on: true, after_reviews: None };
     answer(s, item, move |client| client.call::<QueueMerge>(&payload).map(|_| ()));
 }
 

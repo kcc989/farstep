@@ -43,9 +43,12 @@ const run: RunModel<never> = (model, input) =>
     return Schema.decodeUnknownSync(Reply)(await response.json()).result;
   });
 
-/** The cases of the routing eval, where a question to one thread says so. */
+/**
+ * The cases of the routing eval, where a question to one thread says so. Not the habits: they are
+ * about what the agent says, and most need the chat before the message.
+ */
 const fromRouteEval: ReadonlyArray<RouteCase> = CASES.flatMap((item) =>
-  item.kind !== "orchestrator" || item.from !== undefined
+  item.kind !== "orchestrator" || item.from !== undefined || item.category === "habit"
     ? []
     : [
         {

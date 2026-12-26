@@ -1,3 +1,9 @@
+import { DOUBTS } from "./doubts.ts";
+import { HABITS } from "./habits.ts";
+import { MERGE_CASES } from "./merges.ts";
+import { STEERING } from "./steering.ts";
+import type { Merges } from "./merging.ts";
+
 /**
  * Labeled cases for the routing eval (scripts/route-eval.ts). Each case is one
  * turn of the project chat or of a worker thread, with the routing a careful
@@ -180,6 +186,26 @@ export interface Part {
   readonly to?: Route;
 }
 
+/** What a reply must do beside its routing. The scorer reads all that the owner sees of it. */
+export interface Habit {
+  /** Each must be in what it writes before or beside its first tool call. */
+  readonly first?: ReadonlyArray<RegExp>;
+  /** Each must be in what the owner reads. */
+  readonly says?: ReadonlyArray<RegExp>;
+  /** None may be in what the owner reads. */
+  readonly avoids?: ReadonlyArray<RegExp>;
+  /** Each must be in what a thread gets from the agent itself, without the owner's words. */
+  readonly gives?: ReadonlyArray<RegExp>;
+  readonly givesNot?: ReadonlyArray<RegExp>;
+  /** Tools that it must call: one of each list. */
+  readonly uses?: ReadonlyArray<ReadonlyArray<string>>;
+  /** Tools that it must not call. "tool.argument": it may call the tool, without that argument. */
+  readonly leaves?: ReadonlyArray<string>;
+  /** Whether it must ask the owner something, on a card or in its text. Omitted: both are fine. */
+  readonly asks?: boolean;
+  readonly maxWords?: number;
+}
+
 interface Common {
   readonly id: string;
   /** Earlier turns of the same thread, oldest first. */
@@ -188,7 +214,16 @@ interface Common {
   readonly expect: ReadonlyArray<ReadonlyArray<Route>>;
   /** Words (case ignored) each must appear in some handoff text: task or message. */
   readonly mustMention?: ReadonlyArray<string>;
+  /** The project's MEMORY.md, as the server puts it in the prompt. */
+  readonly memory?: string;
+  /** What a tool answers that the eval does not play (tools.ts), by its name. */
+  readonly answers?: Readonly<Record<string, string>>;
+  readonly habit?: Habit;
   readonly note?: string;
+  /** Threads of this case only, beside the fixed ones. */
+  readonly threads?: ReadonlyArray<ThreadFixture>;
+  /** What the owner's words allow about merges (merges.ts). Omitted: merge calls are not judged. */
+  readonly merges?: Merges;
 }
 
 /** `ask`: the message is a question that a thread answers, so its call must say so. */
@@ -202,7 +237,9 @@ export interface OrchestratorCase extends Common {
     | "split"
     | "from-thread"
     | "coordinate"
-    | "older";
+    | "older"
+    | "habit"
+    | "merge";
   readonly message: string;
   /**
    * The asks of a message that holds several. Each thread gets the whole message, so only the
@@ -223,7 +260,7 @@ export interface OrchestratorCase extends Common {
 
 export interface WorkerCase extends Common {
   readonly kind: "worker";
-  readonly category: "worker-message";
+  readonly category: "worker-message" | "worker-habit" | "worker-steer" | "merge";
   /** The thread this worker is. */
   readonly self: `thr_${string}`;
   /** The task, then what the worker did, as its own notes. */
@@ -231,6 +268,8 @@ export interface WorkerCase extends Common {
   readonly work: string;
   /** The work goes on. Without it, the worker is told that the work is done. */
   readonly goesOn?: boolean;
+  /** The work goes on by itself, and only this is left: checks, or a command in the background. */
+  readonly waits?: string;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>>;
   /** What its report must name: it found what it needed, and uses it. */
@@ -298,6 +337,10 @@ const OLDER_CASES: ReadonlyArray<Case> = [
 
 export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
+  ...HABITS,
+  ...DOUBTS,
+  ...MERGE_CASES,
+  ...STEERING,
 
   /* ---------- answer directly ---------- */
   o({

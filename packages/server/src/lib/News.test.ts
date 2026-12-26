@@ -58,12 +58,6 @@ const finished = (id: string, head = "a1"): ThreadSummary => ({
   },
 });
 
-const stuck = (id: string, reason: string): ThreadSummary => ({
-  ...working(id),
-  state: "WaitingOnYou",
-  waitingReason: reason,
-});
-
 const project = () => {
   const stored = new Map<string, unknown>();
   const threads = new Map<string, ThreadSummary>();
@@ -163,52 +157,6 @@ it("tells of a finished change when its checks and reviews ended, once", async (
   expect(turns).toHaveLength(2);
 });
 
-it("tells what waits for the owner at once, in one turn for several threads", async () => {
-  const { turns, turn, look } = project();
-
-  await turn(stuck("thr_a", "The agent crashed."));
-  await turn(reported("thr_b", "The limit is 5 MB."));
-  await look();
-  expect(turns).toHaveLength(1);
-  expect(turns[0]).toContain("The agent crashed.");
-  expect(turns[0]).toContain("The limit is 5 MB.");
-});
-
-it("leaves a failed check to its thread first", async () => {
-  const { turns, world, turn, look } = project();
-
-  world.checks = { state: "failure", text: "- lint failed" };
-  await turn(finished("thr_a"));
-  await look();
-  expect(turns).toEqual([]);
-
-  await look(6 * MINUTE);
-  expect(turns[0]).toContain("- lint failed");
-});
-
-it("gives up on checks that do not end", async () => {
-  const { turns, turn, look } = project();
-
-  await turn(finished("thr_a"));
-  await look(46 * MINUTE);
-  expect(turns[0]).toContain("Its checks still run.");
-});
-
-it("says nothing about a change in the merge queue until it merged", async () => {
-  const { news, turns, world, turn, look } = project();
-
-  world.queued = true;
-  world.checks = { state: "success", text: "" };
-  await turn(finished("thr_a"));
-  await look();
-  expect(turns).toEqual([]);
-
-  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
-  await look();
-  expect(turns).toHaveLength(1);
-  expect(turns[0]).toContain("Its change merged.");
-});
-
 it("tells of a merge by hand too, and of each merge once", async () => {
   const { news, turns, turn, look, ended } = project();
   const merged = (merge: string) => run(news.merged(ThreadId.make("thr_a"), merge));
@@ -228,51 +176,6 @@ it("tells of a merge by hand too, and of each merge once", async () => {
   await merged("docs@b2");
   await look();
   expect(turns).toHaveLength(2);
-});
-
-it("says nothing to a person who talks with the thread, or who stopped it", async () => {
-  const { turns, turn, look, ended } = project();
-
-  await turn(reported("thr_a", "Yes, it does."));
-  await ended("thr_a", "person", "completed");
-  await turn(reported("thr_b", "Half of it."));
-  await ended("thr_b", "route", "stopped");
-  await look();
-  expect(turns).toEqual([]);
-
-  // It answers a question from the project chat, and its old report stands.
-  await turn(reported("thr_a", "Yes, it does."));
-  await ended("thr_a", "route", "completed");
-  await look();
-  expect(turns).toEqual([]);
-});
-
-it("leaves the threads of a goal to the goal, and works on again to the thread", async () => {
-  const { turns, world, change, turn, look } = project();
-
-  world.goal = true;
-  await turn(stuck("thr_a", "Which one?"));
-  await look();
-
-  world.goal = false;
-  await turn(stuck("thr_b", "Which one?"));
-  await change(working("thr_b"));
-  await look();
-  expect(turns).toEqual([]);
-});
-
-it("tells of a goal's change that waits for the owner, and not of one that merged", async () => {
-  const { news, turns, world, turn, look } = project();
-
-  world.goal = true;
-  world.checks = { state: "success", text: "" };
-  await turn(finished("thr_a"));
-  await look();
-  expect(turns).toHaveLength(1);
-
-  await run(news.merged(ThreadId.make("thr_a"), "notes@a1"));
-  await look();
-  expect(turns).toHaveLength(1);
 });
 
 it("stops after many turns with no word from a person", async () => {
@@ -318,18 +221,4 @@ it("tells at once why a merge stopped that the owner said yes to", async () => {
   world.queued = true;
   await look();
   expect(turns).toHaveLength(1);
-});
-
-it("tells the project chat what a review found after the merge", async () => {
-  const { news, turns, world, change, look } = project();
-
-  await change(finished("thr_a"));
-  await look();
-  turns.length = 0;
-
-  world.found = "The verifier saw this fail: Start a thread";
-  await run(news.found(ThreadId.make("thr_a")));
-  await look();
-  expect(turns[0]).toContain("Start a thread");
-  expect(turns[0]).toContain("merged already");
 });

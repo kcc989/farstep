@@ -168,6 +168,7 @@ mod tests {
             at: Num(1.0),
             text: "Hello".into(),
             attachments: None,
+            note: None,
             reactions: None,
             shell: None,
         };

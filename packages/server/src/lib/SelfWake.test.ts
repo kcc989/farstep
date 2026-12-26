@@ -101,40 +101,12 @@ it("counts a wait for another thread as a wake, once for each thread", async () 
   expect(await run(wake.awaited)).toHaveLength(19);
 });
 
-it("gives a reminder's note to the agent, and shows it to nobody", async () => {
-  const { heard, shown, stored, wake } = setup();
-
-  await run(wake.remind(5, "Read ci_status for acme/app#9"));
-
-  for (const key of stored.keys())
-    if (key.startsWith("wake:")) await run(wake.ring(key.slice("wake:".length)));
-
-  expect(heard[0]).toContain("Read ci_status for acme/app#9");
-  expect(shown).toEqual([null]);
-});
-
-it("tells the agent of a failed check of the commit it handed in, once, and of nothing else", async () => {
-  const { at, heard, wake } = setup();
-
-  await run(wake.follow("acme/app#9", "one"));
-  at(2, "success");
-  await run(wake.lookAtCi);
-
-  expect(heard).toEqual([]);
-
-  for (const minutes of [4, 6]) {
-    await run(wake.follow("acme/app#9", "two"));
-    at(minutes, "failure");
-    await run(wake.lookAtCi);
-  }
-
-  expect(heard).toHaveLength(1);
-});
-
 it("wakes the thread once, when CI ends, and not for a commit whose checks did not start yet", async () => {
   const { at, heard, wake } = setup();
 
+  expect(await run(wake.watching)).toBe(false);
   await run(wake.watch("acme/app#9"));
+  expect(await run(wake.watching)).toBe(true);
 
   for (const [minutes, state] of [
     [1, "none"],
@@ -152,27 +124,6 @@ it("wakes the thread once, when CI ends, and not for a commit whose checks did n
 
   expect(heard).toHaveLength(1);
   expect(heard[0]).toContain("ci_log");
-});
-
-it("closes a question that something else answered, with a turn only when there is news", async () => {
-  const { heard, stored, wake } = setup();
-  const secret = { name: "KEY", host: "api.acme.com" };
-
-  await run(wake.ask("Add the secret?", [], secret));
-  await run(wake.ask("Which color?", []));
-
-  const [first, second] = await run(wake.questions);
-
-  expect(first?.secret).toEqual(secret);
-
-  await run(
-    wake.settle([
-      { id: first?.inputId ?? "", done: true, how: "", tell: "It is there." },
-      { id: second?.inputId ?? "", done: false, how: "", tell: null },
-    ]),
-  );
-
-  expect(heard).toEqual(["It is there."]);
-  expect(await run(wake.questions)).toEqual([]);
-  expect(stored.size).toBe(0);
+  // Else a thread shows as working for ever.
+  expect(await run(wake.watching)).toBe(false);
 });

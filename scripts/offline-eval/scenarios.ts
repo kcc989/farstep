@@ -736,7 +736,7 @@ const threeTasks = scenario<typeof WORK>({
       start: (title: string, note: string) =>
         Effect.sync(() => {
           handoffs.push({
-            tool: "thread_start",
+            tool: "start_thread",
             to: null,
             title,
             words: THREE.message,
@@ -749,7 +749,7 @@ const threeTasks = scenario<typeof WORK>({
         }),
     };
 
-    // SAFETY: `thread_start` uses these two; a call of another one would fail the run, not pass it.
+    // SAFETY: `start_thread` uses these two; a call of another one would fail the run, not pass it.
     const deps = used as Deps;
 
     for (const { title, note } of trace) {
@@ -757,7 +757,7 @@ const threeTasks = scenario<typeof WORK>({
         ProjectMcp.callTool(
           deps,
           { threadId: "thr_chat", kind: "orchestrator" },
-          { name: "thread_start", arguments: { title, note } },
+          { name: "start_thread", arguments: { title, note } },
         ),
       );
 
@@ -773,7 +773,10 @@ const threeTasks = scenario<typeof WORK>({
       controls: [],
     }));
 
-    const verdict = judge(THREE, outcomeOf(THREE, { text: "I start all three.", calls }));
+    const verdict = judge(
+      THREE,
+      outcomeOf(THREE, { text: "I start all three.", first: "", calls }),
+    );
 
     const plays = await Promise.all(
       trace.map(({ note, result }, index) =>

@@ -89,6 +89,7 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
+import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import {
@@ -130,6 +131,8 @@ import {
   MCP_APP_MESSAGE_LIMIT,
   mcpAppMessage,
   takesMessages,
+  PUSH_PATH,
+  PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -168,7 +171,14 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Build from "./lib/Build.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RECENT_KEEP,
+  RECENT_OVER,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
@@ -230,6 +240,7 @@ import {
   GITHUB_PLACEHOLDER,
   InterceptProps,
   STEP_HEADER,
+  KEPT,
   UpcallBody,
 } from "./lib/Props.ts";
 import type { MergeAsked } from "./lib/MergeQueue.ts";
@@ -717,6 +728,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
       FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
+      FARSTEP_RECENT_OVER: RECENT_OVER,
+      FARSTEP_RECENT_KEEP: RECENT_KEEP,
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -2484,15 +2497,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
                 lines,
+                (yield* reviewAgents).map((agent) => agent.name),
               );
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
             project.mergeProblem(ThreadId.make(id), repository, hasChecks),
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
+          mergeAfterReviews: (id, repository) =>
+            project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
-          queueMerge: (id, repository, allowed) =>
-            project.queueMerge(ThreadId.make(id), repository, allowed),
+          queueMerge: (id, repository, allowed, afterReviews) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
@@ -2692,6 +2708,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            remember: (asked) => project.remember(threadId, asked),
+            history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
             submitPlan: (plan) => stub.takePlan(plan),
             submitPlanResults: (results) => stub.takePlanResults(results),
@@ -3462,7 +3480,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
               "",
           );
 
+        if (UpcallBody.guards.Keep(body))
+          return HttpServerResponse.text(
+            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+          );
+
+        if (UpcallBody.guards.Related(body))
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+
         yield* UpcallBody.match(body, {
+          Keep: () => Effect.void,
+          Related: () => Effect.void,
           ReadPage: () => Effect.void,
           Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
@@ -5548,7 +5576,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.on) {
                 const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
-                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                const problem = yield* stub.queueMerge(
+                  summary.id,
+                  null,
+                  allowed,
+                  payload.afterReviews === true,
+                );
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
@@ -5905,7 +5939,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           GetBrowser: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserState(payload.at)),
+              asApiError,
+            ),
 
           StartBrowser: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
@@ -6002,6 +6039,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { stub, summary } = yield* threadOf(payload.threadId);
 
               yield* refuseReadOnly(summary);
+
+              const page = (payload.page ?? []).filter((comment) => comment.text.trim() !== "");
+
+              if (page.length > 0) {
+                if (page.some((comment) => comment.text.length > MAX_BROWSER_COMMENT))
+                  return yield* new Invalid({ message: "A comment is too long." });
+
+                if (page.some((comment) => !isElementId(comment.element.id)))
+                  return yield* new Invalid({ message: "A comment has no element." });
+
+                return yield* projects
+                  .getByName(summary.projectId)
+                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+              }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
 
@@ -7759,7 +7810,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           RevokeDevice: (payload) =>
             Effect.flatMap(currentCaller, (who) =>
               people().revokeDevice(who.userId, payload.deviceId),
-            ).pipe(Effect.asVoid),
+            ).pipe(Effect.andThen(owner().forgetPush(payload.deviceId)), Effect.asVoid),
 
           NewDeviceToken: (payload) =>
             Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
@@ -7833,9 +7884,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const left = yield* people().spaceOf(payload.memberId);
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
@@ -8189,6 +8243,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : (yield* HttpServerResponse.json({ code })).pipe(
                   HttpServerResponse.setHeader("cache-control", "no-store"),
                 ),
+          );
+        }
+
+        // Where this browser or phone gets notifications while Farstep is closed (WebPush.ts).
+        if (url.pathname === PUSH_PATH && request.method === "GET")
+          return withCors(yield* HttpServerResponse.json({ publicKey: yield* owner().pushKey() }));
+
+        if (url.pathname === PUSH_PATH && request.method === "POST") {
+          const { deviceId } = yield* currentCaller;
+
+          const body = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(PushSubscriptionBody))),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const saved =
+            body !== null && (yield* owner().savePush({ ...body, deviceId, at: Date.now() }));
+
+          return withCors(
+            saved
+              ? HttpServerResponse.empty({ status: 204 })
+              : HttpServerResponse.text("Farstep does not know this push service.\n", {
+                  status: 400,
+                }),
           );
         }
 

@@ -205,6 +205,8 @@ The tab Pull requests of a thread has a card for each change, and the earlier on
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).
+While a review runs, Merge waits for it: `parity/flows/merge-beside.json` presses that button, and
+`merge-now.json` the menu beside it.
 `parity/flows/running-review.json` presses the chip of a review that runs, and
 `parity/flows/review-result.json` the chip that says how they ended.
 `parity/flows/reviews.json` (on `--scene finding-open`) is its scripted check; `--scene finding-open`,
@@ -310,8 +312,9 @@ What still differs:
   chat's controls over the composer, with an editor of its own. Rule and effort menus use the system pop-up menu; Escape does not
   close the pop-over yet (press Tools or its close button).
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
-- Settings: the Mac app does not send notifications yet, so General has no switch for them.
-  A new passkey, the sign-in methods and the web addresses open or stay in the web app.
+- Notifications (`src/notices.rs`) are macOS's own, through `rune-notify`. They need the app bundle, so a
+  build from `cargo run` sends none. The app stays in the Dock when its window closes.
+- Settings: a new passkey, the sign-in methods and the web addresses open or stay in the web app.
 - Project settings: the model picks from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
   secret, Replace and Remove open no form yet. Plugins: a

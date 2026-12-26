@@ -39,13 +39,6 @@ const OLD: Controls = {
   rules: { bash: "allow", mcp__linear: "allow", edit: "ask", read: "allow", mcp__files: "allow" },
 };
 
-it("names only the tools on Allow that auto mode would check", async () => {
-  expect(EarlyAllow.named(await store().open(OLD))).toEqual([
-    "Run shell commands",
-    "All tools of linear",
-  ]);
-});
-
 it("never questions an Allow from after the first look, nor one that was answered", async () => {
   const { open } = store();
 

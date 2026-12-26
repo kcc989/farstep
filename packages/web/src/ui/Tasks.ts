@@ -76,7 +76,8 @@ export const tasksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Task> => {
   let count = 0;
 
   for (const [index, entry] of entries.entries()) {
-    if (!Entry.guards.ToolCall(entry)) continue;
+    // A subagent has a list of its own.
+    if (!Entry.guards.ToolCall(entry) || entry.parent !== undefined) continue;
 
     if (entry.name === "TaskCreate") {
       count += 1;

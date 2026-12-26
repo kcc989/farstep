@@ -141,6 +141,19 @@ export const IDLE_MS = 5 * 60 * 1000;
 const PLATFORM_IDLE_MS = 15 * 60 * 1000;
 
 /**
+ * Give a running container its idle time. A Durable Object that restarts (a deploy, or some quiet
+ * minutes) has none, and Cloudflare's docs say that the container then stops soon after the object
+ * goes quiet. So an object that starts must do this, also when it does nothing else with it.
+ */
+export const keepUp = (box: ContainerClient) =>
+  Effect.gen(function* () {
+    if (yield* box.running) yield* box.setInactivityTimeout(PLATFORM_IDLE_MS);
+  }).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.catchCause((cause) => Effect.logWarning("workspace idle timeout not set", cause)),
+  );
+
+/**
  * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
  * round. It is long enough for the save after the turn.
  */
@@ -235,10 +248,7 @@ export const startTimed = (
       );
     }
 
-    // Set on every call: a restarted Durable Object starts without a timeout.
-    yield* box
-      .setInactivityTimeout(PLATFORM_IDLE_MS)
-      .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
+    yield* keepUp(box);
 
     const t2 = Date.now();
 
@@ -293,12 +303,19 @@ export const MARK_SAVED = `{ mv -f ${SAVING_FILE} ${SAVED_FILE} 2>/dev/null || t
 /** Above this load, a command that the agent left running (a build, a test run) is at work. */
 const BUSY_LOAD = 0.1;
 
+/**
+ * Shell: "waits" while Claude Code runs something in the background (`chat-turn` keeps the count),
+ * "rests" when it runs nothing, "gone" when its open process ended, with all that it had started.
+ */
+export const agentUse = (dir = "/var/farstep/chat") =>
+  // A process that ended but was not reaped still answers; its state says so.
+  `if ! kill -0 "$(cat ${dir}/pid)" || grep -q '^State:.*Z' "/proc/$(cat ${dir}/pid)/status"; then echo gone; elif [ -s ${dir}/background ]; then echo waits; else echo rests; fi 2>/dev/null`;
+
 /** What an unused workspace still has to do, as one line for `readUse`. */
 const USE = [
   "cut -d' ' -f1 /proc/loadavg",
   `{ [ -f ${SAVED_FILE} ] && [ -z "$(find /workspace /var/farstep/turn-* -newer ${SAVED_FILE} -print -quit 2>/dev/null)" ]; } && echo saved || echo changed`,
-  // `chat-turn` keeps the count while Claude Code runs something in the background.
-  `{ [ -s /var/farstep/chat/background ] && kill -0 "$(cat /var/farstep/chat/pid)"; } 2>/dev/null && echo waits || echo rests`,
+  agentUse(),
 ].join("; ");
 
 /** Read the output of `USE`. What cannot be read counts as changed files, and as no work. */
@@ -310,6 +327,8 @@ export const readUse = (output: string) => {
     saved: files === "saved",
     /** The agent goes on when something that it left in the background ends. */
     waits: agent === "waits",
+    /** Nothing that the agent left in the background can still run. */
+    gone: agent === "gone",
   };
 };
 

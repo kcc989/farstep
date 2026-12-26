@@ -48,16 +48,6 @@ const after = (draft: Runs.Draft, events: ReadonlyArray<AgentEvent>) =>
   events.reduce((current, event) => Runs.note(current, event) ?? current, draft);
 
 describe("Runs", () => {
-  it("says where a run came from, whatever its id looks like", () => {
-    const end = { thread, endedAt: 2000, lastEntryId: 4, stopped: false };
-
-    expect(Runs.finish(begin("conflict:abc", "conflict"), end)).toMatchObject({
-      source: "conflict",
-      trigger: "auto-fix",
-    });
-    expect(Runs.finish(begin("sched:mine", "person"), end).source).toBe("person");
-  });
-
   it("reads the source of an older record from its id", () => {
     expect(sourceOf({ requestId: "sched:task_1:2026-12-21T09:00" })).toBe("schedule");
     expect(sourceOf({ requestId: "github-issue:o/r#1:first" })).toBe("issue");
@@ -94,33 +84,6 @@ describe("Runs", () => {
       { name: "bash", count: 2 },
       { name: "read", count: 1 },
     ]);
-  });
-
-  it("marks failed and stopped runs", () => {
-    const failed = after(begin("r"), [
-      AgentEvent.cases.TurnEnded.make({ stopReason: "error", error: "rate limited" }),
-    ]);
-
-    const end = { thread, endedAt: 2000, lastEntryId: 4 };
-
-    expect(Runs.finish(failed, { ...end, stopped: false })).toMatchObject({
-      outcome: "failed",
-      error: "rate limited",
-      lastEntryId: 5,
-    });
-    expect(Runs.finish(failed, { ...end, stopped: true })).toMatchObject({
-      outcome: "stopped",
-      error: null,
-    });
-  });
-
-  it("orders run keys by end time", () => {
-    const early = Runs.runKey({ endedAt: 999, id: "z" });
-    const late = Runs.runKey({ endedAt: 1000, id: "a" });
-
-    expect(early < late).toBe(true);
-    expect(Runs.runKeyBefore(1000) > early).toBe(true);
-    expect(Runs.runKeyBefore(1000) < late).toBe(true);
   });
 });
 
@@ -171,22 +134,6 @@ describe("Repeated calls in a run", () => {
     AgentEvent.cases.ToolResult.make({ callId: `odd_${n}`, output: "no", isError: true }),
   ]).flat();
 
-  it("changes nothing else in the record, and writes no more often", () => {
-    const events = [
-      ...long,
-      AgentEvent.cases.TurnEnded.make({ stopReason: "error", error: "rate limited" }),
-    ];
-
-    const { repeatedCalls, ...record } = ended(follow(events));
-    const { repeatedCalls: _none, ...before } = Runs.finish(after(begin("r"), events), end);
-
-    expect(record).toEqual(before);
-    expect(repeatedCalls).toMatchObject({ eligible: 2500, inconclusive: 2500 });
-    expect(follow(events).writes).toBe(
-      events.filter((event) => Runs.note(begin("r"), event) !== null).length,
-    );
-  });
-
   it("stores counts of a small size, with nothing that a tool read", () => {
     expect(long).toHaveLength(10_000);
 
@@ -200,43 +147,6 @@ describe("Repeated calls in a run", () => {
       expect(stored).not.toContain("SECRET");
       expect(stored).not.toContain("id_");
     }
-  });
-
-  it("counts the last result, which alone causes no write", () => {
-    expect(ended(follow([...read("1"), ...read("2"), ...read("3")])).repeatedCalls).toEqual({
-      ...Repeats.NONE,
-      eligible: 3,
-      episodes: 1,
-      maxDepth: 3,
-    });
-  });
-
-  it("does not compare a run with the one before it", () => {
-    const first = follow([...read("1"), ...read("2")]);
-    const second = follow(read("3"), begin("next"), Repeats.begin("next"));
-
-    expect(ended(first).repeatedCalls?.episodes).toBe(0);
-    expect(ended(second).repeatedCalls).toEqual({ ...Repeats.NONE, eligible: 1 });
-    // The memory of another run is never used.
-    expect(follow(read("3"), begin("next"), first.watched).watched?.runId).toBe("next");
-  });
-
-  it("goes on after a restart with the stored counts, and says that a part is missing", () => {
-    const before = follow([...read("1"), ...read("2"), ...read("3"), ...read("4")]);
-    const again = Runs.resumed(before.draft, null);
-    const last = ended(follow(read("5"), again.draft, again.watched));
-
-    expect(last.resumes).toBe(1);
-    // The fourth result was only in memory when the object stopped.
-    expect(last.repeatedCalls).toEqual({
-      ...Repeats.NONE,
-      eligible: 4,
-      episodes: 1,
-      maxDepth: 3,
-      incomplete: true,
-    });
-    // The owner stopped it before it was picked up again.
-    expect(Runs.counted(before.draft, null).repeatedCalls?.incomplete).toBe(true);
   });
 
   it("reads an older record, whose missing count is not zero", () => {

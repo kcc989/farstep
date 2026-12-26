@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Entry } from "@farstep/contract/Thread";
-import { askedBefore, complete, lacksLastWords, lastWordsIn, reportOf, wordsOf } from "./Report.ts";
+import { complete, lacksLastWords, reportOf } from "./Report.ts";
 
 it("asks for the summary as the last message only when the agent wrote none", () => {
   const base = { id: "1", at: 0 };
@@ -20,20 +20,10 @@ it("asks for the summary as the last message only when the agent wrote none", ()
   expect(lacksLastWords([result, text, report, result])).toBe(false);
   expect(lacksLastWords([result, report, result, text])).toBe(false);
   expect(lacksLastWords([text, result])).toBe(false);
-});
 
-it("lets a short reply stand beside the report on the work", () => {
-  const last = reportOf(
-    { outcome: "done", summary: "The export has all rows.", testsPassed: 4 },
-    "See https://github.com/acme/app/pull/9.",
-  );
+  const note = Entry.cases.Assistant.make({ ...base, text: "Now I report.", note: true });
 
-  const merge = complete({ outcome: "done", reply: "It merges in a few minutes." }, last);
-
-  expect(merge).toMatchObject({ summary: "The export has all rows.", testsPassed: 4 });
-  expect(merge === null ? null : wordsOf(merge)).toBe("It merges in a few minutes.");
-  // The same report again: the project chat shows no second card.
-  expect(reportOf(merge, "It merges in a few minutes.")).toEqual(last);
+  expect(lacksLastWords([result, note, report, result])).toBe(true);
 });
 
 it("takes the reply as the report when there is none that still holds", () => {
@@ -49,16 +39,6 @@ it("takes the reply as the report when there is none that still holds", () => {
   ).toBe("CSV it is.");
   expect(complete({ outcome: "done", reply: "Fixed." }, null)?.summary).toBe("Fixed.");
   expect(complete({ outcome: "done", summary: " " }, last)).toBeNull();
-});
-
-it("finds what the agent said since the newest message", () => {
-  const at = { id: "1", at: 0 };
-  const old = Entry.cases.Assistant.make({ ...at, text: "The export has all rows." });
-  const asked = Entry.cases.User.make({ ...at, text: "Merge it" });
-  const reply = Entry.cases.Assistant.make({ ...at, text: "It merges in a few minutes." });
-
-  expect(lastWordsIn([old, asked, reply])).toBe("It merges in a few minutes.");
-  expect(lastWordsIn([old, asked])).toBeNull();
 });
 
 describe("reportOf", () => {
@@ -93,20 +73,4 @@ describe("reportOf", () => {
       prUrl: "https://github.com/acme/app/pull/9",
     });
   });
-});
-
-const approval = (approvalId: string) =>
-  Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool: "bash", input: "{}" });
-
-it("knows which approvals the agent asked for before it reported", () => {
-  const report = Entry.cases.ToolCall.make({
-    id: "",
-    at: 0,
-    callId: "c",
-    name: "mcp__project__work_report",
-    input: "{}",
-  });
-
-  expect([...askedBefore([approval("a"), report, approval("b")])]).toEqual(["a"]);
-  expect(askedBefore([approval("a")]).size).toBe(0);
 });

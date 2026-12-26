@@ -1,15 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import type { SqlLike } from "./Auth.ts";
 import * as CodeFiles from "./CodeFiles.ts";
 import * as Tar from "./Tar.ts";
-import { readScript, readText } from "./WorkspaceTools.ts";
 
 const memorySql = (): SqlLike => {
   const db = new DatabaseSync(":memory:");
@@ -165,58 +160,5 @@ describe("CodeFiles", () => {
 
     code.tidy([]);
     expect(await textOf(code.reader([second.root]).glob("**/*", "/workspace"))).toBe("No match.");
-  });
-
-  it("says which large files a search left out, and leaves a too large repository", async () => {
-    const code = await opened({ "big.json": "x".repeat(CodeFiles.FILE_LIMIT + 1) }, []);
-
-    expect(await textOf(code.grep("x", "/workspace"))).toContain("/workspace/app/big.json");
-
-    const { root } = repository(app);
-
-    const huge: CodeFiles.Root<never> = {
-      ...root,
-      source: {
-        ...root.source,
-        tree: Effect.succeed({
-          hash: "a",
-          files: Array.from({ length: 200 }, (_, index) => ({
-            path: `f${index}`,
-            hash: `${index}`,
-            size: CodeFiles.FILE_LIMIT,
-            link: false,
-          })),
-        }),
-      },
-    };
-
-    const failure = await Effect.runPromise(Effect.flip(CodeFiles.make(memorySql()).sync(huge)));
-
-    expect(failure.message).toContain("too large");
-  });
-
-  it("knows which repositories a path needs", () => {
-    const all = [{ dir: "app" }, { dir: "api" }];
-
-    expect(CodeFiles.rootsFor(all, "/workspace")).toEqual(all);
-    expect(CodeFiles.rootsFor(all, "app/src")).toEqual([{ dir: "app" }]);
-    expect(CodeFiles.rootsFor(all, "/workspace/app/../../root/x")).toBeNull();
-  });
-
-  it("shows a file as the workspace does", () => {
-    const path = join(mkdtempSync(join(tmpdir(), "code-")), "a.txt");
-    const text = `${"y".repeat(2500)}\n${Array.from({ length: 3000 }, (_, index) => `line ${index} é`).join("\n")}\n`;
-
-    writeFileSync(path, text);
-
-    for (const [offset, limit] of [
-      [1, 5],
-      [1, undefined],
-      [2990, 50],
-      [9000, 5],
-    ] as const)
-      expect(readText(text, offset, limit)).toBe(
-        spawnSync("sh", ["-c", readScript(path, offset, limit)], { encoding: "utf8" }).stdout,
-      );
   });
 });

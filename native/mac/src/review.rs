@@ -359,7 +359,9 @@ pub fn open_asked(s: &mut State) {
     }
 }
 
+/// Closes the pane. The browser gives way with it: both stand in the same place beside the chat.
 pub fn close(s: &mut State) {
+    crate::workspace_browser::close(s);
     if let Some(pane) = s.review.take() {
         pane.save();
     }
@@ -493,6 +495,7 @@ pub fn send(s: &mut State) {
     pane.notice = None;
     let place = pane.name();
     let payload = SendReviewPayload {
+        page: None,
         thread_id: pane.thread_id.clone(),
         request_id: pane.request_id(),
         comments: pane.comments.clone(),

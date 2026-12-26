@@ -8,12 +8,13 @@ use super::thread::show_pulls;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::changes;
-use crate::generated::contract::{CheckState, Review, ThreadState};
+use crate::generated::contract::{BackgroundTask, BackgroundTaskKind, CheckState, Entry, Review, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews;
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
+use crate::web::{duration, steps_summary};
 
 fn card(p: &Palette) -> El {
     elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.control)
@@ -214,14 +215,104 @@ fn review_chips(s: &State, p: &Palette) -> Vec<El> {
     s.data.reviews.iter().filter(|review| reviews::is_running(review, s.now)).map(chip).collect()
 }
 
+/// What the agent left running, or nothing.
+fn background(s: &State) -> &[BackgroundTask] {
+    s.data.thread.as_ref().and_then(|thread| thread.background.as_deref()).unwrap_or_default()
+}
+
+/// `.background`: how much runs in the background. It stands there also when the agent rests.
+fn background_chip(s: &State, p: &Palette) -> Option<El> {
+    let count = background(s).len();
+    if count == 0 {
+        return None;
+    }
+    let chevron = if s.background_open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_UP_W2 };
+    let chip = row()
+        .h(36.0)
+        .px(14.0)
+        .gap(7.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.raised.c())
+        .hover_fill(p.sunken.c())
+        .child(spinner(13.0, p, p.ink.c()))
+        .child(label(format!("{count} in the background"), sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c()))
+        .child(icon(chevron, 14.0, p.ink3.c()));
+    Some(elevate(chip, p.lift).key(s.at("background")).on_press(|s: &mut State| s.background_open = !s.background_open))
+}
+
+/// `.background-list`: each thing that runs, with what a subagent did up to now and the time.
+fn background_list(s: &State, p: &Palette) -> Option<El> {
+    let tasks = background(s);
+    if tasks.is_empty() || !s.background_open {
+        return None;
+    }
+    let steps_of = |call_id: &str| {
+        let names: Vec<&str> = (s.data.entries.iter())
+            .filter_map(|entry| match entry {
+                Entry::ToolCall { name, parent: Some(parent), .. } if parent == call_id => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        (!names.is_empty()).then(|| steps_summary(names))
+    };
+    let meta = sans(tokens::TYPE_META, 18.75, 400.0);
+    let ui = sans(tokens::TYPE_UI, 21.0, 400.0);
+    let rows = tasks.iter().map(|task| {
+        let (glyph, name) = match task.kind {
+            BackgroundTaskKind::Command => (&icons::TERMINAL_W2, "Command"),
+            BackgroundTaskKind::Subagent => (&icons::FORK_W2, "Subagent"),
+            BackgroundTaskKind::Other => (&icons::CLOCK_W2, "Task"),
+        };
+        let about = match task.call_id.as_deref().and_then(steps_of) {
+            Some(steps) => format!("{name} · {steps}"),
+            None => name.to_owned(),
+        };
+        let text = col()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .child(label(&task.title, ui, p.ink.c()).w_full().truncate())
+            .child(label(about, meta, p.ink3.c()).w_full().truncate());
+        row()
+            .w_full()
+            .px(14.0)
+            .py(7.0)
+            .gap(10.0)
+            .child(el().mt(3.0).child(icon(glyph, 15.0, p.ink3.c())))
+            .child(text)
+            .child(label(duration(s.now - task.started_at.0), ui, p.ink3.c()))
+    });
+    let list = col()
+        .key(s.at("background-list"))
+        .w_full()
+        .max_h(320.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(col().w_full().py(6.0).children(rows));
+    let card = col().w_full().max_w(400.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()).child(list);
+    let line = row().w_full().mb(8.0);
+    // Beside a task list the chips stand at the right edge.
+    let line = if task_list(s, p).is_some() { line.justify_end() } else { line.justify_center() };
+    Some(line.child(elevate(card, p.lift)))
+}
+
 /// `.pr-chips`: they wrap where the thread is narrow.
 fn chips(s: &State, p: &Palette) -> Option<El> {
-    let chip = pr_chip(s, p)?;
+    let (chip, background) = (pr_chip(s, p), background_chip(s, p));
+    if chip.is_none() && background.is_none() {
+        return None;
+    }
     let line = row().min_w(0.0).shrink().flex_wrap().gap(8.0).justify_center();
     // The review pane has a Merge of its own.
     let thread = s.data.thread.as_ref().filter(|thread| s.review.is_none() && changes::has_open(thread));
     let merge = thread.and_then(|thread| super::merging::merge_chip(s, p, thread));
-    Some(line.child(chip).children(merge).children(result_chip(s, p)).children(review_chips(s, p)))
+    Some(
+        line.children(background)
+            .children(chip)
+            .children(merge)
+            .children(result_chip(s, p))
+            .children(review_chips(s, p)),
+    )
 }
 
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow
@@ -241,13 +332,14 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 
 /// `room`: a thread can open beside the chat.
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
-    let in_line = task_list(s, p).is_none() && pr_chip(s, p).is_some();
+    let in_line = task_list(s, p).is_none() && chips(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
     [
         jump,
         super::goals::card(s, p, room),
         super::auto_notice::card(s, p),
         super::principles::offer(s, p, room),
+        background_list(s, p),
         status(s, p),
     ]
     .into_iter()

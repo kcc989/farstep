@@ -28,6 +28,12 @@ interface Flow {
 const FLOWS = {
   ask: { scene: "home", shows: "Only the folders" },
   attach: { scene: "home", shows: "Here is a screenshot" },
+  // An element of the running app gets a comment, which goes to the agent.
+  "browser-comment": {
+    scene: "browser",
+    shows: "The agent has your comments.",
+    data: { FARSTEP_DEV_BROWSER: "sample" },
+  },
   // The verifier's line opens, then one of its scenarios.
   "change-card": { scene: "change", shows: "The drive needs a sign-in" },
   cost: { scene: "home", shows: "Whole account" },
@@ -83,8 +89,10 @@ const FLOWS = {
     shows: "said-appr_merge",
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
-  // A change stored in Farstep merges from the thread beside the chat.
-  "merge-beside": { scene: "chat", shows: "Take out of the queue", size: "1440x1000" },
+  // A change stored in Farstep merges from the thread beside the chat, when its review passes.
+  "merge-beside": { scene: "chat", shows: "Merges when its review passes", size: "1440x1000" },
+  // The menu beside that button has the merge that does not wait for the review.
+  "merge-now": { scene: "chat", shows: "Waits for its place", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },

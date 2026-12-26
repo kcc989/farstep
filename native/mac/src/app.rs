@@ -471,6 +471,8 @@ pub struct State {
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
     pub tasks_open: bool,
+    /// If the list of what runs in the background is open.
+    pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
     /// How much of the transcript there was when the reader went up.
@@ -497,6 +499,8 @@ pub struct State {
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
     pub review: Option<Box<crate::review::Pane>>,
+    /// The browser of the thread's workspace, beside its chat.
+    pub browser: Option<Box<crate::workspace_browser::Pane>>,
     /// The thread whose diff opens as soon as the thread is here, and which one.
     pub changes_of: Option<(String, crate::review::Place)>,
     /// What holds in the project, on its General settings.
@@ -711,6 +715,7 @@ impl Default for State {
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
+            background_open: false,
             far_up: false,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
@@ -724,6 +729,7 @@ impl Default for State {
             merging: crate::merging::Panel::default(),
             inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
+            browser: None,
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
@@ -837,6 +843,7 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
+    Browser(crate::workspace_browser::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -957,6 +964,7 @@ impl Default for Live {
 /// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
 pub fn setup(s: &mut State, waker: Waker) {
     crate::update::watch(s.update.clone(), waker.clone());
+    crate::notices::follow();
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
@@ -1039,6 +1047,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.editing = None;
         s.own_answer = None;
         s.tasks_open = false;
+        s.background_open = false;
         s.details = None;
         s.pulls = false;
         s.run = None;
@@ -1117,6 +1126,7 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     if !opened {
         crate::review::read_again(s);
+        crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
         crate::cost::read(s);
@@ -1785,6 +1795,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
 /// `App::on_focus`. The next `poll` marks what is on show as read.
 pub fn focused(s: &mut State, focused: bool, tx: &mut rune::Tx) {
     s.behind = !focused;
+    crate::notices::focused(focused);
     tx.wake_after(Duration::ZERO);
 }
 
@@ -2015,6 +2026,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
+            Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
@@ -2205,7 +2217,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = (working && thread_on_show(s).is_some()) || crate::first::waits(s);
+    // The times in the list of what runs in the background count up, also when the agent rests.
+    let ticks = ((working || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;
@@ -2617,6 +2630,7 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
         at: Num(now_ms()),
         text: delta.to_string(),
         attachments: None,
+        note: None,
         reactions: None,
         shell: None,
     });

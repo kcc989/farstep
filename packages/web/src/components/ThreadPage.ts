@@ -1,6 +1,6 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
-import { checksWord, storedCommits } from "@farstep/contract/ChangeStatus";
+import { checksWord, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
 import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
@@ -72,6 +72,7 @@ import {
 import { type Card, cardOf } from "@farstep/contract/Card";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
 import {
+  apart,
   groupSteps,
   stepGroupLabel,
   stepKindOf,
@@ -121,6 +122,7 @@ import { firstRow, NearOldest } from "../client/Older.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
+import { backgroundChip } from "./Background.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
@@ -172,6 +174,7 @@ import {
   GetProject,
   GetThreadShare,
   LandThread,
+  QueueMerge,
   GetChangeDiff,
   SetAutoFix,
   ListCustomizations,
@@ -311,7 +314,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** The reader comes near the oldest row on the page, or needs them all to search. */
   NearedOldest: { all: Schema.Boolean },
   ClickedResolve: { resolved: Schema.Boolean },
-  MergedFromReview: {},
+  MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
   PickedEffort: { effort: Schema.NullOr(Effort) },
@@ -511,6 +514,10 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
   const decided = new Map<string, ApprovalDone>();
 
+  // What a subagent does is in the row of the call that started it.
+  const { inside } = apart(entries.filter(Entry.guards.ToolCall));
+  const nested = new Set([...inside.values()].flat().map(({ callId }) => callId));
+
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
 
@@ -527,8 +534,12 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
       User: (item) => blocks.push({ kind: "user", entry: item }),
       Assistant: (item) => blocks.push({ kind: "agent", entry: item }),
       Thinking: (item) => pushStep(item.id, item.at, null, item.text),
-      ToolCall: (item) => pushStep(item.id, item.at, item, ""),
+      ToolCall: (item) => {
+        if (!nested.has(item.callId)) pushStep(item.id, item.at, item, "");
+      },
       ToolResult: (item) => {
+        if (nested.has(item.callId)) return;
+
         const last = blocks.at(-1);
         const card = item.isError ? Option.none() : cardOf(item.output);
 
@@ -965,12 +976,110 @@ const stepRow = (h: H, call: ToolCall, result: ToolResult | undefined, abstract:
     );
 };
 
-const stepsView = (
+/** What the steps of a thread have beside their calls. */
+interface StepFacts {
+  /** By call. A call has none while it runs, also in the background. */
+  readonly results: ReadonlyMap<string, ToolResult>;
+  /** The calls of each subagent, by the call that started it. */
+  readonly inside: ReadonlyMap<string, ReadonlyArray<ToolCall>>;
+  readonly level: Detail;
+}
+
+const SubagentInput = Schema.fromJsonString(
+  Schema.Struct({
+    description: Schema.optional(Schema.String),
+    prompt: Schema.optional(Schema.String),
+  }),
+);
+
+const decodeSubagentInput = Schema.decodeUnknownOption(SubagentInput);
+
+const stepCount = (count: number) => (count === 1 ? "1 step" : `${count} steps`);
+
+/** A subagent: what it was asked, its own steps, and what it gave back. */
+const subagentRow = (h: H, call: ToolCall, facts: StepFacts): Content => {
+  const result = facts.results.get(call.callId);
+  const own = facts.inside.get(call.callId) ?? [];
+  const asked = Option.getOrNull(decodeSubagentInput(call.input));
+  const failed = result?.isError === true;
+  const word = result === undefined ? "running" : failed ? "failed" : null;
+
+  const says = [word, own.length === 0 ? null : stepCount(own.length)]
+    .filter((part) => part !== null)
+    .join(", ");
+
+  return h.details
+    .key(call.id)
+    .class("step", "step-subagent", failed && "step-failed")
+    .attr("open", facts.level === "verbose" ? "" : undefined)
+    .children(
+      h.summary
+        .class("step-row")
+        .children(
+          h.span.class("step-verb").children("Subagent"),
+          h.span.class("step-target", "step-target-web").children(asked?.description ?? ""),
+          says === "" ? null : h.span.class("step-result").children(says),
+          icon(h, "chevronRight", 12, 2.4),
+        ),
+      h.pre.class("code").children(asked?.prompt ?? call.input),
+      own.length === 0 ? null : h.div.class("step-group-list").children(stepRows(h, own, facts)),
+      result === undefined ? null : h.pre.class("code").children(result.output),
+    );
+};
+
+/** One row for each step, or for several of one kind. */
+const stepRows = (
   h: H,
-  block: Extract<Block, { kind: "steps" }>,
-  results: ReadonlyMap<string, ToolResult>,
-  level: Detail,
-) => {
+  calls: ReadonlyArray<ToolCall>,
+  facts: StepFacts,
+): ReadonlyArray<Content | null> => {
+  const { level, results } = facts;
+
+  return groupSteps(calls).map((group) => {
+    const [first] = group.steps;
+
+    if (first === undefined) return null;
+
+    if (group.kind === "search" || group.kind === "page")
+      return webStepView(h, first, results.get(first.callId));
+
+    if (group.kind === "subagent") return subagentRow(h, first, facts);
+
+    // At full detail every step says what it did.
+    if (level === "verbose")
+      return h.div
+        .key(`all-${first.id}`)
+        .class("step-group-list")
+        .children(group.steps.map((call) => stepRow(h, call, results.get(call.callId), false)));
+
+    // One step reads as its kind ("Ran a command"); its text shows when it is opened.
+    if (group.steps.length === 1) return stepRow(h, first, results.get(first.callId), true);
+
+    const failed = group.steps.some((call) => results.get(call.callId)?.isError === true);
+    const running = group.steps.some((call) => !results.has(call.callId));
+
+    return h.details
+      .key(`group-${first.id}`)
+      .class("step", "step-group", failed && "step-failed")
+      .children(
+        h.summary
+          .class("step-row")
+          .children(
+            h.span.class("step-verb").children(stepGroupLabel(group.kind, group.steps.length)),
+            running || failed
+              ? h.span.class("step-result").children(running ? "running" : "failed")
+              : null,
+            icon(h, "chevronRight", 12, 2.4),
+          ),
+        h.div
+          .class("step-group-list")
+          .children(group.steps.map((call) => stepRow(h, call, results.get(call.callId), false))),
+      );
+  });
+};
+
+const stepsView = (h: H, block: Extract<Block, { kind: "steps" }>, facts: StepFacts) => {
+  const { level, results } = facts;
   const names = block.calls.map(stepNameOf);
 
   const thoughts =
@@ -989,53 +1098,7 @@ const stepsView = (
           sourceStrip(h, blockSources(block, results)),
           icon(h, "chevronRight", 12, 2.4),
         ),
-      h.div.class("steps-list").children(
-        groupSteps(block.calls).map((group) => {
-          const [first] = group.steps;
-
-          if (first === undefined) return null;
-
-          if (group.kind === "search" || group.kind === "page")
-            return webStepView(h, first, results.get(first.callId));
-
-          // At full detail every step says what it did.
-          if (level === "verbose")
-            return h.div
-              .key(`all-${first.id}`)
-              .class("step-group-list")
-              .children(
-                group.steps.map((call) => stepRow(h, call, results.get(call.callId), false)),
-              );
-
-          // One step reads as its kind ("Ran a command"); its text shows when it is opened.
-          if (group.steps.length === 1) return stepRow(h, first, results.get(first.callId), true);
-
-          const failed = group.steps.some((call) => results.get(call.callId)?.isError === true);
-          const running = group.steps.some((call) => !results.has(call.callId));
-
-          return h.details
-            .key(`group-${first.id}`)
-            .class("step", "step-group", failed && "step-failed")
-            .children(
-              h.summary
-                .class("step-row")
-                .children(
-                  h.span
-                    .class("step-verb")
-                    .children(stepGroupLabel(group.kind, group.steps.length)),
-                  running || failed
-                    ? h.span.class("step-result").children(running ? "running" : "failed")
-                    : null,
-                  icon(h, "chevronRight", 12, 2.4),
-                ),
-              h.div
-                .class("step-group-list")
-                .children(
-                  group.steps.map((call) => stepRow(h, call, results.get(call.callId), false)),
-                ),
-            );
-        }),
-      ),
+      h.div.class("steps-list").children(stepRows(h, block.calls, facts)),
     );
 
   return thoughts.length === 0
@@ -1838,7 +1901,10 @@ const threadMenu = (
                     .class("msg-menu-item")
                     .attr("type", "button")
                     .attr("role", "menuitem")
-                    .attr("title", "Watch the agent's browser, or take it over")
+                    .attr(
+                      "title",
+                      "Watch the agent's browser, comment on your app, or take it over",
+                    )
                     .on("click", ThreadPageMessage.ToggledBrowser())
                     .children(
                       icon(h, "globe", 15),
@@ -1928,7 +1994,7 @@ const threadTools = (h: H, forkable: boolean) => [
         .class("icon-button")
         .attr("type", "button")
         .attr("aria-label", "Browser")
-        .attr("title", "Browser: watch the agent's browser, or take it over")
+        .attr("title", "Browser: watch the agent's browser, comment on your app, or take it over")
         .on("click", ThreadPageMessage.ToggledBrowser())
         .children(icon(h, "globe", 17))
     : null,
@@ -2553,7 +2619,8 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
+/** `reviewing`: a review of one of its changes runs. */
+const mergeButton = (h: H, summary: ThreadSummary, reviewing: boolean, place: "rail" | "chip") =>
   MergeButton(h, {
     // The button is on the page more than once, and a key is used once.
     key: `merge-${summary.id}-${place}`,
@@ -2562,6 +2629,7 @@ const mergeButton = (h: H, summary: ThreadSummary, place: "rail" | "chip") =>
       threadId: summary.id,
       state: summary.state,
       ...mergeWords(changesOf(summary)),
+      reviewing,
       chip: place === "chip",
     },
   });
@@ -2740,6 +2808,7 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
+  reviewing: boolean,
   at: CardPlace,
 ) => {
   const changes = changesOf(summary);
@@ -2772,7 +2841,7 @@ const changeCard = (
         : null,
       changeStats(h, change),
       h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary, "rail") : null,
+        alone && open ? mergeButton(h, summary, reviewing, "rail") : null,
         at.reviewer === null
           ? h.button
               .class("button")
@@ -2856,10 +2925,11 @@ const changeCards = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  reviewing: boolean,
   at: CardPlace,
 ) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, at));
+  const cards = changes.map((change) => changeCard(h, summary, change, checks, reviewing, at));
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2870,7 +2940,7 @@ const changeCards = (
       .class("pr-card")
       .children(
         autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary, "rail")),
+        h.div.class("pr-card-actions").children(mergeButton(h, summary, reviewing, "rail")),
       ),
   ];
 };
@@ -2971,7 +3041,7 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, at),
+        changeCards(h, summary, checks, isInReview(summary, reviews, now), at),
         earlier.length === 0
           ? null
           : h.h2
@@ -3704,7 +3774,18 @@ const transcript = (
   for (const entry of view.entries)
     if (Entry.guards.ToolResult(entry)) results.set(entry.callId, entry);
 
+  // Its call answered at once, but the work goes on.
+  for (const { callId } of view.summary?.background ?? [])
+    if (callId !== undefined) results.delete(callId);
+
   const blocks = blocksOf(view.entries);
+
+  const facts: StepFacts = {
+    results,
+    inside: apart(view.entries.filter(Entry.guards.ToolCall)).inside,
+    level: ui.detail,
+  };
+
   const working = view.summary?.state === "Working";
 
   // The newest reply keeps its tools in view, once the agent is done.
@@ -3784,7 +3865,7 @@ const transcript = (
                   messageAttachments(h, projectId, block.entry.attachments),
                 );
         case "steps":
-          return stepsView(h, block, results, ui.detail);
+          return stepsView(h, block, facts);
         case "started":
           return h.div.class("worker-cards").children(
             block.routes.map((route) =>
@@ -4414,13 +4495,16 @@ const subjectId = ({
 }) => subjectOf(props.threadId, queries)?.id ?? props.threadId;
 
 /** Send a message. When that fails, its text and files go back in the composer. */
-const land = (threadId: ThreadId) =>
-  LandThread.make({ threadId }).pipe(
-    Command.match({
-      onSuccess: () => ThreadPageMessage.FinishedAction(),
-      onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
-    }),
-  );
+const land = (threadId: ThreadId, now: boolean) => {
+  const ended = {
+    onSuccess: () => ThreadPageMessage.FinishedAction(),
+    onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
+  };
+
+  return now
+    ? LandThread.make({ threadId }).pipe(Command.match(ended))
+    : QueueMerge.make({ threadId, on: true, afterReviews: true }).pipe(Command.match(ended));
+};
 
 const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
@@ -5212,7 +5296,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
-    MergedFromReview: ($) => $.evolve({ review: false }).run(land($.props.threadId)),
+    MergedFromReview: ($, { now }) => $.evolve({ review: false }).run(land($.props.threadId, now)),
     ToggledAutoFix: ($, { threadId, on }) =>
       $.run(
         SetAutoFix.make({ threadId, on }).pipe(
@@ -5600,6 +5684,7 @@ export const ThreadPageNoDeps = Html.component({
                 : credential?.provider === "claude-subscription"
                   ? "/goal "
                   : null,
+              !orchestrator,
             );
 
         const storedChecks = AsyncResult.getOrElse(
@@ -5615,6 +5700,7 @@ export const ThreadPageNoDeps = Html.component({
         ];
 
         const tasks = tasksOf(value.entries);
+        const background = summary?.background ?? [];
 
         // A message such as `!ls`: a command for the workspace.
         const inShell = summary?.kind === "worker" && /^\s*!(?!\[)/.test(model.draft);
@@ -5850,11 +5936,28 @@ export const ThreadPageNoDeps = Html.component({
                             summary?.state === "Working" && tasks.length > 0
                               ? taskList(h, tasks)
                               : null,
-                            summary === null || changesOf(summary).length === 0
+                            summary === null ||
+                              (changesOf(summary).length === 0 && background.length === 0)
                               ? null
                               : h.div.class("pr-chips").children(
+                                  background.length === 0
+                                    ? null
+                                    : backgroundChip(h, background, (callId) =>
+                                        value.entries.flatMap((entry) =>
+                                          Entry.guards.ToolCall(entry) && entry.parent === callId
+                                            ? [stepNameOf(entry)]
+                                            : [],
+                                        ),
+                                      ),
                                   changeChips(h, summary, storedChecks),
-                                  hasOpenChange(summary) ? mergeButton(h, summary, "chip") : null,
+                                  hasOpenChange(summary)
+                                    ? mergeButton(
+                                        h,
+                                        summary,
+                                        isInReview(summary, reviews, Date.now()),
+                                        "chip",
+                                      )
+                                    : null,
                                   hasOpenChange(summary)
                                     ? ReviewChips(h, {
                                         key: `reviews-${summary.id}`,
@@ -6085,6 +6188,7 @@ export const ThreadPageNoDeps = Html.component({
                                 h.div.class("composer-foot").children(
                                   model.notice === null &&
                                     !inShell &&
+                                    !orchestrator &&
                                     isAlmostFull(summary?.context)
                                     ? h.div
                                         .class("composer-almost-full")
@@ -6130,6 +6234,7 @@ export const ThreadPageNoDeps = Html.component({
                                           spend: summary.spend ?? null,
                                           credentialId: effective?.credentialId ?? null,
                                           runsHref: runsHref(summary),
+                                          compacts: !orchestrator,
                                         },
                                         onEmit: {
                                           Compact: () => ThreadPageMessage.ClickedCompact(),
@@ -6168,14 +6273,18 @@ export const ThreadPageNoDeps = Html.component({
                             summary !== null &&
                             summary.state === "ReadyForReview" &&
                             hasOpenChange(summary)
-                              ? mergeWords(changesOf(summary))
+                              ? {
+                                  ...mergeWords(changesOf(summary)),
+                                  reviewing: isInReview(summary, reviews, Date.now()),
+                                }
                               : null,
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),
                           Sent: () => ThreadPageMessage.ClosedPanes(),
-                          Merged: () => ThreadPageMessage.MergedFromReview(),
+                          Merged: ({ now: atOnce }) =>
+                            ThreadPageMessage.MergedFromReview({ now: atOnce }),
                           Picked: (change) => ThreadPageMessage.OpenedReview(change),
                           OpenedPage: (opened) => ThreadPageMessage.OpenedArtifact(opened),
                         },
@@ -6323,6 +6432,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListChecks.layer,
     ListPullRequestChecks.layer,
     GetMerges.layer,
+    QueueMerge.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

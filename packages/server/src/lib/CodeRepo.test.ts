@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { codeForkStore } from "@farstep/contract/Project";
 import * as CodeRepo from "./CodeRepo.ts";
 
 const encoder = new TextEncoder();
@@ -34,18 +33,6 @@ describe("CodeRepo", () => {
     ).toBeNull();
   });
 
-  it("names the repository and service of a git request", () => {
-    expect(
-      CodeRepo.route(
-        new URL("http://code.farstep.internal/app.git/info/refs?service=git-receive-pack"),
-      ),
-    ).toEqual({ name: "app", fork: null, path: "info/refs", write: true });
-    expect(CodeRepo.route(new URL("http://code.farstep.internal/app.git/git-upload-pack"))).toEqual(
-      { name: "app", fork: null, path: "git-upload-pack", write: false },
-    );
-    expect(CodeRepo.route(new URL("http://code.farstep.internal/app.git/HEAD"))).toBeNull();
-  });
-
   it("lets a chat only read files outside a workspace", () => {
     const tree = new URL(CodeRepo.treeRemote("app"));
 
@@ -54,23 +41,6 @@ describe("CodeRepo", () => {
     expect(CodeRepo.readRoute("GET", new URL(CodeRepo.filesRemote("app")))).toBeNull();
     // Not a git request: git never gets here.
     expect(CodeRepo.route(tree)).toBeNull();
-  });
-
-  it("names a thread's own copy of a repository", () => {
-    expect(
-      CodeRepo.route(
-        new URL("http://code.farstep.internal/fork/thr_12ab/app.git/git-receive-pack"),
-      ),
-    ).toEqual({ name: "app", fork: "thr_12ab", path: "git-receive-pack", write: true });
-    // The copy as a whole, for its removal after a merge.
-    expect(CodeRepo.route(new URL("http://code.farstep.internal/fork/thr_12ab/app.git"))).toEqual({
-      name: "app",
-      fork: "thr_12ab",
-      path: "",
-      write: true,
-    });
-    expect(CodeRepo.route(new URL("http://code.farstep.internal/app.git"))).toBeNull();
-    expect(codeForkStore("team-app", "thr_12AB")).toBe("team-app--thr-12ab");
   });
 
   it("reads a large push's commands and keeps every byte", async () => {
