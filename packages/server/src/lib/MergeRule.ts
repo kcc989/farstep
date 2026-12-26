@@ -24,17 +24,6 @@ export type Verdict =
 
 const asks = (reason: string): Verdict => ({ allowed: null, reason });
 
-/** The end of a grant for one goal: it ends with the goal, not at a time. */
-const GOAL_UNTIL = Number.MAX_SAFE_INTEGER;
-
-/** What a person allowed for a goal, as a grant for the threads of that goal alone. */
-export const goalGrant = ({ at, by }: Pick<MergeGrant, "at" | "by">): MergeGrant => ({
-  until: GOAL_UNTIL,
-  allPaths: false,
-  by,
-  at,
-});
-
 /** Whether anything but a person can allow a merge now. */
 export const open = (rule: MergeRule, grant: MergeGrant | null, now: number) =>
   rule.mode === "auto" || grantHolds(grant, now);
@@ -74,15 +63,8 @@ export const decide = (
 
   const path = pathProblem(rule, facts.files);
 
-  if (grantHolds(grant, now) && (path === null || grant.allPaths)) {
-    const given = { by: grant.by, until: grant.until };
-
-    return {
-      allowed: MergeAllowed.cases.Grant.make(
-        grant.until === GOAL_UNTIL ? { ...given, goal: true } : given,
-      ),
-    };
-  }
+  if (grantHolds(grant, now) && (path === null || grant.allPaths))
+    return { allowed: MergeAllowed.cases.Grant.make({ by: grant.by, until: grant.until }) };
 
   if (path !== null) return asks(path);
 

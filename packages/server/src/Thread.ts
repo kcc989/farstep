@@ -150,7 +150,6 @@ import * as GitServers from "./lib/GitServers.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
-import * as Goals from "./lib/Goals.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
@@ -6554,13 +6553,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
 
-            const plansGoals = context.sections.some((section) => section.key === "goals");
-            const text = plansGoals ? Goals.asRequest(given) : given;
-
             // The owner's own words answer open questions, and let the thread wake itself again.
             if (source === "person" || isPassedOn(source, forwarded)) yield* selfWake.ownerWrote;
 
             const before = yield* meta;
+            const text = isProjectChat({ ...before, context }) ? Routing.goalWords(given) : given;
 
             // The person is back in the thread.
             if (source === "person" && before.summary.reminder?.due === true)
@@ -8214,12 +8211,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
 
         /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
-        mergeAnswered: (
-          threadId: ThreadId,
-          repository: string | null,
-          wake: boolean,
-          forGoal = false,
-        ) => approvals.merging(threadId, repository, wake, forGoal),
+        mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
+          approvals.merging(threadId, repository, wake),
 
         /**
          * What was said here about the merge or the setting that `input` names. Null: a person

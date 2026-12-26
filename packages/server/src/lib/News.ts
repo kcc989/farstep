@@ -67,8 +67,6 @@ export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   readonly now: () => number;
   readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
-  /** Something else looks after this thread, such as the planner of a goal. */
-  readonly lookedAfter: (id: ThreadId) => Effect.Effect<boolean, never, RuntimeContext>;
   readonly checks: (
     thread: ThreadId,
     repository: string,
@@ -240,11 +238,7 @@ export const make = (deps: Deps) => {
       // A chat that does the work itself has its own change, and needs no news of it.
       if (thread === null || thread.kind !== "worker") return { kind: "drop" };
 
-      // The planner of a goal sees by itself what merged, and what ended without a change.
-      const planned = yield* deps.lookedAfter(thread.id);
-
-      if (item.kind === "merged")
-        return planned ? { kind: "drop" } : about(thread, ["Its change merged."]);
+      if (item.kind === "merged") return about(thread, ["Its change merged."]);
 
       if (item.kind === "found") {
         const found = yield* deps.foundInMerged(thread.id);
@@ -272,9 +266,6 @@ export const make = (deps: Deps) => {
       if (!rests(thread)) return { kind: "drop" };
 
       const finished = thread.state === "ReadyForReview" && openChanges(thread).length > 0;
-
-      // Only the owner's yes moves a finished change on, so that is news from a goal too.
-      if (planned && !finished) return { kind: "drop" };
 
       const mark = markOf(thread);
       const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
