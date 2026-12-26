@@ -172,16 +172,16 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 
 ## Limits
 
-| What                                                                | Limit                                                       |
-| ------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Threads started by one worker's agent                               | 3 an hour                                                   |
-| Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted) |
-| Threads the project chat starts or continues                        | 4 for one message                                           |
-| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks           |
-| Issues created by one thread                                        | 20 an hour                                                  |
-| Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                      |
-| Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept            |
-| Automations made by agents                                          | 10 in a project; a schedule at most once an hour            |
+| What                                                                | Limit                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Threads started by one worker's agent                               | 3 an hour                                                        |
+| Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted)      |
+| Threads the project chat starts or continues                        | 20 for one message of a person, 4 for news or a thread's message |
+| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks                |
+| Issues created by one thread                                        | 20 an hour                                                       |
+| Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                           |
+| Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept                 |
+| Automations made by agents                                          | 10 in a project; a schedule at most once an hour                 |
 
 ## The project chat
 

@@ -2986,10 +2986,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
           // Counted before the work starts: calls of one reply run at the same time.
           if (!routes.some((route) => route.requestId === requestId)) {
-            if (routes.length >= Routing.ROUTE_LIMIT)
-              return refused(
-                `one message may start or continue ${Routing.ROUTE_LIMIT} threads, which is the limit. Tell the owner what is left`,
-              );
+            const limit = Routing.routeLimit(passesOn);
+
+            if (routes.length >= limit) return refused(Routing.routesFull(limit));
 
             yield* kv.put(TurnRoutes, key, [...routes, { requestId, decision }]);
           }

@@ -8,7 +8,8 @@ import {
 import {
   forwardedText,
   noteProblem,
-  ROUTE_LIMIT,
+  routeLimit,
+  routesFull,
   threadPage,
 } from "../../packages/server/src/lib/Routing.ts";
 import { THREADS, type ThreadFixture } from "./cases.ts";
@@ -232,9 +233,9 @@ export const answer = (
   const take = (handoff: Handoff, reply: string) => {
     if (before.some((item) => same(item, handoff))) return said(reply);
 
-    return before.length >= ROUTE_LIMIT
-      ? failed(`one message may start or continue ${ROUTE_LIMIT} threads, which is the limit.`)
-      : said(reply, handoff);
+    const limit = routeLimit(caller.words !== "");
+
+    return before.length >= limit ? failed(routesFull(limit)) : said(reply, handoff);
   };
 
   if (caller.merges !== undefined) {
