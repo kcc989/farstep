@@ -157,7 +157,7 @@ The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > Accoun
 none, it uses the local Api and its `devtoken`.
 
 Attachments: the composer's + button opens the file dialog, and files can be dropped on the
-composer (10 files, 30 MB each). On send they are uploaded with `PUT {api}/files/...` into
+chat, also under an open menu (10 files, 30 MB each). On send they are uploaded with `PUT {api}/files/...` into
 `attachments/<threadId>/`, then sent with the message. Messages show images as 120px
 thumbnails (fetched with the owner token) and other files as chips. Try it headless:
 `farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches

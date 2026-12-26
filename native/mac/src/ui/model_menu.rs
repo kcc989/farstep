@@ -3,7 +3,7 @@
 
 use rune::{Align, El, ScrollSpec, Side as Edge, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label};
+use super::parts::{elevate, icon, label, lets_files_through};
 use crate::app::State;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -114,5 +114,5 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
             .anchored_fit("model-menu", Edge::Left, Align::End, 6.0)
             .key("model-menu-side")
     });
-    std::iter::once(menu_panel).chain(beside).collect()
+    std::iter::once(menu_panel).chain(beside).map(|menu| lets_files_through(s, menu)).collect()
 }

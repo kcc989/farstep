@@ -44,7 +44,8 @@ const FLOWS = {
   "document-beside": { scene: "chat", shows: "Third way", size: "1440x1500" },
   // A chat with no project has no side panel, but opens a document. Only the open one has this.
   "document-chat": { scene: "conversation", shows: "Comment on the whole document" },
-  // A file dropped on the project chat stays there, also after a press on the thread beside.
+  // A file dropped on the open menu of the project chat goes to that chat, also after a press on the
+  // thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.

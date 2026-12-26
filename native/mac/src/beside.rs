@@ -8,6 +8,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::app::{Route, State, navigate};
+use crate::layer::Layer;
 use crate::review::Place;
 use crate::reviews::RunAt;
 
@@ -71,8 +72,9 @@ pub fn follow(s: &mut State) {
 
 /// Files from another app are dragged over the window, or no more.
 pub fn files_near(s: &mut State, near: bool) {
-    // Under a layer no message box takes them.
-    let near = near && s.layer.is_none();
+    // Under a dialog no message box takes them. A menu lets them through.
+    let dialog = s.share.is_some() || !matches!(s.layer, None | Some(Layer::User { .. }));
+    let near = near && !dialog;
     (s.files_near, s.files_over) = (near, false);
     if let Some(other) = s.beside.as_deref_mut() {
         (other.files_near, other.files_over) = (near, false);

@@ -7251,14 +7251,17 @@ input.search-input:focus {
 
 /* ---------- Home: a new chat with no project ---------- */
 
+/* As wide and high as the sheet, because all of it takes files. */
 .new-chat {
+  position: relative;
   display: flex;
   width: 100%;
-  max-width: 720px;
+  max-width: none;
+  min-height: 100%;
   flex-direction: column;
   align-items: stretch;
-  margin: 0 auto;
-  padding-top: 24vh;
+  margin: 0;
+  padding: 24vh max(32px, calc(50% - 328px)) 72px;
   gap: 20px;
 }
 
@@ -8005,29 +8008,41 @@ button.msg-answered:hover {
   clip-path: inset(50%);
 }
 
-/* Files are dragged over the window: the message box says that they go here. */
+/* Files are dragged over the window: a line around each chat that takes them. */
 .drop-hint {
   position: absolute;
-  z-index: 1;
+  z-index: 28;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0;
   border: 2px dashed var(--ink-3);
-  border-radius: inherit;
-  background: var(--raised);
-  color: var(--ink-2);
+  border-radius: var(--radius-card);
   font: 500 14px/1 var(--font-sans);
   gap: 8px;
-  inset: 0;
+  inset: 6px;
   pointer-events: none;
 }
 
 .drop-hint-over {
   border-style: solid;
   border-color: var(--ink);
-  background: var(--sunken);
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
   color: var(--ink);
+}
+
+/* What stands behind an open menu lets the files through to the chat under it, and so does a page
+   in a frame, which would keep them. */
+[data-files]
+  :is(
+    .menu-scrim,
+    .model-menu-scrim,
+    .dropdown-scrim,
+    [data-menu-blocker],
+    [data-select-blocker],
+    iframe
+  ) {
+  pointer-events: none !important;
 }
 
 /* ---------- A file of a message, over the app ---------- */
@@ -11777,6 +11792,11 @@ button.ask-choice:hover {
     height: var(--bar-height);
     border-bottom: 1px solid var(--bar-line);
     margin: 0;
+  }
+
+  /* It is placed in the sheet too, and ends where the other side starts. */
+  .sheet-split > .thread:has(.panel-head) > .drop-hint {
+    right: calc(max(360px, min(var(--beside-size, 50%), 100% - 360px)) + 6px);
   }
 
   .sheet-split:has(.panel-head) .beside {

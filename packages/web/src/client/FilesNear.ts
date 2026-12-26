@@ -10,9 +10,11 @@ import { Mount } from "effect/ui";
 const SILENCE = 700;
 
 /**
- * Whether files from another app are dragged over the window: the message box then shows where
- * they go, before the pointer is there. A drop beside every target does nothing, where the
- * browser would leave the app and open the file.
+ * Whether files from another app are dragged over the window: a chat then shows that it takes
+ * them, before the pointer is there. A drop beside every target does nothing, where the browser
+ * would leave the app and open the file.
+ *
+ * `data-files` on the page lets the drag through to the chat under an open menu (`styles.css`).
  */
 export const FilesNear = Mount.makeStream("FilesNear", {}, () =>
   Stream.callback<boolean>((queue) =>
@@ -23,9 +25,11 @@ export const FilesNear = Mount.makeStream("FilesNear", {}, () =>
         let silence: ReturnType<typeof setTimeout> | undefined;
 
         const say = (now: boolean) => {
-          if (near !== now) Queue.offerUnsafe(queue, now);
+          if (near === now) return;
 
           near = now;
+          document.documentElement.toggleAttribute("data-files", now);
+          Queue.offerUnsafe(queue, now);
         };
 
         const over = (event: DragEvent) => {
@@ -54,6 +58,8 @@ export const FilesNear = Mount.makeStream("FilesNear", {}, () =>
         return () => {
           clearTimeout(silence);
           stop.abort();
+
+          if (near) document.documentElement.toggleAttribute("data-files", false);
         };
       }),
       (release) => Effect.sync(release),
