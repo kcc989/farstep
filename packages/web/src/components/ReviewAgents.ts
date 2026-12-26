@@ -15,11 +15,9 @@ import {
   type ReviewRun,
   ReviewAgent,
   reviewLabel,
-  runningText,
   runsAbout,
   type Severity,
   VERIFIER,
-  worstResult,
 } from "@farstep/contract/ReviewAgent";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import type { ThreadSummary } from "@farstep/contract/Thread";
@@ -685,108 +683,6 @@ export const ReviewFindings = Html.component({
       SendWithFiles.layer,
     ]),
   );
-
-/* ---------- The reviews, over the message box ---------- */
-
-const ChipsMessage = UiSchema.TaggedEnum({
-  ClickedResult: {},
-  ClickedReviewer: { threadId: Schema.String },
-});
-
-const ChipsEvents = UiSchema.TaggedEnum({
-  Opened: {},
-  /** Show this reviewer's thread where the thread of the change is, beside another chat. */
-  OpenedReviewer: { threadId: Schema.String },
-});
-
-/**
- * One chip for each review that runs: a merge can wait for these. One more chip has the result to
- * know of first. It opens the tab with the change's card.
- */
-export const ReviewChips = Html.component({
-  name: "ReviewChips",
-  props: Schema.Struct({
-    projectId: Schema.String,
-    threadId: Schema.String,
-    /** The newest commit of each change, where it is known. */
-    heads: Schema.Record(Schema.String, Schema.String),
-    /** The thread is beside another chat. */
-    beside: Schema.Boolean,
-  }),
-  model: Schema.Struct({}),
-  message: ChipsMessage,
-  events: ChipsEvents,
-  queries: {
-    reviews: {
-      query: ListReviews,
-      args: ({ props }) => ({
-        projectId: ProjectId.make(props.projectId),
-        threadId: ThreadId.make(props.threadId),
-      }),
-    },
-  },
-})
-  .make({
-    init: () => ({}),
-    update: {
-      ClickedResult: ($) => $.emit(ChipsEvents.Opened()),
-      ClickedReviewer: ($, { threadId }) => $.emit(ChipsEvents.OpenedReviewer({ threadId })),
-    },
-    view: (h) => {
-      const now = Date.now();
-      const { beside, projectId, heads } = h.props;
-      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
-      const result = worstResult(reviews, (repository) => heads[repository] ?? null, now);
-
-      return h.div.class("review-chips").children(
-        result === null
-          ? null
-          : h.button
-              .key("result")
-              .class("pr-chip review-result")
-              .attr("type", "button")
-              .attr("title", "Show what the reviews found")
-              .on("click", ChipsMessage.ClickedResult())
-              .children(
-                icon(h, result.good ? "ready" : "info", 15, 2),
-                h.span.children(result.name),
-                h.span.class("pr-chip-status").children(result.label),
-                result.more === 0
-                  ? null
-                  : h.span
-                      .class("pr-chip-status review-result-more")
-                      .attr("aria-label", `and ${result.more} more`)
-                      .children(`+${result.more}`),
-              ),
-        reviews
-          .filter((review) => isRunning(review, now))
-          .map((review) =>
-            h.div
-              .key(review.id)
-              .class("review-chip")
-              .children(
-                h.a
-                  .class("review-chip-open")
-                  .attr(
-                    "href",
-                    AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
-                  )
-                  .attr("title", "Watch the review")
-                  .on(
-                    "click",
-                    staysBeside(
-                      beside,
-                      ChipsMessage.ClickedReviewer({ threadId: review.reviewerId }),
-                    ),
-                    { preventDefault: true },
-                  )
-                  .children(spinner(h, 13), h.span.children(runningText(review))),
-              ),
-          ),
-      );
-    },
-  })
-  .pipe(Component.provide([ListReviews.layer]));
 
 /* ---------- The foot of a reviewer's own thread ---------- */
 

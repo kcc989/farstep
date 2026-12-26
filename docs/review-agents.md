@@ -22,12 +22,11 @@ On the card, each review is one line with its result, as the checks are. Folded,
 stops the merge: failed scenarios and open findings of high severity. A press shows the rest, with the
 buttons to check again and to open the reviewer's thread.
 
-While a review runs, a chip over the thread's message box says which agent works on the change. It
-opens the reviewer's thread.
-
-The change's card is on the thread's tab Pull requests. One more chip over the message box says how the
-reviews ended, the worst result first (`worstResult` in the contract), also when a review did not
-finish. It opens that tab.
+The change's card is on the thread's tab Pull requests. Over the message box, the change has one chip
+with one status (`chipStatus` in the contract): how its merge goes, else failed or running checks,
+open problems, or "In review". It opens that tab. A new fact about a change goes on the card, not in a
+chip of its own: the row had up to five, and the owner found it too busy. The tab of a reviewer opens
+its thread.
 
 ## What the thread's agent knows and can do
 

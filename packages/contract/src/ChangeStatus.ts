@@ -1,6 +1,7 @@
 import type { CheckSummary, CommitRef } from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
 import type { InboxChange } from "./Inbox.ts";
+import type { QueuedMerge } from "./Merge.ts";
 import { changesOf, type ThreadSummary } from "./Thread.ts";
 
 /** The reviews of a thread's open changes. */
@@ -62,6 +63,39 @@ export const changeStatus = (
   };
 };
 
+const MERGE_WORDS: Readonly<Record<QueuedMerge["state"], string>> = {
+  waiting: "Waiting to merge",
+  merging: "Merging",
+  fixing: "Fixing before merge",
+};
+
+/**
+ * The one status of a thread's open change over the message box: how its merge goes, else a problem
+ * or what still runs. Null: nothing to say, because the Merge button beside it says that it is ready.
+ * The rest is on the tab Pull requests. The Mac app has the same rules (`chip_status`).
+ */
+export const chipStatus = (
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  queue: ReadonlyArray<QueuedMerge>,
+  now: number,
+): { readonly text: string; readonly danger: boolean; readonly note: string | null } | null => {
+  const queued = queue.find((item) => item.threadId === thread.id);
+
+  if (queued !== undefined)
+    return { text: MERGE_WORDS[queued.state], danger: false, note: queued.note };
+
+  if (thread.state === "Landing") return { text: "Merging", danger: false, note: null };
+
+  // A problem counts also while the thread works on it or waits for a person.
+  const status = changeStatus({ ...thread, state: "ReadyForReview" }, checks, reviews, now);
+
+  return status === null || status.tone === "signal"
+    ? null
+    : { text: status.text, danger: status.tone === "danger", note: null };
+};
+
 /** The commits of a thread's open changes stored in Farstep, to ask ListChecks for. */
 export const storedCommits = (thread: ThreadSummary): ReadonlyArray<CommitRef> =>
   thread.kind === "worker" && thread.state !== "Resolved"
@@ -69,14 +103,6 @@ export const storedCommits = (thread: ThreadSummary): ReadonlyArray<CommitRef> =
         url === null && state === "open" && head !== undefined ? [{ repository, sha: head }] : [],
       )
     : [];
-
-/** What the checks of one change say, for a change stored in Farstep. Null: it has none. */
-export const checksWord = (state: CheckSummary["state"] | undefined) =>
-  state === undefined || state === "none"
-    ? null
-    : ({ pending: "Checks running", success: "Checks passed", failure: "Checks failed" } as const)[
-        state
-      ];
 
 /** The open changes of a thread in one line, or null when it has none. */
 export const openChangeOf = (

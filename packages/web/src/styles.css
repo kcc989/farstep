@@ -3272,7 +3272,7 @@ textarea:focus,
   display: contents;
 }
 
-/* Merge over the message box. How the merge goes stands in the same pill as its way out. */
+/* Merge over the message box, beside the chip of the change. */
 .merge-chip {
   display: flex;
   min-width: 0;
@@ -3341,7 +3341,6 @@ textarea:focus,
   color: var(--ink-2);
 }
 
-.merge-chip > .change-base,
 .merge-chip > .save-notice {
   overflow: hidden;
   padding: 0 14px;
@@ -11460,10 +11459,6 @@ button.ask-choice:hover {
   gap: 8px;
 }
 
-.review-chips {
-  display: contents;
-}
-
 /* The chip and the arrow stand side by side in the middle. A task list fills the line: then the arrow is above. */
 .dock-status:not(:has(> .tasks)) {
   justify-content: center;
@@ -11601,17 +11596,6 @@ button.ask-choice:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
 }
 
-.review-result {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.review-result > span:not(.review-result-more) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pr-chip svg,
 .pr-chip-status {
   color: var(--ink-3);
@@ -11623,43 +11607,6 @@ button.ask-choice:hover {
 
 .pr-chip-open svg {
   color: var(--primary);
-}
-
-.review-chip {
-  display: flex;
-  height: 36px;
-  min-width: 0;
-  align-items: center;
-  border-radius: var(--pill);
-  background: var(--raised);
-  box-shadow: var(--shadow-lift);
-  font: 500 var(--text-control) var(--font-sans);
-  pointer-events: auto;
-}
-
-.review-chip > a {
-  display: flex;
-  height: 100%;
-  align-items: center;
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.review-chip > a:hover {
-  background: color-mix(in srgb, var(--ink) 5%, var(--raised));
-}
-
-.review-chip > .review-chip-open {
-  min-width: 0;
-  padding: 0 6px 0 14px;
-  border-radius: var(--pill) 0 0 var(--pill);
-  gap: 7px;
-}
-
-.review-chip-open > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tasks {
