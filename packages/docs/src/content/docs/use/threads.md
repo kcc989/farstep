@@ -56,7 +56,7 @@ Tell the chat when you want less news, such as "only write when something needs 
 Under these is **Unread messages**: answers that you have not seen and that need no action. An item above that has an unread answer shows a gray dot. The gray number counts both. Open the thread or press **Mark as read** to take one away. **Mark all as read** at the top of the inbox does this for all threads of all projects. Your questions, approvals and changes stay in the list. In a shared project, this marks the answers as read for everyone.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
-- Press an item to open its thread beside the list.
+- Press an item to open its thread in its project, beside the project chat.
 - Press the clock to put an item away for a day. It comes back sooner if it changes.
 - Right-click an item for its menu, also to mark its answer as read. On a touch screen, press and hold.
 - Press the cross to dismiss an item. It stays away until there is something new, such as another question or a new commit. This does not answer the agent: a thread that waits for you still waits.

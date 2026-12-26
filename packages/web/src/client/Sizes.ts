@@ -7,6 +7,7 @@ import { Mount } from "effect/ui";
  */
 const PARTS = {
   sidebar: {
+    saved: "farstep.width.sidebar",
     variable: "--sidebar-width",
     of: ".sidebar",
     within: ".shell",
@@ -16,6 +17,7 @@ const PARTS = {
     grows: 1,
   },
   panel: {
+    saved: "farstep.width.panel",
     variable: "--panel-size",
     of: ".panel-head",
     within: ".thread",
@@ -23,8 +25,10 @@ const PARTS = {
     most: Infinity,
     grows: -1,
   },
+  /** A thread in the place of the panel: the two have one width. */
   beside: {
-    variable: "--beside-size",
+    saved: "farstep.width.panel",
+    variable: "--panel-size",
     of: ".beside",
     within: ".sheet",
     least: 360,
@@ -43,8 +47,6 @@ type Part = keyof typeof PARTS;
 
 const isPart = (name: string | undefined): name is Part => name !== undefined && name in PARTS;
 
-const keyOf = (part: Part) => `farstep.width.${part}`;
-
 const show = (part: Part, width: number | null) => {
   const { style } = document.documentElement;
 
@@ -53,8 +55,8 @@ const show = (part: Part, width: number | null) => {
 };
 
 const save = (part: Part, width: number | null) => {
-  if (width === null) globalThis.localStorage.removeItem(keyOf(part));
-  else globalThis.localStorage.setItem(keyOf(part), String(width));
+  if (width === null) globalThis.localStorage.removeItem(PARTS[part].saved);
+  else globalThis.localStorage.setItem(PARTS[part].saved, String(width));
 };
 
 /** Puts the saved widths in use, before the first paint. */
@@ -62,7 +64,7 @@ export const applySizes = () => {
   for (const part of Object.keys(PARTS)) {
     if (!isPart(part)) continue;
 
-    const width = Number(globalThis.localStorage.getItem(keyOf(part)));
+    const width = Number(globalThis.localStorage.getItem(PARTS[part].saved));
 
     if (width >= PARTS[part].least) show(part, width);
   }

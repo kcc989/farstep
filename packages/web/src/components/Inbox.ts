@@ -39,7 +39,6 @@ import { ago, unreadDot } from "../ui/View.ts";
 const Item = { id: Schema.String, version: Schema.String };
 
 const InboxMessage = UiSchema.TaggedEnum({
-  Opened: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
   Answered: { ...Item, threadId: Schema.String, inputId: Schema.String, answer: Schema.String },
   Decided: {
     ...Item,
@@ -74,11 +73,6 @@ const InboxMessage = UiSchema.TaggedEnum({
   ToggledLater: {},
   Saved: {},
   Failed: { id: Schema.String, error: Schema.String },
-});
-
-const InboxEvents = UiSchema.TaggedEnum({
-  /** Show this thread beside the list. */
-  Beside: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
 });
 
 type Msg = typeof InboxMessage.Type;
@@ -124,30 +118,12 @@ const hrefOf = (item: InboxItem) => {
   return item.url ?? AppRoute.Projects.href();
 };
 
-/** Beside the list where there is room; else the link works as any other. */
-const opensThread =
-  (projectId: string, threadId: string, changes = false) =>
-  (press: Html.PointerPayload) =>
-    press.meta ||
-    press.ctrl ||
-    press.shift ||
-    press.alt ||
-    !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-      ? undefined
-      : InboxMessage.Opened({ projectId, threadId, changes });
-
-const opens = (item: InboxItem, changes = false) =>
-  item.threadId === null || item.kind === "signin" || item.kind === "edit"
-    ? () => undefined
-    : opensThread(item.projectId, item.threadId, changes);
-
-/** The thread can be open beside the list already: then a press goes to its end, or to its diff. */
+/** A press opens the thread in its project, at its end or with its diff. */
 const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
   h.a
     .key(changes ? "changes" : "open")
     .class("button button-small")
     .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
-    .on("click", opens(item, changes), { preventDefault: true })
     .children(label);
 
 /** The answers to a call from a server that did not write them. */
@@ -434,12 +410,7 @@ const row = (
   item: InboxItem,
   project: Project | undefined,
   menu: ContextMenuParts,
-  shown: {
-    readonly open: boolean;
-    readonly unread: boolean;
-    readonly error: string | null;
-    readonly now: number;
-  },
+  shown: { readonly unread: boolean; readonly error: string | null; readonly now: number },
 ) => {
   const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
   const actions = item.later && item.dismissed === undefined ? [] : actionsOf(h, item);
@@ -453,38 +424,40 @@ const row = (
       .trigger(h.div.attr("id", `${ROW_ID}${id}`))
       // The link inside takes the focus.
       .attr("tabindex", "-1")
-      .class("inbox-item", shown.open && "inbox-open", actions.length > 2 && "inbox-wide")
+      .class("inbox-item", actions.length > 2 && "inbox-wide")
       .children(
         lead(h, item, project),
-        h.div.class("inbox-text").children(
-          h.div.class("inbox-head").children(
-            h.a
-              .class("inbox-title")
-              .attr("href", hrefOf(item))
-              .attr("aria-current", shown.open ? "true" : undefined)
-              .on("click", opens(item), { preventDefault: true })
-              .children(item.title),
-            h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
-            shown.unread ? unreadDot(h) : null,
+        h.div
+          .class("inbox-text")
+          .children(
+            h.div
+              .class("inbox-head")
+              .children(
+                h.a.class("inbox-title").attr("href", hrefOf(item)).children(item.title),
+                h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
+                shown.unread ? unreadDot(h) : null,
+              ),
+            item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
+            item.text === null
+              ? null
+              : h.p
+                  .class("inbox-reason", item.ask?.whole === true && "inbox-note")
+                  .children(item.text),
+            item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
+            ...(item.ask === null ? [] : askBody(h, item.ask)),
+            item.change === null
+              ? null
+              : changeLine(
+                  h,
+                  item.asks === undefined ? item.change : { ...item.change, status: "" },
+                ),
+            item.dismissed === undefined
+              ? null
+              : h.p.class("inbox-how").children(`You dismissed it. ${item.dismissed.says}`),
+            shown.error === null
+              ? null
+              : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
           ),
-          item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
-          item.text === null
-            ? null
-            : h.p
-                .class("inbox-reason", item.ask?.whole === true && "inbox-note")
-                .children(item.text),
-          item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
-          ...(item.ask === null ? [] : askBody(h, item.ask)),
-          item.change === null
-            ? null
-            : changeLine(h, item.asks === undefined ? item.change : { ...item.change, status: "" }),
-          item.dismissed === undefined
-            ? null
-            : h.p.class("inbox-how").children(`You dismissed it. ${item.dismissed.says}`),
-          shown.error === null
-            ? null
-            : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
-        ),
         h.div.class("inbox-actions").children(putAway(h, item), actions),
       )
   );
@@ -496,7 +469,7 @@ const unreadRow = (
   unread: InboxUnread,
   project: Project | undefined,
   menu: ContextMenuParts,
-  shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
+  shown: { readonly error: string | null; readonly now: number },
 ) => {
   const { at, projectId, text, threadId, title } = unread;
   const key = unreadKey(unread);
@@ -504,7 +477,7 @@ const unreadRow = (
   return menu
     .trigger(h.div.attr("id", `${ROW_ID}${key.id}`))
     .attr("tabindex", "-1")
-    .class("inbox-item", shown.open && "inbox-open")
+    .class("inbox-item")
     .children(
       lead(h, null, project),
       h.div.class("inbox-text").children(
@@ -512,8 +485,6 @@ const unreadRow = (
           h.a
             .class("inbox-title")
             .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
-            .attr("aria-current", shown.open ? "true" : undefined)
-            .on("click", opensThread(projectId, threadId), { preventDefault: true })
             .children(title),
           h.span
             .class("inbox-from")
@@ -542,7 +513,7 @@ const pastRow = (
   h: H,
   { endedAt, how, id, item }: InboxPast,
   project: Project | undefined,
-  shown: { readonly open: boolean; readonly now: number },
+  shown: { readonly now: number },
 ) => {
   const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
   const from = place === "" || place === item.title ? "" : `${place} · `;
@@ -552,30 +523,28 @@ const pastRow = (
 
   return h.li
     .key(id)
-    .class("inbox-item", shown.open && "inbox-open")
+    .class("inbox-item")
     .children(
       lead(h, item, project),
-      h.div.class("inbox-text").children(
-        h.div.class("inbox-head").children(
-          h.a
-            .class("inbox-title")
-            .attr("href", pastHref(item))
-            .attr("aria-current", shown.open ? "true" : undefined)
-            .on("click", opens(item), { preventDefault: true })
-            .children(item.title),
-          h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
+      h.div
+        .class("inbox-text")
+        .children(
+          h.div
+            .class("inbox-head")
+            .children(
+              h.a.class("inbox-title").attr("href", pastHref(item)).children(item.title),
+              h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
+            ),
+          about === null ? null : h.p.class("inbox-reason").children(about),
+          detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
+          item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
+          h.p.class("inbox-how").children(how),
         ),
-        about === null ? null : h.p.class("inbox-reason").children(about),
-        detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
-        item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
-        h.p.class("inbox-how").children(how),
-      ),
       h.div.class("inbox-actions").children(
         h.a
           .key("open")
           .class("button button-small")
           .attr("href", changes ? `${pastHref(item)}${CHANGES_HASH}` : pastHref(item))
-          .on("click", opens(item, changes), { preventDefault: true })
           .children(PAST_OPENS[item.kind] ?? "Open the thread"),
       ),
     );
@@ -621,10 +590,6 @@ const gone = (
 
 export const InboxPage = Html.component({
   name: "InboxPage",
-  props: Schema.Struct({
-    /** The thread that is open beside the list. */
-    threadId: Schema.NullOr(Schema.String),
-  }),
   model: Schema.Struct({
     answered: Schema.Array(Answer),
     tab: Schema.Literals(["open", "history"]),
@@ -635,7 +600,6 @@ export const InboxPage = Html.component({
     menu: Schema.NullOr(Schema.Struct({ id: Schema.String, open: Schema.Boolean })),
   }),
   message: InboxMessage,
-  events: InboxEvents,
   queries: {
     inbox: { query: GetInbox, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
@@ -655,8 +619,6 @@ export const InboxPage = Html.component({
       menu: null,
     }),
     update: {
-      Opened: ($, { changes, projectId, threadId }) =>
-        $.emit(InboxEvents.Beside({ projectId, threadId, changes })),
       Answered: ($, { answer, id, inputId, threadId, version }) =>
         $.evolve(gone($.model.answered, { id, version })).run(
           AnswerMcpInput.make({
@@ -767,7 +729,6 @@ export const InboxPage = Html.component({
           items.map((item) =>
             h.li.key(item.id).children(
               row(h, item, projects.get(item.projectId), menu, {
-                open: item.threadId !== null && item.threadId === h.props.threadId,
                 unread: isNew(item),
                 error:
                   model.error !== null &&
@@ -857,19 +818,18 @@ export const InboxPage = Html.component({
                               ),
                             )
                         : null
-                      : h.section.key("past").children(
-                          h.h2.class("inbox-label").children("Done"),
-                          h.ul.class("inbox-list").children(
-                            past.items.map((one) =>
-                              pastRow(h, one, projects.get(one.item.projectId), {
-                                open:
-                                  one.item.threadId !== null &&
-                                  one.item.threadId === h.props.threadId,
-                                now,
-                              }),
-                            ),
+                      : h.section
+                          .key("past")
+                          .children(
+                            h.h2.class("inbox-label").children("Done"),
+                            h.ul
+                              .class("inbox-list")
+                              .children(
+                                past.items.map((one) =>
+                                  pastRow(h, one, projects.get(one.item.projectId), { now }),
+                                ),
+                              ),
                           ),
-                        ),
                 }),
               );
             }
@@ -899,7 +859,6 @@ export const InboxPage = Html.component({
                       unread.map((one) =>
                         h.li.key(one.threadId).children(
                           unreadRow(h, one, projects.get(one.projectId), menu, {
-                            open: one.threadId === h.props.threadId,
                             error: model.error?.id === unreadKey(one).id ? model.error.text : null,
                             now,
                           }),

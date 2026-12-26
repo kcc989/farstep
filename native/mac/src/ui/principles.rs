@@ -11,16 +11,16 @@ use crate::theme::sans;
 
 const FAILED: &str = "That did not work. Try again.";
 
-fn waits(s: &State, element: El, answer: PrinciplesAnswer, room: bool) -> El {
+fn waits(s: &State, element: El, answer: PrinciplesAnswer) -> El {
     if s.principles.busy {
         element.opacity(0.45)
     } else {
-        element.on_press(move |s: &mut State| principles::answer(s, answer, room))
+        element.on_press(move |s: &mut State| principles::answer(s, answer))
     }
 }
 
 /// `.offer`: over the message box of the project chat, while Farstep offers the draft.
-pub fn offer(s: &State, p: &Palette, room: bool) -> Option<El> {
+pub fn offer(s: &State, p: &Palette) -> Option<El> {
     if !matches!(s.route, Route::Project(_)) || !s.data.principles.as_ref()?.offer {
         return None;
     }
@@ -40,8 +40,8 @@ pub fn offer(s: &State, p: &Palette, room: bool) -> Option<El> {
     let buttons = row()
         .gap(6.0)
         .items_center()
-        .child(waits(s, quiet_button(p, "No thanks").key("principles-no"), PrinciplesAnswer::No, room))
-        .child(waits(s, button(p, "Draft them", true, 32.0).key("principles-draft"), PrinciplesAnswer::Draft, room));
+        .child(waits(s, quiet_button(p, "No thanks").key("principles-no"), PrinciplesAnswer::No))
+        .child(waits(s, button(p, "Draft them", true, 32.0).key("principles-draft"), PrinciplesAnswer::Draft));
     let card = row().w_full().mb(8.0).py(12.0).px(14.0).gap(16.0).items_center().radius(tokens::RADIUS_CARD);
     Some(elevate(card.fill(p.raised.c()), p.control).key("principles-offer").child(text).child(buttons))
 }

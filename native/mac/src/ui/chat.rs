@@ -16,7 +16,7 @@ use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
 use crate::app::{Route, State, ago, entry_at, send_text};
-use crate::beside::open_thread;
+use crate::beside;
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction, ReplyTo,
     ThreadState, ThreadSummary, WorkerReport,
@@ -178,31 +178,31 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         return super::thread::conversation(s, p, split, window - sizes::sidebar(s), title_at);
     }
     let name = project_name(s);
-    let room = window >= crate::beside::ROOM;
     let shown = !split && !s.panel_hidden;
     let chat = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(header(s, p, split, title_at))
-        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)));
+        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split)));
     let space = window - sizes::sidebar(s);
-    let width = sizes::panel(s, window, space);
+    let width = sizes::panel(s, space);
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {
             super::page::panel(s, p, width, id, None)
         } else if s.issues.open {
-            super::issues::panel(s, p, width, room)
+            super::issues::panel(s, p, width)
         } else if s.context.open {
             super::context::panel(s, p, width)
         } else {
-            super::threads::panel(s, p, width, room)
+            super::threads::panel(s, p, width)
         };
         col()
             .w(width)
             .h_full()
-            .child(panel_head(s, p, width, title_at, false))
+            // In full screen the button that shows the sidebar can stand before the tabs.
+            .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None))
             .child(row().w_full().grow(1.0).min_h(0.0).child(body))
     });
     let handle = (shown && !full)
@@ -242,8 +242,11 @@ pub fn has_panel(s: &State) -> bool {
 }
 
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel. `over`: a
-/// thread has the panel's place under it, and a tab gives the place back.
-pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool) -> El {
+/// thread has the panel's place under it, and a tab gives the place back; `Some(false)`: the window
+/// has no room for the chat beside it. The tabs start `lead` from the left.
+pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bool>) -> El {
+    let chat_fits = over != Some(false);
+    let over = over.is_some();
     // The pointer is on the thread's side, but the bar belongs to the page. With one side this does nothing.
     let back = move |s: &mut State| {
         if over {
@@ -276,8 +279,7 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool)
     row()
         .w(width)
         .h(tokens::BAR_HEIGHT)
-        // In full screen the button that shows the sidebar can stand before the tabs.
-        .pl(if s.panel_full && s.sidebar_hidden { title_at } else { 12.0 })
+        .pl(lead)
         .pr(10.0)
         .gap(2.0)
         .items_center()
@@ -309,22 +311,20 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32, over: bool)
             )
         }))
         .child(el().grow(1.0))
-        .child(if over {
-            icon_button(p, &icons::EXPAND)
-                .help("Open as a full page")
-                .key("beside-expand")
-                .on_press(crate::beside::expand)
-        } else {
+        .children(chat_fits.then(|| {
             icon_button(p, if s.panel_full { &icons::SHRINK } else { &icons::EXPAND })
                 .help(if s.panel_full { "Show the chat again" } else { "Full screen" })
                 .key("panel-full")
-                .on_press(|s: &mut State| s.panel_full = !s.panel_full)
-        })
+                .on_press(|s: &mut State| {
+                    let page = s.side(false);
+                    page.panel_full = !page.panel_full;
+                })
+        }))
         .child(if over {
             icon_button(p, &icons::PANEL_RIGHT).help("Close the side panel").key("panel-toggle").on_press(
                 |s: &mut State| {
                     crate::beside::close(s);
-                    s.panel_hidden = true;
+                    (s.panel_hidden, s.panel_full) = (true, false);
                 },
             )
         } else {
@@ -367,13 +367,13 @@ fn project_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
+fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let right = s.right;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
     let opens = |row: El, thread_id: &str| {
         let (project_id, thread_id) = (project_id.clone(), thread_id.to_owned());
-        row.on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
+        row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
     let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(&link_to.thread_id)), &link_to.thread_id);
     let entries = shown(&s.answer, &s.data.entries);
@@ -478,7 +478,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let over = over_composer(s, p, room).into_iter().chain(buttons).collect();
+    let over = over_composer(s, p).into_iter().chain(buttons).collect();
     let composer = composer(s, p, &format!("Message {name}"));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
 }

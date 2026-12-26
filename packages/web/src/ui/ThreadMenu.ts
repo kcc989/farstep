@@ -19,13 +19,16 @@ interface Row {
   readonly note?: string;
 }
 
-/** With a size, the browser opens a window and not a tab. */
+/**
+ * With a size, the browser opens a window and not a tab. It has the size of the Mac app's window for
+ * a thread, which has room for the thread alone (`ROOM_FOR_TWO`).
+ */
 export const OpenWindow = Command.make(
   "farstep/OpenThreadWindow",
   { args: { href: Schema.String } },
   ({ href }) =>
     Effect.sync(() => {
-      globalThis.open(href, "_blank", "noopener,width=1100,height=820");
+      globalThis.open(href, "_blank", "noopener,width=900,height=820");
     }),
 );
 

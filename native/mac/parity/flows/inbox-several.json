@@ -2,7 +2,8 @@
   { "t": 0.4, "type": "tap", "key": "side-inbox" },
   { "t": 1.6, "type": "scroll", "x": 500, "y": 600, "dy": -6000 },
   { "t": 2.4, "type": "tap", "key": "inbox-thread:thr_two" },
-  { "t": 4.0, "type": "scroll", "x": 500, "y": 600, "dy": -6000 },
-  { "t": 5.0, "type": "tap", "key": "inbox-thread:thr_two-open" },
-  { "t": 7.5, "type": "mark", "name": "end" }
+  { "t": 4.0, "type": "tap", "key": "side-inbox" },
+  { "t": 5.0, "type": "scroll", "x": 500, "y": 600, "dy": -6000 },
+  { "t": 6.0, "type": "tap", "key": "inbox-thread:thr_two-open" },
+  { "t": 8.5, "type": "mark", "name": "end" }
 ]
