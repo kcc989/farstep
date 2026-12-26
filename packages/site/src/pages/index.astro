@@ -1416,29 +1416,22 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
           </div>
         </View>
 
-        <View id="devices" title="Can I use it on my Mac and phone?" kind="chat">
+        <View id="mac" title="Is there a Mac app?" kind="chat">
           <div class="msg msg-user">
             <Tools place="chat" />
-            <div class="bubble">Can I use it on my Mac and phone?</div>
+            <div class="bubble">Is there a Mac app?</div>
           </div>
           <div class="msg msg-agent">
             <Tools place="chat" />
             <div class="prose">
-              <p>Yes. All your devices show the same projects, chats and threads.</p>
-              <ul>
-                <li>
-                  <strong>Mac:</strong> a native app, for macOS 13 or later. You download it from
-                  your own copy of Farstep.
-                </li>
-                <li>
-                  <strong>Phone:</strong> open the web app in the browser, and add it to your home
-                  screen.
-                </li>
-              </ul>
+              <p>
+                Yes, a native app for macOS 13 or later. You download it from your own copy of
+                Farstep. It shows the same projects, chats and threads as the web app.
+              </p>
               <p>
                 Turn on notifications to hear when a thread needs you or its work is ready for
                 review, also while Farstep is closed.{" "}
-                <a href={`${DOCS}/reference/apps/`}>Get the apps</a>
+                <a href={`${DOCS}/reference/apps/#mac`}>Get the Mac app</a>
               </p>
             </div>
           </div>

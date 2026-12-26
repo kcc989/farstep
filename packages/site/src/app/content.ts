@@ -37,7 +37,7 @@ export const topics = [
 
 export const questions = [
   { id: "cost", title: "What does it cost?" },
-  { id: "devices", title: "Can I use it on my Mac and phone?" },
+  { id: "mac", title: "Is there a Mac app?" },
   { id: "team", title: "Can my team use it?" },
   { id: "install", title: "How do I install it?" },
 ] as const;
