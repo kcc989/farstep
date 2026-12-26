@@ -1005,6 +1005,7 @@ pub fn discard_form(s: &mut State) {
 pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
     s.data = load(&client(), &route, true);
+    s.data.plan_usage = s.data.plan_usage.take().or_else(|| glance_plan_usage(&client()));
     s.inbox.now = crate::inbox::read(&client());
     s.route = route;
     s.read = true;
