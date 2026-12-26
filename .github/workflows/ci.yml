@@ -87,10 +87,23 @@ jobs:
       - name: Tests
         run: bun run test
 
+  # The tests take parts of the server. This starts the whole one, and a chat must get an answer.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Start the server and send a message (docs/local-server.md)
+        run: bun scripts/local-server.ts check
+
   # The environment holds the secrets, and GitHub gives them only to main (docs/self-host.md). A
   # secret of the repository itself goes to every branch, before anyone looks at its code.
   deploy:
-    needs: [check, test]
+    needs: [check, test, server]
     # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
     runs-on: ubuntu-latest
