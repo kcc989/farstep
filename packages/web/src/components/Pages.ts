@@ -317,15 +317,17 @@ export const NewChatPage = Html.component({
 
       const hasNone = model.draft === "/" && customizations !== null && rows.length === 0;
 
-      // A file dropped anywhere on the page goes to the message box, which says so (`dropHint`).
+      // A file dropped anywhere on the page goes to the message box, and the page says so (`dropHint`).
       const page = h.section
         .class("page new-chat")
         .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
         .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
         .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
-        .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }));
+        .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
+        .onMount(FilesNear().pipe(Mount.map((here) => NewChatMessage.DraggedFiles({ here }))));
 
       return page.children(
+        dropHint(h, model),
         model.onboarding === "seen"
           ? setupCard(h, {
               credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
@@ -343,86 +345,82 @@ export const NewChatPage = Html.component({
           .class("new-chat-form")
           .on("submit", submit, { preventDefault: true })
           .children(
-            h.div
-              .class("composer")
-              .onMount(FilesNear().pipe(Mount.map((here) => NewChatMessage.DraggedFiles({ here }))))
-              .children(
-                hasNone && !model.slashClosed
-                  ? h.p
-                      .class("slash-none")
-                      .children(
-                        "You have no skills or commands yet. Add them in ",
-                        h.a.attr("href", AppRoute.Plugins.href()).children("Plugins"),
-                        ".",
-                      )
-                  : null,
-                rows.length === 0
-                  ? null
-                  : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
-                stagedFiles(h, "", model.files, (file) => NewChatMessage.RemovedFile({ file })),
-                h.div.class("composer-row").children(
-                  PlusMenu(h, {
-                    key: "plus",
-                    props: { projectId: null, threadId: null, shell: false },
-                    onEmit: {
-                      Files: ({ files }) => NewChatMessage.AddedFiles({ files }),
-                      Started: () => NewChatMessage.AddedFiles({ files: [] }),
-                    },
-                  }),
-                  h.textarea
-                    .class("composer-input")
-                    .attr("rows", "1")
-                    .onMount(ComposerFocus())
-                    .attr("placeholder", "How can I help you today?")
-                    .attr("aria-label", "Message")
-                    .value(model.draft)
-                    .on("input", ({ value: text }) => NewChatMessage.ChangedDraft({ text }))
-                    .on(
-                      "paste",
-                      ({ files }) =>
-                        files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined,
-                      { preventDefault: true },
+            h.div.class("composer").children(
+              hasNone && !model.slashClosed
+                ? h.p
+                    .class("slash-none")
+                    .children(
+                      "You have no skills or commands yet. Add them in ",
+                      h.a.attr("href", AppRoute.Plugins.href()).children("Plugins"),
+                      ".",
                     )
-                    .on(
-                      "keydown",
-                      ({ key, shift, composing }) => {
-                        const row = rows[active];
+                : null,
+              rows.length === 0
+                ? null
+                : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
+              stagedFiles(h, "", model.files, (file) => NewChatMessage.RemovedFile({ file })),
+              h.div.class("composer-row").children(
+                PlusMenu(h, {
+                  key: "plus",
+                  props: { projectId: null, threadId: null, shell: false },
+                  onEmit: {
+                    Files: ({ files }) => NewChatMessage.AddedFiles({ files }),
+                    Started: () => NewChatMessage.AddedFiles({ files: [] }),
+                  },
+                }),
+                h.textarea
+                  .class("composer-input")
+                  .attr("rows", "1")
+                  .onMount(ComposerFocus())
+                  .attr("placeholder", "How can I help you today?")
+                  .attr("aria-label", "Message")
+                  .value(model.draft)
+                  .on("input", ({ value: text }) => NewChatMessage.ChangedDraft({ text }))
+                  .on(
+                    "paste",
+                    ({ files }) =>
+                      files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined,
+                    { preventDefault: true },
+                  )
+                  .on(
+                    "keydown",
+                    ({ key, shift, composing }) => {
+                      const row = rows[active];
 
-                        if (row !== undefined && !composing) {
-                          if (key === "ArrowDown") return NewChatMessage.MovedSlash({ delta: 1 });
+                      if (row !== undefined && !composing) {
+                        if (key === "ArrowDown") return NewChatMessage.MovedSlash({ delta: 1 });
 
-                          if (key === "ArrowUp") return NewChatMessage.MovedSlash({ delta: -1 });
+                        if (key === "ArrowUp") return NewChatMessage.MovedSlash({ delta: -1 });
 
-                          if (key === "Escape") return NewChatMessage.ClosedSlash();
+                        if (key === "Escape") return NewChatMessage.ClosedSlash();
 
-                          if ((key === "Enter" && !shift) || key === "Tab")
-                            return NewChatMessage.PickedSlash({ item: row.item });
-                        }
+                        if ((key === "Enter" && !shift) || key === "Tab")
+                          return NewChatMessage.PickedSlash({ item: row.item });
+                      }
 
-                        return key === "Enter" && !shift && !composing ? submit : undefined;
+                      return key === "Enter" && !shift && !composing ? submit : undefined;
+                    },
+                    { preventDefault: true },
+                  ),
+                hasVoiceInput(hearsWith(credentials))
+                  ? VoiceInput(h, {
+                      key: "voice-input",
+                      props: { cloud: hearsWith(credentials) },
+                      onEmit: {
+                        Heard: ({ text }) => NewChatMessage.Dictated({ text, error: null }),
+                        Failed: ({ reason }) =>
+                          NewChatMessage.Dictated({ text: "", error: reason }),
                       },
-                      { preventDefault: true },
-                    ),
-                  hasVoiceInput(hearsWith(credentials))
-                    ? VoiceInput(h, {
-                        key: "voice-input",
-                        props: { cloud: hearsWith(credentials) },
-                        onEmit: {
-                          Heard: ({ text }) => NewChatMessage.Dictated({ text, error: null }),
-                          Failed: ({ reason }) =>
-                            NewChatMessage.Dictated({ text: "", error: reason }),
-                        },
-                      })
-                    : null,
-                  h.button
-                    .class("send-button")
-                    .attr("type", "submit")
-                    .attr("aria-label", "Send")
-                    .disabled(model.draft.trim() === "" && model.files.length === 0)
-                    .children(icon(h, "arrowUp", 16, 2.4)),
-                ),
-                dropHint(h, model),
+                    })
+                  : null,
+                h.button
+                  .class("send-button")
+                  .attr("type", "submit")
+                  .attr("aria-label", "Send")
+                  .disabled(model.draft.trim() === "" && model.files.length === 0)
+                  .children(icon(h, "arrowUp", 16, 2.4)),
               ),
+            ),
             h.div.class("composer-foot").children(
               model.error === null
                 ? null

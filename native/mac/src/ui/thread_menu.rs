@@ -3,7 +3,7 @@
 
 use rune::{Align, El, Side as Edge, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label};
+use super::parts::{elevate, icon, label, lets_files_through};
 use crate::app::State;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -81,5 +81,5 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
             .anchored_fit(row_key(Mark { beside: false, at }), Edge::Right, Align::Start, 10.0)
             .key("thread-menu-side")
     });
-    std::iter::once(main).chain(beside).collect()
+    std::iter::once(main).chain(beside).map(|menu| lets_files_through(s, menu)).collect()
 }

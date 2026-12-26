@@ -198,8 +198,8 @@ export const stagedFiles = <M>(
       );
 
 /**
- * While files are dragged over the window, the message box says that they go there; `dragging`
- * says that a drop now adds them.
+ * While files are dragged over the window, a line around the whole chat shows that it takes them;
+ * `dragging` says that a drop now adds them.
  */
 export const dropHint = <M>(
   h: Html.H<M>,
@@ -209,8 +209,5 @@ export const dropHint = <M>(
     ? h.div
         .class("drop-hint", dragging && "drop-hint-over")
         .attr("aria-hidden", "true")
-        .children(
-          icon(h, "plus", 16, 2),
-          dragging ? "Drop to add to your message" : "Drop files here to add them",
-        )
+        .children(...(dragging ? [icon(h, "plus", 16, 2), "Drop to add to your message"] : []))
     : null;

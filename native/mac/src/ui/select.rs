@@ -2,7 +2,7 @@
 
 use rune::{Align, El, ScrollSpec, Side as Edge, Tx, col, row};
 
-use super::parts::{elevate, icon, label};
+use super::parts::{elevate, icon, label, lets_files_through};
 use crate::app::State;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -57,12 +57,13 @@ pub fn view(s: &State, p: &Palette, field: Option<f32>) -> Option<El> {
         .padding(6.0)
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c());
-    Some(
+    Some(lets_files_through(
+        s,
         elevate(panel, p.group)
             .role("listbox")
             .child(list)
             .anchored_fit(menu.anchor.clone(), Edge::Bottom, align, 6.0)
             .modal(true, |s: &mut State| s.select = None)
             .key("select-menu"),
-    )
+    ))
 }
