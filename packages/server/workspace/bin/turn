@@ -10,6 +10,9 @@ done_file="/var/farstep/turn-$id.exit"
 pid_file="/var/farstep/turn-$id.pid"
 # An old log of this turn, run again in the same container, would look like a hung turn.
 rm -f "$done_file" "$pid_file" "$log"
+rm -rf "/var/farstep/turn-$id.mail" "/var/farstep/turn-$id.given"
+# For `agy-mail`, which the Antigravity CLI runs as its hook.
+export FARSTEP_TURN="$id"
 # The background job must not keep this command's output open: the caller waits for the output to
 # close, so it would wait for the whole turn and see every step only at the end.
 # stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.
@@ -17,7 +20,8 @@ rm -f "$done_file" "$pid_file" "$log"
 # `stop-turn` writes the exit file first when it ends the turn; that code stands.
 setsid sh -c '
   echo $$ > "$1"; log="$2"; err="$3"; done_file="$4"; shift 4
-  "$@" < /dev/null > "$log" 2> "$err"
+  # Added to the end: `agy-mail` writes lines of its own.
+  "$@" < /dev/null >> "$log" 2> "$err"
   code=$?
   [ -f "$done_file" ] || echo "$code" > "$done_file"
 ' turn "$pid_file" "$log" "$err" "$done_file" "$@" > /dev/null 2>&1 &

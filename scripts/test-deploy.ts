@@ -13,7 +13,15 @@
  * enough: the address of the Worker that sends the requests on (scripts/test-guard).
  */
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import * as Schema from "effect/Schema";
 import {
   RESOURCE_PREFIX,
@@ -403,6 +411,38 @@ const claim = async (api: string, owner: string, code: string) => {
 const startsUnclaimed = (config: TestConfig) =>
   config.checks.some(({ name }) => name === "first-run");
 
+const PI_OPENROUTER = `${import.meta.dirname}/../node_modules/@earendil-works/pi-ai/dist/providers/openrouter.js`;
+
+/**
+ * Our own agent asks its model from the server, so a deployment for the check `busy` is made with a
+ * model that follows a script (stand-in-agents.js). Gives what puts the package back.
+ */
+const putStandIn = () => {
+  const before = readFileSync(PI_OPENROUTER, "utf8");
+  const opens = "export function openrouterProvider() {";
+
+  if (!before.includes(opens))
+    throw new Error("pi-ai has another form: the stand-in does not fit.");
+
+  const beside = PI_OPENROUTER.replace("openrouter.js", "stand-in-agents.js");
+
+  // A new file each time: Bun links the installed one to its cache, which other jobs use.
+  const write = (text: string) => {
+    rmSync(PI_OPENROUTER);
+    writeFileSync(PI_OPENROUTER, text);
+  };
+
+  copyFileSync(`${import.meta.dirname}/stand-in-agents.js`, beside);
+  write(
+    `import { answerHere } from "./stand-in-agents.js";\n${before.replace(opens, `${opens}\n    answerHere();`)}`,
+  );
+
+  return () => {
+    write(before);
+    rmSync(beside);
+  };
+};
+
 const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   // The log of a run is public. Without a token that the person already has, nobody could
   // sign in to a deployment that stays, and the token cannot be printed there.
@@ -435,8 +475,14 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
     FARSTEP_SANDBOX_IMAGE: images.sandbox,
   };
 
-  if (!(await bun(["alchemy", "deploy", "--stage", stage, "--yes"], environment(deployEnv))))
-    throw new Error("The deploy failed.");
+  const putBack = config.checks.some(({ name }) => name === "busy") ? putStandIn() : null;
+
+  const deployed = await bun(
+    ["alchemy", "deploy", "--stage", stage, "--yes"],
+    environment(deployEnv),
+  ).finally(() => putBack?.());
+
+  if (!deployed) throw new Error("The deploy failed.");
 
   const { workers } = await ownedBy(stage);
   const { subdomain } = await read<{ readonly subdomain: string }>("/workers/subdomain");

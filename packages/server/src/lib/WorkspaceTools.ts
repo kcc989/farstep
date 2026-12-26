@@ -23,6 +23,22 @@ const sessionFile = (id: string) => `/tmp/running-${id}`;
 
 const endedFile = (id: string) => `/tmp/ended-${id}`;
 
+/** All that a command writes. */
+export const outputFile = (id: string) => `/tmp/command-${id.replaceAll("-", "")}`;
+
+/** Its exit code, for `awaitCommandsScript`. */
+const exitFile = (id: string) => `${outputFile(id)}.exit`;
+
+/** Print the file `$F`, without the middle of a long one. */
+const SHOW = [
+  `size=$(wc -c < "$F")`,
+  `if [ "$size" -le ${OUTPUT.first + OUTPUT.last} ]; then cat "$F"; else`,
+  `head -c ${OUTPUT.first} "$F"`,
+  `printf '\\n\\n[%s bytes left out here. The whole output is in %s]\\n\\n' "$((size - ${OUTPUT.first + OUTPUT.last}))" "$F"`,
+  `tail -c ${OUTPUT.last} "$F"`,
+  `fi`,
+];
+
 /**
  * Run a command with bash and a time limit. Its output goes to a file: a server that it leaves
  * in the background keeps the file open and not this call, which would wait for it for ever.
@@ -32,19 +48,59 @@ const endedFile = (id: string) => `/tmp/ended-${id}`;
  */
 export const commandScript = (id: string, command: string, asked?: number) =>
   [
-    `F=$(mktemp /tmp/command-XXXXXX)`,
+    `F=${outputFile(id)}`,
     `printf %s ${quote(Base64.encode(command))} | base64 -d > "$F.sh"`,
     `setsid -w sh -c 'echo $$ > ${sessionFile(id)}; [ -e ${endedFile(id)} ] || exec timeout -k 5 ${seconds(asked)} bash "$1"' sh "$F.sh" > "$F" 2>&1 < /dev/null`,
     `code=$?`,
+    `echo $code > ${exitFile(id)}`,
     `rm -f "$F.sh" ${sessionFile(id)} ${endedFile(id)}`,
-    `size=$(wc -c < "$F")`,
-    `if [ "$size" -le ${OUTPUT.first + OUTPUT.last} ]; then cat "$F"; else`,
-    `head -c ${OUTPUT.first} "$F"`,
-    `printf '\\n\\n[%s bytes left out here. The whole output is in %s]\\n\\n' "$((size - ${OUTPUT.first + OUTPUT.last}))" "$F"`,
-    `tail -c ${OUTPUT.last} "$F"`,
-    `fi`,
+    ...SHOW,
     `exit $code`,
   ].join("\n");
+
+/** Until when a command can run, with some time for its end. */
+export const endsBy = (from: number, asked?: number) => from + (seconds(asked) + 60) * 1000;
+
+/** How long one `awaitCommandsScript` waits. */
+const AWAIT_SECONDS = 20;
+
+/**
+ * Wait some seconds for the first of these commands to end. Prints its id, its exit code and its
+ * output (`endedIn`), or nothing while all of them run. A code of "gone": it was cut off.
+ */
+export const awaitCommandsScript = (ids: ReadonlyArray<string>) =>
+  [
+    `ended() { echo "$1 $2"; F=$3`,
+    `if [ -f "$F" ]; then`,
+    ...SHOW,
+    `fi`,
+    `exit 0`,
+    `}`,
+    `for _ in $(seq ${AWAIT_SECONDS * 2}); do`,
+    ...ids.flatMap((id) => [
+      `S=$(cat ${sessionFile(id)} 2>/dev/null)`,
+      `runs=; [ -n "$S" ] && pgrep -s "$S" > /dev/null && runs=yes`,
+      // Read after the look at its processes: it writes the code after they ended.
+      `[ -s ${exitFile(id)} ] && ended ${id} "$(cat ${exitFile(id)})" ${outputFile(id)}`,
+      // With no session file, its shell is about to write the code, or was cut off with the rest.
+      `[ -z "$runs" ] && sleep 1 && { [ -s ${exitFile(id)} ] || ended ${id} gone ${outputFile(id)}; }`,
+    ]),
+    `sleep 0.5`,
+    `done`,
+  ].join("\n");
+
+/** What `awaitCommandsScript` found, or null. */
+export const endedIn = (output: string) => {
+  const [head = "", id = "", code = ""] = /^(\S+) (\d+|gone)\n/.exec(output) ?? [];
+
+  return head === ""
+    ? null
+    : { id, exitCode: code === "gone" ? null : Number(code), output: output.slice(head.length) };
+};
+
+/** The end of what a command wrote up to now. */
+export const outputSoFarScript = (id: string) =>
+  `tail -c 2000 ${outputFile(id)} 2>/dev/null || true`;
 
 /**
  * End the command of `commandScript` and what it started: asked first, and killed after two
