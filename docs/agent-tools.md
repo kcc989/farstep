@@ -174,9 +174,8 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 
 | What                                                                | Limit                                                            |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Threads started by one worker's agent                               | 20 an hour                                                       |
+| Threads started by one worker's agent                               | 5 in 15 minutes                                                  |
 | Threads started by all agents of a project                          | 60 an hour (`start_thread` by the project chat not counted)      |
-| Workers in a row that each start the next (`lib/StartLimits.ts`)    | 3, then the project chat or a person starts it                   |
 | Threads the project chat starts or continues                        | 20 for one message of a person, 4 for news or a thread's message |
 | Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks                |
 | Issues created by one thread                                        | 20 an hour                                                       |

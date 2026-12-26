@@ -17,8 +17,8 @@ description: Sizes, counts and times that Farstep sets.
 | Runs by events in a project         | 20 an hour                                       |
 | Run history                         | 2,000 runs for each project                      |
 | **Agents that use Farstep's tools** |                                                  |
-| Threads that agents start           | 20 an hour for one thread, 60 for a project      |
-| Threads that start each other       | 3 in a row                                       |
+| Threads that one thread starts      | 5 in 15 minutes                                  |
+| Threads that all agents start       | 60 an hour in a project                          |
 | Messages from one thread to others  | 6 an hour                                        |
 | Issues that one thread creates      | 20 an hour                                       |
 | Times a thread wakes itself         | 20, until you write in it again                  |
