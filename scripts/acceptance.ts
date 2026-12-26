@@ -1025,20 +1025,18 @@ const program = Effect.gen(function* () {
 
       const agy = yield* standInAccount("antigravity-subscription", AGY_STAND_IN_FOLDER);
 
-      const script = readFileSync(new URL("stand-in-agents.js", import.meta.url)).toString(
-        "base64",
-      );
+      const script = readFileSync(new URL("stand-in-agents.js", import.meta.url), "utf8");
+      const loaded = Buffer.from(`${script}\nawait serveBeside();\n`).toString("base64");
 
       const environment = yield* client.SaveEnvironment({
         id: null,
         name: "Stand-in Gemini",
-        setupScript: [
-          "mkdir -p /opt/stand-in",
-          `echo ${script} | base64 -d > /opt/stand-in/model.mjs`,
-          `setsid nohup node --input-type=module -e 'import { serve } from "/opt/stand-in/model.mjs"; serve();' > /opt/stand-in/log 2>&1 < /dev/null &`,
-          "sleep 1",
+        setupScript: "",
+        envVars: [
+          "GEMINI_API_KEY=none",
+          "GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8787",
+          `NODE_OPTIONS=--import=data:text/javascript;base64,${loaded}`,
         ].join("\n"),
-        envVars: "GEMINI_API_KEY=none\nGOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8787",
         network: "limited",
         packageManagers: false,
         allowedHosts: [],

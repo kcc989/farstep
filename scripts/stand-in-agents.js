@@ -1,10 +1,12 @@
 // A model with a script, for the check `busy` of scripts/acceptance.ts: in Gemini's format for
-// Antigravity, and in OpenRouter's for our own agent. The first runs in the workspace (`serve`), from
-// the setup script. The second runs in the server of a test deployment (`answerHere`), because our
+// Antigravity, and in OpenRouter's for our own agent. The first runs in the workspace (`serveBeside`).
+// The second runs in the server of a test deployment (`answerHere`), because our
 // own agent asks its model from there: scripts/test-deploy.ts puts this file into pi-ai for the deploy.
 //
 // "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
 // output of the command gets GOT-RESULT.
+
+const PORT = 8787;
 
 const command = (seconds) => `sleep ${seconds}; echo HELD-RESULT`;
 
@@ -98,7 +100,7 @@ const gemini = (asked) => {
   ]);
 };
 
-/** In the workspace: a Gemini address on this machine. */
+/** A Gemini address on this machine. */
 export const serve = () =>
   process
     .getBuiltinModule("node:http")
@@ -113,7 +115,44 @@ export const serve = () =>
         response.end(streams ? gemini(JSON.parse(body)) : "{}");
       });
     })
-    .listen(8787, "127.0.0.1");
+    .listen(PORT, "127.0.0.1");
+
+const answers = () =>
+  new Promise((resolve) => {
+    // Not `fetch`: its open connection would keep the hook alive for some seconds.
+    const socket = process.getBuiltinModule("node:net").connect(PORT, "127.0.0.1");
+
+    socket.on("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+
+/**
+ * For NODE_OPTIONS: Farstep's hook is a Node process, and Antigravity waits for it before it asks its
+ * model. So the model is there in each workspace. A setup script does not run in one that starts
+ * from a saved copy.
+ */
+export const serveBeside = async () => {
+  // The process that it starts reads this file too.
+  if (process.env.STAND_IN_SERVES !== undefined || (await answers())) return;
+
+  const { NODE_OPTIONS: _this, ...env } = process.env;
+  const code = `import { serve } from ${JSON.stringify(import.meta.url)}; serve();`;
+
+  process
+    .getBuiltinModule("node:child_process")
+    .spawn(process.execPath, ["--input-type=module", "-e", code], {
+      detached: true,
+      env: { ...env, STAND_IN_SERVES: "1" },
+      stdio: "ignore",
+    })
+    .unref();
+
+  for (let tries = 0; tries < 50 && !(await answers()); tries += 1)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+};
 
 let here = false;
 
