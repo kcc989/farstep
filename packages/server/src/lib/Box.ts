@@ -101,6 +101,17 @@ export const instanceFor = (size: Machine) => {
   return size;
 };
 
+/** What Cloudflare bills for a machine while it is up. */
+export const billedSize = (size: Machine) => {
+  const instance = instanceFor(size);
+
+  if (instance === "basic") return { memoryGib: 1, diskGb: 4 };
+
+  if (instance === "standard-4") return { memoryGib: 12, diskGb: 20 };
+
+  return { memoryGib: instance.memoryMib / 1024, diskGb: instance.diskMb / 1000 };
+};
+
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
 

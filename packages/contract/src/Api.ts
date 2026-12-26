@@ -313,8 +313,8 @@ const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
 });
 
 /**
- * Start the thread's workspace ahead of a message: a client calls it when the message box
- * gets the focus, so the workspace boots while the person types. It does nothing for a
+ * Start the thread's workspace ahead of a message: a client calls it when the person
+ * starts to write, so the workspace boots while they type. It does nothing for a
  * thread that needs no workspace, and an unused workspace stops after its idle time.
  */
 const WarmThread = Rpc.make("WarmThread", {

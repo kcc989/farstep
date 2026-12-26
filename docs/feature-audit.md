@@ -6,11 +6,14 @@ hooks, plugins, cloud environments, sharing), support.claude.com, and this repos
 use the protocol revision `lib/McpClient.ts` already targets (2026-07-28).
 
 Key: **Have** = built. **Part** = built for one run mode or without UI. **Gap** = missing.
-Mode A = loop in the Thread DO (OpenRouter, ChatGPT). Mode B = vendor CLI in the container
+Mode A = loop in the Thread DO (OpenRouter, ChatGPT, Anthropic API key). Mode B = vendor CLI in the container
 (Claude, Antigravity). In Mode B the Claude CLI already does much of this itself; Farstep only
 has to put the right files in the container.
 
 ## Summary of gaps, in build order
+
+This is the plan of 2026-12-20. All of it is built since, but permission modes, which were removed by
+choice. The tables under Detail show what there is now.
 
 | #   | Gap                                                                                                                          | Why first                                                 |
 | --- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -29,19 +32,19 @@ has to put the right files in the container.
 
 ### Customization (Claude Code)
 
-| Feature              | Claude                                                                                                                                                       | Farstep                                                                                            | Status |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------ |
-| Skills               | `SKILL.md` + files; user, project, plugin and claude.ai scopes; frontmatter (description, `allowed-tools`, `context: fork`, `paths`, …); progressive loading | `.claude/skills` from project and general storage; Mode A gets name, description, path (PR 48, 55) | Have   |
-| Plugins              | `plugin.json`; skills, commands, agents, hooks, MCP, LSP, monitors; `claude plugin install`                                                                  | `enabledPlugins`, installed by the Claude CLI before the first turn (Mode B) (PR 48)               | Part   |
-| Marketplaces         | `marketplace.json` in a git repo; `claude plugin marketplace add owner/repo`                                                                                 | `extraKnownMarketplaces`, `claude plugin marketplace add` (PR 48)                                  | Have   |
-| Subagents            | `.claude/agents/*.md` (tools, model, skills, hooks); built-in Explore/Plan                                                                                   | Worker threads are the Farstep version of subagents; custom agent files not passed                 | Part   |
-| Slash commands       | `.claude/commands/*.md`, built-ins, MCP prompts as commands                                                                                                  | `/` menu: `.claude/commands`, skills, MCP prompts (PR 50, 48)                                      | Have   |
-| Hooks                | `settings.json` hooks (PreToolUse, PostToolUse, Stop, SessionStart, …)                                                                                       | Mode B all events; Mode A PreToolUse and PostToolUse (PR 65)                                       | Part   |
-| Memory               | `CLAUDE.md` + auto memory; claude.ai memory                                                                                                                  | git-backed general + project memory, memory MCP tools (PR 30)                                      | Have   |
-| Output styles        | `/output-style`                                                                                                                                              | response styles in Preferences (PR 58)                                                             | Have   |
-| Permission modes     | default, acceptEdits, plan, auto, bypass                                                                                                                     | auto only, by choice; per-tool allow/ask/deny; approvals in the thread                             | Part   |
-| Checkpoints / rewind | `/rewind`, Esc Esc                                                                                                                                           | Rewind from a message (PR 51)                                                                      | Have   |
-| Fork session         | `--fork-session`, forked subagents                                                                                                                           | Fork a thread or from a reply (PR 51)                                                              | Have   |
+| Feature              | Claude                                                                                                                                                       | Farstep                                                                                                | Status |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ------ |
+| Skills               | `SKILL.md` + files; user, project, plugin and claude.ai scopes; frontmatter (description, `allowed-tools`, `context: fork`, `paths`, …); progressive loading | `.claude/skills` from project and general storage; Mode A gets name, description, path (PR 48, 55)     | Have   |
+| Plugins              | `plugin.json`; skills, commands, agents, hooks, MCP, LSP, monitors; `claude plugin install`                                                                  | `enabledPlugins`, installed by the Claude CLI before the first turn (Mode B) (PR 48)                   | Part   |
+| Marketplaces         | `marketplace.json` in a git repo; `claude plugin marketplace add owner/repo`                                                                                 | `extraKnownMarketplaces`, `claude plugin marketplace add` (PR 48)                                      | Have   |
+| Subagents            | `.claude/agents/*.md` (tools, model, skills, hooks); built-in Explore/Plan                                                                                   | Custom agent files work in both modes (Mode A since PR 71); worker threads do larger tasks             | Have   |
+| Slash commands       | `.claude/commands/*.md`, built-ins, MCP prompts as commands                                                                                                  | `/` menu: `.claude/commands`, skills, MCP prompts (PR 50, 48)                                          | Have   |
+| Hooks                | `settings.json` hooks (PreToolUse, PostToolUse, Stop, SessionStart, …)                                                                                       | Mode B all events; Mode A PreToolUse, PostToolUse, UserPromptSubmit, SessionStart and Stop (PR 65, 71) | Part   |
+| Memory               | `CLAUDE.md` + auto memory; claude.ai memory                                                                                                                  | git-backed general + project memory, memory MCP tools (PR 30)                                          | Have   |
+| Output styles        | `/output-style`                                                                                                                                              | response styles in Preferences (PR 58)                                                                 | Have   |
+| Permission modes     | default, acceptEdits, plan, auto, bypass                                                                                                                     | auto only, by choice; per-tool allow/ask/deny; approvals in the thread                                 | Part   |
+| Checkpoints / rewind | `/rewind`, Esc Esc                                                                                                                                           | Rewind from a message (PR 51)                                                                          | Have   |
+| Fork session         | `--fork-session`, forked subagents                                                                                                                           | Fork a thread or from a reply (PR 51)                                                                  | Have   |
 
 ### MCP
 
@@ -76,30 +79,30 @@ has to put the right files in the container.
 
 ### Claude apps (web, desktop, mobile)
 
-| Feature                       | Farstep                                                                    | Status |
-| ----------------------------- | -------------------------------------------------------------------------- | ------ |
-| Projects, instructions, files | Context panel, pinned files, 10 GB storage (PR 26)                         | Have   |
-| Standalone chats              | yes                                                                        | Have   |
-| Artifacts                     | HTML pages, versions, saved data, MCP tools                                | Have   |
-| Cards in answers              | weather, scores, standings and maps from live sources (`cards` MCP server) | Have   |
-| Connectors                    | MCP connections per project                                                | Have   |
-| Automations                   | schedules and events per project                                           | Have   |
-| Search                        | ⌘K over projects and threads                                               | Have   |
-| File uploads in a message     | none (Context panel only)                                                  | Gap    |
-| Images in the composer        | none                                                                       | Gap    |
-| Web search for the agent      | every mode; sources shown in the thread (see architecture, Web)            | Have   |
-| Share a chat                  | none                                                                       | Gap    |
-| Profile preferences / styles  | none                                                                       | Gap    |
-| Usage and limits              | none                                                                       | Gap    |
-| Voice input                   | web and Mac app: clip heard by a model on the OpenRouter key               | Done   |
-| Settings                      | general, credentials, environment, MCP, notifications, device, memory      | Have   |
-| Desktop / mobile              | Tauri shell; native Rune Mac app in progress                               | Have   |
+| Feature                       | Farstep                                                                                                      | Status |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ------ |
+| Projects, instructions, files | Context panel, pinned files, 10 GB storage (PR 26)                                                           | Have   |
+| Standalone chats              | yes                                                                                                          | Have   |
+| Artifacts                     | HTML pages, versions, saved data, MCP tools                                                                  | Have   |
+| Cards in answers              | weather, scores, standings and maps from live sources (`cards` MCP server)                                   | Have   |
+| Connectors                    | MCP connections of a person; a project uses all of them or the chosen ones                                   | Have   |
+| Automations                   | schedules and events per project                                                                             | Have   |
+| Search                        | ⌘K over projects and threads                                                                                 | Have   |
+| File uploads in a message     | the plus menu, paste, or drop on the chat                                                                    | Have   |
+| Images in the composer        | the same, with a small picture in the message                                                                | Have   |
+| Web search for the agent      | every mode; sources shown in the thread (see architecture, Web)                                              | Have   |
+| Share a chat                  | a read-only link, or an export, from the thread's menu                                                       | Have   |
+| Profile preferences / styles  | Settings > Preferences                                                                                       | Have   |
+| Usage and limits              | Settings > Usage, and the ring in the message box                                                            | Have   |
+| Voice input                   | web and Mac app: clip heard by a model on the OpenRouter key                                                 | Have   |
+| Settings                      | General, Preferences, Models, Tools, Keyboard shortcuts, Account, Usage, Team; MCP and skills are in Plugins | Have   |
+| Desktop / mobile              | a native Mac app that updates itself; the web app on a phone                                                 | Have   |
 
 ## How gaps 1-3 are built (PR 48)
 
 One mechanism covers skills, subagents, slash commands and hooks: the project's `.claude/`
-folder in project storage. The owner uploads or edits files there (Context panel or the new
-Skills page) and agents can save skills there too, the same as any project file.
+folder in project storage. The owner uploads or edits files there (Context panel, or
+Plugins > Skills). Agents propose a change with the `customize` tool, and it waits for the owner's yes.
 
 - On container start each thread copies the project's `.claude/` folder into `/root/.claude/`
   (user scope, so it applies to every repository and never dirties a checkout).
@@ -107,8 +110,8 @@ Skills page) and agents can save skills there too, the same as any project file.
   installed with `claude plugin marketplace add` and `claude plugin install` before the first turn.
 - Mode A: the prompt lists each skill's name, description and `SKILL.md` path; the agent reads
   the file with its `read` tool when the task fits (progressive loading, as in Claude Code).
-- General skills (PR 55): the owner's own `.claude/` folder (storage scope `general`, Settings >
-  Account > Skills and plugins) applies to every project and standalone chat. Threads copy it
+- General skills (PR 55): the owner's own `.claude/` folder (storage scope `general`, Plugins in
+  the sidebar) applies to every project and standalone chat. Threads copy it
   first, then the project's; the two `settings.json` files merge as Claude Code merges scopes.
 - Hooks in Mode A: Claude threads run hooks themselves. For other threads the sync also writes
   `/var/farstep/hook.sh`, and the Pi adapter runs `PreToolUse` (exit code 2 blocks the call)
@@ -132,7 +135,7 @@ Skills page) and agents can save skills there too, the same as any project file.
   (Claude Code names; `mcp__server` allows a whole server). The child has no Stop hooks and no
   subagents of its own; its final answer is the tool result. A `model:` with a slash (a provider
   model id) picks that model; Claude aliases inherit.
-- **Skill archives.** Skills pages (project and account) have **Upload .zip**: the browser unpacks
+- **Skill archives.** Plugins > Skills (of the person and of a project) has **Upload .zip**: the browser unpacks
   the archive (stored or deflated entries, 30 MB, 500 files), and each folder with a `SKILL.md`
   becomes `.claude/skills/<name>/`, named by its frontmatter `name`, else its folder.
 
@@ -159,8 +162,9 @@ Preferences and response styles (PR 58), usage meter (PR 59), voice input (PR 63
 (PR 65, then the second pass above), custom subagents and skill archives (PR 71). Effort, `/compact` and the context meter: effort is a controls field (Settings,
 project, chat) that Mode A sends as the Pi thinking level and Claude threads as `--effort`;
 `/compact [instructions]` runs Pi's manual compaction (Mode A) or Claude Code's own `/compact`
-(Antigravity answers that it cannot); adapters report context size after each model call and the
-composer shows it as a ring that puts `/compact` in the composer when clicked. Built in other threads: attachments, environments, MCP for Mode A and the slash
+(Antigravity answers that it cannot); adapters report context size after each model call. The
+ring in the message box shows the plan's weekly limit; its panel has the context size and **Compact**
+(not in a project chat). Built in other threads: attachments, environments, MCP for Mode A and the slash
 menu, share/fork/rewind, web search, and agent controls.
 
 ## Second pass (2026-12-20, evening)
@@ -175,5 +179,5 @@ Checked again against Claude Code and the Claude apps after the gaps above were 
 | `/compact` and context usage                       | `/compact`, `/context`                 | manual compaction (Pi `compact()`, CLI `/compact`) and a context meter |
 | Mode A hooks: UserPromptSubmit, Stop, SessionStart | all hook events                        | done (PR 71): see the section above                                    |
 | Custom subagents in Mode A                         | `.claude/agents/*.md`                  | done (PR 71): `task` tool, Pi child conversation                       |
-| Skill upload as .zip                               | upload a skill in Settings             | done (PR 71): Upload .zip on the Skills pages                          |
-| Auto-fix PRs                                       | watch a PR, fix CI and review comments | PR checks already reach the thread; add a fix loop                     |
+| Skill upload as .zip                               | upload a skill in Settings             | done (PR 71): Upload .zip in Plugins > Skills                          |
+| Auto-fix PRs                                       | watch a PR, fix CI and review comments | done: see Auto-fix above                                               |

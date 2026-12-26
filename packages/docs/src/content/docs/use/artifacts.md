@@ -68,4 +68,6 @@ For a few common questions, the answer has a card above it:
 - **Scores**: "How did the Celtics do last night?" This covers the NFL, NBA, WNBA, MLB, NHL, MLS, NWSL, large college leagues and the main European football leagues.
 - **Map**: "Show me coffee shops near Union Square."
 
+For the same leagues you can ask for the standings. That answer is a table, with no card.
+
 The facts come from public sources, not from the model. A forecast or a live game updates while the chat is open.

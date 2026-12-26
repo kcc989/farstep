@@ -48,6 +48,9 @@ const byProduct = (lines: ReadonlyArray<CloudflareCostLine>) =>
     })
     .toSorted((a, b) => b.costUsd - a.costUsd);
 
+/** How many other resources of the account have a line; the others are one sum. */
+const OTHERS_SHOWN = 10;
+
 const dayName = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
     month: "long",
@@ -150,6 +153,14 @@ export const CloudflareCostSection = Html.component({
         const products = byProduct(value.lines);
         const total = products.reduce((sum, { costUsd }) => sum + costUsd, 0);
         const checked = ago(value.checkedAt, Date.now());
+        const others = value.others ?? [];
+        const more = others.slice(OTHERS_SHOWN);
+
+        const rest = {
+          name: `${more.length} more`,
+          product: "",
+          costUsd: more.reduce((sum, { costUsd }) => sum + costUsd, 0),
+        };
 
         return h.div.children(
           h.div
@@ -201,6 +212,31 @@ export const CloudflareCostSection = Html.component({
             .children(
               "Usage is measured by Cloudflare. Cost is an estimate at list prices: the included amounts are shared by the whole account, and Farstep gets its part of what is above them. Not counted: model calls, browser pages, logs, email and the Workers that agents' programs start.",
             ),
+          others.length === 0
+            ? null
+            : h.table
+                .class("usage-table")
+                .children(
+                  h.thead.children(
+                    h.tr.children(
+                      h.th.children("Also in this account"),
+                      h.th.class("num").children("Mostly for"),
+                      h.th.class("num").children("Cost"),
+                    ),
+                  ),
+                  h.tbody.children(
+                    [...others.slice(0, OTHERS_SHOWN), ...(more.length === 0 ? [] : [rest])].map(
+                      (other) =>
+                        h.tr
+                          .key(other.name)
+                          .children(
+                            h.td.children(other.name),
+                            h.td.class("num").children(other.product),
+                            h.td.class("num").children(money(other.costUsd)),
+                          ),
+                    ),
+                  ),
+                ),
           problem === null
             ? null
             : h.p.class("bad").attr("role", "alert").children(`Not updated. ${problem}`),

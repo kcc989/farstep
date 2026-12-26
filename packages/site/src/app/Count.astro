@@ -1,0 +1,26 @@
+---
+import { diff } from "./content";
+
+/** How many lines the sample change adds or takes away, before and after the comment in the browser. */
+interface Props {
+  when: "add" | "del";
+  /** One file only. */
+  file?: string;
+}
+
+const { when, file } = Astro.props;
+
+const rows = diff
+  .filter((item) => file === undefined || item.file === file)
+  .flatMap((item) => item.rows);
+
+const sign = when === "add" ? "+" : "−";
+
+const count = (left: "before" | "after") =>
+  sign + String(rows.filter(([kind, , , at]) => kind === when && at !== left).length);
+---
+
+<span data-unless="reworded">{count("after")}</span>
+<span data-if="reworded" hidden>
+  {count("before")}
+</span>

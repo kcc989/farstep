@@ -140,6 +140,10 @@ export const Run = Schema.Struct({
   cacheWriteTokens: Schema.Number,
   /** As the provider or CLI reports it; the API-equivalent cost for a subscription. */
   costUsd: Schema.Number,
+  /** What the workspace's container cost at list prices. Missing: none ran, or not measured. */
+  containerUsd: Schema.optionalKey(Schema.Number),
+  /** The processor time in it, in seconds: one busy core for a minute is 60. */
+  containerCpuSeconds: Schema.optionalKey(Schema.Number),
   /** Usage reports in the run: model calls, or one per CLI turn. */
   calls: Schema.Number,
   /** Tools the run called, most used first. */

@@ -29,7 +29,7 @@ The thread of a review agent is read only: you see each step and the result. **S
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
-When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked and how long the run took. While a run goes on, its time counts up there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, the button of the change over the message box says so when a problem is open. Press it to open the tab.
+When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked, how long the run took and what its container cost. While a run goes on, its time counts up there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, the button of the change over the message box says so when a problem is open. Press it to open the tab.
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
 
@@ -109,7 +109,7 @@ To check everything again, open the verifier's line on the card and press **Chec
 Open a list with 12 rows and press Export. A CSV file downloads, with one line for each row.
 ```
 
-The verifier plays them for each change. If there are more than 8, it plays those that the change can affect, and says how many it left out and why. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
+The verifier plays them each time it runs the app. In a smaller check, it plays only those that the change adds. If there are more than 8, it plays those that the change can affect, and says how many it left out and why. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
 
 The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If the change has a [preview](/connect/cloudflare/#previews), the verifier can use it, with your test keys. If your app needs a key and there is no preview, the result is **Not run**.
 
@@ -150,9 +150,9 @@ At first, you say yes to each merge. To change that, tell the project chat. Ther
 **From now on**, write for example "merge finished changes by yourself". A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
 
 - it has no checks,
-- it changes more lines than the limit,
+- it changes more lines than the limit, which is 1,000 at first,
 - you asked for proof that it works, and the verifier has not passed it,
-- it changes a file that always asks. At first these are migrations, sign-in code, CI files and the review rules.
+- it changes a file that always asks. At first these are migrations, sign-in code, CI files, the review rules and the [principles](#principles).
 
 You can change each of these in the same way, also for one repository: "ask me about everything in billing/", "changes up to 200 lines are fine". While changes merge by themselves, **Project settings > General** says what holds, and **Ask me each time** ends it.
 

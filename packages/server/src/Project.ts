@@ -4686,6 +4686,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(Run, Runs.runKey(run), run);
             yield* news.runEnded(run);
+            yield* reviews.charge(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;

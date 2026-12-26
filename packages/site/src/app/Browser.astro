@@ -1,0 +1,110 @@
+---
+import Icon from "./Icon.astro";
+import Tip from "./Tip.astro";
+
+/** The browser of the sample thread, with the shop open in it: press a part to comment on it. */
+const products = [
+  ["Desk lamp", "$48"],
+  ["Floor lamp", "$120"],
+  ["Lamp shade", "$18"],
+] as const;
+---
+
+<section class="artifact browser" data-if="browser" hidden aria-label="Browser">
+  <header class="artifact-head">
+    <Icon name="globe" size={16} />
+    <div class="artifact-title-block">
+      <h2 class="artifact-title">Storefront</h2>
+      <span class="artifact-sub">The agent controls the browser</span>
+    </div>
+    <span class="spacer"></span>
+    <button
+      class="button browser-control"
+      type="button"
+      data-set="commenting"
+      data-unless="commenting"
+    >
+      <Icon name="chat" size={14} />
+      Comment
+    </button>
+    <button
+      class="button browser-control"
+      type="button"
+      data-clear="commenting"
+      data-if="commenting"
+      hidden
+    >
+      <Icon name="chat" size={14} />
+      Stop commenting
+    </button>
+    <button
+      class="button browser-control"
+      type="button"
+      data-tip="Use the page yourself, for example to sign in. The agent waits until you hand it back."
+    >
+      Take over
+    </button>
+    <button class="icon-button" type="button" aria-label="Close" data-clear="browser">
+      <Icon name="close" size={16} />
+    </button>
+  </header>
+  <div class="browser-bar">
+    <Tip icon="reload" size={14} label="Reload" tip="Take over the browser to use its buttons." />
+    <span class="browser-url-form">
+      <span class="browser-url">localhost:3000/search?q=lamp</span>
+    </span>
+  </div>
+  <div class="browser-screen">
+    <div class="shop">
+      <button class="shop-part shop-name" type="button" data-point={'h1 "Storefront"'}>
+        Storefront
+      </button>
+      <button class="shop-part shop-field" type="button" data-point={'input "Search products"'}>
+        <Icon name="search" size={15} />
+        <span data-unless="reworded">Search products</span>
+        <span data-if="reworded" hidden>
+          Search 2,400 products
+        </span>
+      </button>
+      {products.map(([name, price]) => (
+        <button class="shop-part shop-product" type="button" data-point={`li "${name}"`}>
+          <span>{name}</span>
+          <span>{price}</span>
+        </button>
+      ))}
+    </div>
+  </div>
+  <div class="browser-comments" data-if="pointing" hidden>
+    <div class="review-compose">
+      <div class="browser-element" data-point-label></div>
+      <textarea
+        class="review-input"
+        rows="2"
+        placeholder="Tell the agent what to change here"
+        aria-label="Comment"
+        data-say="point"
+      ></textarea>
+    </div>
+  </div>
+  <div class="browser-foot">
+    <span class="browser-hint" data-if="commenting" hidden>
+      Click a part of the page to comment on it.
+    </span>
+    <span class="browser-hint" data-unless="commenting">
+      <span data-if="pointed" hidden>
+        The agent has your comment.
+      </span>
+      <span data-unless="pointed">Watching. Press Comment to change a part of the page.</span>
+    </span>
+    <span class="spacer"></span>
+    <button
+      class="button button-small button-primary"
+      type="button"
+      data-if="pointing"
+      data-send-point
+      hidden
+    >
+      Send comment
+    </button>
+  </div>
+</section>

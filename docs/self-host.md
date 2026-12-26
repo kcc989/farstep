@@ -1,16 +1,16 @@
 # Deploy your own copy
 
 Anyone can run their own copy on their own Cloudflare account. Everything runs
-in that account: three Workers, Durable Objects, one container image, R2 buckets,
-an Artifacts namespace and an AI Gateway. Nothing calls home, and no value in
+in that account: five Workers, Durable Objects, two container images, R2 buckets,
+two Artifacts namespaces and an AI Gateway. Nothing calls home, and no value in
 this repository is tied to one owner.
 
 There are two ways to deploy. Both end with the same claim link.
 
-|     | Path                               | You need       |
-| --- | ---------------------------------- | -------------- |
-| A   | `npx farstep` on your machine      | git            |
-| B   | Fork on GitHub, let Actions deploy | Only a browser |
+|     | Path                               | You need              |
+| --- | ---------------------------------- | --------------------- |
+| A   | `npx farstep` on your machine      | git, Node 20 or later |
+| B   | Fork on GitHub, let Actions deploy | Only a browser        |
 
 ## Before you start
 
@@ -34,9 +34,10 @@ There are two ways to deploy. Both end with the same claim link.
    | Account / Workers Scripts / Edit                                    | The Api and Web Workers, Durable Objects, workers.dev |
    | Account / Containers / Edit                                         | The workspace image each thread runs in               |
    | Account / Workers R2 Storage / Edit                                 | Project files, setup cache, Mac app updates           |
-   | Account / Artifacts / Edit                                          | Memory, kept as git repositories                      |
+   | Account / Artifacts / Edit                                          | Memory and stored code, kept as git repositories      |
    | Account / AI Gateway / Edit                                         | The gateway that logs model calls                     |
    | Account / Account Settings / Read                                   | Lets the deploy read the account                      |
+   | Account / Account API Tokens / Edit                                 | Only if Farstep may show the cost or deploy           |
    | Account / Access: Apps and Policies / Edit                          | Only if you turn on Cloudflare Access                 |
    | Zone / Zone / Read, Zone / DNS / Edit, Zone / Workers Routes / Edit | Only for your own domain (that zone is enough)        |
 
@@ -52,7 +53,7 @@ There are two ways to deploy. Both end with the same claim link.
 npx farstep
 ```
 
-It needs macOS or Linux and git, not Docker, and gets Bun itself if yours is missing
+It needs macOS or Linux, Node and git, not Docker, and gets Bun itself if yours is missing
 or old. It asks for a name (default `farstep`), gets the code into
 `~/.farstep/copies/<name>`, and runs `setup` there. Keep that folder: it holds
 the copy's `.env`, and `update` and `remove` need it.
@@ -139,15 +140,15 @@ create API tokens, and for what those tokens can hold (analytics for the cost; K
 and Queues for deploys). The lists are in `packages/server/src/lib/cloudflare-scopes.json`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
 with the name of the copy, not in `.env`. Or paste an API token instead, which `setup` keeps in `.env`. Then `setup` creates a workers.dev subdomain if the account has none,
-checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
-use your own domain, makes a claim
+checks that R2 is on, asks once whether to set up your own domain or Cloudflare Access
+now (both can come later), makes a claim
 code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
 takes about 5 to 10 minutes. At the end it prints:
 
 ```
-✓ Deployed.
+✓ Your Farstep is ready.
 
-  Open this link to claim it. The device you open it on becomes the owner:
+  Open this link to start. The device you open it on becomes the owner:
 
     https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
 ```
@@ -170,7 +171,7 @@ changes them. The code is `scripts/cloud-build.ts`.
 
 Flags: `--stage <name>` (default `prod`), `--yes` (ask nothing, use `.env`
 and the environment), `--check` (run every check and save `.env`, but do not
-deploy).
+deploy), `--verbose` (show the whole log of the deploy, which else goes to `deploy.log`).
 
 To update later: the button in the app, `npx farstep update`, or in your own checkout
 `git pull && bun install && bun run setup`. Both reuse `.env`.
@@ -337,9 +338,9 @@ must be set up for sending there. See [people.md](people.md).
 
 The Mac app works with any deployment. On the web, open Settings > General > Mac app:
 
-1. **Download for Mac** gets the latest signed, notarized build (macOS 13 or
-   later). Unzip it and move it to Applications.
-2. **Open in Mac app** opens a `farstep://connect` link that fills in your
+1. **Download** gets the latest signed, notarized build (macOS 13 or
+   later). Move it to Applications.
+2. **Open** opens a `farstep://connect` link that fills in your
    server and owner token (and the Access service token, if this browser has
    one saved). The app asks before it saves them.
 
@@ -359,7 +360,7 @@ it deletes and asks first.
 
 This deletes what the deploy created, with all its data: the Workers,
 Durable Objects, the container application, the buckets, the Artifacts
-namespace and the gateway. The two images in the container registry stay
+namespaces and the gateway. The two images in the container registry stay
 (`<name>-workspace` and `<name>-sandbox`), and so do things you made by hand
 (Zero Trust settings, service tokens, the API token). Delete those in the
 dashboard.

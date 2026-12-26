@@ -24,7 +24,7 @@ import { steps } from "./tour";
   <div class="tour-row">
     <p class="tour-text" data-tour-text>
       <strong>See how Farstep works</strong>
-      <span>Eleven short steps. You can stop at any time and look around.</span>
+      <span>Twelve short steps. You can stop at any time and look around.</span>
     </p>
     <div class="tour-controls">
       <button class="icon-button" type="button" aria-label="Step back" data-tour-move="-1">
@@ -59,7 +59,7 @@ import { steps } from "./tour";
 </svg>
 
 <script>
-  import { beats, COMMENT, flagsAt, indexOf, settled, steps, type TourState } from "./tour";
+  import { beats, COMMENT, flagsAt, indexOf, POINT, settled, steps, type TourState } from "./tour";
 
   /**
    * The player. Each moment of the story is a full state of the page, so a jump to any step and a
@@ -145,6 +145,12 @@ import { steps } from "./tour";
     }
   };
 
+  /** The reader can write on in the text field of the browser. The other boxes only show words. */
+  const write = (box: HTMLElement, text: string) => {
+    if (box instanceof HTMLTextAreaElement) box.value = text;
+    else if (box.textContent !== text) box.textContent = text;
+  };
+
   const type = (whole: boolean) => {
     const beat = beats[index];
     // The message stays in the box while the person chooses a model.
@@ -154,15 +160,13 @@ import { steps } from "./tour";
       const words = beat?.type ?? kept;
 
       if (words?.into !== box.dataset["say"]) {
-        box.textContent = "";
+        write(box, "");
         continue;
       }
 
       const part = whole || beat?.type === undefined ? 1 : Math.min(1, elapsed / (beat.ms - 1300));
 
-      const text = words.text.slice(0, Math.round(words.text.length * part));
-
-      if (box.textContent !== text) box.textContent = text;
+      write(box, words.text.slice(0, Math.round(words.text.length * part)));
     }
   };
 
@@ -207,6 +211,8 @@ import { steps } from "./tour";
     if (beat.name === "end") setState("ended");
 
     for (const item of document.querySelectorAll("[data-sent-text]")) item.textContent = COMMENT;
+
+    for (const item of document.querySelectorAll("[data-pointed-text]")) item.textContent = POINT;
 
     for (const item of document.querySelectorAll<HTMLButtonElement>("[data-send-review]"))
       item.disabled = beat.name !== "commented";
@@ -253,7 +259,7 @@ import { steps } from "./tour";
       if (before < beat.ms - 1500 && elapsed >= beat.ms - 1500)
         // The message box covers the end of a narrow page, so "nearest" is not enough.
         seen(beat.press)
-          ?.closest(".transcript *, .thread-pulls *, .review *")
+          ?.closest(".transcript *, .thread-pulls *, .review *, .browser *")
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
 
       if (!moved && elapsed >= beat.ms - 1050) {

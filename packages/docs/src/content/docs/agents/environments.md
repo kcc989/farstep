@@ -69,8 +69,8 @@ The agent sends its request to `https://api.stripe.com` with no key, and the pro
 Choose the level under **Network access**, or ask in the project chat. Under **Limited**:
 
 - **Package managers** are hosts to download from, such as npm, PyPI, crates.io, Docker Hub and Debian. Agents cannot send data to these hosts. Git clones and `npm audit` work.
-- **Allowed hosts** are the names that you add, such as `example.com`, or `*.example.com` for all its subdomains. Agents can read from these hosts and send data to them.
-- **Web pages of other hosts** can be read at first. This is for reading only, and commands and the browser do not get it.
+- **Add host** allows one more name, such as `example.com`, or `*.example.com` for all its subdomains. Agents can read from these hosts and send data to them.
+- **Web pages of other hosts** is on at first. This is for reading only, and commands and the browser do not get it.
 
 ### Web pages
 

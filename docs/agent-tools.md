@@ -2,7 +2,8 @@
 
 Every thread has a built-in MCP server, `project`, with Farstep's own actions. Pi,
 Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
-so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
+so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets only `CHAT_TOOLS` in `lib/ProjectMcp.ts`: questions, reminders,
+automations, `network_request`, `share_files`, `react` and `customize`.
 
 | Tools                                                                          | What they do                                                                                                                                                                         |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -39,10 +40,10 @@ use the caller's own change. The same tools work on both hosts.
 
 - The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
   chat's "off" rules itself, for a CLI that asks no one.
-- `change_merge`, `merge_grant`, `settings_update` and `network_request` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
+- `change_merge`, `merge_grant`, `settings_update`, `network_request` and a push that changes GitHub workflow files (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
   each time. One yes is good for one call with the same input, and there is no
-  "allow in this chat". For a merge the input holds the commit: a push after the approval asks
-  again, and the merge itself takes only that commit. `change_merge` does not ask when the
+  "allow in this chat". For a merge the yes lasts through repairs, until the change is
+  substantially different (see [merging](merging.md)). `change_merge` does not ask when the
   owner's own words in the chat, the project's merge rule or a grant allow the change (see
   [merging](merging.md)). The card says how the checks and reviews ended. The owner's words are
   also enough for `merge_grant`, and for all of `settings_update` but two things. Deploys and
@@ -216,8 +217,8 @@ chat, the project or Settings asks for, as the nearest level of the model, or el
 level (`lib/ModelEfforts.ts`). Both apps show the same one. A project chat sends no effort, so the model
 chooses.
 
-The project chat starts with `start_thread`, `message_thread`, `stop_thread`, `remember` and
-`search_history`. The project's other tools load when it searches for them (`lib/RareTools.ts`).
+The project chat starts with `start_thread`, `message_thread`, `stop_thread`, `remember`,
+`search_history` and `stay_quiet`. The project's other tools load when it searches for them (`lib/RareTools.ts`).
 `start_thread` and `message_thread` were `thread_start` and `thread_message` before. A session that is
 still open calls them so, and a saved rule can have the old name: both still work.
 

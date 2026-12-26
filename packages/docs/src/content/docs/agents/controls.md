@@ -29,11 +29,13 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 ## What agents always ask
 
-An agent's tools for these actions ask you each time:
+These actions need your yes, whatever the rules below say. Clear words of yours in the chat can be that yes. If there are none, you get a card:
 
 - **Merge this change.** The agent does not ask when you wrote it in the project chat or in the change's thread, such as "merge it when it passes". It still asks for [files that always ask](/use/review/#let-finished-changes-merge-by-themselves). Your yes lasts through minor changes, such as a fixed conflict or a failed check. If the code changes substantially after it, the agent asks again and says what is different. To take it back, write "wait, do not merge it". It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
-- **Merge finished changes without asking** until a time.
-- **Change the project's settings.** This covers instructions and environments.
+- **Merge finished changes without asking** until a time, such as "you are free to merge for the next 6 hours".
+- **Change the project's settings**, such as "turn on the security review". A change of the environment and turning on deploys always show a card.
+- **Allow a blocked address.** This always shows a card. See [When a host is blocked](/agents/environments/#when-a-host-is-blocked).
+- **Push a change to GitHub workflow files.** This always shows a card. See [GitHub](/connect/github/#what-agents-can-do).
 
 ## After a usage limit
 

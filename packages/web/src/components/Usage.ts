@@ -299,6 +299,7 @@ export const UsagePage = Html.component({
                     h.th.class("num").children("Input"),
                     h.th.class("num").children("Output"),
                     h.th.class("num").children("Runs"),
+                    h.th.class("num").children("Container"),
                     h.th.class("num").children("Cost"),
                   ),
                 ),
@@ -309,7 +310,7 @@ export const UsagePage = Html.component({
 
                     // A chat's one thread carries the name "Project chat"; its project has the title.
                     const title =
-                      thread.kind === "worker" ? thread.title : nameOf(thread.projectId);
+                      thread.kind !== "orchestrator" ? thread.title : nameOf(thread.projectId);
 
                     return h.tr.key(thread.id).children(
                       h.td.children(
@@ -322,7 +323,7 @@ export const UsagePage = Html.component({
                             }),
                           )
                           .children(title),
-                        thread.kind === "worker"
+                        thread.kind !== "orchestrator"
                           ? h.span.class("usage-thread-sub").children(nameOf(thread.projectId))
                           : h.span
                               .class("usage-thread-sub")
@@ -331,6 +332,11 @@ export const UsagePage = Html.component({
                       h.td.class("num").children(tokenCount(spend.inputTokens)),
                       h.td.class("num").children(tokenCount(spend.outputTokens)),
                       h.td.class("num").children(String(spend.runs)),
+                      h.td
+                        .class("num")
+                        .children(
+                          spend.containerUsd === undefined ? "–" : money(spend.containerUsd),
+                        ),
                       h.td.class("num").children(money(spend.costUsd)),
                     );
                   }),

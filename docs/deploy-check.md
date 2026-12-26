@@ -11,7 +11,7 @@ through the same RPC contract as every client.
 3. Passes when all of these are true:
    - The thread goes to Working (a turn was scheduled and ran).
    - A reply with the random text arrives on the open stream (entries come live, not on the next connection).
-   - The thread goes back to Idle before the time limit (2 min for OpenRouter and Codex, 6 min for Claude and Antigravity, which start a container).
+   - The thread goes back to Idle before the time limit (2 min for OpenRouter, Codex and an Anthropic API key; 6 min for the Claude and Antigravity subscriptions, which start a container).
 4. Deletes the chat (`DeleteProject`), pass or fail.
 
 All providers run at the same time. A credential that needs a new sign-in is listed
@@ -51,7 +51,7 @@ one minute to a deploy run when a container provider is signed in.
 FARSTEP_API=https://… FARSTEP_TOKEN=… bun scripts/acceptance.ts smoke
 ```
 
-`FARSTEP_SMOKE_MODEL_CLAUDE`, `_CODEX`, `_ANTIGRAVITY` and `_OPENROUTER` set the model for one provider.
+`FARSTEP_SMOKE_MODEL_CLAUDE`, `_CODEX`, `_ANTIGRAVITY`, `_OPENROUTER` and `_ANTHROPIC` set the model for one provider.
 
 A [test deployment](test-deployments.md) (label `diag` on a pull request) runs the same check on its own
 stage. With the `OPENROUTER_API_KEY` secret it stores that key first, so the check gets a real reply.

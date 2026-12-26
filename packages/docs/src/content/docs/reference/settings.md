@@ -15,6 +15,8 @@ From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx f
 | `FARSTEP_ACCESS`        | Variable | `on` turns on [Cloudflare Access](/deploy/access/)                                                                                                   |
 | `FARSTEP_ACCESS_EMAIL`  | Variable | Email addresses that Access lets in, with commas between them                                                                                        |
 | `FARSTEP_EMAIL_FROM`    | Variable | The sender of sign-in and invite emails, such as `Farstep <signin@example.com>`. Set up the domain in Cloudflare Email Service first.                |
+| `FARSTEP_COST`          | Variable | `on` makes the token that lets Farstep [show its cost](/deploy/usage/#see-the-cost-in-farstep). `off` makes none.                                    |
+| `FARSTEP_DEPLOYS`       | Variable | `on` makes the token that lets projects [deploy to this account](/connect/cloudflare/). `off` makes none.                                            |
 | `FARSTEP_RECENT_OVER`   | Variable | The size of the recent turns, in tokens, above which a project chat saves its oldest decisions to memory and cuts those turns. The default is 60000. |
 | `FARSTEP_RECENT_KEEP`   | Variable | How many tokens of recent turns stay after that. The default is 25000.                                                                               |
 | `FARSTEP_NAME`          | Variable | The start of every Cloudflare resource name. The default is `Farstep`.                                                                               |

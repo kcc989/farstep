@@ -2,15 +2,17 @@
 import { COMMAND, PROMPT } from "../install";
 import Icon from "./Icon.astro";
 import Tip from "./Tip.astro";
-import { efforts, models } from "./content";
+import { EFFORT, efforts, models } from "./content";
 
 /** The message box. Its message is the one that installs Farstep, for the reader's own coding agent. */
 interface Props {
   /** What the box says when it is empty, during the walkthrough. */
   placeholder?: string;
+  /** In a project's chat the model chooses by itself how long it thinks. */
+  effort?: boolean;
 }
 
-const { placeholder = "Ask anything" } = Astro.props;
+const { placeholder = "Ask anything", effort = true } = Astro.props;
 ---
 
 <div class="composer">
@@ -92,14 +94,18 @@ const { placeholder = "Ask anything" } = Astro.props;
           </button>
         ))}
       </div>
-      <div class="model-menu-divider" role="separator"></div>
-      <button class="model-menu-row" type="button" data-effort={efforts.join(",")}>
-        <span class="model-menu-name">Effort</span>
-        <span class="model-menu-chevron">
-          <span class="model-menu-value">{efforts[0]}</span>
-          <Icon name="chevronRight" size={14} />
-        </span>
-      </button>
+      {effort && (
+        <>
+          <div class="model-menu-divider" role="separator" />
+          <button class="model-menu-row" type="button" data-effort={efforts.join(",")}>
+            <span class="model-menu-name">Effort</span>
+            <span class="model-menu-chevron">
+              <span class="model-menu-value">{EFFORT}</span>
+              <Icon name="chevronRight" size={14} />
+            </span>
+          </button>
+        </>
+      )}
       <div class="model-menu-divider" role="separator"></div>
       <p class="model-menu-note">You make this list from your own plans and keys.</p>
     </div>

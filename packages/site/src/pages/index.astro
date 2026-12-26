@@ -8,6 +8,8 @@ import SampleThreads from "../app/SampleThreads.astro";
 import SampleRows from "../app/SampleRows.astro";
 import SearchTabs from "../app/SearchTabs.astro";
 import AgentEdit from "../app/AgentEdit.astro";
+import Browser from "../app/Browser.astro";
+import Count from "../app/Count.astro";
 import Dock from "../app/Dock.astro";
 import Panel from "../app/Panel.astro";
 import ReleaseBoard from "../app/ReleaseBoard.astro";
@@ -27,6 +29,21 @@ const description =
 
 /** What a person writes in the project chat to change how the project works. */
 const requests = [
+  [
+    "Goal: people can import notes from any app",
+    "One thread works until the outcome is met.",
+    "/use/goals/",
+  ],
+  [
+    "Use high reasoning by default",
+    "All threads of the project then think longer.",
+    "/agents/models/",
+  ],
+  [
+    "For this week, keep pull requests small",
+    "Agents follow a rule while it holds, and then it ends.",
+    "/use/memory/",
+  ],
   [
     "Update the dependencies every Monday",
     "The work starts by itself, on a schedule or an event.",
@@ -323,7 +340,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
             <button class="button button-primary tour-start" type="button" data-tour-start>
               <TourIcon name="play" />
-              See it work, in about a minute
+              See it work, in about 90 seconds
             </button>
             <div class="prose">
               <p>
@@ -405,7 +422,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
               </div>
               <div class="rail-fact">
                 <span class="rail-fact-key">Containers</span>
-                <span>Stop after 15 idle minutes</span>
+                <span>Stop by themselves when idle</span>
               </div>
               <div class="rail-fact">
                 <span class="rail-fact-key">Remove it</span>
@@ -781,14 +798,32 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             <div class="prose" data-if="revised" hidden>
               <p>Done. Search now waits 200 ms after the last key press. All 126 tests pass.</p>
             </div>
-            <div data-if="learned" hidden>
-              <AgentEdit
-                id="rule"
-                title="Rule: search fields"
-                reason="You corrected the wait after typing two times."
-                after="Wait 200 ms after the last key press."
-              />
+          </div>
+          <div class="block block-user" data-if="pointed" hidden>
+            <div class="msg-user-body">
+              <div class="bubble" data-pointed-text></div>
             </div>
+          </div>
+          <div class="block block-agent" data-if="pointed" hidden>
+            <div class="thinking" data-unless="reworded">
+              <span class="working-dots" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </span>
+              Working on your comment
+            </div>
+            <div class="prose" data-if="reworded" hidden>
+              <p>Done. The search field now says "Search 2,400 products".</p>
+            </div>
+          </div>
+          <div class="block block-agent" data-if="learned" hidden>
+            <AgentEdit
+              id="rule"
+              title="Rule: search fields"
+              reason="You corrected the wait after typing two times."
+              after="Wait 200 ms after the last key press."
+            />
           </div>
           <div class="block block-agent" data-if="merged" hidden>
             <div class="prose">
@@ -837,12 +872,19 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 <div class="pr-card-title">Make search faster</div>
                 <div class="change-stats">
                   <span data-unless="revised">1 commit</span>
-                  <span data-if="revised" hidden>
+                  <span data-if="revised" data-unless="reworded" hidden>
                     2 commits
                   </span>
+                  <span data-if="reworded" hidden>
+                    3 commits
+                  </span>
                   <span>2 files</span>
-                  <span class="change-add">+3</span>
-                  <span class="change-del">−1</span>
+                  <span class="change-add">
+                    <Count when="add" />
+                  </span>
+                  <span class="change-del">
+                    <Count when="del" />
+                  </span>
                 </div>
                 <div class="pr-card-actions">
                   <button
@@ -885,6 +927,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                       <span class="past-run-commit">{COMMIT}</span>
                       <span class="spacer"></span>
                       <span class="review-agent-state">Running the app</span>
+                      <span class="review-agent-time">· 48s</span>
                     </div>
                   </div>
                   <details class="review-agent" data-if="verified" data-proof>
@@ -894,6 +937,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                       <span class="past-run-commit">{COMMIT}</span>
                       <span class="spacer"></span>
                       <span class="review-agent-state">{scenarios.length} passed</span>
+                      <span class="review-agent-time">· 3m 28s</span>
                       <Icon name="chevronRight" size={12} />
                     </summary>
                     <ul class="findings">
@@ -1013,7 +1057,7 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                     <h3>{scenarios.length} passed</h3>
                     <p>
                       I started the shop at this commit and used the search page as a customer does.
-                      Results come in 0.3 seconds, and nothing else on the page changed.
+                      Results come in 0.3 seconds, and the rest of the page works as before.
                     </p>
                     <ul>
                       {scenarios.map((title) => (
@@ -1043,7 +1087,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <Fragment slot="rail">
-            <aside class="rail" data-unless="review">
+            <Browser />
+            <aside class="rail" data-unless="review browser">
               <section class="rail-section">
                 <h2 class="rail-label">Thread</h2>
                 <div class="rail-fact">
@@ -1087,8 +1132,12 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                   <span class="review-sub">
                     farstep/make-search-faster → main · 2 files
                     <span class="review-counts">
-                      <span class="review-plus">+3</span>
-                      <span class="review-minus">−1</span>
+                      <span class="review-plus">
+                        <Count when="add" />
+                      </span>
+                      <span class="review-minus">
+                        <Count when="del" />
+                      </span>
                     </span>
                   </span>
                 </div>
@@ -1121,16 +1170,16 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                       <span class="spacer" />
                       <span class="review-counts">
                         <span class="review-plus">
-                          +{file.rows.filter(([kind]) => kind === "add").length}
+                          <Count when="add" file={file.file} />
                         </span>
                         <span class="review-minus">
-                          −{file.rows.filter(([kind]) => kind === "del").length}
+                          <Count when="del" file={file.file} />
                         </span>
                       </span>
                     </div>
                     <div class="review-rows">
                       <div class="review-rows-inner">
-                        {file.rows.map(([kind, line, text]) => (
+                        {file.rows.map(([kind, line, text, when]) => (
                           <button
                             class:list={[
                               "review-row",
@@ -1140,6 +1189,9 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                             type="button"
                             title="Comment on this line"
                             data-line={`${file.file}:${line}`}
+                            data-if={when === "after" ? "reworded" : undefined}
+                            data-unless={when === "before" ? "reworded" : undefined}
+                            hidden={when === "after"}
                           >
                             <span class="review-num">{kind === "add" ? "" : line}</span>
                             <span class="review-num">{kind === "del" ? "" : line}</span>
@@ -1360,6 +1412,34 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 </li>
               </ul>
               <p>The app shows what each thread spends and what is left on your plans.</p>
+            </div>
+          </div>
+        </View>
+
+        <View id="devices" title="Can I use it on my Mac and phone?" kind="chat">
+          <div class="msg msg-user">
+            <Tools place="chat" />
+            <div class="bubble">Can I use it on my Mac and phone?</div>
+          </div>
+          <div class="msg msg-agent">
+            <Tools place="chat" />
+            <div class="prose">
+              <p>Yes. Both show the same projects, chats and threads.</p>
+              <ul>
+                <li>
+                  <strong>Mac:</strong> a native app, for macOS 13 or later. You download it from
+                  your own copy of Farstep.
+                </li>
+                <li>
+                  <strong>iPhone and other phones:</strong> the web app, in your browser. You can
+                  add it to your home screen.
+                </li>
+              </ul>
+              <p>
+                Turn on notifications to hear when a thread needs you or its work is ready for
+                review, also while Farstep is closed.{" "}
+                <a href={`${DOCS}/reference/apps/`}>Read about the apps</a>
+              </p>
             </div>
           </div>
         </View>
@@ -1615,6 +1695,54 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         });
       };
 
+      /** The part of the running app that the comment is about. */
+      const pick = (part: HTMLElement) => {
+        const browser = part.closest(".browser") ?? document;
+        const label = browser.querySelector("[data-point-label]");
+
+        for (const item of all("[data-point]", browser))
+          item.classList.toggle("picked", item === part);
+
+        if (label !== null) label.textContent = part.dataset["point"] ?? "";
+      };
+
+      const wireBrowser = (browser: HTMLElement) => {
+        const words = browser.querySelector<HTMLTextAreaElement>('[data-say="point"]');
+
+        for (const part of all("[data-point]", browser))
+          part.addEventListener("click", (event) => {
+            if (!flags.has("commenting")) {
+              // The page takes a tip away at each press on a button that has none.
+              event.stopPropagation();
+              sayTip("Press Comment, then click a part of the page.");
+
+              return;
+            }
+
+            pick(part);
+            setFlag("pointing", true);
+            words?.focus();
+          });
+
+        browser.querySelector("[data-send-point]")?.addEventListener("click", () => {
+          const text = words?.value.trim() ?? "";
+
+          if (words === null || text === "") {
+            words?.focus();
+
+            return;
+          }
+
+          for (const item of all("[data-pointed-text]")) item.textContent = text;
+
+          words.value = "";
+          setFlag("reworded", false);
+          setFlag("pointed", true);
+          setFlag("commenting", false);
+          setFlag("pointing", false);
+        });
+      };
+
       const viewOf = (id: string) => views.find((item) => item.dataset["view"] === id);
 
       const show = () => {
@@ -1720,8 +1848,9 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         }
       };
 
+      /** The browser has no tab: it stands beside the chat. */
       const openPart = (name: string) => {
-        for (const item of PARTS) setFlag(item, item === name);
+        for (const item of [...PARTS, "browser"]) setFlag(item, item === name);
       };
 
       const setFlag = (flag: string, on: boolean) => {
@@ -1889,7 +2018,13 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
           // A button of the part that closed is gone, so the focus goes to the tab.
           if (button.offsetParent === null)
-            view?.querySelector<HTMLElement>(`.thread-tabs [data-part="${name}"]`)?.focus();
+            view
+              ?.querySelector<HTMLElement>(
+                name === "browser"
+                  ? ".browser-control:not([hidden])"
+                  : `.thread-tabs [data-part="${name}"]`,
+              )
+              ?.focus();
         }
 
         if (openPage !== undefined && view !== null) {
@@ -1933,6 +2068,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
         if (set !== undefined) setFlag(set, true);
 
         if (clear !== undefined) setFlag(clear, false);
+
+        if (clear === "commenting") setFlag("pointing", false);
 
         const flag = set ?? clear;
 
@@ -1988,6 +2125,8 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
       for (const review of all(".review")) wireReview(review);
 
+      for (const browser of all(".browser")) wireBrowser(browser);
+
       paletteInput?.addEventListener("input", filterPalette);
 
       // A press on the view that is already open changes no address, so the palette closes here.
@@ -2028,8 +2167,10 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
 
         closeMenus();
 
-        if (beat.menu === true) {
-          const picker = view.querySelector(".model-picker");
+        for (const part of all(".shop-field", view)) pick(part);
+
+        if (beat.menu !== undefined) {
+          const picker = view.querySelector(beat.menu);
 
           picker?.setAttribute("aria-expanded", "true");
           picker?.nextElementSibling?.removeAttribute("hidden");
