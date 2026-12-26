@@ -146,9 +146,9 @@ At first, you say yes to each merge. To change that, tell the project chat. Ther
 **From now on**, write for example "merge finished changes by yourself". A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
 
 - it has no checks,
-- it changes more lines than the limit,
+- it changes more lines than the limit, which is 1,000 at first,
 - you asked for proof that it works, and the verifier has not passed it,
-- it changes a file that always asks. At first these are migrations, sign-in code, CI files and the review rules.
+- it changes a file that always asks. At first these are migrations, sign-in code, CI files, the review rules and the [principles](#principles).
 
 You can change each of these in the same way, also for one repository: "ask me about everything in billing/", "changes up to 200 lines are fine". While changes merge by themselves, **Project settings > General** says what holds, and **Ask me each time** ends it.
 

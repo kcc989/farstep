@@ -13,7 +13,7 @@ Open your deployment's address in any current browser. On a phone, add it to the
 
 The Mac app is a native app for macOS 13 or later.
 
-1. On the web, open **Settings > General > Mac app** and press **Download for Mac**.
+1. On the web, open **Settings > General > Mac app** and press **Download**.
 2. Open the download and move Farstep to Applications.
 3. Back on the web, press **Open**. This connects the app to your server and signs you in. The app asks before it saves anything.
 

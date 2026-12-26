@@ -28,6 +28,7 @@ Ask for work that a project needs again and again: remove dead code, fix flaky t
 | A change is opened, updated, merged or closed   | A change request in Farstep, or a pull request on GitHub             |
 | A change cannot merge                           | Newer work changed the same lines, in a repository stored in Farstep |
 | Checks pass or fail, a deploy finishes or fails | When Farstep runs them (see [Checks and deploys](/agents/checks/))   |
+| A preview is ready or fails                     | For a project with [deploys on](/connect/cloudflare/#previews)       |
 | A review finishes                               | A review agent is done with a change                                 |
 | Production reports an error                     | A service posts an error to the project's address                    |
 

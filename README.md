@@ -1,8 +1,9 @@
 # Farstep
 
 A cloud-agent platform on Cloudflare: one orchestrator thread per project, worker
-threads that each own a workspace, a branch and a PR, and four run modes for model
-credentials. The user docs are in `packages/docs`; see `docs/` for the design.
+threads that each own a workspace, a branch and a PR, and five ways to connect a model:
+a Claude, ChatGPT or Google Antigravity plan, or an OpenRouter or Anthropic API key. The
+user docs are in `packages/docs`; see `docs/` for the design.
 
 ## Deploy your own
 
@@ -63,9 +64,9 @@ Stack: TypeScript strict, Effect 4, Effect RPC, Effect UI, Alchemy v2, oxlint, o
 ## First use
 
 Open the claim link that the install printed (or the web URL and paste the
-claim code). That claims the deployment and keeps an owner token on that
-device (Settings shows it, for your other devices). Then sign in
-to each credential under Settings and create a project.
+claim code). That claims the deployment and signs in that device. Farstep then takes you
+through three steps: connect a model, add a passkey for your other devices, and start a
+first chat. For work on code, create a project.
 
 See `docs/acceptance.md` for the acceptance checks.
 
