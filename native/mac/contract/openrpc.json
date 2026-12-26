@@ -53657,84 +53657,8 @@
       "result": {
         "name": "result",
         "schema": {
-          "type": "object",
-          "properties": {
-            "routes": {
-              "type": "boolean"
-            },
-            "results": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "routes",
-            "results"
-          ],
-          "additionalProperties": false
+          "type": "null"
         }
-      }
-    },
-    {
-      "name": "SetFastDecision",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "part",
-          "schema": {
-            "type": "string",
-            "enum": [
-              "routes",
-              "results"
-            ]
-          },
-          "required": true
-        },
-        {
-          "name": "on",
-          "schema": {
-            "type": "boolean"
-          },
-          "required": true
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "object",
-          "properties": {
-            "routes": {
-              "type": "boolean"
-            },
-            "results": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "routes",
-            "results"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "x-effect-params-schema": {
-        "type": "object",
-        "properties": {
-          "part": {
-            "type": "string",
-            "enum": [
-              "routes",
-              "results"
-            ]
-          },
-          "on": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "part",
-          "on"
-        ],
-        "additionalProperties": false
       }
     },
     {

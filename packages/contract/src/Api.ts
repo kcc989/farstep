@@ -130,7 +130,6 @@ import {
   Person,
   Role,
 } from "./User.ts";
-import { FastDecisions, FastPart } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
@@ -2085,16 +2084,11 @@ const ListNotifications = Rpc.make("ListNotifications", {
   error: ApiError,
 });
 
-// System One (docs/system-one.md)
-
-/** What a small model decides for the caller. All is on until they turn it off. */
-const GetFastDecisions = Rpc.make("GetFastDecisions", { success: FastDecisions, error: ApiError });
-
-const SetFastDecision = Rpc.make("SetFastDecision", {
-  payload: { part: FastPart, on: Schema.Boolean },
-  success: FastDecisions,
-  error: ApiError,
-});
+/**
+ * Only for a Mac app from before 2026-12-26. It hides "Fast decisions" on this answer. With no such
+ * call it would say that the deployment is older.
+ */
+const GetFastDecisions = Rpc.make("GetFastDecisions", { success: Schema.Null, error: ApiError });
 
 // People (see User.ts). Admin-only calls say so.
 
@@ -2403,7 +2397,6 @@ export class Api extends RpcGroup.make(
   WatchNotifications,
   ListNotifications,
   GetFastDecisions,
-  SetFastDecision,
   GetMe,
   UpdateMe,
   ListDevices,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Entry } from "@farstep/contract/Thread";
-import { complete, lacksLastWords, reportOf } from "./Report.ts";
+import { askAfter, complete, lacksLastWords, reportOf } from "./Report.ts";
 
 it("asks for the summary as the last message only when the agent wrote none", () => {
   const base = { id: "1", at: 0 };
@@ -39,6 +39,13 @@ it("takes the reply as the report when there is none that still holds", () => {
   ).toBe("CSV it is.");
   expect(complete({ outcome: "done", reply: "Fixed." }, null)?.summary).toBe("Fixed.");
   expect(complete({ outcome: "done", summary: " " }, last)).toBeNull();
+});
+
+it("asks once for a missing report, also when the answer has none again", () => {
+  const ask = askAfter("m1");
+
+  expect(ask).not.toBeNull();
+  expect(askAfter(ask ?? "")).toBeNull();
 });
 
 describe("reportOf", () => {

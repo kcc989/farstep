@@ -18,7 +18,7 @@ const FILE = "native/mac/contract/openrpc.json";
  * Calls that may go: an app that made them hides their part when the call fails. For any other
  * call, look first with `git log -S<name> -- native/mac/src packages/web/src`.
  */
-const NOT_MISSED = new Set(["ListTrials", "SetTrial", "JudgeTrial"]);
+const NOT_MISSED = new Set(["ListTrials", "SetTrial", "JudgeTrial", "SetFastDecision"]);
 
 export interface Node {
   readonly type?: string;

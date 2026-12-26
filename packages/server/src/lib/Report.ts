@@ -112,6 +112,18 @@ export const TOOL = {
   annotations: { readOnlyHint: false },
 };
 
+/** Starts the id of a turn that asks the agent for the report of the turn before it. */
+const ASK = "report:";
+
+/** The id of the turn that asks for the missing report of this one. Null: this one asked already. */
+export const askAfter = (requestId: string) =>
+  requestId.startsWith(ASK) ? null : `${ASK}${requestId}`;
+
+/** What the agent gets then. */
+export const ASK_TEXT = `Farstep: your last turn ended with no report, so nobody knows if the work is done. If a part is left that you can do, do it now. Then call \`${REPORT_TOOL}\` with the outcome as it really is. Do not do finished work again.`;
+
+export const ASK_NOTICE = "The agent ended its turn with no report, so Farstep asked it for one.";
+
 const PR_URL = /https:\/\/[^\s)]+\/(?:pull|-\/merge_requests)\/\d+/;
 
 /** The report of a turn, from the tool call that reported it and the turn's last text. */

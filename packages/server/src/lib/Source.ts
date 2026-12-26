@@ -30,6 +30,8 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   // lib/BackgroundWork.ts
   ["bg:", "tool-result"],
   ["cut:", "tool-result"],
+  // lib/Report.ts
+  ["report:", "tool-result"],
 ];
 
 const fromId = (requestId: string) =>

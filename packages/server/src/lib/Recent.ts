@@ -183,19 +183,10 @@ const originOf = (items: ReadonlyArray<Item>) =>
 /** What stays of a message's words, however little room there is. */
 const MIN_WORDS = 40;
 
-/** How many of the newest entries System One gets: storage reads no more of a long chat. */
-export const RECENT_ENTRIES = 400;
-
-/**
- * The entries before the message that a turn answers: the model gets that one as its prompt.
- * A message from a thread is stored without the line that names its sender.
- */
-export const beforeMessage = (entries: ReadonlyArray<Entry>, text: string) =>
-  aroundMessage(entries, text).before;
-
 /**
  * The entries before the message that a turn answers, and those after it: a message from a thread
- * goes into the transcript when it comes, while the turn before it still works.
+ * goes into the transcript when it comes, while the turn before it still works. It is stored
+ * without the line that names its sender.
  */
 export const aroundMessage = (entries: ReadonlyArray<Entry>, text: string) => {
   const own = entries.findLastIndex(

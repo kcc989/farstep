@@ -205,15 +205,7 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
-import {
-  beforeMessage,
-  aroundMessage,
-  CARRY_LIMIT,
-  carried,
-  conversationLines,
-  RECENT_ENTRIES,
-  recentOf,
-} from "./lib/Recent.ts";
+import { aroundMessage, CARRY_LIMIT, carried, conversationLines, recentOf } from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PullNews from "./lib/PullNews.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -351,8 +343,6 @@ export const TurnContext = Schema.Struct({
    * list ahead of the message (lib/Turns.ts).
    */
   freshTurns: Schema.optionalKey(Schema.Boolean),
-  /** The space of the person for whom System One decides something. Null: all is off. */
-  fast: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
@@ -897,9 +887,6 @@ const PULL_NEWS_LIMIT = 10;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
-
-/** The messages before one that System One reads with it. */
-const SAID_BEFORE = 4;
 
 /** Why a finished change could not go on, so that the thread waits for the person. */
 const Stuck = Schema.Struct({
@@ -3550,72 +3537,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* noted(Handover.NOTICE);
         });
 
-      /** What System One decides here, as the person whose project this is set it. */
-      const fastDecisions = (current: Meta) => {
-        const off = { routes: false, results: false };
-        const space = current.context?.fast ?? null;
-
-        return space === null
-          ? Effect.succeed(off)
-          : owners
-              .getByName(space)
-              .fastDecisions()
-              .pipe(Effect.orElseSucceed(() => off));
-      };
-
-      /**
-       * A person's message to the project chat that System One sends to its thread, with no turn
-       * of the agent. False: the agent has to look at it.
-       */
-      const routedAlone = (current: Meta, turn: Turn) =>
-        Effect.gen(function* () {
-          if (
-            !isProjectChat(current) ||
-            sourceOf(turn) !== "person" ||
-            // The small model reads no files, and a command is for the agent's program.
-            (turn.attachments ?? []).length > 0 ||
-            turn.text.startsWith("/")
-          )
-            return false;
-
-          if (!(yield* fastDecisions(current)).routes) return false;
-
-          const recent = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
-
-          const sentTo = yield* upcallAsk(
-            current.summary.projectId,
-            UpcallBody.cases.Route.make({
-              threadId: current.summary.id,
-              requestId: turn.requestId,
-              message: Replies.withReply(turn.text, turn.replyTo),
-              before: beforeMessage(recent, turn.text)
-                .flatMap((entry): ReadonlyArray<SystemOne.Said> =>
-                  Entry.guards.User(entry)
-                    ? [{ from: "person", text: entry.text }]
-                    : Entry.guards.Assistant(entry)
-                      ? [{ from: "project chat", text: entry.text }]
-                      : [],
-                )
-                .slice(-SAID_BEFORE),
-            }),
-          );
-
-          if ((sentTo ?? "") === "") return false;
-
-          if (!(yield* stands(turn))) return true;
-
-          const now = yield* meta;
-          const line = `${Team.withAuthor(turn.text, turn.author)}${Replies.told(turn.replyTo, false)}\n(Asked in this chat. Farstep sent it to the thread ${sentTo} in your place.)`;
-
-          // The agent hears of it with its next turn.
-          yield* saveMeta({ ...now, heard: [...(now.heard ?? []), line].slice(-HEARD_LIMIT) });
-          yield* setState("Idle");
-          yield* tellRouted(current, turn);
-          yield* learnTurn(current, turn, "");
-
-          return true;
-        });
-
       /** The project chat is done with a message. */
       const tellRouted = (current: Meta, turn: Turn) =>
         upcall(
@@ -3625,21 +3546,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             requestId: turn.requestId,
           }),
         );
-
-      /** What the small models read in the last message of a turn that ended with no report. */
-      const readResult = (current: Meta, turn: Turn, last: string) =>
-        Effect.gen(function* () {
-          if (!(yield* fastDecisions(current)).results) return null;
-
-          const read = yield* SystemOne.result(SystemOne.runOn(ai), askedIn(turn).text, last);
-
-          if (read !== null)
-            yield* noted(
-              "The agent gave no report, so Farstep read the result in its last message.",
-            );
-
-          return read;
-        });
 
       /** What the agent reported in this turn with `work_report`, or null. */
       const reportedIn = (turn: Turn) =>
@@ -3702,7 +3608,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** After a worker turn: push, build the typed report, set state from it. */
-      const finishWorkerTurn = (session: AgentSession, turn: Turn, failed: boolean) =>
+      const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const said = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
@@ -3711,15 +3617,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const answer =
             said.trim() === "" ? (submitted === null ? "" : Report.wordsOf(submitted)) : said;
 
-          const given = Report.reportOf(submitted, answer);
-
-          const read =
-            given.missing === true && !failed && limited?.requestId !== turn.requestId
-              ? yield* readResult(current, turn, answer)
-              : null;
-
-          const { missing: _missing, ...prose } = given;
-          const extracted: WorkerReport = read === null ? given : { ...prose, ...read };
+          const extracted = Report.reportOf(submitted, answer);
 
           const { changes, problems } = yield* ship(
             current,
@@ -4033,8 +3931,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
-          if (taken.attempt === 0 && (yield* routedAlone(current, taken))) return;
-
           const fresh = startsFresh(current, taken);
           const ahead = fresh ? yield* aheadOf(taken) : "";
 
@@ -4127,7 +4023,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (turn.attempt === 0) {
             yield* points.put(startSeq, pointOf(now));
-            yield* markFiles(current, startSeq);
+
+            // The report belongs to the turn before it, and so do the changes that the owner sees.
+            if (Report.askAfter(turn.requestId) !== null) yield* markFiles(current, startSeq);
+
             yield* session.send(input);
             yield* setRunning(true);
           } else {
@@ -4274,18 +4173,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A turn that ends with nothing to show must not look like a chat that never answered.
           const silent = !compacting && !said && !(yield* repliedAfter(startSeq));
 
-          const waitsByItself =
+          const unreported =
             current.summary.kind === "worker" &&
             !failed &&
             !compacting &&
             (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
+            // The owner's answer comes first: the thread goes on only with it.
+            (yield* approvals.open).length === 0 &&
+            (yield* selfWake.questions).length === 0;
+
+          const waitsByItself =
+            unreported &&
             // One that ended during this turn has its result in the queue already.
             ((yield* waitsForOthers) ||
               (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)) ||
-              (yield* waitsForCommand(turn))) &&
-            // The owner's answer comes first: these go on only with it.
-            (yield* approvals.open).length === 0 &&
-            (yield* selfWake.questions).length === 0;
+              (yield* waitsForCommand(turn)));
+
+          // Nothing starts its next turn, so the agent is asked for its report, once.
+          const askId =
+            unreported &&
+            !waitsByItself &&
+            (yield* meta).queue.length === 0 &&
+            (yield* McpThread.openInputs(kv)).length === 0 &&
+            !(yield* selfWake.reminding)
+              ? Report.askAfter(turn.requestId)
+              : null;
 
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
@@ -4296,7 +4208,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const chosen =
             quiet && ![asked, ...(asked.joined ?? [])].some((item) => sourceOf(item) === "person");
 
-          if (silent && !reacted && !waitsByItself && !follow && !chosen)
+          if (silent && !reacted && !waitsByItself && askId === null && !follow && !chosen)
             yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
@@ -4371,7 +4283,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           )
             return yield* settleBack(current.summary.report, changesOf(current.summary));
 
-          if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done, failed);
+          if (askId !== null) {
+            const { changes, problems } = yield* ship(current, null, null);
+
+            yield* Effect.forEach(problems, noted, { discard: true });
+            yield* setChanges(changes);
+
+            if (!(yield* stands(turn))) return;
+
+            const answer = yield* session.answer.pipe(Effect.orElseSucceed(() => ""));
+
+            yield* learnTurn(current, done, answer);
+            yield* noted(Report.ASK_NOTICE);
+
+            const after = yield* meta;
+
+            if (after.turn?.requestId !== turn.requestId) return;
+
+            yield* saveMeta({
+              ...after,
+              queue: [
+                { requestId: askId, source: "tool-result", text: Report.ASK_TEXT },
+                ...after.queue,
+              ],
+            });
+
+            return;
+          }
+
+          if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
           // Its result went to the project with `review_submit`, or as a page.
           else if (current.summary.kind === "reviewer") yield* setState("Idle");
           else yield* finishOrchestratorTurn(session, done);
@@ -8089,13 +8029,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (kept === null) return NO_PLAN;
 
-            const fast = yield* fastDecisions(current);
-
-            const likely =
-              fast.routes || fast.results
-                ? yield* SystemOne.shows(SystemOne.runOn(ai), given.claims)
-                : null;
-
+            const likely = yield* SystemOne.shows(SystemOne.runOn(ai), given.claims);
             const step = CheckPlan.takePlan(kept, given, (yield* changeFacts).files, likely);
 
             yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
