@@ -141,6 +141,11 @@ of the newest base:
    that ended does above.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
 
+The rule and a grant are only about finished changes. For a thread that did not report `done`,
+`change_merge` looks for the owner's words, also while a grant holds, and then the change waits for its
+reviews too. With no such words it is a card, or the end of the turn decides when the thread still works.
+A finished change that differs from what a yes was about needs no new yes while a grant covers it.
+
 What allowed a merge stays with it: an agent that calls `change_merge` again for a change in the queue
 changes nothing. The queue takes nothing from a resolved thread, so `change_merge` and a yes on a card
 open the thread of a change that is still open again (`reopenForMerge`).

@@ -19,6 +19,11 @@ In this order, so that what changes most comes last:
 4. The chat's sections: skills, browser, GitHub, Linear, controls.
 5. The date, in the person's time zone, and the model.
 
+The lists name only what an agent cannot guess, and its tools give the rest. The file list leaves out
+`attachments/`, which has hundreds of screenshots. A worker's thread list has the title, state and pull
+requests of the open threads. Only the project chat gets their reports too, because it uses them to choose
+a thread for a message.
+
 A section can be marked for agents with or without a workspace. A chat or project chat on
 an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.
 
@@ -48,7 +53,7 @@ was created with. Models with preserved thinking can refuse a conversation whose
 So the first prompt never changes. The thread keeps what the model was told
 (`prompt:<conversation>` in its storage) and puts the sections that changed ahead of the next
 message, in a `<farstep-update>` block. For lists (threads, files, artifacts) it sends only the
-changed lines. After a compaction it sends again all that differs from the first prompt. A
+changed lines, so a new attachment or a new report of another thread sends nothing. After a compaction it sends again all that differs from the first prompt. A
 message that starts with `/` carries no update: a command must open the message.
 
 The time is not in the prompt either, because it would change with each message. In every chat, also
