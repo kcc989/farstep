@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { expect, it } from "vitest";
 import { type After, type Deps, make, MergeResult, type Ticket } from "./MergeQueue.ts";
+import { NOT_DONE } from "./MergeRule.ts";
 
 const AUTO: MergeRule = { ...DEFAULT_MERGE_RULE, mode: "auto" };
 
@@ -170,6 +171,15 @@ const project = () => {
     await run(queue.advance);
   };
 
+  /** The thread is in this state with this commit, and did not report it as done. */
+  const stop = async (id: string, head: string, state: ThreadSummary["state"]) => {
+    const thread = { ...threadOf(id, head), state, report: null };
+
+    threads.set(id, thread);
+    await run(queue.threadChanged(thread));
+    await run(queue.advance);
+  };
+
   /** The merge that runs now ends so. */
   const end = async (result: MergeResult) => {
     const last = tickets.at(-1);
@@ -196,6 +206,7 @@ const project = () => {
   return {
     queue,
     finish,
+    stop,
     end,
     state,
     files,
@@ -331,6 +342,47 @@ it("stops a merge that is not ready when its grant ends", async () => {
   flow.pass(60_000);
   expect(await may()).not.toBeNull();
   expect((await flow.state()).held).toHaveLength(1);
+});
+
+it("needs the owner's words for a thread that is not done, also under a grant", async () => {
+  const flow = project();
+  const id = ThreadId.make("a");
+  const problem = () => run(flow.queue.problemOf(id, "notes", true));
+
+  await run(
+    flow.queue.giveGrant({ until: flow.now() + 60_000, allPaths: false, by: null, at: flow.now() }),
+  );
+  await flow.stop("a", "h1", "WaitingOnYou");
+  expect(await problem()).toBe(NOT_DONE);
+
+  await flow.approve("a", "h1");
+  expect(flow.tickets.map(({ ticket }) => ticket.head)).toEqual(["h1"]);
+
+  // Without words it stays with the person, with the reason, until the thread is done.
+  await flow.stop("b", "h2", "ReadyForReview");
+  await run(flow.queue.queue(ThreadId.make("b"), null, MergeAllowed.cases.Rule.make({})));
+  await run(flow.queue.advance);
+  expect((await flow.state()).held.map(({ reason }) => reason)).toEqual([NOT_DONE]);
+
+  await flow.finish("b", "h2");
+  expect(flow.tickets.map(({ ticket }) => ticket.head)).toEqual(["h1", "h2"]);
+});
+
+it("does not ask again about a finished change that a grant allows", async () => {
+  const flow = project();
+
+  await flow.stop("a", "h1", "Working");
+  await flow.approve("a", "h1");
+  await run(
+    flow.queue.giveGrant({ until: flow.now() + 60_000, allPaths: false, by: null, at: flow.now() }),
+  );
+  flow.write("two", "It does something else.");
+  await flow.finish("a", "h2");
+  await run(flow.queue.advance);
+  expect((await flow.state()).held).toEqual([]);
+  expect(
+    (await flow.state()).queue.map(({ allowed }) => MergeAllowed.guards.Grant(allowed)),
+  ).toEqual([true]);
 });
 
 it("merges the changes of a goal that a person allowed, and no others", async () => {

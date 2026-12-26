@@ -22,7 +22,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
 import { noChecks } from "./Checks.ts";
-import { NO_PROOF } from "./MergeRule.ts";
+import { NO_PROOF, NOT_DONE } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import type { Place } from "./PreviewTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
@@ -614,6 +614,19 @@ it("waits for the reviews when the owner's words say so, also when an agent call
   await again.call("change_merge", { change: "acme/app#9" });
   await again.call("change_merge", { change: "acme/app#9" });
   expect(again.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
+});
+
+it("uses the owner's words for a thread that is not done while merges are allowed", async () => {
+  const caller: Caller = { threadId: "thr_a", kind: "worker" };
+  const said = setup(caller, false, "merge it please", NOT_DONE);
+
+  await said.call("change_merge", { change: "thr_pr" });
+  expect(said.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
+
+  const silent = setup(caller, false, null, NOT_DONE);
+
+  await silent.call("change_merge", { change: "thr_pr" });
+  expect([silent.approvals.length, silent.landed.length]).toEqual([1, 0]);
 });
 
 it("asks which change is meant when a thread has several", async () => {

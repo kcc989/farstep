@@ -26,7 +26,7 @@ import { MARKER } from "./AutoFix.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
 import type { MergeAsked } from "./MergeQueue.ts";
-import { NO_PROOF } from "./MergeRule.ts";
+import { NO_PROOF, NOT_DONE } from "./MergeRule.ts";
 import type { Words } from "./MergeWords.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import type { Requested } from "./Reviews.ts";
@@ -770,22 +770,25 @@ const merge = (deps: Deps, target: Target) =>
         ? null
         : yield* deps.mergeProblem(thread.id, repository, ci.state !== "none");
 
-    if (thread !== undefined && ruled === null) {
-      const problem = yield* deps.queueMerge(
-        thread.id,
-        repository,
-        MergeAllowed.cases.Rule.make({}),
-        false,
-      );
+    const byRule = ({ id, title }: ThreadSummary) =>
+      Effect.gen(function* () {
+        const problem = yield* deps.queueMerge(
+          id,
+          repository,
+          MergeAllowed.cases.Rule.make({}),
+          false,
+        );
 
-      return problem === null
-        ? ok(
-            thread.id === deps.caller
-              ? "The project's merge rule allows this change. It merges by itself after your turn: report it as done and end your turn."
-              : `The project's merge rule allows it. The change is in the merge queue; the thread "${thread.title}" shows the result.`,
-          )
-        : fail(`Not merged: ${problem}`);
-    }
+        return problem === null
+          ? ok(
+              id === deps.caller
+                ? "The project's merge rule allows this change. It merges by itself after your turn: report it as done and end your turn."
+                : `The project's merge rule allows it. The change is in the merge queue; the thread "${title}" shows the result.`,
+            )
+          : fail(`Not merged: ${problem}`);
+      });
+
+    if (thread !== undefined && ruled === null) return yield* byRule(thread);
 
     // Only the queue waits for checks, so words are enough only for what goes in it.
     const changed = thread === undefined ? null : yield* deps.changedSince(thread.id, repository);
@@ -794,6 +797,10 @@ const merge = (deps: Deps, target: Target) =>
       thread === undefined
         ? null
         : yield* deps.asked(thread, repository, input, changed?.since ?? 0);
+
+    // Its turn can still end with a report of done, so the owner gets no question before that.
+    if (thread?.state === "Working" && words === null && ruled === NOT_DONE)
+      return yield* byRule(thread);
 
     if (words === null) {
       const on = yield* deps.reviewAgents;
@@ -848,7 +855,8 @@ const merge = (deps: Deps, target: Target) =>
     }
 
     if (thread !== undefined) {
-      const afterReviews = words?.afterReviews === true;
+      // "Merge what you see fit" are such words too, and what a grant allows waits for its reviews.
+      const afterReviews = words !== null && (words.afterReviews || ruled === NOT_DONE);
 
       const problem = yield* deps.queueMerge(
         thread.id,
