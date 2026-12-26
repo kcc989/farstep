@@ -3723,6 +3723,10 @@ textarea:focus,
   font-weight: 500;
 }
 
+.setting > .bad {
+  margin: 0;
+}
+
 .host-chips {
   display: flex;
   flex-wrap: wrap;
