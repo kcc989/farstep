@@ -363,7 +363,9 @@ fn review_block(
     });
     let restart = (again && (unfolded || old || lost)).then(|| {
         if review.agent_id == VERIFIER {
-            start_button(s, p, "Check again", "verify-start", Some(VERIFIER))
+            // Nothing ran yet, so there is nothing to do again.
+            let text = if review.state == ReviewState::Skipped { "Check that it works" } else { "Check again" };
+            start_button(s, p, text, "verify-start", Some(VERIFIER))
         } else {
             start_button(s, p, "Review again", "review-start", None)
         }

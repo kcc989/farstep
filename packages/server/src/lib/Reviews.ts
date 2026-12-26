@@ -30,7 +30,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
-import * as CheckPlan from "./CheckPlan.ts";
 import type * as Kv from "./Kv.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
@@ -90,8 +89,13 @@ export interface Deps {
   ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
   /** A review ended, with or without a result. */
   readonly finished: (review: Review) => Effect.Effect<void, never, RuntimeContext>;
-  /** The trial of the check plan is over: give the project chat a turn with this text. */
-  readonly trialOver: (text: string) => Effect.Effect<void, never, RuntimeContext>;
+  /** The time of a run is over: its reviewer stops what it does and gives what it has. */
+  readonly hurry: (
+    reviewer: ThreadId,
+    requestId: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Changes to this repository merge by a rule that needs the verifier to run each one. */
+  readonly needsProof: (repository: string) => Effect.Effect<boolean, never, RuntimeContext>;
   readonly erase: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Run `advance` for this thread soon. */
   readonly later: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
@@ -130,9 +134,6 @@ export const commentKey = (id: string) => `review-comment:${id}`;
 /** What is known about running one repository. */
 const notesKey = (repository: string) => `run-notes:${repository.toLowerCase()}`;
 
-/** What the check plan and the wide run found, to compare. */
-const TRIAL = "check-plan-trial";
-
 const StoredNotes = Schema.Struct({
   ...RunNotes.fields,
   /** Checks in a row that could run nothing. */
@@ -158,7 +159,10 @@ const publicOf = ({
   gaveUp: _gaveUp,
   starts: _starts,
   retry: _retry,
-  plan: _plan,
+  full: _full,
+  maySkip: _maySkip,
+  notRun: _notRun,
+  hurried: _hurried,
   ...review
 }: ReviewAgents.Stored): Review => review;
 
@@ -173,10 +177,6 @@ const mergedIn = (thread: ThreadSummary | null) =>
   (thread === null ? [] : changesOf(thread)).flatMap((change) =>
     change.state === "merged" ? [change.repository] : [],
   );
-
-/** One change in the trial of the check plan. */
-const planId = (thread: ThreadId, change: { readonly repository: string; readonly key?: string }) =>
-  `${thread} ${change.repository} ${change.key ?? ""}`.trim();
 
 const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
 
@@ -207,44 +207,6 @@ export const make = (deps: Deps) => {
         updatedAt: keep ? (before?.updatedAt ?? Date.now()) : Date.now(),
         stuck: ran ? 0 : (before?.stuck ?? 0) + 1,
       });
-    });
-
-  const trial = kv
-    .get(CheckPlan.Trial, TRIAL)
-    .pipe(Effect.map(Option.getOrElse(() => CheckPlan.NO_TRIAL)));
-
-  /** Whether the first run of this change also tries a check plan. */
-  const triesPlan = (id: string, files: ReadonlyArray<string> | null) =>
-    Effect.gen(function* () {
-      const now = yield* trial;
-
-      if (
-        files === null ||
-        now.compared.length >= CheckPlan.TRIAL ||
-        now.compared.some((item) => item.id === id)
-      )
-        return false;
-
-      if (!CheckPlan.wideOnly(files)) return true;
-
-      if (!now.wide.includes(id))
-        yield* kv.put(CheckPlan.Trial, TRIAL, { ...now, wide: [...now.wide, id] });
-
-      return false;
-    });
-
-  /** Keep what the plan and the wide run found, and tell the project chat after the last one. */
-  const keepCompared = (item: CheckPlan.Compared) =>
-    Effect.gen(function* () {
-      const before = yield* trial;
-      const after = { ...before, compared: [...before.compared, item] };
-
-      yield* kv.put(CheckPlan.Trial, TRIAL, after);
-
-      if (after.compared.length === CheckPlan.TRIAL)
-        yield* deps
-          .trialOver(CheckPlan.overText(after))
-          .pipe(Effect.catchCause((cause) => Effect.logWarning("trial not told", cause)));
     });
 
   const storedAt = (key: string) =>
@@ -286,18 +248,20 @@ export const make = (deps: Deps) => {
       ),
     );
 
-  /** The change merged while the verifier ran: nobody waits for the result any more. */
-  const endMerged = (stored: ReviewAgents.Stored) =>
+  /** End a run of the verifier with no result. */
+  const end = (stored: ReviewAgents.Stored, problem: string) =>
     Effect.gen(function* () {
       const { retry: _retry, ...rest } = stored;
 
-      // Saved first: the end of the reviewer's turn then finds a review that is over.
-      yield* save({
+      const ended: ReviewAgents.Stored = {
         ...rest,
         state: "failed",
-        problem: "Stopped, because the change was merged.",
+        problem,
         endedAt: Date.now(),
-      });
+      };
+
+      // Saved first: the end of the reviewer's turn then finds a review that is over.
+      yield* save(ended);
 
       yield* deps.stop(stored.reviewerId).pipe(
         // It still runs, so the next try must find it.
@@ -307,6 +271,35 @@ export const make = (deps: Deps) => {
           }),
         ),
       );
+
+      return ended;
+    });
+
+  /** The change merged while the verifier ran: nobody waits for the result any more. */
+  const endMerged = (stored: ReviewAgents.Stored) =>
+    end(stored, "Stopped, because the change was merged.");
+
+  /**
+   * A run of the verifier has a limit: first it must give what it has, and when it does not, it
+   * ends. The merge waits for this run, and so does the owner.
+   */
+  const keepTime = (stored: ReviewAgents.Stored) =>
+    Effect.gen(function* () {
+      const ranFor = Date.now() - stored.startedAt;
+
+      if (ranFor >= Acceptance.RUN_MS + Acceptance.LAST_MS) {
+        const ended = yield* end(stored, Acceptance.OVERTIME);
+
+        return yield* deps.finished(publicOf(ended));
+      }
+
+      if (ranFor < Acceptance.RUN_MS || stored.hurried === true) return;
+
+      yield* save({ ...stored, hurried: true });
+      yield* deps.retry(stored, Acceptance.RUN_MS + Acceptance.LAST_MS - ranFor);
+      yield* deps
+        .hurry(stored.reviewerId, `review:${stored.id}:${stored.starts}:hurry`)
+        .pipe(Effect.catchCause((cause) => Effect.logWarning("verifier not hurried", cause)));
     });
 
   /** Start a round. The record says "running" before any other object is asked. */
@@ -317,7 +310,7 @@ export const make = (deps: Deps) => {
     repository: Repository,
     before: ReviewAgents.Stored | null,
     byOwner: boolean,
-    /** The files that the change touches; null when they were not read. */
+    /** The files that the change touches. Null: not read, or somebody asked for this run. */
     files: ReadonlyArray<string> | null,
   ) =>
     Effect.gen(function* () {
@@ -337,12 +330,7 @@ export const make = (deps: Deps) => {
       const isOther =
         before?.change !== undefined && change.key !== "" && before.change !== change.key;
 
-      // An owner who asks for a check gets the wide run alone, and so does a fix.
-      const plan =
-        isVerifier(agent) &&
-        !byOwner &&
-        (previous === null || isOther) &&
-        (yield* triesPlan(planId(author.id, change), files));
+      const full = files === null || (retry !== null && before?.full === true);
 
       // The same start again is no run of its own.
       const ended = before === null || retry !== null ? null : runOf(before, Date.now());
@@ -372,7 +360,7 @@ export const make = (deps: Deps) => {
         starts: (before?.starts ?? 0) + (retry !== null && before?.head === change.head ? 0 : 1),
         ...(change.key === "" ? undefined : { change: change.key }),
         ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
-        ...(plan ? { plan } : undefined),
+        ...(full ? { full } : undefined),
       };
 
       // The last proof stays on show until this run gives its own. That of another change does not.
@@ -404,11 +392,30 @@ export const make = (deps: Deps) => {
           cutShort: instead,
         };
 
+        // With no picture of the author, only a run shows how the change looks. A change that ran
+        // before runs again, because its scenarios need a result.
+        const maySkip =
+          isVerifier(agent) &&
+          !full &&
+          stored.proof === undefined &&
+          round.shots.length > 0 &&
+          Acceptance.mayBeSmall(files, change.lines) &&
+          !(yield* deps.needsProof(change.repository));
+
         const text = isVerifier(agent)
-          ? ReviewAgents.runRequest(stored, round, yield* notesOf(change.repository))
+          ? ReviewAgents.runRequest(
+              { ...stored, maySkip },
+              round,
+              yield* notesOf(change.repository),
+            )
           : ReviewAgents.request(stored, round);
 
         if (yield* gone) return;
+
+        if (maySkip) yield* save({ ...stored, maySkip });
+
+        // Before the message: a run that nobody ends holds up the merge.
+        if (isVerifier(agent)) yield* deps.retry(stored, Acceptance.RUN_MS);
 
         yield* deps.send(
           reviewerId,
@@ -421,7 +428,6 @@ export const make = (deps: Deps) => {
             head: change.head,
             previous,
             runs: isVerifier(agent),
-            ...(plan ? { plan } : undefined),
           },
           text,
           `review:${stored.id}:${stored.starts}`,
@@ -591,7 +597,7 @@ export const make = (deps: Deps) => {
           const reason = again ? null : yield* leftOut(agent, slug, files, asked);
 
           if (reason === null)
-            yield* start(agent, author, change, repository, stored, false, files);
+            yield* start(agent, author, change, repository, stored, false, asked ? null : files);
           else yield* skip(agent, author, change, reason);
         }
       }
@@ -616,6 +622,15 @@ export const make = (deps: Deps) => {
           merged.includes(stored.repository)
         )
           yield* endMerged(stored);
+
+      for (const stored of yield* storedOf(threadId))
+        if (
+          stored.agentId === VERIFIER.id &&
+          stored.state === "running" &&
+          !stored.submitted &&
+          ReviewAgents.retryOf(stored) === null
+        )
+          yield* keepTime(stored);
 
       // Nothing starts these again: the change is closed, or their agent is off now.
       for (const stored of yield* storedOf(threadId))
@@ -761,9 +776,6 @@ export const make = (deps: Deps) => {
         ),
       ),
     ),
-
-    /** How the trial of the check plan stands; empty before its first change. */
-    trial: trial.pipe(Effect.map(CheckPlan.describe)),
 
     /** The owner says how to run a repository; an empty text lets the verifier find out again. */
     saveRunNotes: (repository: string, text: string) =>
@@ -965,32 +977,8 @@ export const make = (deps: Deps) => {
 
         if (problem !== null) return problem;
 
-        const played = stored.plan === true ? (result.plan ?? null) : null;
-
-        const compared =
-          played === null
-            ? null
-            : CheckPlan.compare(
-                {
-                  id: planId(stored.threadId, {
-                    repository: stored.repository,
-                    ...(stored.change === undefined ? undefined : { key: stored.change }),
-                  }),
-                  title: (yield* deps.thread(stored.threadId))?.title ?? "",
-                },
-                played,
-                result.proof ?? [],
-                stored.startedAt,
-                Date.now(),
-              );
-
         // A review that failed first (a sign-in, for example) runs again when its turn does.
-        const next = ReviewAgents.submit(
-          stored,
-          compared === null
-            ? result
-            : { ...result, summary: `${result.summary}\n\n${CheckPlan.summaryOf(compared)}` },
-        );
+        const next = ReviewAgents.submit(stored, result);
 
         yield* save({ ...next, state: "running" });
         yield* (
@@ -1008,8 +996,6 @@ export const make = (deps: Deps) => {
         );
 
         if (result.proof !== undefined) yield* learn(stored.repository, result);
-
-        if (compared !== null) yield* keepCompared(compared);
 
         return null;
       }),
@@ -1112,7 +1098,6 @@ export const make = (deps: Deps) => {
           head: stored.head,
           previous: null,
           runs: isVerifier(agent),
-          ...(stored.plan === true ? { plan: true } : undefined),
         };
 
         return { agent, target };

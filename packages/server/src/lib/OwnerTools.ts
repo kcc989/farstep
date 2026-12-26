@@ -130,8 +130,6 @@ export interface Deps {
     next: Pick<Project, "model" | "orchestratorModel" | "threadEffort">,
   ) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly runNotes: Effect.Effect<ReadonlyArray<RunNotes>, never, RuntimeContext>;
-  /** How the trial of the Verifier's check plan stands; empty when there is nothing to say. */
-  readonly checkPlanTrial: Effect.Effect<string, never, RuntimeContext>;
   readonly saveRunNotes: (
     repository: string,
     text: string,
@@ -699,7 +697,6 @@ const readSettings = (deps: Deps) =>
     const environment = yield* deps.environment;
     const place = yield* deps.place;
     const { grant, rules } = yield* deps.merges;
-    const trial = yield* deps.checkPlanTrial;
 
     const about = [
       `Project: ${project.name}`,
@@ -714,7 +711,6 @@ const readSettings = (deps: Deps) =>
         defaults: ProjectRules.defaultsOf(project),
       }),
       ...(grantHolds(grant, Date.now()) ? [grantText(grant)] : []),
-      ...(trial === "" ? [] : [trial]),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
 

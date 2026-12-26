@@ -267,8 +267,6 @@ const setup = (
     history: (query, event, page) => Effect.succeed(`${query} ${event} ${page}`),
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
-    submitPlan: () => Effect.succeed(null),
-    submitPlanResults: () => Effect.succeed("Give the plan first."),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(
@@ -328,7 +326,6 @@ const setup = (
       setupNamed: ({ model, effort = null }) =>
         Effect.succeed({ model: model === undefined ? null : OPUS, effort }),
       saveDefaults: (next) => Effect.sync(() => void acts.push(`defaults ${JSON.stringify(next)}`)),
-      checkPlanTrial: Effect.succeed(""),
       runNotes: Effect.succeed([
         { repository: "acme/app", text: "bun dev", byOwner: false, updatedAt: 0 },
       ]),

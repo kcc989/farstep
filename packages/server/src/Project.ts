@@ -139,6 +139,7 @@ import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
+import * as Acceptance from "./lib/Acceptance.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
@@ -1924,14 +1925,14 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
             ),
           ),
-        trialOver: (text) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-
-            yield* threads
-              .getByName(project.orchestratorId)
-              .wake("thread", "check-plan-trial", text, null, yield* contextFor("orchestrator"));
-          }),
+        hurry: (reviewer, requestId) =>
+          threads
+            .getByName(reviewer)
+            .askInstead(requestId, Acceptance.hurryText, Acceptance.HURRY_NOTICE),
+        needsProof: (repository) =>
+          merges
+            .ruleOf(repository)
+            .pipe(Effect.map((rule) => rule.mode === "auto" && rule.needsProof)),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
@@ -3804,9 +3805,6 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.andThen(steered(SUBJECTS.reviewAgent(agent.name)), reviews.saveAgent(agent)),
 
         runNotes: () => reviews.runNotes,
-
-        /** How the trial of the Verifier's check plan stands; empty before its first change. */
-        checkPlanTrial: () => reviews.trial,
 
         saveRunNotes: (repository: string, text: string) =>
           Effect.andThen(steered(SUBJECTS.runNotes), reviews.saveRunNotes(repository, text)),

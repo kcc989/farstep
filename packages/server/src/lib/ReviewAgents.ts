@@ -31,7 +31,6 @@ import {
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
-import * as CheckPlan from "./CheckPlan.ts";
 import * as GitServers from "./GitServers.ts";
 import { placesOf } from "./Principles.ts";
 import { waitsWithReport } from "./Report.ts";
@@ -67,8 +66,14 @@ export const Stored = Schema.Struct({
       previous: Schema.NullOr(Schema.String),
     }),
   ),
-  /** This run also tries a check plan (lib/CheckPlan.ts). */
-  plan: Schema.optionalKey(Schema.Boolean),
+  /** Somebody asked for this run, or the files were not read: the app runs. */
+  full: Schema.optionalKey(Schema.Boolean),
+  /** The verifier may find that the change is small, and leave the app off. */
+  maySkip: Schema.optionalKey(Schema.Boolean),
+  /** It did: the run ends as "skipped". */
+  notRun: Schema.optionalKey(Schema.Boolean),
+  /** Its time was over, and it was told to give what it has. */
+  hurried: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Stored = typeof Stored.Type;
@@ -86,8 +91,6 @@ export const Target = Schema.Struct({
   previous: Schema.NullOr(Schema.String),
   /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
-  /** The verifier plays a check plan before its wide run (lib/CheckPlan.ts). */
-  plan: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;
@@ -99,6 +102,8 @@ export interface Change {
   readonly pull: number | null;
   readonly head: string;
   readonly patch: string | null;
+  /** Added and removed lines. */
+  readonly lines: number;
   /** Which change it is, as `changeKey` names it. */
   readonly key: string;
 }
@@ -115,6 +120,7 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
             pull: change.url === null ? null : (changeAt(change.url)?.number ?? null),
             head: change.head,
             patch: change.patch ?? null,
+            lines: change.insertions + change.deletions,
             key: changeKey(change),
           },
         ],
@@ -278,12 +284,17 @@ export type Result = Submission & {
   readonly proof?: ReadonlyArray<Proof>;
   /** What the verifier found out about running the project. */
   readonly howToRun?: string;
-  /** The check plan that it played before, to compare. */
-  readonly plan?: CheckPlan.Kept | null;
+  /** The verifier found the change small, and left the app off. */
+  readonly notRun?: boolean;
 };
 
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
 export const submissionProblem = (stored: Stored, given: Result): string | null => {
+  if (given.notRun === true)
+    return stored.maySkip === true
+      ? null
+      : 'This change needs the full check, so run the app. Give the result of your scenarios, with no "app_not_run".';
+
   if (given.proof !== undefined) return Acceptance.dropped(stored.proof ?? [], given.proof);
 
   const open = new Set(openFindings(stored).map((finding) => finding.id));
@@ -342,6 +353,7 @@ export const submit = (stored: Stored, given: Result): Stored => {
     summary: given.summary.trim().slice(0, 3000),
     findings: [...before, ...fresh].slice(0, MAX_FINDINGS),
     submitted: true,
+    ...(given.notRun === true ? { notRun: true } : undefined),
   };
 
   return given.proof === undefined
@@ -387,7 +399,7 @@ export const resultText = (before: Stored, after: Stored) => {
         ];
 
   return [
-    `### ${reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
+    `### ${after.notRun === true ? Acceptance.SMALL : reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
     after.summary,
     items.join("\n"),
   ]
@@ -406,6 +418,10 @@ export const settle = (stored: Stored, waitingReason: string | null, now: number
       problem: waitingReason ?? "The reviewer stopped before it gave a result.",
       endedAt: now,
     };
+
+  // Nothing ran, so it is no proof: the change shows it as every other check that was left out.
+  if (stored.notRun === true)
+    return { ...stored, state: "skipped", problem: Acceptance.SMALL, endedAt: now, rounds: 0 };
 
   return {
     ...stored,
@@ -574,7 +590,16 @@ export interface Asked {
   readonly task: string | null;
   /** What people asked for after it, in their own words; null when there is nothing. */
   readonly later: string | null;
+  /** The newest pictures that its agent showed, as paths in the project's files. */
+  readonly shots: ReadonlyArray<string>;
 }
+
+/** The pictures that the agent of a thread showed in these entries, the newest ones only. */
+export const shotsIn = (entries: ReadonlyArray<Entry>): ReadonlyArray<string> =>
+  entries
+    .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
+    .flatMap(({ contentType, path }) => (contentType.startsWith("image/") ? [path] : []))
+    .slice(-Acceptance.MAX_AUTHOR_SHOTS);
 
 const REQUEST_LIMIT = 4000;
 
@@ -617,7 +642,7 @@ export const laterRequests = (
 const cut = (text: string) =>
   text.length <= REQUEST_LIMIT ? text : `${text.slice(0, REQUEST_LIMIT)} [cut here]`;
 
-const askedText = ({ task, later }: Asked) =>
+const askedText = ({ task, later }: Pick<Asked, "task" | "later">) =>
   [
     task === null ? "" : `What the author was asked to do:\n${block("task", task)}`,
     later === null
@@ -662,7 +687,7 @@ export const runRequest = (
       : `The author's answer:\n${block("author-report", round.answer)}`,
     Acceptance.notesText(notes),
     stored.proof === undefined ? "" : Acceptance.again(stored.proof),
-    stored.plan === true ? CheckPlan.taskText(REVIEW_DIR) : "",
+    stored.maySkip === true ? Acceptance.smallText(REVIEW_DIR, round.shots) : "",
   ]
     .filter((part) => part !== "")
     .join("\n\n");

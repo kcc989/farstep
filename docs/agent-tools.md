@@ -160,8 +160,7 @@ same id; older clients skip an id they know. The rules are in `lib/Reactions.ts`
 ## Reviewers
 
 A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit` (the verifier `proof_submit`),
-`ci_status` and `ci_log`. The verifier also gets `plan_submit` and `plan_result` for its
-[check plan](review-agents.md#the-check-plan), and `preview_read` and `app_errors`, for its own
+`ci_status` and `ci_log`. The verifier also gets `preview_read` and `app_errors`, for its own
 change only. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
 
