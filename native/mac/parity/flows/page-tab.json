@@ -1,8 +1,0 @@
-[
-  { "t": 1.0, "type": "tap", "key": "row-proj_farstep" },
-  { "t": 2.0, "type": "tap", "key": "page-open-e8" },
-  { "t": 4.0, "type": "tap", "key": "page-undo-e8" },
-  { "t": 6.0, "type": "tap", "key": "page-undo-e8" },
-  { "t": 8.0, "type": "tap", "key": "tab-page-release" },
-  { "t": 9.0, "type": "mark", "name": "end" }
-]

@@ -1,5 +1,0 @@
-[
-  { "t": 0.5, "type": "tap", "key": "fold-thr_csv:verify", "wait_s": 5 },
-  { "t": 1.5, "type": "tap", "key": "proof-own-1", "wait_s": 5 },
-  { "t": 2.5, "type": "mark", "name": "end" }
-]

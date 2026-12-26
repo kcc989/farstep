@@ -1,0 +1,51 @@
+name: Mac app contract
+
+# The files that the Mac app has from the other packages are current, and apps and deployments of
+# other versions still work together (docs/versions.md). Apart from native-mac.yml, so that a change
+# of the contract or the design that leaves the app as it is does not build the app.
+on:
+  pull_request:
+    paths: &inputs
+      - native/mac/contract/**
+      - native/mac/src/generated/**
+      - native/mac/rust-toolchain.toml
+      - packages/contract/**
+      - packages/design/**
+      - packages/web/src/ui/Icons.ts
+      - scripts/native/**
+      - scripts/native-gen.ts
+      - scripts/contract-check.ts
+      - .github/workflows/mac-contract.yml
+  push:
+    branches: [main]
+    paths: *inputs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-contract-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # With the commit of main that a pull request goes on, to compare the contract with.
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      # It formats what it generates.
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+        working-directory: native/mac
+      - name: Generated contract and tokens are current
+        run: bun scripts/native-gen.ts --check
+      - name: Apps and deployments of other versions still work
+        if: github.event_name == 'pull_request'
+        run: bun scripts/contract-check.ts HEAD^1

@@ -1,6 +1,0 @@
-[
-  { "t": 0.6, "type": "scroll", "x": 1200, "y": 700, "dy": -500 },
-  { "t": 1.6, "type": "tap", "key": "panel-thr_slow" },
-  { "t": 3.2, "type": "tap", "key": "beside-close" },
-  { "t": 4.6, "type": "mark", "name": "end" }
-]

@@ -1,9 +1,0 @@
-[
-  { "t": 0.3, "type": "tap", "key": "user-menu" },
-  { "t": 0.8, "type": "tap", "key": "menu-usage" },
-  { "t": 2.5, "type": "scroll", "x": 740, "y": 600, "dy": -760 },
-  { "t": 3.2, "type": "tap", "key": "cost-token" },
-  { "t": 3.5, "type": "type", "text": "a-token" },
-  { "t": 4.0, "type": "tap", "key": "cost-connect" },
-  { "t": 5.5, "type": "mark", "name": "end" }
-]

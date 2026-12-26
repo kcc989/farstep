@@ -1,5 +1,0 @@
-[
-  { "t": 0.5, "type": "tap", "key": "finding-dismiss-f1" },
-  { "t": 2.5, "type": "tap", "key": "review-closed" },
-  { "t": 3.5, "type": "mark", "name": "end" }
-]

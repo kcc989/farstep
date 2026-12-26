@@ -1,7 +1,0 @@
-[
-  { "t": 0.4, "type": "tap", "key": "side-inbox" },
-  { "t": 1.6, "type": "tap", "key": "inbox-thread:thr_perm-once" },
-  { "t": 2.6, "type": "tap", "key": "inbox-thread:thr_plan-away" },
-  { "t": 4.0, "type": "tap", "key": "segment-History" },
-  { "t": 6.0, "type": "mark", "name": "end" }
-]
