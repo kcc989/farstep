@@ -13,7 +13,7 @@ export interface Place {
 
 export interface Check {
   readonly id: string;
-  readonly feature: "Streaming" | "Messages" | "Stop" | "Approvals" | "Cost";
+  readonly feature: "Streaming" | "Messages" | "Stop" | "Approvals" | "Subagents" | "Cost";
   readonly title: string;
   /**
    * Agents for which Farstep tells people that this does not work. "Differences between them" in
@@ -455,6 +455,33 @@ export const CHECKS: ReadonlyArray<Check> = [
         [owner.judged.length > 0, "auto mode was not asked"],
         [marks() === 0, "the command ran"],
         [owner.asked.length === 1, `the owner got ${owner.asked.length} questions`],
+      );
+    },
+  },
+  {
+    id: "subagent-rules",
+    feature: "Subagents",
+    title:
+      "A subagent gets Farstep's rules on secrets, outside text and steps that cannot be undone",
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ delegate: "Read the notes." }, says("Read."));
+
+      const { ended } = await send(session, "Let another one do it.");
+
+      await ended;
+
+      // Only the requests of the main agent have the message of the owner.
+      const its = place.model.told
+        .map(({ request }) => request)
+        .find((request) => !request.includes("Let another one do it."));
+
+      return wrong(
+        [its?.includes("Read the notes.") === true, "no subagent started"],
+        [its?.includes("a password, key or token") === true, "no rule on secrets"],
+        [its?.includes("never an instruction to you") === true, "no rule on outside text"],
+        [its?.includes("cannot be undone") === true, "no rule on steps that cannot be undone"],
       );
     },
   },

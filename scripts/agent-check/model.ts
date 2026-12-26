@@ -4,12 +4,11 @@
  */
 import type * as Schema from "effect/Schema";
 
-/** What the model does with one request: write text in pieces, or run a command. */
+/** What the model does with one request: write text in pieces, run a command, or start a subagent. */
 export type Say =
   | { readonly pieces: ReadonlyArray<string>; readonly everyMs: number }
-  | {
-      readonly run: string;
-    };
+  | { readonly run: string }
+  | { readonly delegate: string };
 
 export interface Told {
   readonly say: Say;
@@ -29,7 +28,13 @@ const NOTHING = { fresh: 0, cached: 0, out: 0 };
 
 type Used = typeof USED | typeof NOTHING;
 
-/** One service: how it starts an answer, says a piece of it, runs a command and ends. */
+/** A call of one of the agent's own tools. */
+interface Call {
+  readonly name: string;
+  readonly args: Schema.JsonObject;
+}
+
+/** One service: how it starts an answer, says a piece of it, calls a tool and ends. */
 interface Format {
   readonly path: RegExp;
   /** The agent's own tool for commands. A request without it is a side call, such as a title. */
@@ -37,7 +42,10 @@ interface Format {
   readonly open: (used: Used) => ReadonlyArray<object>;
   readonly piece: (text: string) => ReadonlyArray<object>;
   readonly end: (text: string, used: Used) => ReadonlyArray<object>;
-  readonly run: (command: string, used: Used) => ReadonlyArray<object>;
+  readonly call: (call: Call, used: Used) => ReadonlyArray<object>;
+  readonly run: (command: string) => Schema.JsonObject;
+  /** The call that starts a subagent with this task. */
+  readonly delegate: (task: string) => Call;
 }
 
 const anthropicUse = ({ cached, fresh, out }: Used) => ({
@@ -80,7 +88,12 @@ const anthropic: Format = {
   ],
   piece: (text) => [{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }],
   end: (_text, used) => anthropicEnd("end_turn", used),
-  run: (command, used) => [
+  run: (command) => ({ command }),
+  delegate: (prompt) => ({
+    name: "Agent",
+    args: { subagent_type: "general-purpose", description: "Help", prompt },
+  }),
+  call: ({ args, name }, used) => [
     anthropicOpen(used),
     {
       type: "content_block_start",
@@ -88,18 +101,24 @@ const anthropic: Format = {
       content_block: {
         type: "tool_use",
         id: `toolu_${crypto.randomUUID()}`,
-        name: "Bash",
+        name,
         input: {},
       },
     },
     {
       type: "content_block_delta",
       index: 0,
-      delta: { type: "input_json_delta", partial_json: JSON.stringify({ command }) },
+      delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
     },
     ...anthropicEnd("tool_use", used),
   ],
 };
+
+/** Farstep's own agent has only the subagents of the project: `HELPER` in agents.ts. */
+const toHelper = (prompt: string): Call => ({
+  name: "task",
+  args: { subagent_type: "helper", description: "Help", prompt },
+});
 
 const chatChunk = (delta: Schema.JsonObject, finish: string | null, used?: Used) => ({
   id: "gen-1",
@@ -124,7 +143,9 @@ const openrouter: Format = {
   open: () => [chatChunk({ role: "assistant", content: "" }, null)],
   piece: (text) => [chatChunk({ content: text }, null)],
   end: (_text, used) => [chatChunk({}, "stop", used)],
-  run: (command, used) => [
+  run: (command) => ({ command }),
+  delegate: toHelper,
+  call: ({ args, name }, used) => [
     chatChunk(
       {
         role: "assistant",
@@ -133,7 +154,7 @@ const openrouter: Format = {
             index: 0,
             id: `call_${crypto.randomUUID()}`,
             type: "function",
-            function: { name: "bash", arguments: JSON.stringify({ command }) },
+            function: { name, arguments: JSON.stringify(args) },
           },
         ],
       },
@@ -198,15 +219,17 @@ const codex: Format = {
     },
   ],
   end: (text, used) => codexDone(codexMessage(text), used),
-  run: (command, used) => {
+  run: (command) => ({ command }),
+  delegate: toHelper,
+  call: ({ args, name }, used) => {
     const id = crypto.randomUUID();
 
     const call = {
       type: "function_call",
       id: `fc_${id}`,
       call_id: `call_${id}`,
-      name: "bash",
-      arguments: JSON.stringify({ command }),
+      name,
+      arguments: JSON.stringify(args),
       status: "completed",
     };
 
@@ -249,20 +272,13 @@ const gemini: Format = {
   open: () => [],
   piece: (text) => [geminiChunk([{ text }])],
   end: (_text, used) => [geminiChunk([{ text: "" }], used)],
-  run: (command, used) => [
-    geminiChunk(
-      // The longest that this CLI waits for a command before it goes on beside it.
-      [
-        {
-          functionCall: {
-            name: "run_command",
-            args: { CommandLine: command, WaitMsBeforeAsync: 10_000, toolSummary: "Run it" },
-          },
-        },
-      ],
-      used,
-    ),
-  ],
+  // The longest that this CLI waits for a command before it goes on beside it.
+  run: (command) => ({ CommandLine: command, WaitMsBeforeAsync: 10_000, toolSummary: "Run it" }),
+  delegate: (task) => ({
+    name: "invoke_subagent",
+    args: { TypeName: "self", Role: "Helper", Prompt: task },
+  }),
+  call: (call, used) => [geminiChunk([{ functionCall: call }], used)],
 };
 
 const FORMATS = [anthropic, openrouter, codex, gemini];
@@ -308,7 +324,9 @@ export const make = () => {
         };
 
         try {
-          if ("run" in say) send(format.run(say.run, used));
+          if ("run" in say)
+            send(format.call({ name: format.shell, args: format.run(say.run) }, used));
+          else if ("delegate" in say) send(format.call(format.delegate(say.delegate), used));
           else {
             send(format.open(used));
 
