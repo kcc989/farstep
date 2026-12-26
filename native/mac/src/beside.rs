@@ -8,6 +8,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::app::{Route, State, navigate};
+use crate::layer::Layer;
 use crate::review::Place;
 use crate::reviews::RunAt;
 
@@ -27,6 +28,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.layer, &mut other.layer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     std::mem::swap(&mut s.model_menu, &mut other.model_menu);
+    std::mem::swap(&mut s.menu, &mut other.menu);
     std::mem::swap(&mut s.select, &mut other.select);
     std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
     std::mem::swap(&mut s.alone, &mut other.alone);
@@ -63,7 +65,8 @@ pub fn point(s: &mut State, right: bool) {
 
 /// Puts the side under the pointer in use, unless something of the other side is open over the app.
 pub fn follow(s: &mut State) {
-    let menu = s.model_menu.is_some() || s.select.is_some() || s.thread_menu.is_some();
+    let menu =
+        s.model_menu.is_some() || s.select.is_some() || s.thread_menu.is_some() || crate::menu::on_show(s).is_some();
     if s.layer.is_none() && !menu && s.share.is_none() && !s.tools_open && !s.usage_open {
         turn(s, s.pointer);
     }
@@ -71,8 +74,9 @@ pub fn follow(s: &mut State) {
 
 /// Files from another app are dragged over the window, or no more.
 pub fn files_near(s: &mut State, near: bool) {
-    // Under a layer no message box takes them.
-    let near = near && s.layer.is_none();
+    // Under a dialog no message box takes them. A menu lets them through.
+    let dialog = s.share.is_some() || !matches!(s.layer, None | Some(Layer::User { .. }));
+    let near = near && !dialog;
     (s.files_near, s.files_over) = (near, false);
     if let Some(other) = s.beside.as_deref_mut() {
         (other.files_near, other.files_over) = (near, false);

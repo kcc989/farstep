@@ -157,7 +157,7 @@ The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > Accoun
 none, it uses the local Api and its `devtoken`.
 
 Attachments: the composer's + button opens the file dialog, and files can be dropped on the
-composer (10 files, 30 MB each). On send they are uploaded with `PUT {api}/files/...` into
+chat, also under an open menu (10 files, 30 MB each). On send they are uploaded with `PUT {api}/files/...` into
 `attachments/<threadId>/`, then sent with the message. Messages show images as 120px
 thumbnails (fetched with the owner token) and other files as chips. Try it headless:
 `farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches
@@ -238,6 +238,10 @@ A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `sr
 `parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
 (`src/thread_window.rs`): `--window thread-<id>` draws that one.
 
+The app draws every other pop-up menu too (`src/menu.rs`, `src/ui/menu.rs`, `parity/flows/menu.json`).
+Rune hands over each `Tx::popup_menu`, and its own menus on a text field, a selection and a link. A row
+has the key `menu-<id>`, which a flow taps.
+
 Merging: a person sets the rule and a grant in words in a chat. Project settings show the rule only while
 changes merge by themselves, with a button that ends it, and a change has Merge
 (`src/merging.rs`, `src/ui/merging.rs`).
@@ -309,13 +313,13 @@ What still differs:
   picker sits 38px further right. Web search steps and their sources are not drawn yet.
 - The composer's tools button turns blue when a control is narrower than the default, as
   on the web, and names the mode and effort when they are not the default. It opens this
-  chat's controls over the composer, with an editor of its own. Rule and effort menus use the system pop-up menu; Escape does not
+  chat's controls over the composer, with an editor of its own. Escape does not
   close the pop-over yet (press Tools or its close button).
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
 - Notifications (`src/notices.rs`) are macOS's own, through `rune-notify`. They need the app bundle, so a
   build from `cargo run` sends none. The app stays in the Dock when its window closes.
 - Settings: a new passkey, the sign-in methods and the web addresses open or stay in the web app.
-- Project settings: the model picks from the system pop-up menu and save with Save; New file, Add repository and
+- Project settings: the model saves with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
   secret, Replace and Remove open no form yet. Plugins: a
   new event subscription still needs the web app (Stop works here).

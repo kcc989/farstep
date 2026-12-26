@@ -16,6 +16,7 @@ import * as Prompts from "../../packages/server/src/lib/Prompt.ts";
 import { withoutParts } from "../../packages/server/src/lib/Recent.ts";
 import * as Report from "../../packages/server/src/lib/Report.ts";
 import {
+  openThreads,
   ORCHESTRATOR_ROLE,
   threadList,
   WORKER_ROLE,
@@ -81,7 +82,7 @@ const ROOT = join(import.meta.dirname, "../..");
 
 const SERVERS = ["memory", "project", ARTIFACTS_SERVER];
 
-/** As in the adapter (`END_TURN` in adapter/Cli.ts), with a copy of the script. */
+/** As in the adapter (`HOOKS` in adapter/Cli.ts), with a copy of the script. */
 const endTurn = (command: string) =>
   JSON.stringify({
     hooks: {
@@ -247,7 +248,7 @@ const promptOf = (world: World, story: Story, model: string) => {
         // The project chat gets the list ahead of its message (`contextOf`).
         ...(orchestrator
           ? []
-          : [{ key: "threads", text: `# Other threads\n${threadList(others) || "(none yet)"}` }]),
+          : [{ key: "threads", text: `# Other threads\n${openThreads(others)}` }]),
       ],
     ),
   );

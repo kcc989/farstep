@@ -3,7 +3,7 @@
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::parts::{button, elevate, icon, label, spinner, state_glyph};
+use super::parts::{button, elevate, icon, label, lets_files_through, spinner, state_glyph};
 use super::prose::prose;
 use crate::app::State;
 use crate::generated::icons;
@@ -159,7 +159,8 @@ fn delete(p: &Palette, name: &str) -> El {
 pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let layer = s.layer.as_ref()?;
     if let Layer::User { leaving } = layer {
-        return Some(super::user_menu::view(s, p, leaving.as_ref()).key("layer").modal(true, close));
+        let menu = super::user_menu::view(s, p, leaving.as_ref()).key("layer").modal(true, close);
+        return Some(lets_files_through(s, menu));
     }
     let panel = match layer {
         Layer::Search { query, marked: mark } => search(s, p, query, marked(query, mark)),

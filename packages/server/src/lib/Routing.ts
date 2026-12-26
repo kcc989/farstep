@@ -141,10 +141,8 @@ export const onlyAnswered = (messages: ReadonlyArray<Asked>, answered: ReadonlyA
 /** The role of a chat that belongs to no project. */
 export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports. Answer the owner directly.`;
 
-/** One line of the thread list the orchestrator and workers read. */
-export const threadLine = (
-  summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
-) =>
+/** A thread's id, title, state and changes: all that a worker's list says of it. */
+const threadHead = (summary: Changed & Pick<ThreadSummary, "id" | "state" | "title">) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
     .flatMap(({ number, repository, state, url }) =>
       url === null
@@ -153,9 +151,13 @@ export const threadLine = (
           : [` change #${number} to ${repository} (${state})`]
         : [` PR ${url}${state === "closed" ? " (closed without a merge)" : ""}`],
     )
-    .join(
-      "",
-    )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
+    .join("")}`;
+
+/** One line of the thread list that the project chat and `thread_list` give, with the report. */
+export const threadLine = (
+  summary: Parameters<typeof threadHead>[0] & Pick<ThreadSummary, "report">,
+) =>
+  `${threadHead(summary)}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
 
 type Listed = Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">;
 
@@ -167,7 +169,17 @@ const newestFirst = (left: Listed, right: Listed) => right.updatedAt - left.upda
 export const RESOLVED_LISTED = 10;
 
 /**
- * The thread list of a prompt: the open threads and the newest resolved ones. A project gets
+ * The thread list of a worker's prompt: the open threads with no reports, because a running worker
+ * gets each line that changes again. The tools have the rest.
+ */
+export const openThreads = (summaries: ReadonlyArray<Listed>) =>
+  [
+    ...summaries.flatMap((thread) => (isResolved(thread) ? [] : [threadHead(thread)])),
+    "(Only open threads are in this list. `thread_list` finds the resolved ones, and `thread_read` has each thread's report.)",
+  ].join("\n");
+
+/**
+ * The thread list of the project chat: the open threads and the newest resolved ones. A project gets
  * hundreds of resolved threads, and each model call reads the prompt again, so the agent finds
  * the older ones with `thread_list`.
  */

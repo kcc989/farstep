@@ -16,8 +16,8 @@
   },
   {
     "t": 2.0,
-    "type": "menu-pick",
-    "id": "files"
+    "type": "tap",
+    "key": "menu-files"
   },
   {
     "t": 2.1,

@@ -2,8 +2,8 @@
 
 A project has a **merge rule**. It says when a finished change merges with no question. A person
 can also give a **grant**: until a time, finished changes merge with no question. Changes that may
-merge go through a **merge queue**. What a person said yes to merges when its checks pass; the
-others go one at a time for each repository.
+merge go through a **merge queue**. What a yes or a grant allows merges when its checks pass;
+the others go one at a time for each repository.
 
 ## Who can change what
 
@@ -19,7 +19,8 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 - The owner's own words in a chat ("merge it when it passes") allow a merge too, see
   [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.
 - Project settings show the rule only while something merges by itself, with a button that ends it.
-  There is nothing to set there. The Threads panel shows a grant, with **End now**.
+  There is nothing to set there. No screen shows a grant: the owner asks about it or ends it in the chat.
+  Only older apps still call `GrantMerges`, for their **End now**.
 - `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
   requests, releases, runs of checks, and branches other than the default one, in the project's own
   repositories. A merge, a push to the default branch and every request that is not on the
@@ -105,7 +106,7 @@ polite request in the form of a question ("could you merge on your own for 2 hou
 
 Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
 also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after
-the owner pressed **End now**. A no on a card ends the words before it too, also when the agent then
+the owner ended the grant. A no on a card ends the words before it too, also when the agent then
 asks for another end.
 
 "Ask me again before each merge" ends the project's rule and the rules of its repositories in one
@@ -117,7 +118,8 @@ change of the project's rule, the agent hears which repositories keep a rule of 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives a change a ticket, and the change's thread
 does the merge (`lib/MergeTicket.ts`).
 
-**A person's yes** (words, a card or a button) gives a `direct` ticket. It waits for no other merge:
+**A person's yes** (words, a card or a button) gives a `direct` ticket. It waits for no other merge.
+**A grant** gives one too, but these also wait for their reviews, and for a broken default branch:
 
 1. Wait for the checks of the commit, if they still run. The base does not come in first.
 2. Ask the project once more (`MayMerge`), and merge exactly that commit.
@@ -130,13 +132,23 @@ minutes or more, each behind the one before. The price: two changes that pass al
 checks of the default branch find that after the merge, and the person can revert it (below). A
 repository that wants no such risk turns on the host's rule that a branch must be up to date.
 
-**The rule or a grant**: no person looked at the change, so these merge one at a time, on top of the
-newest base:
+**The rule**: no person looked at the change or said yes for now, so these merge one at a time, on top
+of the newest base:
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
-3. Ask the project once more (`MayMerge`). A grant that ended, or a new serious finding, stops the merge here.
+3. Ask the project once more (`MayMerge`). A rule that asks again now stops the merge here, as a grant
+   that ended does above.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
+
+The rule and a grant are only about finished changes. For a thread that did not report `done`,
+`change_merge` looks for the owner's words, also while a grant holds, and then the change waits for its
+reviews too. With no such words it is a card, or the end of the turn decides when the thread still works.
+A finished change that differs from what a yes was about needs no new yes while a grant covers it.
+
+What allowed a merge stays with it: an agent that calls `change_merge` again for a change in the queue
+changes nothing. The queue takes nothing from a resolved thread, so `change_merge` and a yes on a card
+open the thread of a change that is still open again (`reopenForMerge`).
 
 A conflict or a failed check goes to the change's own thread. After its repair the change goes on,
 up to three times; then a person looks at it.

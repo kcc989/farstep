@@ -27,6 +27,7 @@ import * as Memory from "../packages/server/src/lib/Memory.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
+  openThreads,
   ORCHESTRATOR_ROLE,
   RESOLVED_LISTED,
   threadList,
@@ -60,8 +61,10 @@ const out = flag("out", "");
 const resolvedListed = Number(flag("resolved-listed", String(RESOLVED_LISTED)));
 
 /** The list that the server puts in the prompt, over the threads of the eval. */
-const listOf = (threads: ReadonlyArray<ThreadFixture>) =>
-  threadList(summariesOf(threads), resolvedListed);
+const listOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<ThreadFixture>) =>
+  kind === "worker"
+    ? openThreads(summariesOf(threads))
+    : threadList(summariesOf(threads), resolvedListed);
 
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
@@ -72,9 +75,10 @@ const systemOf = (
   threads: ReadonlyArray<ThreadFixture>,
   timeZone: string | null,
   memory: string | undefined,
+  now: Date,
 ) =>
   Prompts.render(
-    Prompts.sections({ kind, model, workspace: kind === "worker", now: new Date(), timeZone }, [
+    Prompts.sections({ kind, model, workspace: kind === "worker", now, timeZone }, [
       {
         key: "role",
         text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
@@ -84,11 +88,18 @@ const systemOf = (
         ? []
         : [
             { key: "memory", text: Memory.MEMORY_GUIDE },
-            { key: "memory-project", text: Memory.renderIndex("Project memory", memory) },
+            {
+              key: "memory-project",
+              text: Memory.withoutEnded(
+                Memory.renderIndex("Project memory", memory),
+                now,
+                timeZone,
+              ),
+            },
           ]),
       {
         key: "threads",
-        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
+        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(kind, threads)}`,
         list: true,
       },
     ]),
@@ -109,7 +120,9 @@ const ONLY_TOOLS =
 const promptOf = (testCase: Case): Prompt => {
   const { merges } = testCase;
   const all = [...THREADS, ...(testCase.threads ?? [])];
-  const zone = merges === undefined ? null : ZONE;
+  const zone = merges === undefined && testCase.at === undefined ? null : ZONE;
+  const now = testCase.at === undefined ? new Date() : new Date(testCase.at);
+  const clock = Prompts.clock({ now, timeZone: zone });
 
   if (testCase.kind === "orchestrator") {
     const from = all.find((thread) => thread.id === testCase.from);
@@ -122,8 +135,8 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: systemOf("orchestrator", all, zone, testCase.memory),
-      turns: [...(testCase.history ?? []), { role: "user", text }],
+      system: systemOf("orchestrator", all, zone, testCase.memory, now),
+      turns: [...(testCase.history ?? []), { role: "user", text: `${clock}${text}` }],
       caller: {
         kind: "orchestrator",
         words: from === undefined ? testCase.message : "",
@@ -139,7 +152,7 @@ const promptOf = (testCase: Case): Prompt => {
   const others = all.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: systemOf("worker", others, zone, testCase.memory),
+    system: systemOf("worker", others, zone, testCase.memory, now),
     caller: {
       kind: "worker",
       words: "",
@@ -153,7 +166,7 @@ const promptOf = (testCase: Case): Prompt => {
       ...(testCase.history ?? []),
       {
         role: "user",
-        text: `${testCase.task}\n\n${
+        text: `${clock}${testCase.task}\n\n${
           testCase.waits !== undefined
             ? `(You are in the middle of this work. So far: ${testCase.work}\nStill to come: ${testCase.waits}\nYou have no workspace in this turn, only Farstep's tools.)`
             : testCase.goesOn === true

@@ -30,6 +30,7 @@ mod look;
 mod mcp;
 mod mcp_input;
 mod memory;
+mod menu;
 mod merging;
 mod model_menu;
 mod models;
@@ -70,7 +71,7 @@ use rune::{Cursor, Cx, El, Tx, col, row};
 
 pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
-use self::parts::icon_button;
+use self::parts::{icon, icon_button, label};
 use crate::app::{Route, State, stage_files};
 use crate::beside::{on_side, point};
 use crate::generated::icons;
@@ -103,9 +104,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
-    let popover = (s.tools_open && crate::app::thread_on_show(s).is_some()).then(|| controls::tools_popover(s, &p));
+    let popover = (s.tools_open && crate::app::thread_on_show(s).is_some())
+        .then(|| parts::lets_files_through(s, controls::tools_popover(s, &p)));
     let share = share::sheet(s, &p);
-    let usage = composer::usage_panel(s, &p);
+    let usage = composer::usage_panel(s, &p).map(|usage| parts::lets_files_through(s, usage));
     // With the sidebar hidden, its button stands past the window's own buttons, and a chat's
     // title past both. In full screen the window has no buttons.
     let lead = cx.titlebar_inset() + 10.0;
@@ -173,6 +175,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(select::view(s, &p, field))
         .children(thread_menu::view(s, &p))
         .children(document::bubble(shown, &p, cx))
+        // Last, because a right click opens it over all the others.
+        .children(menu::view(s, &p))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
@@ -225,15 +229,39 @@ fn side(
             }
         })
         .child(sheet);
-    // Files dropped anywhere on a chat go to its message box, which says so (`drop_hint`).
+    // Files dropped anywhere on a chat go to its message box, and the chat says so (`drop_hint`).
     let takes = !s.data.denied && !crate::reviews::read_only(s);
     if !takes || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
         return side;
     }
     side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
-        on_side(s, right, |s| stage_files(s, paths));
+        on_side(s, right, |s| {
+            // The files show in the message box, which the tab Pull request does not have.
+            s.pulls = false;
+            stage_files(s, paths);
+        });
     })
     .on_drop_hover(move |s: &mut State, over, _| s.side(right).files_over = over)
+    // An open menu keeps the pointer to itself, but not the files (`lets_files_through`).
+    .modal_exempt(s.files_near)
+    .children(drop_hint(s, p))
+}
+
+/// `.drop-hint`: while files are dragged over the window, a line around each chat that takes them.
+fn drop_hint(s: &State, p: &Palette) -> Option<El> {
+    if !s.files_over && !s.files_near {
+        return None;
+    }
+    let hint =
+        row().pin(Some(6.0), Some(6.0), Some(6.0), Some(6.0)).center().gap(8.0).radius(tokens::RADIUS_CARD).inert();
+    Some(if s.files_over {
+        hint.fill(p.sheet.c().alpha(0.85))
+            .border(2.0, p.ink.c())
+            .child(icon(&icons::PLUS_W2, 16.0, p.ink.c()))
+            .child(label("Drop to add to your message", theme::sans(14.0, 16.0, 500.0), p.ink.c()))
+    } else {
+        hint.border(2.0, p.ink3.c()).border_dash(6.0, 5.0)
+    })
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads in the thread's own bar.

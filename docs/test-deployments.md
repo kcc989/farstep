@@ -111,6 +111,10 @@ The check `threads` uses it for four threads at the same time: one gets an error
 report, and one fills its context and goes on in a new session. Then one message asks for one thread
 more than the limit: 20 must start and finish, and the last one must not start. It runs only when it is named.
 
+The check `types` uses it for the type errors that an agent gets after an edit: in a small project, in
+one with no TypeScript, and in a copy of this repository, alone and beside a full type check. It
+prints the least memory that was free, and runs only when it is named.
+
 ## The test guard
 
 The guard is a small Worker that holds the Cloudflare token for the tests of branches. A job shows it

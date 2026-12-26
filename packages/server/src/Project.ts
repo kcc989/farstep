@@ -77,6 +77,7 @@ import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
+  ATTACHMENTS_FOLDER,
   Author,
   Entry,
   ThreadSummary,
@@ -136,7 +137,7 @@ import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
-import type * as Prompt from "./lib/Prompt.ts";
+import * as Prompt from "./lib/Prompt.ts";
 import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
@@ -1122,7 +1123,13 @@ This project is shared, so it has no general memory: use only the project scope,
           });
         }
 
-        const rest = all.filter((file) => !file.pinned && !file.path.startsWith(".claude/"));
+        // Attachments, mostly screenshots, would fill the list: the message that has one names it.
+        const rest = all.filter(
+          (file) =>
+            !file.pinned &&
+            !file.path.startsWith(".claude/") &&
+            !file.path.startsWith(`${ATTACHMENTS_FOLDER}/`),
+        );
 
         const listing =
           rest.length === 0
@@ -1257,9 +1264,13 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.map((all) => all.reduce((sum, file) => sum + file.size, 0)),
       );
 
-      const reportsPrompt = summaries.pipe(
-        Effect.map((all) => Routing.threadList(all.filter((summary) => summary.kind === "worker"))),
-      );
+      const threadsPrompt = (kind: "orchestrator" | "worker") =>
+        summaries.pipe(
+          Effect.map((all) => all.filter((summary) => summary.kind === "worker")),
+          Effect.map((workers) =>
+            kind === "worker" ? Routing.openThreads(workers) : Routing.threadList(workers),
+          ),
+        );
 
       /** The space's credentials that can run a turn now. */
       const workingCredentials = owner.credentialIds().pipe(
@@ -1316,12 +1327,12 @@ This project is shared, so it has no general memory: use only the project scope,
           // together: a message waits for the slowest one, not for their sum.
           const [
             environment,
-            mem,
+            remembered,
             preferences,
             fast,
             art,
             linearToken,
-            reports,
+            threadLines,
             fileContext,
             custom,
             layers,
@@ -1339,7 +1350,7 @@ This project is shared, so it has no general memory: use only the project scope,
               owner.fastDecisions(),
               artifactPrompt,
               linearAuth,
-              reportsPrompt,
+              threadsPrompt(kind),
               filesPrompt,
               effectiveCustomization,
               controlLayers(kind),
@@ -1356,6 +1367,11 @@ This project is shared, so it has no general memory: use only the project scope,
             ],
             { concurrency: "unbounded" },
           );
+
+          const mem = remembered.map((section) => ({
+            ...section,
+            text: Memory.withoutEnded(section.text, new Date(), person?.timeZone ?? null),
+          }));
 
           const prefs = preferencesPrompt(preferences);
           const refusing = { key: "refusing", text: Pages.refusalGuide(refusals, Date.now()) };
@@ -1523,7 +1539,7 @@ This project is shared, so it has no general memory: use only the project scope,
             ...art.list,
             {
               key: "threads",
-              text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${reports || "(none yet)"}`,
+              text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${threadLines || "(none yet)"}`,
               list: true,
             },
           ];
@@ -1635,6 +1651,9 @@ This project is shared, so it has no general memory: use only the project scope,
           if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
+
+          // Opened again for its merge (`reopenForMerge`): nothing new is ready.
+          if (next.state === "ReadyForReview" && previous?.state === "Resolved") return;
 
           const openPulls = changesOf(next).flatMap((change) =>
             change.state === "open" && change.url !== null ? [change.url] : [],
@@ -2121,6 +2140,15 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       mergeRunner.run = merges.advance;
+
+      /** The queue takes nothing from a resolved thread, and its change can still be open. */
+      const reopenForMerge = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const found = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+
+          if (found?.state === "Resolved" && MergeQueue.openChanges(found).length > 0)
+            yield* threads.getByName(threadId).reopen(true);
+        });
 
       /**
        * A person said yes to a merge: every chat with an open card about it has its answer.
@@ -2688,7 +2716,10 @@ This project is shared, so it has no general memory: use only the project scope,
           : MemoryRepo.open(memoryRepos, project.id, memory);
 
         const known = yield* repo.files;
-        const prompt = Learn.promptOf(scope, known, exchanges);
+        const person = yield* personOf(undefined);
+
+        const clock = Prompt.clock({ now: new Date(), timeZone: person?.timeZone ?? null });
+        const prompt = Learn.promptOf(scope, known, exchanges, clock);
 
         if (prompt === null) return { lessons: [], repeats: [] };
 
@@ -3920,6 +3951,8 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             if (forGoal !== null) yield* goals.allowMerges(asked.threadId, forGoal.by);
 
+            yield* reopenForMerge(asked.threadId);
+
             const problem = yield* merges.approve(asked);
 
             if (problem === null)
@@ -3930,6 +3963,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return problem;
           }),
+
+        reopenForMerge,
 
         mergeAllowed: (threadId: ThreadId, repository: string) =>
           merges.allowed(threadId, repository),
