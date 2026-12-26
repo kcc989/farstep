@@ -28611,6 +28611,13 @@
               "failing": {
                 "type": "boolean"
               },
+              "noApp": {
+                "type": "string",
+                "enum": [
+                  "change",
+                  "newest"
+                ]
+              },
               "rounds": {
                 "anyOf": [
                   {
@@ -29118,6 +29125,13 @@
             },
             "failing": {
               "type": "boolean"
+            },
+            "noApp": {
+              "type": "string",
+              "enum": [
+                "change",
+                "newest"
+              ]
             },
             "rounds": {
               "anyOf": [

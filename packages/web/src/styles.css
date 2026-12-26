@@ -13468,13 +13468,12 @@ button.ask-choice:hover {
   font-weight: 600;
 }
 
+/* Its end can say that the app did not run, so a narrow line wraps it and does not cut it. */
 .review-agent-state {
-  overflow: hidden;
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: right;
 }
 
 .review-agent-time {

@@ -4314,6 +4314,29 @@ let devReviews: ReadonlyArray<Review> = [
     head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
     summary: "The app uses the new endpoint everywhere.",
   }),
+  // The verifier chose a smaller check than the app.
+  devReview("thr_two", {
+    id: "thr_two:verify",
+    agentId: VERIFIER.id,
+    agentName: VERIFIER.name,
+    reviewerId: ThreadId.make("thr_two_verify"),
+    noApp: "change",
+    summary:
+      "Both names of the endpoint give the same notes.\n\nThe app did not run: The change is one route with no screen, so I started the service and called both addresses.\n\n3 of 3 acceptance checks were not played in this run.",
+    proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+    proof: [
+      {
+        id: "own-1",
+        title: "Call the endpoint by both names",
+        text: "Ask for the notes at the old and the new address. Both give the same list.",
+        source: "task",
+        result: "passed",
+        notes: "I called both addresses with 3 notes saved. The two answers are the same.",
+        output: "$ diff old.json new.json && echo same\nsame",
+        shots: [],
+      },
+    ],
+  }),
 ];
 
 for (const review of devReviews) {

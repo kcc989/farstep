@@ -470,7 +470,10 @@ const reviewBlock = (
               : review.agentId === VERIFIER.id
                 ? verifyButton(
                     h,
-                    review.state === "skipped" ? "Check that it works" : "Check again",
+                    // The app did not run yet, so there is nothing to do again.
+                    review.state === "skipped" || review.noApp !== undefined
+                      ? "Check that it works"
+                      : "Check again",
                   )
                 : reviewButton(h, "Review again"),
             !unfolded || closed.length === 0

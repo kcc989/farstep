@@ -47,7 +47,7 @@ export const nothingNew = (files: ReadonlyArray<string> | null) =>
 
 /** Whether the verifier's last result can hold for a commit that brings nothing that runs. */
 export const mayKeep = (stored: Stored, change: Pick<Change, "key">) =>
-  (stored.proof !== undefined || stored.notRun === true) &&
+  (stored.proof !== undefined || stored.noApp !== undefined) &&
   openProblems(seen(stored)) === 0 &&
   (stored.change ?? "") === change.key;
 
@@ -76,9 +76,9 @@ export const keepResult = (stored: Stored, change: Pick<Change, "head" | "patch"
   patch: change.patch,
   asked: null,
   answered: false,
-  ...(stored.proof === undefined
-    ? { state: "skipped", problem: Acceptance.SMALL }
-    : { state: "done", problem: null, proofHead: change.head }),
+  state: "done",
+  problem: null,
+  ...(stored.proof === undefined ? undefined : { proofHead: change.head }),
 });
 
 /** A review as the project keeps it. */
@@ -106,12 +106,10 @@ export const Stored = Schema.Struct({
       previous: Schema.NullOr(Schema.String),
     }),
   ),
-  /** Somebody asked for this run, or the files were not read: the app runs. */
+  /** A person asked for this run, or the files were not read: the app runs. */
   full: Schema.optionalKey(Schema.Boolean),
-  /** The verifier may find that the change is small, and leave the app off. */
+  /** The verifier decides how much to check, and may leave the app off. */
   maySkip: Schema.optionalKey(Schema.Boolean),
-  /** It did: the run ends as "skipped". */
-  notRun: Schema.optionalKey(Schema.Boolean),
   /** Its time was over, and it was told to give what it has. */
   hurried: Schema.optionalKey(Schema.Boolean),
   /** The commit that the verifier's last result is really from; `proofHead` can be newer. */
@@ -143,6 +141,8 @@ export const Target = Schema.Struct({
   runs: Schema.optionalKey(Schema.Boolean),
   /** Listed scenarios that passed at `previous`, which this run may leave out. Missing: play all. */
   passed: Schema.optionalKey(Schema.Array(Acceptance.Earlier)),
+  /** The verifier may choose a smaller check than the app (`Stored.maySkip`). */
+  maySkip: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;
@@ -154,8 +154,6 @@ export interface Change {
   readonly pull: number | null;
   readonly head: string;
   readonly patch: string | null;
-  /** Added and removed lines. */
-  readonly lines: number;
   /** Which change it is, as `changeKey` names it. */
   readonly key: string;
 }
@@ -172,7 +170,6 @@ export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
             pull: change.url === null ? null : (changeAt(change.url)?.number ?? null),
             head: change.head,
             patch: change.patch ?? null,
-            lines: change.insertions + change.deletions,
             key: changeKey(change),
           },
         ],
@@ -346,20 +343,37 @@ export type Result = Submission & {
   readonly proof?: ReadonlyArray<Proof>;
   /** What the verifier found out about running the project. */
   readonly howToRun?: string;
-  /** The verifier found the change small, and left the app off. */
+  /** The verifier left the app off. `proof` has what it ran in its place, if anything. */
   readonly notRun?: boolean;
+  /** The author did nothing new that runs since the last result, so that result is still whole. */
+  readonly nothingNew?: boolean;
+};
+
+/**
+ * Whether what passed before stays beside this result. Not when the app runs for the first time after
+ * smaller checks: then that run is about the whole change, and what it did not play is not proved.
+ */
+const keepsEarlier = (stored: Stored, given: Result) =>
+  stored.narrow === true && (given.notRun === true || stored.noApp !== "change");
+
+/** What the app did not run for, after this result. */
+const noAppAfter = (stored: Stored, given: Result): Stored["noApp"] => {
+  if (given.notRun !== true) return undefined;
+
+  if (given.nothingNew === true) return stored.noApp;
+
+  return stored.narrow === true && stored.noApp !== "change" ? "newest" : "change";
 };
 
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
 export const submissionProblem = (stored: Stored, given: Result): string | null => {
   if (given.notRun === true)
-    return (stored.maySkip === true || stored.narrow === true) &&
-      knownProof(stored).every((item) => item.result === "passed")
-      ? null
+    return stored.maySkip === true || (stored.narrow === true && given.nothingNew === true)
+      ? Acceptance.dropped(knownProof(stored), given.proof ?? [], keepsEarlier(stored, given), true)
       : Acceptance.MUST_RUN;
 
   if (given.proof !== undefined)
-    return Acceptance.dropped(knownProof(stored), given.proof, stored.narrow === true);
+    return Acceptance.dropped(knownProof(stored), given.proof, keepsEarlier(stored, given));
 
   const open = new Set(openFindings(stored).map((finding) => finding.id));
   const unknown = (given.closed ?? []).filter((item) => !open.has(item.id));
@@ -412,42 +426,33 @@ export const submit = (stored: Stored, given: Result): Stored => {
     }))
     .filter((finding) => !known.has(commentKey(finding)));
 
-  const { early: _early, partial: _partial, ...kept } = stored;
+  const { early: _early, partial: _partial, noApp: _noApp, ...kept } = stored;
 
   const ended: Stored = {
     ...kept,
     summary: given.summary.trim().slice(0, 3000),
     findings: [...before, ...fresh].slice(0, MAX_FINDINGS),
     submitted: true,
-    ...(given.notRun === true ? { notRun: true } : undefined),
   };
 
   if (given.proof === undefined && given.notRun !== true) return ended;
 
-  const ran: Stored = { ...ended, ranAt: stored.head };
+  const noApp = noAppAfter(stored, given);
+  const played = given.proof ?? [];
 
-  // The verifier read what is new, and it reaches nothing: the earlier results stand.
-  if (given.proof === undefined && stored.narrow === true) {
-    const { notRun: _notRun, ...rest } = ran;
+  const proof = keepsEarlier(stored, given)
+    ? Acceptance.withEarlier(stored.proof ?? [], played, ranAt(stored))
+    : played;
 
-    return {
-      ...rest,
-      proof: Acceptance.withEarlier(stored.proof ?? [], [], ranAt(stored)),
-      proofHead: stored.head,
-    };
-  }
-
-  return given.proof === undefined
-    ? ran
-    : {
-        ...ran,
-        proof: Acceptance.worstFirst(
-          stored.narrow === true
-            ? Acceptance.withEarlier(stored.proof ?? [], given.proof, ranAt(stored))
-            : given.proof,
-        ),
-        proofHead: stored.head,
-      };
+  return {
+    ...ended,
+    ranAt: stored.head,
+    ...(noApp === undefined ? undefined : { noApp }),
+    // The verifier only read the change.
+    ...(proof.length === 0
+      ? undefined
+      : { proof: Acceptance.worstFirst(proof), proofHead: stored.head }),
+  };
 };
 
 const RESULT: Readonly<Record<Proof["result"], string>> = {
@@ -488,7 +493,7 @@ export const resultText = (before: Stored, after: Stored) => {
         ];
 
   return [
-    `### ${after.notRun === true ? Acceptance.SMALL : reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
+    `### ${reviewLabel({ ...after, state: "done" }, after.startedAt)}`,
     after.summary,
     items.join("\n"),
   ]
@@ -507,10 +512,6 @@ export const settle = (stored: Stored, waitingReason: string | null, now: number
       problem: waitingReason ?? "The reviewer stopped before it gave a result.",
       endedAt: now,
     };
-
-  // Nothing ran, so it is no proof: the change shows it as every other check that was left out.
-  if (stored.notRun === true)
-    return { ...stored, state: "skipped", problem: Acceptance.SMALL, endedAt: now, rounds: 0 };
 
   return {
     ...stored,
@@ -779,8 +780,13 @@ export const runRequest = (
     Acceptance.notesText(notes),
     stored.proof === undefined
       ? ""
-      : Acceptance.again(stored.proof, stored.narrow === true, REVIEW_DIR),
-    stored.maySkip === true ? Acceptance.smallText(REVIEW_DIR, round.shots) : "",
+      : Acceptance.again(
+          stored.proof,
+          stored.narrow === true,
+          REVIEW_DIR,
+          stored.noApp === "change",
+        ),
+    stored.maySkip === true ? Acceptance.chooseText(REVIEW_DIR, round.shots) : Acceptance.RUN_APP,
   ]
     .filter((part) => part !== "")
     .join("\n\n");

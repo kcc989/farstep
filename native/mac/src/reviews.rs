@@ -4,8 +4,8 @@
 use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
 use crate::generated::contract::{
     Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Num, Proof,
-    ProofResult, Review, ReviewAgent, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, SendMessage, SendReview,
-    SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
+    ProofResult, Review, ReviewAgent, ReviewComment, ReviewNoApp, ReviewRun, ReviewRunResult, ReviewState, SendMessage,
+    SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
     StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
@@ -178,14 +178,22 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
     if is_running(review, now) {
         if review.agent_id == VERIFIER {
-            return "Running the app".into();
+            return "Checking".into();
         }
         return if review.rounds.0 == 0.0 { "Reviewing" } else { "Checking the fix" }.into();
     }
     match (review.state, open_findings(review).len()) {
         (ReviewState::Running | ReviewState::Failed, _) => "Did not finish".into(),
         (ReviewState::Skipped, _) => review.problem.clone().unwrap_or_else(|| "Skipped: no matching files".into()),
-        (ReviewState::Done, _) if review.proof.is_some() => proof_text(proof_of(review)),
+        (ReviewState::Done, _) if review.proof.is_some() => {
+            let app = match review.no_app {
+                None => "",
+                Some(ReviewNoApp::Change) => ", app not run",
+                Some(ReviewNoApp::Newest) => ", app not run again",
+            };
+            proof_text(proof_of(review)) + app
+        }
+        (ReviewState::Done, _) if review.no_app.is_some() => "Change read, app not run".into(),
         (ReviewState::Done, 0) => "Passed".into(),
         (ReviewState::Done, 1) => "1 open finding".into(),
         (ReviewState::Done, count) => format!("{count} open findings"),

@@ -207,6 +207,11 @@ export const Review = Schema.Struct({
    * it runs, it goes on with the others.
    */
   failing: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The verifier chose a smaller check than the app, and `summary` says why. change: the app ran for
+   * nothing of this change. newest: it ran for an earlier commit, and not for what is new since then.
+   */
+  noApp: Schema.optionalKey(Schema.Literals(["change", "newest"])),
   /** Times the findings went back to the thread. */
   rounds: Schema.Number,
   startedAt: Schema.Number,
@@ -265,8 +270,8 @@ const proofCount = (proof: ReadonlyArray<Proof>) => {
 
 /**
  * What the change to `repository` at `head` can show for itself; a thread can have a change
- * in each of several repositories. Only "passed" is proof. "old": the proof is
- * about another commit. "incomplete": a scenario could not run, or the run had no result.
+ * in each of several repositories. Only "passed" is proof, and only a run of the app gives it. "old":
+ * the proof is about another commit. "incomplete": a scenario could not run, or the run had no result.
  */
 export const proofState = (
   reviews: ReadonlyArray<Review>,
@@ -283,6 +288,8 @@ export const proofState = (
 
   if (review.head !== head) return "old";
 
+  if (review.noApp !== undefined && failedProof(review).length === 0) return "none";
+
   const proof = review.proof ?? [];
 
   if (review.state !== "done" || review.proofHead !== head || proof.length === 0)
@@ -293,12 +300,14 @@ export const proofState = (
   return proof.every((item) => item.result === "passed") ? "passed" : "incomplete";
 };
 
+const NO_APP = { ran: "", change: ", app not run", newest: ", app not run again" } as const;
+
 /** How a review stands, in the words that the change shows. */
 export const reviewLabel = (review: Review, now: number) => {
   if (review.failing === true)
     return `${failedProof(review).length} failed, ${isRunning(review, now) ? "still checking" : "the rest not checked"}`;
 
-  if (review.agentId === VERIFIER.id && isRunning(review, now)) return "Running the app";
+  if (review.agentId === VERIFIER.id && isRunning(review, now)) return "Checking";
 
   if (isRunning(review, now)) return review.rounds === 0 ? "Reviewing" : "Checking the fix";
 
@@ -308,7 +317,10 @@ export const reviewLabel = (review: Review, now: number) => {
 
   if (review.state === "skipped") return review.problem ?? "Skipped: no matching files";
 
-  if (review.proof !== undefined) return proofCount(review.proof);
+  if (review.proof !== undefined)
+    return `${proofCount(review.proof)}${NO_APP[review.noApp ?? "ran"]}`;
+
+  if (review.noApp !== undefined) return "Change read, app not run";
 
   const open = openFindings(review).length;
 

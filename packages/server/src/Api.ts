@@ -2753,13 +2753,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 if (!wanted.ok) return wanted.problem;
 
-                if (Acceptance.isNotRun(given))
-                  return yield* project.submitReview(threadId, {
-                    summary: `${given.summary.trim()}\n\n${given.app_not_run ?? ""}`,
-                    findings: [],
-                    notRun: true,
-                  });
-
                 const proof: Array<Proof> = [];
 
                 for (const item of given.scenarios) {
@@ -2770,8 +2763,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   proof.push(Acceptance.proofOf(wanted.scenarios, item, shots.files));
                 }
 
+                const summary = Acceptance.summaryOf(wanted.scenarios, given);
+
+                if (Acceptance.isNotRun(given))
+                  return yield* project.submitReview(threadId, {
+                    summary,
+                    findings: [],
+                    proof,
+                    notRun: true,
+                    nothingNew: wanted.nothingNew,
+                  });
+
                 const refused = yield* project.submitReview(threadId, {
-                  summary: Acceptance.summaryOf(wanted.scenarios, given),
+                  summary,
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",

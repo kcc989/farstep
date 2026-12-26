@@ -291,7 +291,7 @@ The review itself ends with the result (`Reviews.submit`), and not with the revi
 blocked (it could not run, which is never a pass). The server refuses a result that
 
 - leaves out a scenario of the list, which the thread reads from git at the start of the turn
-  and keeps outside the workspace,
+  and keeps outside the workspace (a [smaller check](#how-much-it-checks) may),
 - leaves out a scenario that failed in an earlier round, or one of its own that could not run then,
 - says passed or failed with no output and no screenshot,
 - has no screenshot when the change touches files of a page, and does not say why, or
@@ -359,30 +359,40 @@ It runs on the model of the project's threads. Ask for another one in the projec
 
 ## How much it checks
 
-Farstep picks one of three levels for each commit. The author has no say in it, there is no setting, and
-in doubt the app runs.
+The verifier decides for each commit, before it starts anything. The author has no say in it, and there is
+no setting. Farstep decides only that nothing runs for documents, tests and settings of tools
+(`nothingToRun`).
 
-| Level           | When                                                          | What the card says                 |
-| --------------- | ------------------------------------------------------------- | ---------------------------------- |
-| Nothing         | Only documents, tests or settings of tools (`nothingToRun`)   | "Skipped: nothing to run"          |
-| Read the change | A small change to how one thing looks or reads, on one screen | "Small visual change, app not run" |
-| Full            | All others                                                    | How many scenarios passed          |
+| Level         | When                                                                | What the card says         |
+| ------------- | ------------------------------------------------------------------- | -------------------------- |
+| Nothing       | Only documents, tests or settings of tools                          | "Skipped: nothing to run"  |
+| Read only     | The diff or the author's pictures show that it is right             | "Change read, app not run" |
+| A smaller run | One test, command, request or small program shows all that can fail | "2 passed, app not run"    |
+| The app       | It can fail in what a person does or sees, or where parts meet      | "4 passed"                 |
 
-**Who decides the middle level.** Two must agree. The server looks at the paths and the size
-(`mayBeSmall` in `lib/Acceptance.ts`): at most 12 files and 120 lines, and no path about sign-in,
-permissions, secrets, payments, merges, stored data, the contract, dependencies or shared styles. Paths
-cannot tell a new word from a new condition, so the verifier reads the diff and the author's pictures
-(`shotsIn`) before it starts anything. When all points of `smallText` are true, it gives `app_not_run` in
-place of scenarios. The server refuses that when it did not allow it.
+**How it decides.** `chooseText` in `lib/Acceptance.ts` asks for the smallest check that would show a fault,
+and for a larger one when that leaves a real question open. In a trial on five past changes of this
+repository (2026-12-26, one subagent, only the choice, with almost this text), it read one, took one command for two, and took the
+app for the two that changed how something looks. Before 2026-12-26 the server allowed a smaller check only by paths, size
+and pictures. Those rules are gone: a path or a number of lines does not say what can go wrong.
+
+**What the server still holds.** The verifier gives the reason in `app_not_run`, and the review shows it with
+the number of acceptance checks that were not played. `Review.noApp` says that the app did not run: `change`
+when it never ran for this change, `newest` when it ran for an earlier commit ("4 passed, app not run
+again"). A smaller check
+
+- plays the acceptance checks that the change adds,
+- gives a new result for each scenario that failed or could not run before,
+- holds up no merge, and is no proof (`proofState` says `none`), and
+- does not change the notes on how to run the project.
+
+After smaller checks only, the first run of the app is about the whole change, and not only what is new.
 
 **When the app always runs.**
 
-- A person pressed **Check that it works**, or an agent called `change_review`.
-- The verifier ran an earlier commit of this change, so its scenarios need a result.
-- The author showed no picture.
-- The merge rule needs proof. A change that was only read has none (`proofState` says `none`).
-
-A review of this level ends as `skipped`, as the ones that never started. It holds up no merge.
+- A person pressed **Check that it works** or **Check again**. When an agent calls `change_review`, the verifier decides.
+- The merge rule needs proof. Then the app stays off only when nothing of the author's is new.
+- The files of the change could not be read.
 
 **The short check plan is gone.** In December 2026 the verifier first played a short plan and then its
 usual check, to compare the two. After 14 changes the plans had taken 104 minutes and the usual checks 74
