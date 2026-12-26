@@ -282,7 +282,9 @@ pub fn verb_of(name: &str) -> String {
     verb.to_owned()
 }
 
-fn one_line(text: &str) -> String {
+/// Text on one line, as `white-space: nowrap` shows it. `truncate` alone keeps the height of every
+/// line of the text, so a row of it gets a gap.
+pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

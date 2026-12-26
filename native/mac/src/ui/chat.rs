@@ -186,7 +186,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         .child(header(s, p, split, title_at))
         .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split)));
     let space = window - sizes::sidebar(s);
-    let width = sizes::panel(s, window, space);
+    let width = sizes::panel(s, space);
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {

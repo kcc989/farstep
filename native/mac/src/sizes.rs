@@ -14,15 +14,12 @@ pub struct Widths {
     pub sidebar: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub beside: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Part {
     Sidebar,
     Panel,
-    Beside,
 }
 
 /// What stays for the chat, however wide the parts beside it are.
@@ -43,25 +40,20 @@ fn fit(width: f32, room: f32) -> f32 {
     width.min(room - CHAT_LEAST).max(SIDE_LEAST).round()
 }
 
-/// `--panel-width`: a third of the window, between 360px and 480px, or the width the person gave
-/// it. `room` is what the chat and the panel have together.
-pub fn panel(s: &State, window: f32, room: f32) -> f32 {
+/// `--panel-width`: half of the room, or the width the person gave it. `room` is what the chat and
+/// the panel have together. A thread takes the panel's place with the same width, so nothing moves
+/// when it opens or closes.
+pub fn panel(s: &State, room: f32) -> f32 {
     if s.panel_full {
         return room;
     }
-    fit(s.widths.panel.unwrap_or((window * 0.34).clamp(SIDE_LEAST, 480.0)), room)
-}
-
-/// The width of a thread beside the page: half of the room, or the width the person gave it.
-pub fn beside(s: &State, room: f32) -> f32 {
-    fit(s.widths.beside.unwrap_or(room / 2.0), room)
+    fit(s.widths.panel.unwrap_or(room / 2.0), room)
 }
 
 fn set(s: &mut State, part: Part, width: Option<f32>) {
     match part {
         Part::Sidebar => s.widths.sidebar = width,
         Part::Panel => s.widths.panel = width,
-        Part::Beside => s.widths.beside = width,
     }
 }
 
@@ -76,12 +68,11 @@ fn save(s: &State) {
 pub fn handle(p: &Palette, part: Part, now: f32, room: f32) -> El {
     let least_most = match part {
         Part::Sidebar => (200.0, 420.0),
-        Part::Panel | Part::Beside => (SIDE_LEAST, (room - CHAT_LEAST).max(SIDE_LEAST)),
+        Part::Panel => (SIDE_LEAST, (room - CHAT_LEAST).max(SIDE_LEAST)),
     };
     let key = match part {
         Part::Sidebar => "resize-sidebar",
         Part::Panel => "resize-panel",
-        Part::Beside => "resize-beside",
     };
     let grows = if part == Part::Sidebar { 1.0 } else { -1.0 };
     el().key(key)
@@ -123,12 +114,13 @@ mod tests {
 
     #[test]
     fn a_side_part_leaves_room_for_the_chat() {
-        let widths = Widths { sidebar: Some(900.0), panel: Some(900.0), beside: Some(10.0) };
+        let widths = Widths { sidebar: Some(900.0), panel: Some(900.0) };
         let mut s = State { widths, ..State::default() };
         assert_eq!(sidebar(&s), 420.0);
-        assert_eq!(panel(&s, 1280.0, 1000.0), 640.0);
-        assert_eq!(beside(&s, 1000.0), 360.0);
+        assert_eq!(panel(&s, 1000.0), 640.0);
+        s.widths.panel = Some(10.0);
+        assert_eq!(panel(&s, 1000.0), 360.0);
         s.panel_full = true;
-        assert_eq!(panel(&s, 1280.0, 1000.0), 1000.0);
+        assert_eq!(panel(&s, 1000.0), 1000.0);
     }
 }

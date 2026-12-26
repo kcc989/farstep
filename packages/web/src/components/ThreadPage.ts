@@ -4984,7 +4984,7 @@ export const ThreadPageNoDeps = Html.component({
       // On a narrow page the panel lies over the chat, so it waits until it is asked for.
       const shown =
         $.model.railTab !== null &&
-        ($.model.railPicked || !globalThis.matchMedia("(max-width: 1180px)").matches);
+        ($.model.railPicked || !globalThis.matchMedia("(width < 1100px)").matches);
 
       return $.evolve({
         railTab: shown ? null : ($.model.railTab ?? ("threads" as const)),

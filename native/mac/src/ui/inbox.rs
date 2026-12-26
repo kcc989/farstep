@@ -1,6 +1,6 @@
 //! The Inbox page (`Inbox.ts`): what needs the person, of all projects.
 
-use rune::{El, ScrollSpec, Tx, col, el, row};
+use rune::{El, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
 use super::look::project_icon;
@@ -18,6 +18,7 @@ use crate::inbox::{self, Put};
 use crate::layer::is_chat;
 use crate::plugins::Part;
 use crate::theme::{mono, sans};
+use crate::web::one_line;
 
 /// The narrowest list that has the answers beside the question.
 const WIDE: f32 = 560.0;
@@ -228,10 +229,14 @@ fn headline(s: &State, p: &Palette, title: &str, project: Option<&Project>, gene
 /// The words of an item: its title and place, what it asks, and its change.
 fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) -> El {
     let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
-    let head = head(s, p, item, project, item.at.0).children((item.unread == Some(true)).then(|| unread_dot(p)));
+    let head = head(s, p, item, project, item.at.0).children(inbox::is_new(s, item).then(|| unread_dot(p)));
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
-    let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
+    let whole = ask.is_some_and(|ask| ask.whole);
+    let about = item.text.as_ref().map(|words| match whole {
+        true => text(words, p.ink2.c()),
+        false => text(&one_line(words), p.ink2.c()).max_lines(3),
+    });
     let card = ask.and_then(|ask| ask.card.as_ref());
     let detail = ask.and_then(detail_of);
     let detail = detail.zip(ask).map(|(detail, ask)| (detail, is_whole(ask))).map(|(detail, whole)| {
@@ -246,7 +251,8 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
             .fill(p.sunken.c())
             .child(label(shown, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wrap_anywhere())
     });
-    let failed = s.inbox.failed.as_ref().filter(|(id, _)| *id == item.id);
+    let answer = inbox::answer_of(item).map(|(thread_id, at)| inbox::unread_key(thread_id, at).0);
+    let failed = s.inbox.failed.as_ref().filter(|(id, _)| *id == item.id || Some(id) == answer.as_ref());
     col()
         .grow(1.0)
         .flex_basis(0.0)
@@ -254,7 +260,7 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
         .gap(3.0)
         .child(head)
         .children(item.asks.as_ref().map(|words| text(words, p.ink.c())))
-        .children(item.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(lines)))
+        .children(about)
         .children(item.note.as_ref().map(|words| text(words, p.ink2.c())))
         .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
             let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
@@ -299,6 +305,30 @@ fn put_away(p: &Palette, item: &InboxItem) -> El {
         .children(dismiss)
 }
 
+fn open_window(s: &mut State, project_id: String, thread_id: String) {
+    crate::thread_window::open(s, project_id, thread_id);
+}
+
+/// The menu of an item, which a right click opens (`itemMenu`).
+fn item_menu(s: &State, tx: &mut Tx, at: PointerPress, item: &InboxItem) {
+    let thread_id = item.thread_id.clone().filter(|_| item.kind != InboxKind::Signin);
+    let answer = inbox::answer_of(item).filter(|_| inbox::is_new(s, item)).map(|(id, at)| (id.clone(), at));
+    let away = !item.later && item.kind != InboxKind::Edit;
+    let menu = PopupMenu::new()
+        .items(thread_id.is_some().then(|| PopupItem::new("window", "Open in new window")))
+        .items(answer.is_some().then(|| PopupItem::new("read", "Mark as read")))
+        .item(PopupItem::new("later", if item.later { "Put back" } else { "Later" }))
+        .items(away.then(|| PopupItem::new("dismiss", "Dismiss")));
+    let of = item.clone();
+    tx.popup_menu(menu, at, move |s: &mut State, picked, _| match (picked, thread_id, answer) {
+        (Some("window"), Some(thread_id), _) => open_window(s, of.project_id, thread_id),
+        (Some("read"), _, Some((thread_id, at))) => inbox::read_answer(s, thread_id, at),
+        (Some("later"), ..) => inbox::put(s, &of, if of.later { Put::Back } else { Put::Later }),
+        (Some("dismiss"), ..) => inbox::put(s, &of, Put::Dismissed),
+        _ => {}
+    });
+}
+
 /// Opens what an item was about. There is no sign-in to go to any more, only its thread.
 fn open_past(s: &mut State, tx: &mut Tx, item: &InboxItem) {
     match (item.kind, &item.thread_id) {
@@ -330,7 +360,7 @@ fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(head(s, p, item, project, past.ended_at.0))
-        .children(about.map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(about.map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
         .children(detail)
         .children(item.change.clone().map(|mut change| {
             change.status.clear();
@@ -430,7 +460,7 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
             .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(main))
             .child(row().gap(8.0).items_center().children(put).children(actions))
     };
-    let of = item.clone();
+    let (of, menu_of) = (item.clone(), item.clone());
     col()
         .key(format!("inbox-{}", item.id))
         .w_full()
@@ -440,6 +470,7 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
         .hover_group()
         .child(body)
         .on_press(move |s: &mut State, tx: &mut Tx| open(s, tx, &of))
+        .on_secondary_press(move |s: &mut State, at, tx: &mut Tx| item_menu(s, tx, at, &menu_of))
 }
 
 /// An answer to read. It asks for nothing, so its one button only takes it away (`unreadRow`).
@@ -454,7 +485,7 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(headline(s, p, &one.title, project, false, one.at.0).child(unread_dot(p)))
-        .children(one.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(one.text.as_ref().map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())));
     let main = row().w_full().gap(14.0).items_start().child(place_mark(p, project)).child(words);
     let (thread_id, at) = (one.thread_id.clone(), one.at);
@@ -468,6 +499,7 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         row().w_full().gap(14.0).items_center().child(main).child(read)
     };
     let (project_id, thread_id) = (one.project_id.clone(), one.thread_id.clone());
+    let of = one.clone();
     col()
         .key(format!("inbox-{id}"))
         .w_full()
@@ -477,6 +509,17 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         .hover_group()
         .child(body)
         .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
+        .on_secondary_press(move |_: &mut State, at, tx: &mut Tx| {
+            let menu = PopupMenu::new()
+                .item(PopupItem::new("window", "Open in new window"))
+                .item(PopupItem::new("read", "Mark as read"));
+            let InboxUnread { project_id, thread_id, at: until, .. } = of.clone();
+            tx.popup_menu(menu, at, move |s: &mut State, picked, _| match picked {
+                Some("window") => open_window(s, project_id, thread_id),
+                Some("read") => inbox::read_answer(s, thread_id, until),
+                _ => {}
+            });
+        })
 }
 
 fn many(count: f64, what: &str) -> String {
@@ -563,8 +606,17 @@ pub fn view(s: &State, p: &Palette, width: f32) -> El {
     };
     let title = label("Inbox", sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c());
     let tabs = segmented(p, &[(false, "Open"), (true, "History")], s.inbox.history, inbox::show_history);
-    let top = row().w_full().gap(12.0).items_center().child(title).child(row().grow(1.0)).child(tabs);
-    let page = col().w_full().max_w(824.0).gap(28.0).child(top).child(groups);
+    let read_all = inbox::has_unread(s).then(|| {
+        button(p, "Mark all as read", false, 32.0)
+            .help("The answers in all threads of all projects")
+            .key("inbox-read-all")
+            .on_press(inbox::read_all)
+    });
+    let top =
+        row().w_full().gap(12.0).items_center().child(title).child(row().grow(1.0)).children(read_all).child(tabs);
+    let failed = s.inbox.failed.as_ref().filter(|(id, _)| id == inbox::ALL_READ);
+    let failed = failed.map(|(_, reason)| label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger.c()).wrap());
+    let page = col().w_full().max_w(824.0).gap(28.0).child(top).children(failed).child(groups);
     let page = if shown.narrow { page.pt(24.0).px(16.0).pb(48.0) } else { page.pt(48.0).px(32.0).pb(72.0) };
     col()
         .key("inbox-scroll")

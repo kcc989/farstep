@@ -904,7 +904,7 @@ button.side-row {
 }
 
 /* The path needs the room of the thread's state here. The thread's own tabs show it. */
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .thread-title-block:has(+ .thread-leaf-sep) .pill {
     display: none;
   }
@@ -5009,13 +5009,22 @@ input.search-input:focus {
   --side-space: 0px;
 }
 
-/* The person's own width (client/Sizes.ts), or a third of the page. 360px stay for the chat. */
-.thread {
+/*
+ * The person's own width (client/Sizes.ts), or half of the page. 360px stay for the chat. A thread
+ * takes the panel's place with the same width, so nothing moves when it opens or closes.
+ */
+.thread,
+.beside {
   --panel-width: max(
     360px,
-    min(var(--panel-size, clamp(360px, 34vw, 480px)), 100vw - var(--side-space, 0px) - 360px)
+    min(
+      var(--panel-size, (100vw - var(--side-space, 0px)) / 2),
+      100vw - var(--side-space, 0px) - 360px
+    )
   );
+}
 
+.thread {
   position: relative;
 }
 
@@ -5068,7 +5077,7 @@ input.search-input:focus {
   display: none;
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .resizer-panel {
     display: none;
   }
@@ -5148,7 +5157,7 @@ input.search-input:focus {
   background: var(--ink-3);
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .panel-head:not(.rail-picked) {
     display: none;
   }
@@ -7053,7 +7062,7 @@ input.search-input:focus {
   }
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .rail {
     display: none;
   }
@@ -11680,7 +11689,7 @@ button.ask-choice:hover {
 }
 
 .sheet-split > .beside {
-  flex: 0 0 max(360px, min(var(--beside-size, 50%), 100% - 360px));
+  flex: 0 0 var(--panel-width);
 }
 
 /* The open thread stands where the panel was; its state shows in the thread itself. */
@@ -11786,7 +11795,7 @@ button.ask-choice:hover {
     top: 0;
     right: 0;
     display: flex;
-    width: max(360px, min(var(--beside-size, 50%), 100% - 360px));
+    width: var(--panel-width);
     height: var(--bar-height);
     border-bottom: 1px solid var(--bar-line);
     margin: 0;
@@ -11794,7 +11803,7 @@ button.ask-choice:hover {
 
   /* It is placed in the sheet too, and ends where the other side starts. */
   .sheet-split > .thread:has(.panel-head) > .drop-hint {
-    right: calc(max(360px, min(var(--beside-size, 50%), 100% - 360px)) + 6px);
+    right: calc(var(--panel-width) + 6px);
   }
 
   .sheet-split:has(.panel-head) .beside {
@@ -11894,7 +11903,7 @@ button.ask-choice:hover {
   box-shadow: var(--shadow-group);
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .thread:not(.details-open) .details-hide {
     display: none;
   }
@@ -11990,7 +11999,13 @@ button.ask-choice:hover {
   gap: 12px;
 }
 
-.inbox-top .segmented {
+.inbox-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.inbox-tools .segmented {
   align-self: center;
 }
 

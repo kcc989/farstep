@@ -23,7 +23,7 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 The **Threads** tab beside the project chat lists every thread once, in groups: **Waiting on you**, **Ready for review**, **Unread messages**, **Working**, **Idle**, **Reminder set** and **Resolved**. Press the name of a group to close or open it. A closed group has a blue dot when something in it needs you, and a gray dot when something in it is unread. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **All**, **Needs you** and **Resolved**.
 
-A thread with an answer that you have not seen has a bold title and a gray dot. When it needs nothing else from you, it is under **Unread messages**, also when its change merged by itself and closed it. Open the thread to mark it as read. When you merge or resolve a thread yourself, it counts as read. The blue number on the tab counts what needs you, and the gray one counts what is unread. In a shared project, an answer is read when one person has seen it.
+A thread with an answer that you have not seen has a bold title and a gray dot. When it needs nothing else from you, it is under **Unread messages**, also when its change merged by itself and closed it. Open the thread to mark it as read, or right-click it and press **Mark as read**. When you merge or resolve a thread yourself, it counts as read. The blue number on the tab counts what needs you, and the gray one counts what is unread. In a shared project, an answer is read when one person has seen it.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 
@@ -53,11 +53,12 @@ Tell the chat when you want less news, such as "only write when something needs 
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, and finished changes to merge. An item goes away by itself when it is done.
 
-Under these is **Unread messages**: answers that you have not seen and that need no action. An item above that has an unread answer shows a gray dot. The gray number counts both. Open the thread or press **Mark as read** to take one away.
+Under these is **Unread messages**: answers that you have not seen and that need no action. An item above that has an unread answer shows a gray dot. The gray number counts both. Open the thread or press **Mark as read** to take one away. **Mark all as read** at the top of the inbox does this for all threads of all projects. Your questions, approvals and changes stay in the list. In a shared project, this marks the answers as read for everyone.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.
 - Press an item to open its thread in its project, beside the project chat.
 - Press the clock to put an item away for a day. It comes back sooner if it changes.
+- Right-click an item for its menu, also to mark its answer as read. On a touch screen, press and hold.
 - Press the cross to dismiss an item. It stays away until there is something new, such as another question or a new commit. This does not answer the agent: a thread that waits for you still waits.
 - **History** shows what you dismissed, what you answered or merged, and what ended without you. Open the thread from there, or answer or put back an item that is still open.
 - **Suggested by your agents** holds changes that agents propose to how they work. They do not count in the number.

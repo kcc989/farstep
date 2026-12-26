@@ -21,6 +21,7 @@ use crate::merging;
 use crate::select::Options;
 use crate::theme::sans;
 use crate::thread_menu::{self, is_aside, is_due, reminder_text};
+use crate::web::one_line;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
@@ -209,7 +210,7 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .min_w(0.0)
         .gap(1.0)
         .child(row().w_full().gap(8.0).items_center().child(title).children(of.meta).children(mark))
-        .children(of.says.map(|says| small(&says, p.ink3.c()).truncate().help(says)))
+        .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
         .children(of.foot);
     row()
         .key(of.key)

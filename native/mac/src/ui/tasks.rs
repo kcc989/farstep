@@ -13,7 +13,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
-use crate::web::{duration, steps_summary};
+use crate::web::{duration, one_line, steps_summary};
 
 fn card(p: &Palette) -> El {
     elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.control)
@@ -198,7 +198,7 @@ fn background_list(s: &State, p: &Palette) -> Option<El> {
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
-            .child(label(&task.title, ui, p.ink.c()).w_full().truncate())
+            .child(label(one_line(&task.title), ui, p.ink.c()).w_full().truncate())
             .child(label(about, meta, p.ink3.c()).w_full().truncate());
         row()
             .w_full()

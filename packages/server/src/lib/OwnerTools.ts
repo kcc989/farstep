@@ -689,10 +689,6 @@ const listRuns = (runs: ReadonlyArray<AutomationRun>) =>
         )
         .join("\n");
 
-/** That changes merge now whatever the rule says. */
-const grantText = ({ allPaths, until }: Pick<MergeGrant, "until" | "allPaths">) =>
-  `Until ${new Date(until).toISOString()} finished changes still merge without a question${allPaths ? ", also when the rule asks because of their files" : ""}, because the owner allowed that for a time. When they want that to stop, also for one change that they want to look at first, call ${GRANT_TOOL} with end.`;
-
 const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
     const project = yield* deps.project;
@@ -713,7 +709,7 @@ const readSettings = (deps: Deps) =>
         learning: yield* deps.learning,
         defaults: ProjectRules.defaultsOf(project),
       }),
-      ...(grantHolds(grant, Date.now()) ? [grantText(grant)] : []),
+      ...(grantHolds(grant, Date.now()) ? [ProjectRules.grantText(grant)] : []),
       ...(trial === "" ? [] : [trial]),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
@@ -876,7 +872,7 @@ const setRule = (deps: Deps, args: ProjectRules.MergeArgs, reason: string) =>
             [
               "Saved. It holds from now on.",
               ...ProjectRules.ownRulesLeft(rules, next),
-              ...(grant === null ? [] : [grantText(grant)]),
+              ...(grant === null ? [] : [ProjectRules.grantText(grant)]),
             ].join("\n"),
           ),
         ),

@@ -111,7 +111,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let hidden = s.sidebar_hidden;
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
-    let beside_width = if whole { space } else { sizes::beside(s, space) };
+    let beside_width = if whole { space } else { sizes::panel(page, space) };
     let page_room = if split { space - beside_width } else { space };
     // A thread in a window of its own has no sidebar to show.
     let alone = s.alone.is_some();
@@ -146,7 +146,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }))
             .children((split && !whole).then(|| {
                 let at = Some(beside_width - 4.0);
-                sizes::handle(&p, Part::Beside, beside_width, space).pin(None, Some(0.0), at, Some(0.0))
+                sizes::handle(&p, Part::Panel, beside_width, space).pin(None, Some(0.0), at, Some(0.0))
             }))
     };
     row()

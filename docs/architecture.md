@@ -98,6 +98,9 @@ permission, and it does not count as a no of the person. A new kind of question 
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
   history and no Later. A thread that has an item is not in that list: the item says `unread`. The gray
   number beside the blue one counts both. Older apps do not see them.
+- **Mark as read** is in the menu of a row (right click) here and in the Threads panel. **Mark all as
+  read** (`ReadAllThreads`) covers every thread of every project that the person can open, also those that the
+  inbox does not list, such as one that works again. An answer that comes after the press stays unread.
 - Each item says what the person can do (`asks`), and has a button that does it or that goes to the
   place. A press opens the thread in its project, at its end, with the message box ready.
 - A thread shows in one way, wherever it is opened (a list, the inbox, a notification, a search, an
