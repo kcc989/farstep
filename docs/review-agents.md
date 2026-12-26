@@ -68,15 +68,38 @@ object.
 When the author replaces the commit that the verifier runs, that run ends and one of the new commit
 starts, in the same thread and workspace (`outdated` in `lib/ReviewAgents.ts`): a result about the old
 commit is no proof, and the new one would wait for it. The run goes on while the author still works,
-and when only newer work of the base came in. An agent that reads always ends its round, because its
+and when only newer work of the base, or documents and tests, came in. An agent that reads always ends its round, because its
 findings stay.
 
 When the change merges while the verifier runs, that run ends with no result (`endMerged` in
 `lib/Reviews.ts`), wherever the merge was made. The change's card says why. A run that gave its result
 already ends as usual, and so does an agent that reads.
 
-A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
-base came in, keeps its result and starts no review.
+For an agent that reads, a commit with the same `git patch-id` as the reviewed one, such as after newer
+work of the base came in, keeps its result and starts no review.
+
+### When the verifier runs again
+
+Farstep compares the change as it is now with the change at the last commit that has a result, file by
+file (`printsOf` and `newSince` in `lib/ReviewAgents.ts`). A run that was stopped or timed out has no
+result, so the next one compares with the one before it. Line numbers do not count.
+
+| What is new since the last result                                          | What happens                                                |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Nothing: only newer work of the base came in                               | The result is kept for the new commit                       |
+| Only documents, tests or settings of tools (`nothingToRun`)                | The same                                                    |
+| The same two, while a run works                                            | The run goes on, and its result is kept                     |
+| Other files                                                                | A run gets their names and `since-last.diff` with only them |
+| Not known: more than 300 files, a file with no text diff, or an old record | A file with no text counts as new; else all is played again |
+
+- A result with a failed scenario is never kept: the verifier runs again.
+- In a run with a known difference it plays what failed or could not run, and what the difference can reach.
+  Another one that passed may be left out, also a listed one with the same words. It keeps its result, with
+  "Not played again" and the commit in its notes (`withEarlier`).
+- A kept result says in its summary which commit was really run (`ranAt`). It counts as proof for the merge
+  rule too. The risk: newer work of the base can break a change that is itself the same. The repository's
+  checks run for the new commit and are there for that.
+- **Check again**, **Check that it works** and a `change_review` for a commit with no result play all again.
 
 ## Which run was about which change
 
@@ -231,7 +254,7 @@ change cannot write to any of the three for its own check.
 - `change`: new scenarios that the change adds. A scenario that the change edits or removes is
   played as the default branch has it, so an author cannot weaken its own judge.
 - `task`: those that the verifier writes from the task when the checks do not cover it. In later
-  rounds it plays them again when the new commits can reach them. **Keep as an acceptance check** asks the thread to add one to the
+  rounds it plays them again when what is new can reach them. **Keep as an acceptance check** asks the thread to add one to the
   repository.
 
 It writes them from the task and the diff: what is asked for, then where this change is most
@@ -264,8 +287,7 @@ minutes and the longest 33. The model had about 20% of that time, and commands h
   with the start of the workspace.
 - It writes 1 to 4 scenarios (the server takes up to 8), and is told to stop after about 25 commands.
 - It builds no stand-in for a service or a platform. What needs one is `blocked`.
-- In a later round it plays what failed or could not run, and what the new commits can reach. One of its own
-  that passed and that it leaves out keeps its result, with "Not played again" in the notes (`withEarlier`).
+- It runs again only for [what is new](#when-the-verifier-runs-again).
 - A project that compiles for minutes can build ahead with `.farstep/prebuild.sh`
   ([ready workspace](architecture.md#ready-workspace)). The verifier then builds only what changed. For
   the Mac app of this repository that is seconds in place of 6 minutes (2026-12-26).
@@ -281,8 +303,8 @@ gives it the errors of that preview, never those of production. The result does 
 preview: with none, the verifier uses the checkout.
 
 **What it is about.** One commit. `proofState(reviews, { repository, head }, now)` in the contract says what a
-change can show for itself, and only `passed` is proof. A new commit makes it `old`, also when
-only newer work of the base came in.
+change can show for itself, and only `passed` is proof. A new commit makes it `old`, until the result
+is kept for it or a new run ends.
 
 **What it may do.** It has a shell and the browser, the environment variables of the project,
 and its setup script when the change is to the project's first repository. It has no secrets, no push, no merge and no web search, and it can save

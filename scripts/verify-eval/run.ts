@@ -303,6 +303,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
       answer: null,
       previous: null,
       cutShort: false,
+      changed: null,
       shots: [],
     });
 

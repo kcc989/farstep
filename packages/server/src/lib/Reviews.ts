@@ -86,7 +86,7 @@ export interface Deps {
   readonly filesOf: (
     thread: ThreadId,
     repository: string,
-  ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
+  ) => Effect.Effect<Touched | null, never, RuntimeContext>;
   /** A review ended, with or without a result. */
   readonly finished: (review: Review) => Effect.Effect<void, never, RuntimeContext>;
   /** The time of a run is over: its reviewer stops what it does and gives what it has. */
@@ -104,6 +104,14 @@ export interface Deps {
     review: Pick<Review, "id" | "threadId">,
     afterMs: number,
   ) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** What a change touches, as it is on its host now. */
+export interface Touched {
+  /** The commit; null when the host does not say. */
+  readonly head: string | null;
+  readonly files: ReadonlyArray<string>;
+  readonly prints: ReviewAgents.Prints;
 }
 
 /** What came of an agent's request for a review. `no` says why, and `later` is after the turn. */
@@ -163,8 +171,21 @@ const publicOf = ({
   maySkip: _maySkip,
   notRun: _notRun,
   hurried: _hurried,
+  prints: _prints,
+  ranAt,
+  ranPrints: _ranPrints,
+  narrow: _narrow,
   ...review
-}: ReviewAgents.Stored): Review => review;
+}: ReviewAgents.Stored): Review =>
+  ranAt === undefined ||
+  ranAt === review.head ||
+  isRunning(review, Date.now()) ||
+  review.state === "failed"
+    ? review
+    : {
+        ...review,
+        summary: `This result is from the commit ${ranAt.slice(0, 7)}. Nothing that runs is different in the newer commits.\n\n${review.summary}`,
+      };
 
 const notStarted = ({ retry: _retry, ...stored }: ReviewAgents.Stored): ReviewAgents.Stored => ({
   ...stored,
@@ -312,25 +333,35 @@ export const make = (deps: Deps) => {
     byOwner: boolean,
     /** The files that the change touches. Null: not read, or somebody asked for this run. */
     files: ReadonlyArray<string> | null,
+    prints: ReviewAgents.Prints | null,
   ) =>
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
       const retry = ReviewAgents.retryOf(before);
       const instead = before !== null && retry === null && isRunning(before, Date.now());
 
+      /** The last run was about an earlier change of the thread. */
+      const isOther =
+        before?.change !== undefined && change.key !== "" && before.change !== change.key;
+
+      /** The verifier's last result about this change, also when a run after it had none. */
+      const result = before?.proof === undefined || isOther ? null : before;
+
       // A review with no result leaves nothing that a later round could go on from.
-      const previous =
-        retry === null
+      const previous = isVerifier(agent)
+        ? result === null
+          ? null
+          : (result.ranAt ?? result.proofHead ?? result.head)
+        : retry === null
           ? before !== null && before.state === "done"
             ? before.head
             : null
           : retry.previous;
 
-      /** The last run was about an earlier change of the thread. */
-      const isOther =
-        before?.change !== undefined && change.key !== "" && before.change !== change.key;
-
       const full = files === null || (retry !== null && before?.full === true);
+
+      const changed =
+        full || result === null ? null : ReviewAgents.newSince(result.ranPrints, prints);
 
       // The same start again is no run of its own.
       const ended = before === null || retry !== null ? null : runOf(before, Date.now());
@@ -361,13 +392,21 @@ export const make = (deps: Deps) => {
         ...(change.key === "" ? undefined : { change: change.key }),
         ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
         ...(full ? { full } : undefined),
+        ...(prints === null ? undefined : { prints }),
       };
 
       // The last proof stays on show until this run gives its own. That of another change does not.
       const stored =
-        before?.proof === undefined || isOther
+        result?.proof === undefined
           ? fresh
-          : { ...fresh, proof: before.proof, proofHead: before.proofHead ?? before.head };
+          : {
+              ...fresh,
+              proof: result.proof,
+              proofHead: result.proofHead ?? result.head,
+              ...(previous === null ? undefined : { ranAt: previous }),
+              ...(result.ranPrints === undefined ? undefined : { ranPrints: result.ranPrints }),
+              ...(changed === null ? undefined : { narrow: true }),
+            };
 
       yield* save(stored);
       yield* kv.put(Schema.String, reviewOfKey(reviewerId), reviewKey(stored.id));
@@ -390,6 +429,7 @@ export const make = (deps: Deps) => {
           answer: author.report?.summary ?? null,
           previous,
           cutShort: instead,
+          changed,
         };
 
         // With no picture of the author, only a run shows how the change looks. A change that ran
@@ -428,6 +468,9 @@ export const make = (deps: Deps) => {
             head: change.head,
             previous,
             runs: isVerifier(agent),
+            ...(changed === null
+              ? undefined
+              : { only: changed, passed: Acceptance.passedIn(stored.proof ?? []) }),
           },
           text,
           `review:${stored.id}:${stored.starts}`,
@@ -563,9 +606,11 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const next = asked ? ReviewAgents.nextAsked : ReviewAgents.next;
 
-      const files = (yield* needsFiles(list, threadId, slug, next))
+      const touched = (yield* needsFiles(list, threadId, slug, next))
         ? yield* deps.filesOf(threadId, slug)
         : null;
+
+      const files = touched?.files ?? null;
 
       // The files took a call to the thread: read again what may have changed meanwhile.
       const author = yield* deps.thread(threadId);
@@ -576,6 +621,10 @@ export const make = (deps: Deps) => {
       const repository = change === undefined ? null : yield* repositoryOf(change);
 
       if (change === undefined || repository === null) return;
+
+      // The host can have a newer or an older commit than the thread told.
+      const prints =
+        touched !== null && (touched.head ?? change.head) === change.head ? touched.prints : null;
 
       for (const agent of list) {
         // The start of the reviewer before this one took calls: the thread can be gone.
@@ -591,13 +640,45 @@ export const make = (deps: Deps) => {
             ...(change.key === "" ? undefined : { change: change.key }),
           });
 
+        if (step === "start" && stored !== null && isVerifier(agent)) {
+          // The run that works on the commit before is as good for this one. Its result is kept.
+          if (
+            ReviewAgents.retryOf(stored) === null &&
+            isRunning(stored, Date.now()) &&
+            ReviewAgents.nothingNew(stored.prints, prints)
+          )
+            continue;
+
+          if (
+            !isRunning(stored, Date.now()) &&
+            stored.head !== change.head &&
+            ReviewAgents.stillHolds(stored, change, prints)
+          ) {
+            const kept = ReviewAgents.keepResult(stored, change);
+
+            yield* save(kept);
+            // A merge that waits for the result goes on.
+            yield* deps.finished(publicOf(kept));
+            continue;
+          }
+        }
+
         if (step === "start") {
           // It was to run already when its start failed.
           const again = ReviewAgents.retryOf(stored) !== null;
           const reason = again ? null : yield* leftOut(agent, slug, files, asked);
 
           if (reason === null)
-            yield* start(agent, author, change, repository, stored, false, asked ? null : files);
+            yield* start(
+              agent,
+              author,
+              change,
+              repository,
+              stored,
+              false,
+              asked ? null : files,
+              prints,
+            );
           else yield* skip(agent, author, change, reason);
         }
       }
@@ -896,7 +977,7 @@ export const make = (deps: Deps) => {
             const stored = yield* reviewOf(threadId, agent.id, change.repository);
 
             if (stored === null || !isRunning(stored, Date.now()))
-              yield* start(agent, author, change, repository, stored, true, null);
+              yield* start(agent, author, change, repository, stored, true, null, null);
           }
         }
 

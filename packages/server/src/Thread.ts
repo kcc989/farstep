@@ -8113,7 +8113,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return proofRefused("The acceptance checks were not read yet.");
 
             const facts = yield* changeFacts;
-            const problem = Acceptance.submissionProblem(saved.value, given, facts.files);
+
+            const problem = Acceptance.submissionProblem(
+              saved.value,
+              given,
+              facts.files,
+              Acceptance.stillPassed(saved.value, target.passed ?? []),
+            );
 
             if (problem !== null) return proofRefused(problem);
 

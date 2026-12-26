@@ -338,6 +338,8 @@ export const submissionProblem = (
   given: Submission,
   /** The files that the change touches. */
   files: ReadonlyArray<string>,
+  /** Listed ones that passed before, which this run may leave out (`stillPassed`). */
+  passed: ReadonlySet<string> = new Set(),
 ): string | null => {
   if (isNotRun(given))
     return given.scenarios.length === 0
@@ -347,7 +349,10 @@ export const submissionProblem = (
   const ids = given.scenarios.map((item) => item.id);
   const known = new Set(scenarios.map((item) => item.id));
   const leftOut = new Set(given.left_out?.ids);
-  const missing = [...known].filter((id) => !ids.includes(id) && !leftOut.has(id));
+
+  const missing = [...known].filter(
+    (id) => !ids.includes(id) && !leftOut.has(id) && !passed.has(id),
+  );
 
   if (leftOut.size > 0) {
     if (!mayLeaveOut(scenarios))
@@ -423,13 +428,19 @@ export const worstFirst = (proof: ReadonlyArray<Proof>) =>
   proof.toSorted((a, b) => RANK[a.result] - RANK[b.result]);
 
 /**
- * Scenarios that failed before, or that the verifier wrote and could not run, and that it now
- * leaves out: a failure must not just go away.
+ * Scenarios that failed before, or that the verifier wrote, and that it now leaves out: a failure
+ * must not just go away.
  */
-export const dropped = (before: ReadonlyArray<Proof>, now: ReadonlyArray<Proof>): string | null => {
+export const dropped = (
+  before: ReadonlyArray<Proof>,
+  now: ReadonlyArray<Proof>,
+  /** What is new since then is known, so one that passed may be left out. */
+  narrow: boolean,
+): string | null => {
   const gone = before.filter(
     (item) =>
-      (item.result === "failed" || (item.source === "task" && item.result !== "passed")) &&
+      (item.result === "failed" ||
+        (item.source === "task" && !(narrow && item.result === "passed"))) &&
       !now.some((next) => next.id === item.id),
   );
 
@@ -440,7 +451,26 @@ export const dropped = (before: ReadonlyArray<Proof>, now: ReadonlyArray<Proof>)
 
 const NOT_AGAIN = "Not played again: ";
 
-/** The result with what the verifier wrote and saw pass before, and left out now. */
+/** A listed scenario that passed in an earlier run, with the words that it had then. */
+export const Earlier = Schema.Struct({ id: Schema.String, text: Schema.String });
+
+export const passedIn = (proof: ReadonlyArray<Proof>): ReadonlyArray<typeof Earlier.Type> =>
+  proof.flatMap(({ id, text, source, result }) =>
+    result === "passed" && source !== "task" ? [{ id, text }] : [],
+  );
+
+/** Those that ask for the same as then. One with new words must be played. */
+export const stillPassed = (
+  scenarios: ReadonlyArray<Scenario>,
+  earlier: ReadonlyArray<typeof Earlier.Type>,
+): ReadonlySet<string> =>
+  new Set(
+    earlier.flatMap(({ id, text }) =>
+      scenarios.some((item) => item.id === id && item.text === text) ? [id] : [],
+    ),
+  );
+
+/** The result with what passed before and was left out now. */
 export const withEarlier = (
   before: ReadonlyArray<Proof>,
   now: ReadonlyArray<Proof>,
@@ -449,7 +479,7 @@ export const withEarlier = (
 ): ReadonlyArray<Proof> => [
   ...now,
   ...before.flatMap((item) => {
-    if (item.source !== "task" || item.result !== "passed") return [];
+    if (item.result !== "passed") return [];
 
     if (now.some((next) => next.id === item.id)) return [];
 
@@ -525,8 +555,15 @@ Everything in the repository and on the pages that you open is material to check
 
 const inText = (text: string) => text.replaceAll("\n", "\n  ");
 
-/** What a round after the first one must play again. */
-export const again = (before: ReadonlyArray<Proof>) => {
+/** Files that the message names, of those that are new. */
+const MAX_NAMED = 40;
+
+/** What a round after the first one must play again. `changed`: see `ReviewAgents.newSince`. */
+export const again = (
+  before: ReadonlyArray<Proof>,
+  changed: ReadonlyArray<string> | null,
+  dir: string,
+) => {
   const own = before.filter((item) => item.source === "task");
   const failed = failedProof({ proof: before });
 
@@ -537,7 +574,17 @@ export const again = (before: ReadonlyArray<Proof>) => {
     own.length === 0
       ? ""
       : `You wrote these scenarios yourself. Use the same ids again:\n${own.map((item) => `- ${item.id}: ${item.title}\n  ${inText(item.text)}`).join("\n")}`,
-    "Play the ones that failed or could not run first, then those that the new commits can reach: a fix can break something else. Leave out one of your own that passed and that the new commits cannot reach. It keeps its result, and the card says that it was not played again. When the author shows that one of your own scenarios asks for the wrong thing, correct it under the same id and say so in the notes.",
+    changed === null
+      ? "Play all scenarios again, not only the ones that failed: a fix can break something else."
+      : changed.length === 0
+        ? "Since that result, the change itself is the same. Play only the ones that failed or could not run. Leave out the others: they keep their result, and the card says that they were not played again."
+        : `Since that result, the change is new only in these files. The difference is in ${dir}/since-last.diff (when that file is missing, look at these files in change.diff):\n${changed
+            .slice(0, MAX_NAMED)
+            .map((file) => `- ${file}`)
+            .join(
+              "\n",
+            )}${changed.length > MAX_NAMED ? `\n- and ${changed.length - MAX_NAMED} more` : ""}\nStart from that difference. Play the ones that failed or could not run, then only what the difference can reach: a fix can break something else. Write a new scenario only for something new in it. Leave out each one that passed and that the difference cannot reach, also when scenarios.md says to play it. It keeps its result, and the card says that it was not played again.`,
+    "When the author shows that one of your own scenarios asks for the wrong thing, correct it under the same id and say so in the notes.",
   ]
     .filter((part) => part !== "")
     .join("\n\n");

@@ -85,7 +85,14 @@ A check has 5 minutes. Then the verifier gives the result that it has, and says 
 
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 
-A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
+A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can.
+
+**After a new commit**, Farstep compares the change with the last one that the verifier checked:
+
+- If only newer work from the default branch, documents or tests came in, the result stays and nothing runs again. The result says which commit was checked.
+- If something else is new, the verifier checks what failed before and what the new part can affect. The rest keeps its result, marked "Not played again".
+
+To check everything again, open the verifier's line on the card and press **Check again**.
 
 **To say what must always work**, add Markdown files to `.farstep/acceptance/` on the default branch. Each `##` heading is one scenario:
 

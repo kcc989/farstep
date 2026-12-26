@@ -19,8 +19,16 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import { BEFORE_DIR, checkout, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
-import { type Deps, make } from "./Reviews.ts";
+import {
+  BEFORE_DIR,
+  checkout,
+  type Result,
+  REVIEW_DIR,
+  type Submission,
+  type Target,
+} from "./ReviewAgents.ts";
+import * as ReviewAgents from "./ReviewAgents.ts";
+import { type Deps, make, type Touched } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
 
@@ -71,7 +79,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   /** Whether each message ended the run before it. */
   const instead: Array<boolean> = [];
   let thread = summaryOf(author, "worker");
-  let files: ReadonlyArray<string> | null = null;
+  let files: Touched | null = null;
   const erased: Array<string> = [];
   const ended: Array<string> = [];
   let stopping: Effect.Effect<void, never, RuntimeContext> = Effect.void;
@@ -176,8 +184,13 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
   await run(reviews.saveAgent({ ...agent, enabled: true }));
 
-  const touch = (paths: ReadonlyArray<string>) => {
-    files = paths;
+  /** What the change does to each file: a list says the same of all of them. */
+  const touch = (paths: ReadonlyArray<string> | ReviewAgents.Prints) => {
+    const prints = Array.isArray(paths)
+      ? Object.fromEntries(paths.map((path) => [path, "same"]))
+      : paths;
+
+    files = { head: null, files: Object.keys(prints), prints };
   };
 
   const be = (state: ThreadSummary["state"], more: Partial<ThreadSummary> = {}) => {
@@ -589,21 +602,84 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   await flow.answer({ summary: "", findings: [], proof: [played()] });
   expect(await state(c)).toBe("passed");
   expect(await state(a)).toBe("old");
+});
 
-  // One that passed may be left out. It stays, and says from which commit it is.
-  for (const [head, patch] of [
-    ["d".repeat(40), "p3"],
-    ["e".repeat(40), "p4"],
-  ] as const) {
-    await flow.push(head, patch);
-    expect(
-      await flow.answer({ summary: "", findings: [], proof: [played({ id: "own-2" })] }),
-    ).toBeNull();
-    expect((await flow.list())[0]?.proof).toMatchObject([
-      { id: "own-2", notes: "The list shows 3 rows." },
-      { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at ccccccc,/) },
-    ]);
-  }
+const at = (letter: string) => letter.repeat(40);
+
+const own = (id: string, over: Partial<Proof> = {}) => played({ id, ...over });
+
+const resultOf = (...proof: ReadonlyArray<Proof>) => ({ summary: "Works.", findings: [], proof });
+
+it("runs again only for what is new since the last result", async () => {
+  const flow = await project(VERIFIER);
+
+  const state = async (head: string) =>
+    proofState(await flow.list(), { repository: "notes", head }, Date.now());
+
+  flow.touch({ "src/a.ts": "1", "src/b.ts": "1" });
+  await flow.push(at("a"), "p1");
+
+  // Only a test is new while it runs: the run goes on, and its result holds for the new commit.
+  flow.touch({ "src/a.ts": "1", "src/b.ts": "1", "src/a.test.ts": "1" });
+  await flow.push(at("b"), "p2");
+  expect(flow.sent).toHaveLength(1);
+  await flow.answer(resultOf(own("own-1"), own("own-2")));
+  expect(flow.sent).toHaveLength(1);
+  expect(await state(at("b"))).toBe("passed");
+  expect((await flow.list())[0]?.summary).toContain("from the commit aaaaaaa");
+
+  // Newer work of the base: the same change on another commit.
+  await flow.push(at("c"), "p3");
+  expect(flow.sent).toHaveLength(1);
+  expect(await state(at("c"))).toBe("passed");
+
+  // Real work: only that file is named, and one that passed may be left out.
+  flow.touch({ "src/a.ts": "1", "src/b.ts": "2" });
+  await flow.push(at("d"), "p4");
+  expect(flow.sent).toHaveLength(2);
+  expect(flow.sent[1]).toContain("- src/b.ts");
+  expect(flow.sent[1]).not.toContain("- src/a.ts");
+  await flow.answer(resultOf(own("own-2", { result: "failed" })));
+  expect((await flow.list())[0]?.proof).toMatchObject([
+    { id: "own-2", result: "failed" },
+    { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at aaaaaaa,/) },
+  ]);
+
+  // A failure is never kept, also when only a document is new.
+  flow.touch({ "src/a.ts": "1", "src/b.ts": "2", "README.md": "1" });
+  await flow.push(at("e"), "p5");
+  expect(flow.sent).toHaveLength(3);
+  expect(await flow.answer(resultOf(own("own-1")))).toContain("own-2");
+  await flow.answer(resultOf(own("own-2")));
+  expect(await state(at("e"))).toBe("passed");
+
+  // A picture has no text to compare, and files that nobody could read say nothing.
+  flow.touch({ "src/a.ts": "1", "src/b.ts": "2", "icon.png": null });
+  await flow.push(at("f"), "p6");
+  expect(flow.sent).toHaveLength(4);
+  await flow.answer(resultOf(own("own-1"), own("own-2")));
+  await flow.push(at("0"), "p7");
+  expect(flow.sent).toHaveLength(5);
+});
+
+it("compares what a change does to a file, not where its lines are", async () => {
+  const file = {
+    path: "a.ts",
+    previousPath: null,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+  } as const;
+
+  const print = (patch: string) => ReviewAgents.printsOf([{ ...file, patch }]);
+  const before = await print("@@ -1,2 +1,3 @@ one\n x\n+y");
+
+  expect(ReviewAgents.newSince(before, await print("@@ -9,2 +12,3 @@ two\n x\n+y"))).toEqual([]);
+  expect(ReviewAgents.newSince(before, await print("@@ -1,2 +1,3 @@ one\n x\n+z"))).toEqual([
+    "a.ts",
+  ]);
+  expect(ReviewAgents.newSince(before, {})).toEqual(["a.ts"]);
+  expect(ReviewAgents.newSince(undefined, before)).toBeNull();
 });
 
 it("keeps a proof for each repository of one thread", async () => {
@@ -698,8 +774,18 @@ it("leaves out only checks of a long list, with a reason, and none that failed b
 
   const failed = Acceptance.proofOf(longList(9), { ...seen("app/c1"), result: "failed" }, []);
 
-  expect(Acceptance.dropped([failed], [])).toContain("app/c1");
-  expect(Acceptance.dropped([{ ...failed, result: "passed" }], [])).toBeNull();
+  // One that passed before may be left out, but not when it asks for something else now.
+  const earlier = (text: string) => Acceptance.stillPassed(longList(2), [{ id: "app/c1", text }]);
+
+  const less = { summary: "Works.", scenarios: [seen("app/c0"), seen("new/new")] };
+
+  expect(Acceptance.submissionProblem(longList(2), less, [], earlier("It works."))).toBeNull();
+  expect(Acceptance.submissionProblem(longList(2), less, [], earlier("Old words."))).toContain(
+    "app/c1",
+  );
+
+  expect(Acceptance.dropped([failed], [], true)).toContain("app/c1");
+  expect(Acceptance.dropped([{ ...failed, result: "passed" }], [], false)).toBeNull();
 });
 
 it("shows the reviewed commit, with the review rules of the default branch", () => {
@@ -740,22 +826,26 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   git(root, "clone", "-q", origin, "notes");
 
   // The copy of the author's thread is not there, so the branch comes from the repository.
-  const script = checkout(
-    {
-      repository: REPO,
-      threadId: author,
-      branch: "farstep/add-import",
-      pull: null,
-      head,
-      previous: null,
-      runs: true,
-    },
-    "notes",
-    "echo main",
-  )
-    .replaceAll(REVIEW_DIR, join(root, "review"))
-    .replaceAll(BEFORE_DIR, join(root, "before"))
-    .replaceAll("/workspace/", `${root}/`);
+  const scriptOf = (over: Partial<Target> = {}) =>
+    checkout(
+      {
+        repository: REPO,
+        threadId: author,
+        branch: "farstep/add-import",
+        pull: null,
+        head,
+        previous: null,
+        runs: true,
+        ...over,
+      },
+      "notes",
+      "echo main",
+    )
+      .replaceAll(REVIEW_DIR, join(root, "review"))
+      .replaceAll(BEFORE_DIR, join(root, "before"))
+      .replaceAll("/workspace/", `${root}/`);
+
+  const script = scriptOf();
 
   const output = execFileSync("bash", ["-c", script], { stdio: "pipe", encoding: "utf8" });
 
@@ -787,6 +877,15 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(readFileSync(join(root, "review", "change.diff"), "utf8")).toContain("+rows.pop();");
   expect(existsSync(join(root, "review", "since-last.diff"))).toBe(false);
   expect(git(join(root, "notes"), "rev-parse", "HEAD")).toBe(head);
+
+  // A later round sees only what is new in the named files.
+  const later = scriptOf({ previous: git(origin, "rev-parse", "main"), only: ["import.ts"] });
+
+  execFileSync("bash", ["-c", later], { stdio: "pipe" });
+
+  const since = readFileSync(join(root, "review", "since-last.diff"), "utf8");
+
+  expect(since.match(/^diff --git .*/gm)).toEqual(["diff --git a/import.ts b/import.ts"]);
 
   // The next round keeps what was built of the code before the change, and nothing else there.
   const before = join(root, "before");

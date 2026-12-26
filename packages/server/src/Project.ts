@@ -66,6 +66,7 @@ import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import { type Finding, openProblems, type ReviewAgent } from "@farstep/contract/ReviewAgent";
+import type { DiffFile } from "@farstep/contract/Review";
 import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import {
@@ -395,6 +396,12 @@ const allMerged = (summary: ThreadSummary, url: string | null) =>
     (change) => change.state === "merged" || (url !== null && change.url === url),
   );
 
+/** Every path that these files touch: a moved one has two. */
+const pathsOf = (files: ReadonlyArray<DiffFile>) =>
+  files.flatMap((file) =>
+    file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+  );
+
 /**
  * One project: standing context (instructions, memory, repositories, one
  * environment, MCP connections), the thread index and the orchestrator's
@@ -416,13 +423,28 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         );
 
     const filesOf = (id: ThreadId, repository: string) =>
-      Effect.map(
-        diffOf(id, repository),
-        (files) =>
-          files?.flatMap((file) =>
-            file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-          ) ?? null,
-      );
+      Effect.map(diffOf(id, repository), (files) => (files === null ? null : pathsOf(files)));
+
+    /** The same for a review, with what the change does to each file. */
+    const touchedBy = (id: ThreadId, repository: string) =>
+      threads
+        .getByName(id)
+        .diff(repository)
+        .pipe(
+          Effect.flatMap(({ diff }) =>
+            diff === null || diff.truncated
+              ? Effect.succeed(null)
+              : Effect.map(
+                  Effect.promise(() => ReviewAgents.printsOf(diff.files)),
+                  (prints): Reviews.Touched => ({
+                    head: diff.headSha,
+                    files: pathsOf(diff.files),
+                    prints,
+                  }),
+                ),
+          ),
+          Effect.catchCause(() => Effect.succeed(null)),
+        );
 
     /** The checks of a commit, read by the thread that made it. Null: not now. */
     const checksAt = (id: ThreadId, repository: string, commit: string) =>
@@ -1901,7 +1923,7 @@ This project is shared, so it has no general memory: use only the project scope,
             }),
           ),
         askedOf: (id) => threads.getByName(id).requests(),
-        filesOf,
+        filesOf: touchedBy,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
             Effect.flatMap(
