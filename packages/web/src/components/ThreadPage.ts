@@ -214,9 +214,12 @@ import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
   type ApprovalDone,
+  type InputDone,
   type ThreadLink,
+  asksOf,
   chatItemsOf,
   endOf,
+  isAnswered,
   saysAgain,
   waitsHere,
 } from "../ui/Chat.ts";
@@ -470,10 +473,10 @@ type Block =
   | {
       readonly kind: "input";
       readonly entry: Extract<Entry, { _tag: "McpInput" }>;
-      readonly done: string | null;
+      readonly done: InputDone | null;
     }
   | { readonly kind: "app"; readonly entry: Extract<Entry, { _tag: "McpApp" }> }
-  /** What a person answered on a card. */
+  /** What a person answered on a card that is not loaded here. */
   | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
@@ -508,13 +511,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     });
   };
 
-  const answered = new Map<string, string>();
-
-  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
-    if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
-  };
-
-  const decided = new Map<string, ApprovalDone>();
+  const asks = asksOf(entries);
 
   // What a subagent does is in the row of the call that started it.
   const { inside } = apart(entries.filter(Entry.guards.ToolCall));
@@ -523,13 +520,8 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
 
-  for (const entry of entries) {
+  for (const entry of entries)
     if (Entry.guards.ToolCall(entry)) inputs.set(entry.callId, entry.input);
-
-    if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
-
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
-  }
 
   for (const entry of entries) {
     Entry.match(entry, {
@@ -586,17 +578,11 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
         else blocks.push({ kind: "notice", entry: item, times: 1 });
       },
       Message: (item) => blocks.push({ kind: "message", entry: item }),
-      McpInput: (item) =>
-        blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
-      McpInputDone: pushSaid,
+      McpInput: (item) => blocks.push(...asks.question(item)),
+      McpInputDone: (item) => blocks.push(...asks.answer(item)),
       McpApp: (item) => blocks.push({ kind: "app", entry: item }),
-      Approval: (item) =>
-        blocks.push({
-          kind: "approval",
-          entry: item,
-          done: decided.get(item.approvalId) ?? null,
-        }),
-      ApprovalDone: pushSaid,
+      Approval: (item) => blocks.push(...asks.question(item)),
+      ApprovalDone: (item) => blocks.push(...asks.answer(item)),
     });
   }
 
@@ -3640,6 +3626,7 @@ const approvalCard = (
       card: entry.card ?? null,
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,
+      said: done?.said ?? null,
     },
   });
 
@@ -3849,7 +3836,9 @@ const transcript = (
     const middle =
       block.kind === "agent" &&
       block !== lastReply &&
-      (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
+      (next === undefined
+        ? working
+        : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
 
     // Before reviewers were read only, a person could write to one: that is a message like any other.
     const brief =
@@ -3951,7 +3940,8 @@ const transcript = (
               server: block.entry.server,
               tool: block.entry.tool,
               requests: block.entry.requests,
-              done: block.done,
+              done: block.done?.action ?? null,
+              said: block.done?.said ?? null,
             },
           });
         case "app":
@@ -4468,7 +4458,8 @@ const chatTranscript = (
                 server: item.entry.server,
                 tool: item.entry.tool,
                 requests: item.entry.requests,
-                done: item.done,
+                done: item.done?.action ?? null,
+                said: item.done?.said ?? null,
               },
             }),
           );

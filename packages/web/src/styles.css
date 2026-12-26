@@ -10691,6 +10691,81 @@ a.game:hover .game-logo-image img {
   font-weight: 500;
 }
 
+.ask.answered {
+  padding: 4px;
+  gap: 0;
+}
+
+.ask-head {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-button);
+  background: none;
+  color: var(--ink-3);
+  font: inherit;
+  gap: 12px;
+  text-align: left;
+}
+
+button.ask-head {
+  cursor: pointer;
+}
+
+.ask-head > svg {
+  flex: none;
+  margin-top: 4px;
+}
+
+.ask.answered .ask-question {
+  min-width: 0;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.ask.answered .ask-ran {
+  padding: 0 10px 8px;
+}
+
+.ask-answers {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.ask-answer {
+  display: flex;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: var(--radius-button);
+  color: var(--ink);
+  gap: 12px;
+}
+
+.ask-answer:not(.ask-picked) .ask-label {
+  color: var(--ink-3);
+}
+
+.ask-picked {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.ask-answer .ask-label {
+  white-space: pre-wrap;
+}
+
+.ask-check {
+  flex: none;
+  padding: 4px 2px 0 0;
+  color: var(--diff-add-ink);
+}
+
 .ask-ran {
   overflow: hidden;
   padding: 0;

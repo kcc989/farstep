@@ -60,8 +60,32 @@ pub fn asks(entry: &Entry) -> bool {
     }
 }
 
-/// The person's answer to a card, as their own message: the card's id, and the words.
-pub fn said(entry: &Entry) -> Option<(&str, &str)> {
+/// What an entry with an answer shows.
+pub enum Answer<'a> {
+    /// The card that it answers, which stands where the person gave the answer (`asksOf`).
+    Card(&'a Entry),
+    /// The id of a card that is not loaded here, and the person's words.
+    Words(&'a str, &'a str),
+}
+
+pub fn answer<'a>(entries: &'a [Entry], done: &'a Entry) -> Option<Answer<'a>> {
+    let (id, words) = said(done)?;
+    let Some(card) = entries.iter().find(|entry| asks(entry) && id_of(entry) == id) else {
+        return Some(Answer::Words(id, words));
+    };
+    // The last one counts, so that a card is there once.
+    let last = entries.iter().rev().find(|entry| said(entry).is_some_and(|(of, _)| of == id));
+    last.is_some_and(|last| std::ptr::eq(last, done)).then_some(Answer::Card(card))
+}
+
+/// The person's answer to a card, in words. Such a card is not at the place of its question.
+pub fn answered<'a>(entries: &'a [Entry], entry: &Entry) -> Option<&'a str> {
+    let id = id_of(entry);
+    entries.iter().rev().filter_map(said).find_map(|(of, words)| (of == id).then_some(words))
+}
+
+/// The card's id and the words of the person's answer.
+fn said(entry: &Entry) -> Option<(&str, &str)> {
     match entry {
         Entry::ApprovalDone { approval_id: id, said: Some(said), .. }
         | Entry::McpInputDone { input_id: id, said: Some(said), .. } => Some((id, said)),
@@ -120,12 +144,14 @@ fn pick(s: &mut State, entry: &Entry, index: usize) -> bool {
     match entry {
         Entry::Approval { approval_id, tool, reason, card, .. } => {
             let card = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
-            let Some((decision, _)) = answers_of(&card).into_iter().nth(index) else { return false };
+            let Some((decision, choice)) = answers_of(&card).into_iter().nth(index) else { return false };
+            s.answers_sent.insert(approval_id.clone(), choice.label);
             answer_approval(s, approval_id, decision);
         }
         Entry::McpInput { input_id, requests, .. } => {
             let choice = requests.first().and_then(|request| choices_of(request).into_iter().nth(index));
             let Some(choice) = choice else { return false };
+            s.answers_sent.insert(input_id.clone(), choice.label.clone());
             choose(s, input_id, &choice.label);
         }
         _ => return false,
@@ -138,6 +164,7 @@ fn send_own(s: &mut State, entry: &Entry) {
     let id = id_of(entry);
     let Some((_, text)) = s.own_answer.take_if(|(of, text)| of == id && !text.text.trim().is_empty()) else { return };
     let text = text.text.trim().to_owned();
+    s.answers_sent.insert(id.to_owned(), text.clone());
     match entry {
         Entry::Approval { approval_id, .. } => {
             answer_with(s, approval_id, EntryApprovalDoneDecision::Deny, Some(text));
@@ -403,7 +430,100 @@ fn question(p: &Palette, text: &str) -> El {
     label(text, sans(tokens::TYPE_HEADING, 25.2, 600.0), p.ink.c()).wrap().selectable(true).w_full()
 }
 
-/// `.ask.closed`: only what was asked. The answer is the message under it.
+/// `answeredCard`: what was asked, and the answer that the person picked or wrote. A press on the
+/// question shows the other answers too.
+fn answered_card(
+    s: &State,
+    p: &Palette,
+    id: &str,
+    text: &str,
+    ran: Option<&str>,
+    choices: &[AskChoice],
+    said: &str,
+) -> El {
+    let picked = choices.iter().position(|choice| choice.label == said);
+    let more = choices.len() > usize::from(picked.is_some());
+    let key = format!("ask-{id}-answers");
+    let open = more && s.open_steps.contains(&key);
+    let line = |index: Option<usize>, choice: &AskChoice| {
+        let chosen = index == picked;
+        let lead = match index {
+            Some(index) => label((index + 1).to_string(), sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()),
+            None => icon(&icons::PEN, 13.0, p.ink3.c()),
+        };
+        let ink = if chosen { p.ink.c() } else { p.ink3.c() };
+        let says = (open && !choice.says.is_empty())
+            .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap().w_full());
+        let words = col()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .pt(1.0)
+            .gap(1.0)
+            .child(
+                label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), ink).wrap_anywhere().selectable(true).w_full(),
+            )
+            .children(says);
+        let row = row()
+            .w_full()
+            .padding(8.0)
+            .gap(12.0)
+            .items_start()
+            .radius(tokens::RADIUS_BUTTON)
+            .child(tile(p, lead))
+            .child(words);
+        if !chosen {
+            return row;
+        }
+        row.fill(p.raised.c()).border(1.0, p.line.c()).child(el().size(18.0, 24.0).center().child(icon(
+            &icons::CHECK_W2,
+            16.0,
+            p.diff_add_ink.c(),
+        )))
+    };
+    let head =
+        row().w_full().py(8.0).px(10.0).gap(12.0).items_start().child(
+            label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0),
+        );
+    let head = if more {
+        let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
+        head.child(el().size(14.0, 21.0).center().child(icon(glyph, 14.0, p.ink3.c()))).key(s.at(&key)).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                // All of it at once, as in `steps::toggle`.
+                tx.instant();
+                if !s.open_steps.remove(&key) {
+                    s.open_steps.insert(key.clone());
+                }
+            },
+        )
+    } else {
+        head
+    };
+    let ran = ran.map(|ran| {
+        row()
+            .w_full()
+            .px(10.0)
+            .pb(8.0)
+            .child(label(ran, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate().max_lines(1).w_full())
+    });
+    let lines = choices.iter().enumerate().filter(|(index, _)| open || Some(*index) == picked);
+    let own = AskChoice { label: said.to_owned(), says: String::new(), recommended: None };
+    let card = col()
+        .key(s.at(&format!("said-{id}")))
+        .w_full()
+        .padding(4.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(head)
+        .children(ran)
+        .children(lines.map(|(index, choice)| line(Some(index), choice)))
+        .children(picked.is_none().then(|| line(None, &own)));
+    // The row of a thread has a key of its own.
+    col().w_full().child(card)
+}
+
+/// `.ask.closed`: only what was asked, for a question with no answer on its card.
 fn closed_card(p: &Palette, text: &str, ran: Option<&str>, ended: Option<&str>) -> El {
     let small = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
     col()
@@ -452,11 +572,22 @@ fn exact_input(s: &State, p: &Palette, id: &str, input: &str, covered: bool) -> 
 }
 
 /// `ApprovalCard`: the words of the call, what it does exactly, and the answers.
-fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, withdrawn: bool) -> Option<El> {
+fn approval(
+    s: &State,
+    p: &Palette,
+    entry: &Entry,
+    ended: Option<&str>,
+    said: Option<&str>,
+    withdrawn: bool,
+) -> Option<El> {
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
+    if let Some(said) = said {
+        let choices: Vec<AskChoice> = answers_of(&words).into_iter().map(|(_, choice)| choice).collect();
+        return Some(answered_card(s, p, approval_id, &words.question, words.code.as_deref(), &choices, said));
+    }
     if ended.is_some() {
-        // Else the person's answer is the message under it.
+        // A yes in the person's own message is not said again here.
         let ended = ended.filter(|_| card.is_none() || withdrawn);
         return Some(closed_card(p, &words.question, words.code.as_deref(), ended));
     }
@@ -504,13 +635,16 @@ fn approval(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, withdraw
 }
 
 /// The agent's own question (`ask_owner`).
-fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>) -> Option<El> {
+fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, said: Option<&str>) -> Option<El> {
     let Entry::McpInput { input_id, requests, .. } = entry else { return None };
     let request = requests.first()?;
+    let choices = choices_of(request);
+    if let Some(said) = said {
+        return Some(answered_card(s, p, input_id, &request.message, None, &choices, said));
+    }
     if ended.is_some() {
         return Some(closed_card(p, &request.message, None, None));
     }
-    let choices = choices_of(request);
     let error = s.inputs.get(input_id).and_then(|answering| answering.error.as_deref());
     let (id, all) = (input_id.clone(), requests.clone());
     let skip = quiet_button(p, "Skip")
@@ -535,7 +669,12 @@ fn open_card(p: &Palette) -> El {
 pub fn view(s: &State, p: &Palette, entries: &[Entry], entry: &Entry) -> El {
     let ended = closed(s, entries, entry);
     let withdrawn = withdrawn(entries, id_of(entry)).is_some();
-    approval(s, p, entry, ended, withdrawn).or_else(|| owner_question(s, p, entry, ended)).unwrap_or_else(col)
+    // An answer that is on its way shows already.
+    let sent = || s.answers_sent.get(id_of(entry)).filter(|_| ended.is_some() && waits(entries, entry));
+    let said = answered(entries, entry).or_else(|| sent().map(String::as_str));
+    approval(s, p, entry, ended, said, withdrawn)
+        .or_else(|| owner_question(s, p, entry, ended, said))
+        .unwrap_or_else(col)
 }
 
 #[cfg(test)]

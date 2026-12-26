@@ -96,14 +96,14 @@ export type ChatItem =
       readonly kind: "input";
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "McpInput" }>;
-      readonly done: string | null;
+      readonly done: InputDone | null;
     }
   | {
       readonly kind: "app";
       readonly id: string;
       readonly entry: Extract<Entry, { _tag: "McpApp" }>;
     }
-  /** What a person answered on a card. */
+  /** What a person answered on a card that is not loaded here. */
   | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
@@ -114,6 +114,8 @@ export type ChatItem =
 
 export type ApprovalDone = Extract<Entry, { _tag: "ApprovalDone" }>;
 
+export type InputDone = Extract<Entry, { _tag: "McpInputDone" }>;
+
 /** How a question about a call ended. */
 export type Ended = "once" | "always" | "deny" | "withdrawn";
 
@@ -123,6 +125,68 @@ export const endOf = (done: ApprovalDone): Ended =>
 /** A card that waits for the person: it stands at the end of the chat, where they look. */
 export const waitsHere = (item: { readonly kind: string; readonly done?: unknown }) =>
   (item.kind === "approval" || item.kind === "input") && item.done === null;
+
+/** Whether the row is a card with the person's answer, which starts a turn as a message does. */
+export const isAnswered = (item: {
+  readonly kind: string;
+  readonly done?: InputDone | ApprovalDone | null;
+}) => item.done?.said !== undefined;
+
+type Asked = Extract<Entry, { _tag: "McpInput" | "Approval" }>;
+
+type Closing = InputDone | ApprovalDone;
+
+/**
+ * The cards of a transcript with their answers. A card with an answer stands where the person gave
+ * it, so `at` a question gives nothing then, and `answer` gives the card.
+ */
+export const asksOf = (entries: ReadonlyArray<Entry>) => {
+  const asked = new Map<string, Asked>();
+  const closed = new Map<string, Closing>();
+
+  for (const entry of entries) {
+    if (Entry.guards.McpInput(entry)) asked.set(entry.inputId, entry);
+
+    if (Entry.guards.Approval(entry)) asked.set(entry.approvalId, entry);
+
+    if (Entry.guards.McpInputDone(entry)) closed.set(entry.inputId, entry);
+
+    if (Entry.guards.ApprovalDone(entry)) closed.set(entry.approvalId, entry);
+  }
+
+  const card = (entry: Asked, done: Closing | null) =>
+    Entry.guards.McpInput(entry)
+      ? {
+          kind: "input" as const,
+          id: entry.id,
+          entry,
+          done: done !== null && Entry.guards.McpInputDone(done) ? done : null,
+        }
+      : {
+          kind: "approval" as const,
+          id: entry.id,
+          entry,
+          done: done !== null && Entry.guards.ApprovalDone(done) ? done : null,
+        };
+
+  return {
+    question: (entry: Asked) => {
+      const done = closed.get(Entry.guards.McpInput(entry) ? entry.inputId : entry.approvalId);
+
+      return done?.said === undefined ? [card(entry, done ?? null)] : [];
+    },
+    answer: (done: Closing) => {
+      const id = Entry.guards.McpInputDone(done) ? done.inputId : done.approvalId;
+      const entry = asked.get(id);
+
+      if (done.said === undefined || closed.get(id) !== done) return [];
+
+      return entry === undefined
+        ? [{ kind: "said" as const, id: done.id, text: done.said }]
+        : [card(entry, done)];
+    },
+  };
+};
 
 export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];
@@ -145,10 +209,6 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     items.push({ kind: "threads", id: link.id, threads: [link] });
   };
 
-  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
-    if (item.said !== undefined) items.push({ kind: "said", id: item.id, text: item.said });
-  };
-
   /** What a thread says has its title over it, so its row just before goes. */
   const pushFromThread = (item: Extract<ChatItem, { kind: "from-thread" }>) => {
     const last = items.at(-1);
@@ -163,15 +223,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     items.push(item);
   };
 
-  const answered = new Map<string, string>();
-
-  const decided = new Map<string, ApprovalDone>();
-
-  for (const entry of entries) {
-    if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
-
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
-  }
+  const asks = asksOf(entries);
 
   for (const entry of entries)
     Entry.match(entry, {
@@ -266,23 +318,11 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
             times: 1,
           });
       },
-      McpInput: (item) =>
-        items.push({
-          kind: "input",
-          id: item.id,
-          entry: item,
-          done: answered.get(item.inputId) ?? null,
-        }),
-      McpInputDone: pushSaid,
+      McpInput: (item) => items.push(...asks.question(item)),
+      McpInputDone: (item) => items.push(...asks.answer(item)),
       McpApp: (item) => items.push({ kind: "app", id: item.id, entry: item }),
-      Approval: (item) =>
-        items.push({
-          kind: "approval",
-          id: item.id,
-          entry: item,
-          done: decided.get(item.approvalId) ?? null,
-        }),
-      ApprovalDone: pushSaid,
+      Approval: (item) => items.push(...asks.question(item)),
+      ApprovalDone: (item) => items.push(...asks.answer(item)),
     });
 
   return items;
